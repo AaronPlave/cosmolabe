@@ -56,11 +56,45 @@ describe('globe texture residency', () => {
     expect(residency.isResident('base')).toBe(false);
   });
 
-  it('retries a tier whose load failed once it is wanted again', () => {
-    const residency = new GlobeTextureResidency(['base'], options);
+  it('retries a failed tier with a doubling backoff, then stops', () => {
+    const residency = new GlobeTextureResidency(['base'], { baseAtPx: 6, retryBaseMs: 1000, maxAttempts: 3 });
     expect(residency.update(true, 10, 0).load).toEqual(['base']);
-    residency.forget('base');
-    expect(residency.update(true, 10, 16).load).toEqual(['base']);
+    residency.failed('base', 0);
+    expect(residency.update(true, 10, 999).load).toEqual([]);
+    expect(residency.update(true, 10, 1000).load).toEqual(['base']);
+    residency.failed('base', 1000);
+    expect(residency.update(true, 10, 2999).load).toEqual([]);
+    expect(residency.update(true, 10, 3000).load).toEqual(['base']);
+    residency.failed('base', 3000);
+    expect(residency.isBlocked('base')).toBe(true);
+    expect(residency.update(true, 10, 60_000).load).toEqual([]);
+  });
+
+  it('keeps a partly loaded tier resident, so a recede still releases it', () => {
+    const residency = new GlobeTextureResidency(['detail'], { detailAtPx: 100, releaseDelayMs: 1000 });
+    residency.update(true, 200, 0);
+    residency.failed('detail', 0);
+    expect(residency.isResident('detail')).toBe(true);
+    residency.update(false, 200, 10);
+    expect(residency.update(false, 200, 1010).release).toEqual(['detail']);
+  });
+
+  it('never retries a map refused for its size', () => {
+    const residency = new GlobeTextureResidency(['detail'], { detailAtPx: 100 });
+    residency.update(true, 200, 0);
+    residency.failed('detail', 0, true);
+    expect(residency.isBlocked('detail')).toBe(true);
+    expect(residency.update(true, 200, 3_600_000).load).toEqual([]);
+  });
+
+  it('forgets earlier failures after a success', () => {
+    const residency = new GlobeTextureResidency(['base'], { baseAtPx: 6, retryBaseMs: 1000, maxAttempts: 2 });
+    residency.update(true, 10, 0);
+    residency.failed('base', 0);
+    expect(residency.update(true, 10, 1000).load).toEqual(['base']);
+    residency.succeeded('base');
+    residency.failed('base', 2000);
+    expect(residency.isBlocked('base')).toBe(false);
   });
 });
 

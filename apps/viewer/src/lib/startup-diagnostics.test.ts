@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 // Issue #88: an opt-in breadcrumb that survives the reload iOS Safari does
-// when it kills the page for memory.
+// when it kills the page for memory, reported from the phone itself.
 
 class MemoryStorage {
   private items = new Map<string, string>();
@@ -35,10 +35,10 @@ describe('startup diagnostics', () => {
   it('tells the reloaded page, which may have lost the query, where the killed load stopped', async () => {
     const store = new MemoryStorage();
     const first = await page('?catalog=bennu&diagnostics=startup', store);
-    first.beginStartupRecord('OSIRIS-REx at Bennu', device);
-    first.noteRenderPixelRatio(2);
-    first.markStartupStage('kernel furnish');
-    first.markStartupStage('renderer initialization');
+    const id = first.beginStartupRecord('OSIRIS-REx at Bennu', device);
+    first.noteRenderContext({ renderPixelRatio: 2, drawingBuffer: [750, 1624], context: { antialias: false } }, id);
+    first.markStartupStage('kernel furnish', {}, id);
+    first.noteGlobeMap({ body: 'Moon', role: 'normalMap', phase: 'uploaded', width: 4096, height: 2048, bytes: 44_739_243 }, id);
     // The browser kills the page here and reloads it without the query.
 
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -46,10 +46,47 @@ describe('startup diagnostics', () => {
     second.reportPreviousStartup();
     const previous = second.previousStartupRecord()!;
     expect(previous.settled).toBe(false);
-    expect(previous.device.renderPixelRatio).toBe(2);
-    expect(previous.stages.map(s => s.stage)).toEqual(['load started', 'kernel furnish', 'renderer initialization']);
-    expect(warn.mock.calls[0][0]).toContain('ended after "renderer initialization" without settling');
+    expect(previous.device).toMatchObject({ renderPixelRatio: 2, drawingBuffer: [750, 1624], context: { antialias: false } });
+    expect(previous.stages.map(s => s.stage)).toEqual(['load started', 'kernel furnish', 'Moon normalMap 4096×2048 uploaded']);
+    expect(previous.residentMapBytes).toBe(44_739_243);
+    expect(warn.mock.calls[0][0]).toContain('ended after "Moon normalMap 4096×2048 uploaded" without settling');
     expect((globalThis.window as { __cosmolabeStartupDiagnostics?: unknown }).__cosmolabeStartupDiagnostics).toEqual(previous);
+
+    const report = second.startupReportText(previous);
+    expect(report).toContain('rendered at 2, buffer 750×1624');
+    expect(report).toContain('"antialias":false');
+    expect(report).toContain('Moon normalMap 4096×2048 uploaded (42.7 MiB)');
+    // A new load on the reloaded page does not erase what the report shows.
+    second.beginStartupRecord('Solar System', device);
+    expect(second.previousStartupRecord()!.catalog).toBe('OSIRIS-REx at Bennu');
+  });
+
+  it('keeps what happens after settling apart from startup', async () => {
+    const store = new MemoryStorage();
+    const diagnostics = await page('?diagnostics=startup', store);
+    const id = diagnostics.beginStartupRecord('Solar System', device);
+    diagnostics.markStartupStage('assets ready', {}, id);
+    diagnostics.markStartupSettled(id);
+    diagnostics.noteGlobeMap({ body: 'Moon', role: 'baseMap', phase: 'uploaded', bytes: 100 }, id);
+    diagnostics.noteGlobeMap({ body: 'Moon', role: 'baseMap', phase: 'released', bytes: 100 }, id);
+    const record = diagnostics.currentStartupRecord()!;
+    expect(record.stages.map(s => s.stage)).toEqual(['load started', 'assets ready', 'settled']);
+    expect(record.later.map(s => s.stage)).toEqual(['Moon baseMap uploaded', 'Moon baseMap released']);
+    expect(record.residentMapBytes).toBe(0);
+    expect(diagnostics.summarizeStartup(record)).toContain('settled; the last thing it did afterwards was "Moon baseMap released"');
+  });
+
+  it('ignores a stale scene that completes after the next load began', async () => {
+    const store = new MemoryStorage();
+    const diagnostics = await page('?diagnostics=startup', store);
+    const stale = diagnostics.beginStartupRecord('Bennu', device);
+    diagnostics.beginStartupRecord('Ingenuity', device);
+    diagnostics.markStartupStage('assets ready', {}, stale);
+    diagnostics.markStartupSettled(stale);
+    const record = diagnostics.currentStartupRecord()!;
+    expect(record.catalog).toBe('Ingenuity');
+    expect(record.settled).toBe(false);
+    expect(record.stages.map(s => s.stage)).toEqual(['load started']);
   });
 
   it('stays bounded and keeps the first stage', async () => {
@@ -57,12 +94,9 @@ describe('startup diagnostics', () => {
     const diagnostics = await page('?diagnostics=startup', store);
     diagnostics.beginStartupRecord('Solar System', device);
     for (let i = 0; i < 100; i++) diagnostics.markStartupStage(`stage ${i}`);
-    diagnostics.markStartupSettled();
-    const record = diagnostics.previousStartupRecord()!;
+    const record = diagnostics.currentStartupRecord()!;
     expect(record.stages).toHaveLength(40);
     expect(record.stages[0].stage).toBe('load started');
-    expect(record.stages.at(-1)!.stage).toBe('settled');
-    expect(record.settled).toBe(true);
   });
 
   it('is switched off, and its record cleared, by ?diagnostics=off', async () => {

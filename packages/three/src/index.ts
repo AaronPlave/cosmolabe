@@ -16,8 +16,8 @@ export type {
 } from './SceneHit.js';
 
 // Scene components
-export { BodyMesh } from './BodyMesh.js';
-export type { ModelResolver, SurfaceBasemapOptions, SurfaceBasemapSelection } from './BodyMesh.js';
+export { BodyMesh, GlobeTextureLoadError } from './BodyMesh.js';
+export type { ModelResolver, SurfaceBasemapOptions, SurfaceBasemapSelection, GlobeMapSource, GlobeTextureLoadOptions, GlobeTierLoader } from './BodyMesh.js';
 export { TrajectoryLine } from './TrajectoryLine.js';
 export type { TrajectoryLineOptions, PositionResolver, ColorSegment, DrawnTrail } from './TrajectoryLine.js';
 export { TrajectoryLead, resolveLeadWindows, leadFade } from './TrajectoryLead.js';
@@ -31,11 +31,13 @@ export {
 export {
   TrajectoryCacheWorker,
   type TrajectoryCacheWorkerOptions,
+  type TrajectoryWorkerActivity,
 } from './TrajectoryCacheWorker.js';
 export {
   CONSTRAINED_DEVICE_BUDGET,
   STANDARD_DEVICE_BUDGET,
   applySurfaceBudget,
+  dskTileResources,
   budgetedBytes,
   budgetedPixelRatio,
   browserDeviceSignals,
@@ -45,7 +47,20 @@ export {
   type DeviceBudgetOption,
   type DeviceSignals,
   type DeviceTier,
+  type DskTileResources,
 } from './DeviceBudget.js';
+export {
+  GLOBE_MAP_ROLES,
+  GlobeMapTooLarge,
+  chooseGlobeMapSource,
+  declaredVariants,
+  parseImageSize,
+  probeImageSize,
+  type GlobeMapChoice,
+  type GlobeMapRole,
+  type GlobeMapVariant,
+  type ImageSize,
+} from './GlobeTextureSources.js';
 export {
   GlobeTextureResidency,
   LoadLimiter,
@@ -172,7 +187,7 @@ export type { RendererContext } from './plugins/RendererContext.js';
 export type { BodyVisualizer } from './plugins/BodyVisualizer.js';
 export { ObservationsVisualizer } from './plugins/ObservationsVisualizer.js';
 export type { AttachedVisual, AttachOptions } from './plugins/AttachedVisual.js';
-export type { RendererEventMap } from './events/RendererEventMap.js';
+export type { RendererEventMap, ResourceActivity } from './events/RendererEventMap.js';
 
 // Plugin UI slots
 export type {

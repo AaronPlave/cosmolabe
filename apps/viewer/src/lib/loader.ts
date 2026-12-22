@@ -25,7 +25,7 @@ import {
 // only the bundler knows where that asset lands.
 import { createHeritageSpice, kernelNameFromUrl, type HeritageSpice } from '@cosmolabe/frames';
 import cspiceWasmUrl from 'cspice-wasm/wasm/cspice.wasm?url';
-import { UniverseRenderer, TrajectoryCacheWorker, resolveDeviceBudget, type DeviceBudgetOption, ScreenshotPlugin, VideoRecordPlugin, OrbitalInfoPlugin, captureFrameDataUrl } from '@cosmolabe/three';
+import { UniverseRenderer, TrajectoryCacheWorker, ScreenshotPlugin, VideoRecordPlugin, OrbitalInfoPlugin, captureFrameDataUrl } from '@cosmolabe/three';
 import { streamedAcquisitionGeometry } from './streamed-acquisition';
 import { setSceneAcquisitionGeometry, type SceneAcquisitionGeometry } from './observation-geometry';
 import { GeometrySearchWorker, setVirtualImageryWorkerFactory, type GeometrySearchScope, type KernelSource } from '@cosmolabe/three';
@@ -80,9 +80,10 @@ import { StreamedAnalysisPlan, type StreamedScope } from './streamed-analysis';
 import { StreamedProfileSampler } from './streamed-profiles';
 import { etToIso } from './camera-view-io';
 import {
-  beginStartupRecord, markStartupSettled, markStartupStage, noteRenderPixelRatio, reportPreviousStartup,
-  startupDiagnosticsEnabled, watchContextLoss,
+  SETTLE_FRAMES, beginStartupRecord, markStartupSettled, markStartupStage, noteGlobeMap, noteRenderContext,
+  reportPreviousStartup, startupDiagnosticsEnabled, watchContextLoss,
 } from './startup-diagnostics';
+import { DEVICE_BUDGET_OPTION, deviceBudget } from './device-budget-option';
 
 /**
  * What an embedding host adds to every scene (`embed.ts`): asset locations
@@ -124,16 +125,6 @@ let universe: Universe | null = null;
 let renderer: UniverseRenderer | null = null;
 let cacheWorker: TrajectoryCacheWorker | null = null;
 
-/**
- * The device budget the viewer runs under (#88): detected, or forced with
- * `?deviceBudget=constrained` / `?deviceBudget=standard` to reproduce a
- * phone's limits on a desktop or lift them on a phone. Read once per page.
- */
-const DEVICE_BUDGET_OPTION: DeviceBudgetOption = (() => {
-  const requested = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('deviceBudget');
-  return requested === 'constrained' || requested === 'standard' ? requested : 'auto';
-})();
-const deviceBudget = resolveDeviceBudget(DEVICE_BUDGET_OPTION);
 // Opt-in (`?diagnostics=startup`): say how far the load before a reload got.
 reportPreviousStartup();
 /** The scene's kernel streaming, when its catalog opts in (#440). */
@@ -849,6 +840,8 @@ function startSceneWorkers(): void {
       wasmUrl: hooks.cspiceWasmUrl,
       kernels: () => currentWorkerKernels(),
       idleTimeoutMs: deviceBudget.trajectoryWorkerIdleMs,
+      onActivity: ({ phase, kernels, reason }) => markStartupStage(
+        `trajectory worker ${phase}${kernels !== undefined ? ` (${kernels} kernels)` : ''}${reason ? `: ${reason}` : ''}`),
     });
     cacheWorkerSynchronized = Promise.resolve(true);
     // Lazy: nothing is spawned until a search actually runs, and the same
@@ -869,25 +862,47 @@ function startSceneWorkers(): void {
 
 /** Context-loss watch is per canvas, which outlives scenes. */
 const diagnosedCanvases = new WeakSet<HTMLCanvasElement>();
+/** The opt-in startup record of the load in progress; stale scenes write nothing into it. */
+let startupRecordId = 0;
 
 /**
- * Feed the opt-in startup record (#88): the ratio the renderer chose, when the
- * scene's assets arrived, and whether it then drew frames — the difference
- * between a load that got through and one the browser killed.
+ * Feed the opt-in startup record (#88): the ratio, drawing buffer and WebGL
+ * context the renderer got, each globe map it uploads or frees, how its
+ * initial assets progress, and whether it then settled: assets ready, no
+ * on-demand map loading, and `SETTLE_FRAMES` frames actually drawn (WebGL draw
+ * calls, not animation callbacks) since. Everything is tagged with this load's
+ * record, so a scene torn down mid-load cannot mark the next one settled.
  */
-function trackStartupSettling(r: UniverseRenderer, canvas: HTMLCanvasElement): void {
-  noteRenderPixelRatio(r.renderer.getPixelRatio());
-  markStartupStage('scene started');
+function trackStartupSettling(r: UniverseRenderer, canvas: HTMLCanvasElement, id: number): void {
+  const gl = r.renderer.getContext();
+  noteRenderContext({
+    renderPixelRatio: r.renderer.getPixelRatio(),
+    drawingBuffer: [canvas.width, canvas.height],
+    context: { ...(gl.getContextAttributes() ?? {}), maxTextureSize: gl.getParameter(gl.MAX_TEXTURE_SIZE) },
+  }, id);
+  markStartupStage('scene started', {}, id);
   if (!diagnosedCanvases.has(canvas)) {
     diagnosedCanvases.add(canvas);
     watchContextLoss(canvas);
   }
+  r.events.on('resource:activity', activity => noteGlobeMap(activity, id));
+  let quarter = 0;
+  r.events.on('assets:progress', ({ total, settled }) => {
+    const reached = total > 0 ? Math.floor((4 * settled) / total) : 0;
+    if (reached > quarter && reached < 4) {
+      quarter = reached;
+      markStartupStage(`initial assets ${settled}/${total}`, {}, id);
+    }
+  });
   void r.waitForInitialAssets().then(() => {
-    markStartupStage('assets ready');
-    let frames = 0;
+    markStartupStage('assets ready', {}, id);
+    let quietSince: number | null = null;
     const tick = () => {
       if (renderer !== r) return;
-      if (++frames >= 60) markStartupSettled();
+      const frame = r.renderer.info.render.frame;
+      if (r.pendingGlobeMapLoads > 0) quietSince = null;
+      else quietSince ??= frame;
+      if (quietSince !== null && frame - quietSince >= SETTLE_FRAMES) markStartupSettled(id);
       else requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
@@ -1062,7 +1077,7 @@ function initScene(
   // The epoch the catalog asked for, before the clock is allowed to run.
   const catalogEt = universe.time;
   renderer.start();
-  if (startupDiagnosticsEnabled()) trackStartupSettling(renderer, canvas);
+  if (startupDiagnosticsEnabled()) trackStartupSettling(renderer, canvas, startupRecordId);
 
   if (TEST_MODE) {
     // `start()` plays at real-time rate, so without this the captured epoch is
@@ -1190,7 +1205,7 @@ export async function loadCatalogUrl(canvas: HTMLCanvasElement, entryUrl: string
   // catalog graph is what knows the kernel byte total, so the bar sits at zero
   // for the moment it takes to fetch and then gets its phase weights.
   beginLoad('Fetching catalog', { catalog: name });
-  beginStartupRecord(name, {
+  startupRecordId = beginStartupRecord(name, {
     tier: deviceBudget.tier,
     devicePixelRatio: typeof window === 'undefined' ? 1 : window.devicePixelRatio,
     userAgent: typeof navigator === 'undefined' ? '' : navigator.userAgent,
@@ -1445,26 +1460,20 @@ async function syncWorkersWithDroppedKernels(added: readonly FurnishedKernel[]):
   }
 
   if (!worker) return false;
-  const ready = cacheWorkerSynchronized;
-  cacheWorkerSynchronized = (async () => {
-    if (!await ready || cacheWorker !== worker) return false;
-    try {
-      // A worker not started yet reads these with the rest when it starts.
-      await worker.appendKernels(
-        await Promise.all(
-          forWorkers.map(async ({ source }) =>
-            'url' in source
-              ? source.url
-              : { name: source.file.name, data: await source.file.arrayBuffer() },
-          ),
-        ),
-      );
-      return true;
-    } catch (err) {
-      console.warn('[Cosmolabe] Cache worker did not take the dropped kernels:', err);
-      return false;
-    }
-  })();
+  // Called now, synchronously after the main thread furnished these: whether
+  // a worker is running is decided here, so a worker that starts later reads
+  // them with its complete list and is never given them twice. The worker
+  // keeps successive drops in call order itself.
+  cacheWorkerSynchronized = worker.appendKernels(() => Promise.all(
+    forWorkers.map(async ({ source }) =>
+      'url' in source
+        ? source.url
+        : { name: source.file.name, data: await source.file.arrayBuffer() },
+    ),
+  )).catch((err: unknown) => {
+    console.warn('[Cosmolabe] Cache worker did not take the dropped kernels:', err);
+    return false;
+  });
   return await cacheWorkerSynchronized && !cacheWorkerMissingDroppedKernels;
 }
 

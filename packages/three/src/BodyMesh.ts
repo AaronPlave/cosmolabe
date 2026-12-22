@@ -41,6 +41,8 @@ import { bodySurfaceCoordinates, isSupportedGeodeticDatum, composeBodyToWorldQua
 
 import { AdaptiveGraticule } from './AdaptiveGraticule.js';
 import { GlobeTextureResidency, type GlobeTextureResidencyOptions, type GlobeTextureTier, type LoadLimiter } from './GlobeTextureResidency.js';
+import { GlobeMapTooLarge, assertWithinTexels, probeImageSize } from './GlobeTextureSources.js';
+import type { ResourceActivity } from './events/RendererEventMap.js';
 import type { GridSettings } from '@cosmolabe/control';
 import type { LabelManager } from './LabelManager.js';
 
@@ -100,6 +102,98 @@ export interface SurfaceBasemapOptions {
 export interface SurfaceBasemapSelection {
   selected: string | null;
   choices: readonly { id: string; name: string }[];
+}
+
+/**
+ * A texture's size and estimated GPU bytes: a compressed texture's payload, or
+ * RGBA8 with a full mip chain (×4/3) for anything decoded from an image.
+ */
+export function estimateTextureBytes(texture: THREE.Texture): { width?: number; height?: number; bytes?: number } {
+  const image = texture.image as { width?: number; height?: number } | undefined;
+  const width = image?.width;
+  const height = image?.height;
+  const mipmaps = (texture as THREE.CompressedTexture).mipmaps as Array<{ data?: { byteLength?: number } }> | undefined;
+  if ((texture as THREE.CompressedTexture).isCompressedTexture && Array.isArray(mipmaps)) {
+    return { width, height, bytes: mipmaps.reduce((sum, level) => sum + (level?.data?.byteLength ?? 0), 0) };
+  }
+  if (!width || !height) return { width, height };
+  return { width, height, bytes: Math.round(width * height * 4 * 4 / 3) };
+}
+
+/** A globe map: its URL, or its URL with the size a catalog declared for it. */
+export type GlobeMapSource = string | { url: string; width?: number; height?: number };
+
+/** How `BodyMesh.loadGlobeTextures` loads, for eager and on-demand maps alike. */
+export interface GlobeTextureLoadOptions {
+  /** Register each map with the initial-asset tracker. Default true. */
+  track?: boolean;
+  /** Cancels the fetches; checked again before each map is applied or uploaded. */
+  signal?: AbortSignal;
+  /** Asked before each map is applied or uploaded; false drops it. */
+  stillWanted?: () => boolean;
+  /** Refuse, before decoding, any map larger than this many texels (#88). */
+  maxTexels?: number;
+  /** Reject with the failures instead of only logging them. */
+  rethrow?: boolean;
+}
+
+/** Loads one on-demand tier; rejects with what failed. */
+export type GlobeTierLoader = (context: { signal: AbortSignal; stillWanted: () => boolean }) => Promise<void>;
+
+/**
+ * Some of a globe's maps failed to load. Permanent when every failure is a map
+ * refused for its size, which no retry can change.
+ */
+export class GlobeTextureLoadError extends Error {
+  readonly permanent: boolean;
+  constructor(body: string, readonly failures: readonly unknown[]) {
+    super(`${failures.length} globe map(s) failed for ${body}: ${failures.map(f => f instanceof Error ? f.message : String(f)).join('; ')}`);
+    this.name = 'GlobeTextureLoadError';
+    this.permanent = failures.length > 0 && failures.every(f => f instanceof GlobeMapTooLarge);
+  }
+}
+
+function globeMapUrl(source: GlobeMapSource | undefined): string | undefined {
+  return typeof source === 'string' ? source : source?.url;
+}
+
+function abortError(): Error {
+  const error = new Error('Globe map load cancelled');
+  error.name = 'AbortError';
+  return error;
+}
+
+function isAbort(err: unknown): boolean {
+  return !!err && typeof err === 'object' && (err as { name?: unknown }).name === 'AbortError';
+}
+
+/** A signal that aborts when any of these do. */
+function anySignal(...signals: (AbortSignal | undefined)[]): AbortSignal {
+  const live = signals.filter((s): s is AbortSignal => !!s);
+  if (live.length === 1) return live[0];
+  const controller = new AbortController();
+  for (const signal of live) {
+    if (signal.aborted) { controller.abort(signal.reason); break; }
+    signal.addEventListener('abort', () => controller.abort(signal.reason), { once: true });
+  }
+  return controller.signal;
+}
+
+/** Fetch an image with a cancellable request and decode it as an element. */
+async function loadImageElement(url: string, signal: AbortSignal): Promise<HTMLImageElement> {
+  const response = await fetch(url, { signal });
+  if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
+  const objectUrl = URL.createObjectURL(await response.blob());
+  try {
+    return await new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = reject;
+      img.src = objectUrl;
+    });
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
 }
 
 export class BodyMesh extends THREE.Object3D {
@@ -2648,31 +2742,47 @@ export class BodyMesh extends THREE.Object3D {
   }
 
   /**
+   * Cancels every globe map load this body started, eager or on demand. Aborted
+   * when the body is disposed, so a catalog switch stops the old scene's
+   * fetches and drops its decodes before they reach the GPU (#88).
+   */
+  private readonly globeLoads = new AbortController();
+  /** Told of each globe map uploaded, refused, failed or released (#88 diagnostics). */
+  onGlobeMapActivity: ((activity: ResourceActivity) => void) | null = null;
+  /** The render target a stitched DDS base map lives in; owned, so disposed with it. */
+  private globeBaseTarget: THREE.WebGLRenderTarget | null = null;
+
+  /**
    * On-demand globe maps (#88): the tier loaders, the policy deciding when each
-   * runs, and the per-tier work chain that keeps a load and a release of the
-   * same tier in order. Null when the maps were loaded eagerly.
+   * runs, the per-tier work chain that keeps a load and a release of the same
+   * tier in order, and the abort handle of each tier's load in flight. Null
+   * when the maps were loaded eagerly.
    */
   private globeResidency: {
     policy: GlobeTextureResidency;
-    loaders: Partial<Record<GlobeTextureTier, () => Promise<void>>>;
+    loaders: Partial<Record<GlobeTextureTier, GlobeTierLoader>>;
     limiter: LoadLimiter;
     generation: Record<GlobeTextureTier, number>;
     work: Record<GlobeTextureTier, Promise<void>>;
+    inFlight: Partial<Record<GlobeTextureTier, AbortController>>;
     untextured: { color: THREE.Color; emissive: THREE.Color | null };
   } | null = null;
 
   /**
-   * Load this globe's maps only when it is on screen and large enough to show
-   * them, and free them when it is not (#88).
+   * Load this globe's maps only while something draws them at a size that
+   * shows them, and free them when nothing does (#88).
    *
    * `loaders` load one tier each — `base` the colour map, `detail` the relief
    * maps — and must not register with the initial-asset tracker: a body far
    * away when the scene opens is not part of what the scene owes on opening.
-   * `limiter` is shared by every globe in the scene, so the work of a camera
-   * cut that brings several into view is done one map at a time.
+   * Each is handed an abort signal that fires when its tier is released or the
+   * body disposed, and must reject on failure (`loadGlobeTextures` with
+   * `rethrow`) so the policy can retry. `limiter` is shared by every globe in
+   * the scene, so a camera cut that brings several into view decodes one map
+   * at a time.
    */
   deferGlobeTextures(
-    loaders: Partial<Record<GlobeTextureTier, () => Promise<void>>>,
+    loaders: Partial<Record<GlobeTextureTier, GlobeTierLoader>>,
     limiter: LoadLimiter,
     options?: GlobeTextureResidencyOptions,
   ): void {
@@ -2686,6 +2796,7 @@ export class BodyMesh extends THREE.Object3D {
       limiter,
       generation: { base: 0, detail: 0 },
       work: { base: Promise.resolve(), detail: Promise.resolve() },
+      inFlight: {},
       untextured: {
         color: material.color.clone(),
         emissive: 'emissive' in material ? material.emissive.clone() : null,
@@ -2706,8 +2817,19 @@ export class BodyMesh extends THREE.Object3D {
   }
 
   /**
-   * Feed one frame's view of this globe to its on-demand maps. `projectedRadius`
-   * is in CSS pixels. Cheap when nothing changes, which is nearly every frame.
+   * Whether anything draws with this globe's own maps this frame: the sphere
+   * itself, or the reference surface of runtime imagery, whose tiles sample
+   * the sphere's base and relief maps wherever the imagery has no coverage
+   * while the sphere is hidden behind them.
+   */
+  get globeMapsDrawn(): boolean {
+    return this.mesh.visible || (this.runtimeGlobe && this.terrainVisible);
+  }
+
+  /**
+   * Feed one frame's demand on this globe's on-demand maps: whether any view
+   * that draws them can see the body, and its largest projected radius among
+   * those views, in CSS pixels. Cheap when nothing changes.
    */
   updateGlobeTextureResidency(inView: boolean, projectedRadius: number, now = performance.now()): void {
     const residency = this.globeResidency;
@@ -2715,6 +2837,9 @@ export class BodyMesh extends THREE.Object3D {
     const { load, release } = residency.policy.update(inView, projectedRadius, now);
     for (const tier of release) {
       const generation = ++residency.generation[tier];
+      // Stop a fetch still in flight; its decode, if it got that far, is
+      // dropped before it reaches the material or the GPU.
+      residency.inFlight[tier]?.abort();
       residency.work[tier] = residency.work[tier].then(() => {
         // A later load may already have been queued behind this release; it
         // owns the tier now, and will replace whatever this would free.
@@ -2725,16 +2850,29 @@ export class BodyMesh extends THREE.Object3D {
       const loader = residency.loaders[tier];
       if (!loader) continue;
       const generation = ++residency.generation[tier];
-      const wanted = () => this.globeResidency === residency && residency.generation[tier] === generation;
+      residency.inFlight[tier]?.abort();
+      const controller = new AbortController();
+      residency.inFlight[tier] = controller;
+      const signal = anySignal(controller.signal, this.globeLoads.signal);
+      const wanted = () => !signal.aborted && this.globeResidency === residency && residency.generation[tier] === generation;
       residency.work[tier] = residency.work[tier]
-        .then(() => residency.limiter.run(loader, wanted))
+        .then(() => residency.limiter.run(() => loader({ signal, stillWanted: wanted }), wanted))
         .then(() => {
-          // Released (or the body disposed) while this was loading: what it
-          // applied is not wanted, so it goes now rather than at the next frame.
+          // Released (or the body disposed) while this was loading: whatever
+          // it applied before noticing goes now rather than at the next frame.
           if (!wanted()) this.freeGlobeTier(tier);
+          else residency.policy.succeeded(tier);
         }, (err: unknown) => {
-          console.warn(`[Cosmolabe] Failed to load ${tier} maps for ${this.body.name}:`, err);
-          if (wanted()) residency.policy.forget(tier);
+          if (!wanted() || isAbort(err)) {
+            this.freeGlobeTier(tier);
+            return;
+          }
+          const permanent = err instanceof GlobeTextureLoadError ? err.permanent : false;
+          console.warn(`[Cosmolabe] Failed to load ${tier} maps for ${this.body.name}${permanent ? '' : '; will retry'}:`, err);
+          residency.policy.failed(tier, performance.now(), permanent);
+        })
+        .finally(() => {
+          if (residency.inFlight[tier] === controller) delete residency.inFlight[tier];
         });
     }
   }
@@ -2742,10 +2880,13 @@ export class BodyMesh extends THREE.Object3D {
   /** Drop one tier's maps from the globe material and free their GPU copies. */
   private freeGlobeTier(tier: GlobeTextureTier): void {
     const material = this.mesh.material as THREE.MeshPhongMaterial | THREE.MeshStandardMaterial;
-    const drop = (texture: THREE.Texture | null | undefined) => { texture?.dispose(); };
+    const released = (role: string, texture: THREE.Texture | null | undefined) => {
+      if (texture) this.reportGlobeMap('released', role, texture);
+    };
     if (tier === 'base') {
       const map = material.map;
-      drop(map);
+      released('baseMap', map);
+      this.disposeGlobeTexture(map);
       material.map = null;
       if ('emissiveMap' in material && material.emissiveMap === map) material.emissiveMap = null;
       const untextured = this.globeResidency?.untextured;
@@ -2754,13 +2895,46 @@ export class BodyMesh extends THREE.Object3D {
         if (untextured.emissive && 'emissive' in material) material.emissive.copy(untextured.emissive);
       }
     } else {
-      drop(material.normalMap);
+      released('normalMap', material.normalMap);
+      released('displacementMap', material.displacementMap);
+      released('bumpMap', material.bumpMap);
+      this.disposeGlobeTexture(material.normalMap);
       material.normalMap = null;
-      drop(material.displacementMap);
+      this.disposeGlobeTexture(material.displacementMap);
       material.displacementMap = null;
-      drop(material.bumpMap);
+      this.disposeGlobeTexture(material.bumpMap);
       material.bumpMap = null;
     }
+    material.needsUpdate = true;
+  }
+
+  /** Free a globe texture, and the render target it lives in when it owns one. */
+  private disposeGlobeTexture(texture: THREE.Texture | null | undefined): void {
+    if (!texture) return;
+    if (this.globeBaseTarget && this.globeBaseTarget.texture === texture) {
+      this.globeBaseTarget.dispose();
+      this.globeBaseTarget = null;
+      return;
+    }
+    texture.dispose();
+  }
+
+  /** Report a globe map to `onGlobeMapActivity`, with its estimated GPU bytes. */
+  private reportGlobeMap(phase: ResourceActivity['phase'], role: string, texture: THREE.Texture, url?: string): void {
+    if (!this.onGlobeMapActivity) return;
+    const { width, height, bytes } = estimateTextureBytes(texture);
+    this.onGlobeMapActivity({ kind: 'globe-map', body: this.body.name, role, phase, url, width, height, bytes });
+  }
+
+  /**
+   * Put a texture in a material slot, freeing the one it replaces: a retried
+   * tier reloads into slots an earlier, partial attempt may have filled.
+   */
+  private setGlobeMap(material: THREE.MeshPhongMaterial | THREE.MeshStandardMaterial,
+    slot: 'normalMap' | 'displacementMap' | 'bumpMap', texture: THREE.Texture): void {
+    const previous = material[slot];
+    if (previous && previous !== texture) this.disposeGlobeTexture(previous);
+    material[slot] = texture;
     material.needsUpdate = true;
   }
 
@@ -2773,97 +2947,170 @@ export class BodyMesh extends THREE.Object3D {
    * GL upload happens on first render that references the texture — causing
    * a noticeable main-thread freeze for large maps (e.g. a 16k normal map can
    * stall ~1s on first display of the body).
+   *
+   * Each map may name its size (`{ url, width, height }`, a catalog's declared
+   * variant). With `maxTexels` set, a map's size is known — declared, or read
+   * from the file's header — before it is decoded, and one over the limit is
+   * refused (#88). Every map's load is cancelled by `signal` or by this body's
+   * disposal, and checked again before it is applied or uploaded: a texture
+   * that arrives for a body no longer wanting it is freed, not uploaded.
+   *
+   * Failures are logged and skipped, as they always were, unless `rethrow`:
+   * then the maps that did load stay applied and the call rejects with a
+   * `GlobeTextureLoadError` naming the others, so an on-demand tier can retry.
    */
   async loadGlobeTextures(
-    baseMapUrl?: string,
-    normalMapUrl?: string,
-    displacementMapUrl?: string,
+    baseMap?: GlobeMapSource,
+    normalMap?: GlobeMapSource,
+    displacementMap?: GlobeMapSource,
     displacementScale?: number,
     displacementBias?: number,
-    bumpMapUrl?: string,
+    bumpMap?: GlobeMapSource,
     bumpScale?: number,
     renderer?: THREE.WebGLRenderer,
-    options: { track?: boolean } = {},
+    options: GlobeTextureLoadOptions = {},
   ): Promise<void> {
     if (this.sunVisual) return;
     const material = this.mesh.material as THREE.MeshPhongMaterial | THREE.MeshStandardMaterial;
-    const track = options.track ?? true;
+    const signal = anySignal(this.globeLoads.signal, options.signal);
+    const failures: unknown[] = [];
+    const fail = (role: string, url: string, e: unknown) => {
+      if (isAbort(e)) throw e;
+      console.warn(`[Cosmolabe] Failed to load ${role} for ${this.body.name}:`, e);
+      failures.push(e instanceof Error ? e : new Error(`${role}: ${String(e)}`));
+      this.onGlobeMapActivity?.({
+        kind: 'globe-map', body: this.body.name, role, url,
+        phase: e instanceof GlobeMapTooLarge ? 'refused' : 'failed',
+        ...(e instanceof GlobeMapTooLarge && { width: e.width, height: e.height }),
+        reason: e instanceof Error ? e.message : String(e),
+      });
+    };
+    const live = () => {
+      if (signal.aborted || this.disposed || options.stillWanted?.() === false) throw abortError();
+    };
+    const upload = (texture: THREE.Texture, role: string, url?: string) => {
+      live();
+      renderer?.initTexture(texture);
+      this.reportGlobeMap('uploaded', role, texture, url);
+    };
+    const normalUrl = globeMapUrl(normalMap);
+    const bumpUrl = globeMapUrl(bumpMap);
 
-    if (baseMapUrl) {
-      try {
-        const texture = await this.trackTexture('baseMap', baseMapUrl, track);
-        this.applyBaseMap(material, texture, baseMapUrl);
-        renderer?.initTexture(texture);
-      } catch (e) {
-        console.warn(`[Cosmolabe] Failed to load baseMap for ${this.body.name}:`, e);
+    try {
+      const baseUrl = globeMapUrl(baseMap);
+      if (baseMap && baseUrl) {
+        try {
+          const texture = await this.fetchGlobeMap('baseMap', baseMap, signal, options, live);
+          const previous = material.map;
+          this.applyBaseMap(material, texture, baseUrl);
+          if (previous && previous !== texture) this.disposeGlobeTexture(previous);
+          upload(texture, 'baseMap', baseUrl);
+        } catch (e) {
+          fail('baseMap', baseUrl, e);
+        }
       }
-    }
 
-    if (normalMapUrl) {
-      try {
-        const texture = await this.trackTexture('normalMap', normalMapUrl, track);
-        material.normalMap = texture;
-        material.needsUpdate = true;
-        renderer?.initTexture(texture);
-        console.log(`[Cosmolabe] Loaded normalMap for ${this.body.name}: ${normalMapUrl}`);
-      } catch (e) {
-        console.warn(`[Cosmolabe] Failed to load normalMap for ${this.body.name}:`, e);
+      if (normalMap && normalUrl) {
+        try {
+          const texture = await this.fetchGlobeMap('normalMap', normalMap, signal, options, live);
+          this.setGlobeMap(material, 'normalMap', texture);
+          upload(texture, 'normalMap', normalUrl);
+          console.log(`[Cosmolabe] Loaded normalMap for ${this.body.name}: ${normalUrl}`);
+        } catch (e) {
+          fail('normalMap', normalUrl, e);
+        }
       }
-    }
 
-    if (displacementMapUrl) {
-      try {
-        const texture = await this.trackTexture('displacementMap', displacementMapUrl, track);
-        texture.colorSpace = THREE.LinearSRGBColorSpace;
-        material.displacementMap = texture;
-        material.displacementScale = displacementScale ?? 10;
-        material.displacementBias = displacementBias ?? 0;
-        material.needsUpdate = true;
-        renderer?.initTexture(texture);
-        console.log(`[Cosmolabe] Loaded displacementMap for ${this.body.name}: ${displacementMapUrl} (scale=${material.displacementScale}, bias=${material.displacementBias})`);
+      const displacementUrl = globeMapUrl(displacementMap);
+      if (displacementMap && displacementUrl) {
+        try {
+          const texture = await this.fetchGlobeMap('displacementMap', displacementMap, signal, options, live);
+          texture.colorSpace = THREE.LinearSRGBColorSpace;
+          this.setGlobeMap(material, 'displacementMap', texture);
+          material.displacementScale = displacementScale ?? 10;
+          material.displacementBias = displacementBias ?? 0;
+          upload(texture, 'displacementMap', displacementUrl);
+          console.log(`[Cosmolabe] Loaded displacementMap for ${this.body.name}: ${displacementUrl} (scale=${material.displacementScale}, bias=${material.displacementBias})`);
 
-        // Auto-generate a normal map from displacement when no explicit normal or bump map
-        // is provided. Bump maps use screen-space derivatives (dFdx/dFdy) which are zoom-
-        // dependent — craters lose shadow detail when you zoom in. Normal maps store the
-        // actual surface normal per texel, so shading is consistent at every zoom level.
-        if (!bumpMapUrl && !normalMapUrl && 'normalMap' in material) {
-          const normalTex = this.generateNormalMapFromHeight(texture, bumpScale ?? 3);
-          if (normalTex) {
-            material.normalMap = normalTex;
-            material.normalScale = new THREE.Vector2(1, 1);
-            material.needsUpdate = true;
-            renderer?.initTexture(normalTex);
-            console.log(`[Cosmolabe] Auto-generated normalMap from displacementMap for ${this.body.name}`);
+          // Auto-generate a normal map from displacement when no explicit normal or bump map
+          // is provided. Bump maps use screen-space derivatives (dFdx/dFdy) which are zoom-
+          // dependent — craters lose shadow detail when you zoom in. Normal maps store the
+          // actual surface normal per texel, so shading is consistent at every zoom level.
+          if (!bumpUrl && !normalUrl && 'normalMap' in material) {
+            const normalTex = this.generateNormalMapFromHeight(texture, bumpScale ?? 3);
+            if (normalTex) {
+              this.setGlobeMap(material, 'normalMap', normalTex);
+              material.normalScale = new THREE.Vector2(1, 1);
+              upload(normalTex, 'normalMap:generated');
+              console.log(`[Cosmolabe] Auto-generated normalMap from displacementMap for ${this.body.name}`);
+            }
           }
+        } catch (e) {
+          fail('displacementMap', displacementUrl, e);
         }
-      } catch (e) {
-        console.warn(`[Cosmolabe] Failed to load displacementMap for ${this.body.name}:`, e);
       }
-    }
 
-    if (bumpMapUrl) {
-      try {
-        const texture = await this.trackTexture('bumpMap', bumpMapUrl, track);
-        texture.colorSpace = THREE.LinearSRGBColorSpace;
-        // Generate a normal map from bump texture for zoom-independent shading
-        const normalTex = this.generateNormalMapFromHeight(texture, bumpScale ?? 5);
-        if (normalTex && 'normalMap' in material) {
-          material.normalMap = normalTex;
-          material.normalScale = new THREE.Vector2(1, 1);
-          material.needsUpdate = true;
-          renderer?.initTexture(normalTex);
-          console.log(`[Cosmolabe] Generated normalMap from bumpMap for ${this.body.name}`);
-        } else {
-          // Fallback to bump map if normal generation fails
-          material.bumpMap = texture;
-          material.bumpScale = bumpScale ?? 1;
-          material.needsUpdate = true;
-          renderer?.initTexture(texture);
+      if (bumpMap && bumpUrl) {
+        try {
+          const texture = await this.fetchGlobeMap('bumpMap', bumpMap, signal, options, live);
+          texture.colorSpace = THREE.LinearSRGBColorSpace;
+          // Generate a normal map from bump texture for zoom-independent shading
+          const normalTex = this.generateNormalMapFromHeight(texture, bumpScale ?? 5);
+          if (normalTex && 'normalMap' in material) {
+            // The height image has served its purpose; only the normals are drawn.
+            texture.dispose();
+            this.setGlobeMap(material, 'normalMap', normalTex);
+            material.normalScale = new THREE.Vector2(1, 1);
+            upload(normalTex, 'normalMap:generated', bumpUrl);
+            console.log(`[Cosmolabe] Generated normalMap from bumpMap for ${this.body.name}`);
+          } else {
+            // Fallback to bump map if normal generation fails
+            this.setGlobeMap(material, 'bumpMap', texture);
+            material.bumpScale = bumpScale ?? 1;
+            upload(texture, 'bumpMap', bumpUrl);
+          }
+        } catch (e) {
+          fail('bumpMap', bumpUrl, e);
         }
-      } catch (e) {
-        console.warn(`[Cosmolabe] Failed to load bumpMap for ${this.body.name}:`, e);
       }
+    } catch (e) {
+      // Cancelled: the body was disposed or the tier released. Not a failure.
+      if (options.rethrow) throw e;
+      return;
     }
+    if (options.rethrow && failures.length > 0) throw new GlobeTextureLoadError(this.body.name, failures);
+  }
+
+  /**
+   * Fetch, measure and decode one globe map, registering it with the
+   * initial-asset tracker when asked. Under a texel limit the map's size is
+   * known before its bytes are decoded — declared by the catalog, or read from
+   * its header — and a map over the limit is refused there.
+   */
+  private async fetchGlobeMap(role: string, source: GlobeMapSource, signal: AbortSignal,
+    options: GlobeTextureLoadOptions, live: () => void): Promise<THREE.Texture> {
+    const url = globeMapUrl(source)!;
+    const load = (async () => {
+      const maxTexels = options.maxTexels ?? Infinity;
+      if (Number.isFinite(maxTexels)) {
+        const declared = typeof source === 'object' && source.width && source.height
+          ? { width: source.width, height: source.height } : null;
+        const size = declared ?? await probeImageSize(url, signal);
+        live();
+        if (!size) throw new Error(`Could not read the size of ${url} before decoding it`);
+        assertWithinTexels(url, size, maxTexels);
+      }
+      const texture = await this.loadTexture(url, signal);
+      try {
+        live();
+      } catch (e) {
+        texture.dispose();
+        throw e;
+      }
+      return texture;
+    })();
+    if (options.track ?? true) this.assets?.track({ kind: 'texture', owner: this.body.name, role, url }, load);
+    return load;
   }
 
   /**
@@ -2872,8 +3119,9 @@ export class BodyMesh extends THREE.Object3D {
    * For image tiles (JPG/PNG): stitched on a 2D canvas.
    * For DDS tiles: rendered via Three.js to a RenderTarget.
    */
-  async loadTiledBaseMap(tileUrls: [string, string], renderer: THREE.WebGLRenderer, options: { track?: boolean } = {}): Promise<void> {
-    const load = this.fetchTiledBaseMap(tileUrls, renderer);
+  async loadTiledBaseMap(tileUrls: [string, string], renderer: THREE.WebGLRenderer, options: GlobeTextureLoadOptions = {}): Promise<void> {
+    const signal = anySignal(this.globeLoads.signal, options.signal);
+    const load = this.fetchTiledBaseMap(tileUrls, renderer, signal, options);
     if (options.track ?? true) this.assets?.track(
       { kind: 'tiles', owner: this.body.name, role: 'baseMap', url: tileUrls[0] },
       load,
@@ -2881,22 +3129,38 @@ export class BodyMesh extends THREE.Object3D {
     try {
       await load;
     } catch (e) {
-      console.warn(`[Cosmolabe] Failed to load tiled baseMap for ${this.body.name}:`, e);
+      if (options.rethrow) {
+        if (isAbort(e)) throw e;
+        throw new GlobeTextureLoadError(this.body.name, [e]);
+      }
+      if (!isAbort(e)) console.warn(`[Cosmolabe] Failed to load tiled baseMap for ${this.body.name}:`, e);
     }
   }
 
   /** Stitch + apply the level-0 tiles. Rejects on failure so the caller can both
    *  warn and report the failure to the asset tracker. */
-  private async fetchTiledBaseMap(tileUrls: [string, string], renderer: THREE.WebGLRenderer): Promise<void> {
+  private async fetchTiledBaseMap(tileUrls: [string, string], renderer: THREE.WebGLRenderer,
+    signal: AbortSignal, options: GlobeTextureLoadOptions): Promise<void> {
     if (this.sunVisual) return;
     const material = this.mesh.material as THREE.MeshPhongMaterial | THREE.MeshStandardMaterial;
+    const live = () => {
+      if (signal.aborted || this.disposed || options.stillWanted?.() === false) throw abortError();
+    };
+    const maxTexels = options.maxTexels ?? Infinity;
+    if (Number.isFinite(maxTexels)) {
+      // Both level-0 tiles share a size: the stitched map is twice the first.
+      const size = await probeImageSize(tileUrls[0], signal);
+      live();
+      if (!size) throw new Error(`Could not read the size of ${tileUrls[0]} before decoding it`);
+      assertWithinTexels(tileUrls[0], { width: size.width * 2, height: size.height }, maxTexels);
+    }
 
     // Detect format: extension for regular URLs, magic bytes for blob URLs
     let isDDS: boolean;
     if (!tileUrls[0].startsWith('blob:')) {
       isDDS = tileUrls[0].split('.').pop()?.toLowerCase() === 'dds';
     } else {
-      const probe = await fetch(tileUrls[0]);
+      const probe = await fetch(tileUrls[0], { signal });
       const probeBuf = await probe.arrayBuffer();
       isDDS = isDDSMagic(probeBuf);
     }
@@ -2904,7 +3168,8 @@ export class BodyMesh extends THREE.Object3D {
     if (isDDS) {
     // DDS tiles: manual fetch + parse (DDSLoader.loadAsync can silently hang)
       const loadDDS = async (url: string) => {
-        const resp = await fetch(url);
+        const resp = await fetch(url, { signal });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${url}`);
         const buf = await resp.arrayBuffer();
         const loader = new DDSLoader();
         const texData = loader.parse(buf, true);
@@ -2923,6 +3188,13 @@ export class BodyMesh extends THREE.Object3D {
         loadDDS(tileUrls[0]),
         loadDDS(tileUrls[1]),
       ]);
+      try {
+        live();
+      } catch (e) {
+        tex0.dispose();
+        tex1.dispose();
+        throw e;
+      }
 
       // Determine tile dimensions from the compressed texture
       const w = tex0.image.width;
@@ -2959,18 +3231,18 @@ export class BodyMesh extends THREE.Object3D {
       tex1.dispose();
 
       rt.texture.colorSpace = THREE.SRGBColorSpace;
+      const previous = material.map;
+      const previousTarget = this.globeBaseTarget;
       this.applyBaseMap(material, rt.texture, `tiled[${tileUrls[0]},${tileUrls[1]}]`);
+      // The stitched map lives in the target: freeing it frees the target.
+      if (previousTarget && previous === previousTarget.texture) previousTarget.dispose();
+      else if (previous && previous !== rt.texture) previous.dispose();
+      this.globeBaseTarget = rt;
+      this.reportGlobeMap('uploaded', 'baseMap', rt.texture, tileUrls[0]);
     } else {
       // Image tiles (JPG/PNG): stitch on a canvas
-      const [img0, img1] = await Promise.all(tileUrls.map(url =>
-        new Promise<HTMLImageElement>((resolve, reject) => {
-          const img = new Image();
-          img.crossOrigin = 'anonymous';
-          img.onload = () => resolve(img);
-          img.onerror = reject;
-          img.src = url;
-        })
-      ));
+      const [img0, img1] = await Promise.all(tileUrls.map(url => loadImageElement(url, signal)));
+      live();
 
       const canvas = document.createElement('canvas');
       canvas.width = img0.width + img1.width;
@@ -2981,7 +3253,10 @@ export class BodyMesh extends THREE.Object3D {
 
       const texture = new THREE.CanvasTexture(canvas);
       texture.colorSpace = THREE.SRGBColorSpace;
+      const previous = material.map;
       this.applyBaseMap(material, texture, `tiled[${tileUrls[0]},${tileUrls[1]}]`);
+      if (previous && previous !== texture) this.disposeGlobeTexture(previous);
+      this.reportGlobeMap('uploaded', 'baseMap', texture, tileUrls[0]);
     }
   }
 
@@ -2998,45 +3273,25 @@ export class BodyMesh extends THREE.Object3D {
   }
 
   /**
-   * Load a texture and register it with the initial-asset tracker under `role`
-   * (`baseMap`, `normalMap`, …). Rejection still propagates to the caller, which
-   * warns; the tracker records the same failure for the loading UI.
+   * Fetch and decode one image texture. The fetch is cancelled by `signal`;
+   * a decode cannot be, so the caller checks again before using the result.
    */
-  private trackTexture(role: string, url: string, track = true): Promise<THREE.Texture> {
-    const load = this.loadTexture(url);
-    if (track) this.assets?.track({ kind: 'texture', owner: this.body.name, role, url }, load);
-    return load;
-  }
-
-  private async loadTexture(url: string): Promise<THREE.Texture> {
-    // Non-blob URLs: detect format from file extension
-    if (!url.startsWith('blob:')) {
-      const ext = url.split('.').pop()?.toLowerCase();
-      if (ext === 'dds') return this.loadDDSTexture(url);
-      return new THREE.TextureLoader().loadAsync(url);
-    }
-    // Blob URLs have no extension — fetch and detect DDS from magic bytes
-    const response = await fetch(url);
+  private async loadTexture(url: string, signal?: AbortSignal): Promise<THREE.Texture> {
+    const response = await fetch(url, { signal });
     if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
-    const buffer = await response.arrayBuffer();
-    if (isDDSMagic(buffer)) {
-      return this.parseDDSBuffer(buffer);
+    const ext = url.startsWith('blob:') ? '' : url.split(/[?#]/)[0].split('.').pop()?.toLowerCase();
+    if (ext === 'dds') return this.parseDDSBuffer(await response.arrayBuffer());
+    const blob = await response.blob();
+    // Blob URLs have no extension — detect DDS from the magic bytes.
+    if (!ext && isDDSMagic(await blob.slice(0, 4).arrayBuffer())) return this.parseDDSBuffer(await blob.arrayBuffer());
+    // Decoded from the bytes already fetched, by the same image loader three
+    // uses for a URL, so orientation and colour handling are unchanged.
+    const objectUrl = URL.createObjectURL(blob);
+    try {
+      return await new THREE.TextureLoader().loadAsync(objectUrl);
+    } finally {
+      URL.revokeObjectURL(objectUrl);
     }
-    // Non-DDS (JPG/PNG): TextureLoader handles blob URLs natively
-    return new THREE.TextureLoader().loadAsync(url);
-  }
-
-  /**
-   * Load a DDS texture with manual fetch + parse.
-   * DDSLoader.loadAsync can silently hang (Promise never resolves/rejects) when
-   * the DDS parser throws inside FileLoader's callback. Manual fetch gives us
-   * proper error handling.
-   */
-  private async loadDDSTexture(url: string): Promise<THREE.CompressedTexture> {
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
-    const buffer = await response.arrayBuffer();
-    return this.parseDDSBuffer(buffer);
   }
 
   /** Parse a DDS globe map (base/normal/displacement/bump), oriented north-up. */
@@ -3148,10 +3403,16 @@ export class BodyMesh extends THREE.Object3D {
     this.terrainManager?.dispose();
     // Globe maps belong to this body alone; a material's dispose does not free
     // them, so a catalog switch would otherwise leave them to the context.
+    // Stop this body's map fetches; a decode that finishes anyway is dropped
+    // before it is applied or uploaded (see `loadGlobeTextures`).
+    this.globeLoads.abort();
+    for (const controller of Object.values(this.globeResidency?.inFlight ?? {})) controller?.abort();
     if (this.body.geometryType === 'Globe' && !this.sunVisual) {
       this.freeGlobeTier('base');
       this.freeGlobeTier('detail');
     }
+    this.globeBaseTarget?.dispose();
+    this.globeBaseTarget = null;
     this.globeResidency = null;
     this.mesh.geometry.dispose();
     (this.mesh.material as THREE.Material).dispose();

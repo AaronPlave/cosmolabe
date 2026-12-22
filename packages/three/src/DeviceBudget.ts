@@ -48,10 +48,30 @@ export interface DeviceBudget {
   readonly globeTexturesOnDemand: boolean;
   /** How many globe textures may be fetching and decoding at once. */
   readonly maxConcurrentGlobeTextureLoads: number;
+  /**
+   * Largest globe map, in texels, the device decodes. Larger maps are replaced
+   * by a catalog's declared lower-resolution variant, or refused, before they
+   * are fetched in full or decoded: never shrunk in the browser.
+   */
+  readonly maxGlobeTextureTexels: number;
   /** Ceiling on a terrain tile cache, whatever the catalog asks for. */
   readonly terrainCacheBytes: number;
   /** Ceiling on a cube imagery layer's page texture budget, whatever the catalog asks for. */
   readonly imageryTextureBytes: number;
+  /** Ceiling on concurrent terrain tile downloads and parses (TilesRenderer queues). */
+  readonly terrainDownloadJobs: number;
+  readonly terrainParseJobs: number;
+  /** Ceiling on cube imagery staging uploads per frame, and on its concurrent requests. */
+  readonly imageryUploadsPerFrame: number;
+  readonly imageryConcurrentRequests: number;
+  /** Ceiling on the decoded source-tile cache of resampled (virtual) imagery. */
+  readonly imagerySourceCacheBytes: number;
+  /** Ceiling on retained fine CPU grid tiles (readouts, clamping, ray intersection). */
+  readonly cpuGridDetailTiles: number;
+  /** Ceilings on a DSK's visual tile cache and its imagery's page and source budgets. */
+  readonly dskTileCacheBytes: number;
+  readonly dskImageryTextureBytes: number;
+  readonly dskImagerySourceCacheBytes: number;
   /**
    * How long the trajectory-cache worker may sit idle before its CSPICE
    * instance is released. Zero keeps it for the scene's lifetime.
@@ -70,8 +90,18 @@ export const STANDARD_DEVICE_BUDGET: DeviceBudget = Object.freeze({
   bloomResolutionScale: 1,
   globeTexturesOnDemand: false,
   maxConcurrentGlobeTextureLoads: Infinity,
+  maxGlobeTextureTexels: Infinity,
   terrainCacheBytes: Infinity,
   imageryTextureBytes: Infinity,
+  terrainDownloadJobs: Infinity,
+  terrainParseJobs: Infinity,
+  imageryUploadsPerFrame: Infinity,
+  imageryConcurrentRequests: Infinity,
+  imagerySourceCacheBytes: Infinity,
+  cpuGridDetailTiles: Infinity,
+  dskTileCacheBytes: Infinity,
+  dskImageryTextureBytes: Infinity,
+  dskImagerySourceCacheBytes: Infinity,
   trajectoryWorkerIdleMs: 0,
 });
 
@@ -91,8 +121,21 @@ export const CONSTRAINED_DEVICE_BUDGET: DeviceBudget = Object.freeze({
   bloomResolutionScale: 0.5,
   globeTexturesOnDemand: true,
   maxConcurrentGlobeTextureLoads: 1,
+  // 16 Mtexel: a 5120 × 2560 Earth fits (~67 MiB with mips); a 16K map does not.
+  maxGlobeTextureTexels: 16 * MiB,
   terrainCacheBytes: 128 * MiB,
   imageryTextureBytes: 96 * MiB,
+  // Transient work: a third of the desktop's terrain queues, and imagery
+  // uploads spread over frames rather than all in one (#88).
+  terrainDownloadJobs: 4,
+  terrainParseJobs: 2,
+  imageryUploadsPerFrame: 2,
+  imageryConcurrentRequests: 4,
+  imagerySourceCacheBytes: 32 * MiB,
+  cpuGridDetailTiles: 512,
+  dskTileCacheBytes: 64 * MiB,
+  dskImageryTextureBytes: 48 * MiB,
+  dskImagerySourceCacheBytes: 24 * MiB,
   trajectoryWorkerIdleMs: 30_000,
 });
 
@@ -187,30 +230,82 @@ export function budgetedBytes(requested: number | undefined, fallback: number, c
 /** The parts of a globe surface config a device budget limits. */
 export interface BudgetedSurfaceConfig {
   maxCacheBytes?: number;
-  cubeSphere?: { imagery?: { maxTextureBytes?: number } };
+  maxDownloadJobs?: number;
+  maxParseJobs?: number;
+  cubeSphere?: {
+    maxDetailTiles?: number;
+    imagery?: {
+      maxTextureBytes?: number;
+      maxUploadsPerFrame?: number;
+      maxConcurrentRequests?: number;
+      sourceCacheBytes?: number;
+    };
+  };
 }
 
 /**
- * Hold a globe surface's caches to the device budget, in place (#88).
+ * Hold a globe surface's caches and transient work to the device budget, in
+ * place (#88).
  *
  * A catalog's terrain cache and cube-imagery page budget are sized for a
  * desktop: Ingenuity's imagery asks for 960 MiB, beside a 512 MiB default tile
- * cache. Neither overrides a finite device ceiling. A desktop's ceilings are
- * infinite, and its config is left exactly as the catalog wrote it.
+ * cache, 12 concurrent tile downloads, 6 parses and unlimited imagery uploads
+ * per frame. None of it overrides a finite device ceiling. Detail is shed by
+ * the caches' own eviction and the queues' own pacing — refinement slows and
+ * coarsens rather than stopping. A desktop's ceilings are infinite, and its
+ * config is left exactly as the catalog wrote it.
  */
 export function applySurfaceBudget<T extends BudgetedSurfaceConfig>(config: T, budget: DeviceBudget): T {
-  const { terrainCacheBytes, imageryTextureBytes } = budget;
-  if (Number.isFinite(terrainCacheBytes)) {
-    // TerrainManager's own default is 512 MiB.
-    config.maxCacheBytes = budgetedBytes(config.maxCacheBytes, 512 * MiB, terrainCacheBytes);
+  const cap = (requested: number | undefined, fallback: number, ceiling: number): number | undefined =>
+    Number.isFinite(ceiling) ? budgetedBytes(requested, fallback, ceiling) : requested;
+  // Fallbacks are the components' own defaults (TerrainManager, CubeImageryLayer,
+  // CubeSphereGrids); any finite ceiling here is below them.
+  config.maxCacheBytes = cap(config.maxCacheBytes, 512 * MiB, budget.terrainCacheBytes);
+  config.maxDownloadJobs = cap(config.maxDownloadJobs, 12, budget.terrainDownloadJobs);
+  config.maxParseJobs = cap(config.maxParseJobs, 6, budget.terrainParseJobs);
+  for (const key of ['maxCacheBytes', 'maxDownloadJobs', 'maxParseJobs'] as const) {
+    if (config[key] === undefined) delete config[key];
   }
-  if (config.cubeSphere && Number.isFinite(imageryTextureBytes)) {
-    const imagery = config.cubeSphere.imagery;
-    // CubeImageryLayer's own default is 160 or 512 MiB, above any ceiling here.
-    config.cubeSphere.imagery = {
-      ...imagery,
-      maxTextureBytes: budgetedBytes(imagery?.maxTextureBytes, imageryTextureBytes, imageryTextureBytes),
+  if (config.cubeSphere) {
+    const grids = cap(config.cubeSphere.maxDetailTiles, 2048, budget.cpuGridDetailTiles);
+    if (grids !== undefined) config.cubeSphere.maxDetailTiles = grids;
+    const imagery = { ...config.cubeSphere.imagery };
+    const limits = {
+      maxTextureBytes: cap(imagery.maxTextureBytes, Infinity, budget.imageryTextureBytes),
+      maxUploadsPerFrame: cap(imagery.maxUploadsPerFrame, Infinity, budget.imageryUploadsPerFrame),
+      maxConcurrentRequests: cap(imagery.maxConcurrentRequests, 8, budget.imageryConcurrentRequests),
+      sourceCacheBytes: cap(imagery.sourceCacheBytes, 96 * MiB, budget.imagerySourceCacheBytes),
     };
+    let changed = false;
+    for (const [key, value] of Object.entries(limits)) {
+      if (value !== undefined && value !== imagery[key as keyof typeof imagery]) {
+        (imagery as Record<string, number>)[key] = value;
+        changed = true;
+      }
+    }
+    if (changed) config.cubeSphere.imagery = imagery;
   }
   return config;
+}
+
+/** The resource limits of a DSK's visual tiles under a device budget. */
+export interface DskTileResources {
+  tileCacheBytes: number;
+  imageryTextureBytes: number;
+  imagerySourceCacheBytes: number;
+  downloadJobs: number;
+  parseJobs: number;
+  uploadsPerFrame: number;
+}
+
+/** DSK visual tiles' desktop limits (DskVisualTiles), held to the device budget. */
+export function dskTileResources(budget: DeviceBudget): DskTileResources {
+  return {
+    tileCacheBytes: Math.min(128 * MiB, budget.dskTileCacheBytes),
+    imageryTextureBytes: Math.min(96 * MiB, budget.dskImageryTextureBytes),
+    imagerySourceCacheBytes: Math.min(48 * MiB, budget.dskImagerySourceCacheBytes),
+    downloadJobs: Math.min(4, budget.terrainDownloadJobs),
+    parseJobs: Math.min(2, budget.terrainParseJobs),
+    uploadsPerFrame: Math.min(2, budget.imageryUploadsPerFrame),
+  };
 }

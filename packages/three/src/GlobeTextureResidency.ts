@@ -32,6 +32,10 @@ export interface GlobeTextureResidencyOptions {
   detailAtPx?: number;
   /** How long a tier may go unwanted before it is released. */
   releaseDelayMs?: number;
+  /** First retry delay after a failed load; doubles per failure. Default 2 s. */
+  retryBaseMs?: number;
+  /** Failed loads of a tier after which it is not retried. Default 3. */
+  maxAttempts?: number;
 }
 
 export interface GlobeTextureActions {
@@ -41,22 +45,32 @@ export interface GlobeTextureActions {
 
 interface TierState {
   readonly threshold: number;
-  wanted: boolean;
   resident: boolean;
   unwantedSince: number | null;
+  /** Failed loads since the last success. */
+  failures: number;
+  /** When a failed tier may be loaded again; null when it is not waiting on one. */
+  retryAt: number | null;
+  /** Refused for good: a map too large for the device, or too many failures. */
+  blocked: boolean;
 }
 
 export class GlobeTextureResidency {
   private readonly tiers: Record<GlobeTextureTier, TierState>;
   private readonly releaseDelayMs: number;
+  private readonly retryBaseMs: number;
+  private readonly maxAttempts: number;
 
   /** `tiers` names the tiers this globe has maps for; the others never load. */
   constructor(tiers: readonly GlobeTextureTier[], options: GlobeTextureResidencyOptions = {}) {
     const baseAt = options.baseAtPx ?? 6;
     const detailAt = Math.max(baseAt, options.detailAtPx ?? 128);
     this.releaseDelayMs = options.releaseDelayMs ?? 5000;
+    this.retryBaseMs = options.retryBaseMs ?? 2000;
+    this.maxAttempts = options.maxAttempts ?? 3;
     const state = (threshold: number, present: boolean): TierState => ({
-      threshold: present ? threshold : Infinity, wanted: false, resident: false, unwantedSince: null,
+      threshold: present ? threshold : Infinity, resident: false, unwantedSince: null,
+      failures: 0, retryAt: null, blocked: false,
     });
     this.tiers = {
       base: state(baseAt, tiers.includes('base')),
@@ -84,8 +98,15 @@ export class GlobeTextureResidency {
       const keep = inView && radius >= state.threshold / 2;
       if (load) {
         state.unwantedSince = null;
+        if (state.blocked) continue;
         if (!state.resident) {
+          if (state.retryAt !== null && now < state.retryAt) continue;
           state.resident = true;
+          state.retryAt = null;
+          actions.load.push(tier);
+        } else if (state.retryAt !== null && now >= state.retryAt) {
+          // Resident with part of it missing: load the tier again.
+          state.retryAt = null;
           actions.load.push(tier);
         }
         continue;
@@ -105,11 +126,34 @@ export class GlobeTextureResidency {
     return actions;
   }
 
-  /** Forget a tier as if never loaded, after its load failed. */
-  forget(tier: GlobeTextureTier): void {
+  /** Whether a tier has been refused for good. */
+  isBlocked(tier: GlobeTextureTier): boolean {
+    return this.tiers[tier].blocked;
+  }
+
+  /** A tier's load finished with every map in place. */
+  succeeded(tier: GlobeTextureTier): void {
     const state = this.tiers[tier];
-    state.resident = false;
-    state.unwantedSince = null;
+    state.failures = 0;
+    state.retryAt = null;
+  }
+
+  /**
+   * A tier's load failed, wholly or in part. It stays resident — what did load
+   * stays applied, and is released with the tier — and is loaded again after
+   * a backoff that doubles per failure, while it is still wanted. A permanent
+   * failure (a map too large for the device) and the `maxAttempts`th failure
+   * stop the retries.
+   */
+  failed(tier: GlobeTextureTier, now: number, permanent = false): void {
+    const state = this.tiers[tier];
+    state.failures++;
+    if (permanent || state.failures >= this.maxAttempts) {
+      state.blocked = true;
+      state.retryAt = null;
+      return;
+    }
+    state.retryAt = now + this.retryBaseMs * 2 ** (state.failures - 1);
   }
 }
 

@@ -4,36 +4,65 @@
  *
  * iOS Safari does not tell the page it was killed: the tab reloads and the
  * catalog picker comes back, with nothing in the console of the new page. This
- * writes each load stage to localStorage as it happens, so the page after the
- * reload can say which stage the last one reached, on which device budget, at
- * what pixel ratio, and whether WebGL lost its context first.
+ * writes each stage to localStorage as it happens, so the page after the
+ * reload can say which stage the last one reached, on which device budget,
+ * with which WebGL context and drawing buffer, and what large resources it
+ * held. The home screen offers it as a copyable report, so a failure can be
+ * reported from the phone itself without remote Web Inspector.
  *
  * Off unless `?diagnostics=startup` is in the URL; the opt-in is remembered in
  * the same storage so the page the browser reloads, which may have lost the
  * query, keeps recording. `?diagnostics=off` clears both. Bounded: one record,
- * at most `MAX_STAGES` stages, overwritten by each load.
+ * at most `MAX_STAGES` startup stages and `MAX_STAGES` later ones, overwritten
+ * by each load.
+ *
+ * Startup and later pressure are kept apart. A load is `settled` once its
+ * initial assets are ready, no on-demand map is loading, and the renderer has
+ * drawn `SETTLE_FRAMES` frames since — counted from WebGL draws, not from
+ * animation callbacks. Anything after that (a map loaded as the camera moves,
+ * a worker started by a seek, a lost context) goes to `later`, so a kill during
+ * navigation is not read as a startup failure.
  */
 
 const KEY = 'cosmolabe:startup-diagnostics';
 const OPT_IN_KEY = 'cosmolabe:startup-diagnostics:on';
 const MAX_STAGES = 40;
+export const SETTLE_FRAMES = 30;
 
 export interface StartupStage {
   stage: string;
   /** Milliseconds since this page's navigation started. */
   at: number;
+  /** An estimate of the bytes this stage allocates or frees, where known. */
+  bytes?: number;
   /** Chrome's JS heap figure where the browser reports one; never on iOS. */
   jsHeapBytes?: number;
 }
 
+export interface StartupDevice {
+  tier: string;
+  devicePixelRatio: number;
+  userAgent: string;
+  renderPixelRatio?: number;
+  /** The drawing buffer, in pixels, once the renderer exists. */
+  drawingBuffer?: [number, number];
+  /** What the WebGL context actually got, which a shared canvas can fix early. */
+  context?: Record<string, unknown>;
+}
+
 export interface StartupRecord {
+  /** Distinguishes loads, so a stale scene's callbacks cannot write into a new one. */
+  id: number;
   catalog: string;
   startedAt: string;
-  device: { tier: string; devicePixelRatio: number; renderPixelRatio?: number; userAgent: string };
+  device: StartupDevice;
   stages: StartupStage[];
-  /** True once the scene drew frames after its assets were ready. */
+  /** After settling: resources loaded or released as the scene is used. */
+  later: StartupStage[];
   settled: boolean;
   contextLost: boolean;
+  /** Estimated GPU bytes of globe maps currently resident, by the record's own tally. */
+  residentMapBytes: number;
 }
 
 function storage(): Storage | null {
@@ -62,6 +91,7 @@ function readOptIn(): boolean {
 
 const enabled = readOptIn();
 let current: StartupRecord | null = null;
+let nextId = Date.now();
 
 function save(): void {
   if (!current) return;
@@ -72,8 +102,8 @@ function save(): void {
   }
 }
 
-/** The record the previous page left, if diagnostics are on. */
-export function previousStartupRecord(): StartupRecord | null {
+/** The record the previous page left, read before this page writes its own. */
+const previous: StartupRecord | null = (() => {
   if (!enabled) return null;
   try {
     const raw = storage()?.getItem(KEY);
@@ -81,6 +111,16 @@ export function previousStartupRecord(): StartupRecord | null {
   } catch {
     return null;
   }
+})();
+
+/** The record the previous page left, if diagnostics are on. */
+export function previousStartupRecord(): StartupRecord | null {
+  return previous;
+}
+
+/** The record of the load in progress, or null. */
+export function currentStartupRecord(): StartupRecord | null {
+  return current;
 }
 
 /**
@@ -88,42 +128,91 @@ export function previousStartupRecord(): StartupRecord | null {
  * `window.__cosmolabeStartupDiagnostics` for Web Inspector.
  */
 export function reportPreviousStartup(): void {
-  const previous = previousStartupRecord();
   if (!previous || typeof window === 'undefined') return;
   (window as unknown as { __cosmolabeStartupDiagnostics?: StartupRecord }).__cosmolabeStartupDiagnostics = previous;
-  const last = previous.stages.at(-1)?.stage ?? 'nothing';
   if (previous.settled) {
-    console.info(`[Cosmolabe] Previous load of ${previous.catalog} settled.`, previous);
+    console.info(`[Cosmolabe] ${summarizeStartup(previous)}`, previous);
   } else {
-    console.warn(`[Cosmolabe] Previous load of ${previous.catalog} ended after "${last}" without settling`
-      + `${previous.contextLost ? ', after WebGL lost its context' : ''}.`, previous);
+    console.warn(`[Cosmolabe] ${summarizeStartup(previous)}`, previous);
   }
 }
 
-/** Start a record for a new catalog load, replacing the last one. */
-export function beginStartupRecord(catalog: string, device: StartupRecord['device']): void {
-  if (!enabled) return;
-  current = { catalog, startedAt: new Date().toISOString(), device, stages: [], settled: false, contextLost: false };
-  markStartupStage('load started');
+/** One sentence on where a record's load stopped. */
+export function summarizeStartup(record: StartupRecord): string {
+  const last = record.stages.at(-1)?.stage ?? 'nothing';
+  if (record.settled) {
+    const after = record.later.at(-1)?.stage;
+    return `The last load of ${record.catalog} settled${after ? `; the last thing it did afterwards was "${after}"` : ''}.`;
+  }
+  return `The last load of ${record.catalog} ended after "${last}" without settling`
+    + `${record.contextLost ? ', after WebGL lost its context' : ''}.`;
 }
 
-/** Note a stage, written through at once so a kill right after it keeps it. */
-export function markStartupStage(stage: string): void {
-  if (!enabled || !current) return;
+/** A plain-text report of a record, for pasting into an issue. */
+export function startupReportText(record: StartupRecord): string {
+  const mib = (bytes?: number) => bytes === undefined ? '' : ` (${(bytes / 2 ** 20).toFixed(1)} MiB)`;
+  const lines = (stages: readonly StartupStage[]) => stages.map(s => `  ${(s.at / 1000).toFixed(2)} s  ${s.stage}${mib(s.bytes)}`);
+  const d = record.device;
+  return [
+    summarizeStartup(record),
+    `Catalog: ${record.catalog}, started ${record.startedAt}`,
+    `Device: ${d.tier} budget, devicePixelRatio ${d.devicePixelRatio}, rendered at ${d.renderPixelRatio ?? '?'}`
+      + `${d.drawingBuffer ? `, buffer ${d.drawingBuffer[0]}×${d.drawingBuffer[1]}` : ''}`,
+    `Context: ${d.context ? JSON.stringify(d.context) : 'not recorded'}`,
+    `User agent: ${d.userAgent}`,
+    `Globe maps resident at the end:${mib(record.residentMapBytes) || ' 0 MiB'}`,
+    'Startup:',
+    ...lines(record.stages),
+    ...(record.later.length ? ['After settling:', ...lines(record.later)] : []),
+  ].join('\n');
+}
+
+/** Start a record for a new catalog load, replacing the last one; returns its id. */
+export function beginStartupRecord(catalog: string, device: StartupDevice): number {
+  const id = ++nextId;
+  if (!enabled) return id;
+  current = {
+    id, catalog, startedAt: new Date().toISOString(), device, stages: [], later: [],
+    settled: false, contextLost: false, residentMapBytes: 0,
+  };
+  markStartupStage('load started');
+  return id;
+}
+
+/**
+ * Note a stage, written through at once so a kill right after it keeps it.
+ * With `id`, ignored unless that load is still the current one.
+ */
+export function markStartupStage(stage: string, detail: { bytes?: number } = {}, id?: number): void {
+  if (!enabled || !current || (id !== undefined && id !== current.id)) return;
   const memory = (performance as Performance & { memory?: { usedJSHeapSize?: number } }).memory;
-  current.stages.push({
+  const list = current.settled ? current.later : current.stages;
+  list.push({
     stage,
     at: Math.round(performance.now()),
+    ...(detail.bytes !== undefined && { bytes: detail.bytes }),
     ...(typeof memory?.usedJSHeapSize === 'number' && { jsHeapBytes: memory.usedJSHeapSize }),
   });
-  if (current.stages.length > MAX_STAGES) current.stages.splice(1, current.stages.length - MAX_STAGES);
+  if (list.length > MAX_STAGES) list.splice(1, list.length - MAX_STAGES);
   save();
 }
 
-/** Record the pixel ratio the renderer settled on. */
-export function noteRenderPixelRatio(ratio: number): void {
-  if (!enabled || !current) return;
-  current.device.renderPixelRatio = ratio;
+/** Record a globe map coming or going, and keep the resident tally. */
+export function noteGlobeMap(activity: { body: string; role: string; phase: string; width?: number; height?: number; bytes?: number; reason?: string }, id?: number): void {
+  if (!enabled || !current || (id !== undefined && id !== current.id)) return;
+  if (activity.phase === 'uploaded') current.residentMapBytes += activity.bytes ?? 0;
+  if (activity.phase === 'released') current.residentMapBytes = Math.max(0, current.residentMapBytes - (activity.bytes ?? 0));
+  const size = activity.width && activity.height ? ` ${activity.width}×${activity.height}` : '';
+  markStartupStage(`${activity.body} ${activity.role}${size} ${activity.phase}${activity.reason ? `: ${activity.reason}` : ''}`,
+    { bytes: activity.bytes }, id);
+}
+
+/** Record the renderer's pixel ratio, drawing buffer and WebGL context attributes. */
+export function noteRenderContext(details: { renderPixelRatio: number; drawingBuffer: [number, number]; context?: Record<string, unknown> }, id?: number): void {
+  if (!enabled || !current || (id !== undefined && id !== current.id)) return;
+  current.device.renderPixelRatio = details.renderPixelRatio;
+  current.device.drawingBuffer = details.drawingBuffer;
+  if (details.context) current.device.context = details.context;
   save();
 }
 
@@ -137,11 +226,12 @@ export function watchContextLoss(canvas: HTMLCanvasElement): void {
   });
 }
 
-/** The scene drew frames after its assets: the load got through. */
-export function markStartupSettled(): void {
-  if (!enabled || !current) return;
+/** The scene's assets arrived and it has drawn since: the load got through. */
+export function markStartupSettled(id?: number): void {
+  if (!enabled || !current || (id !== undefined && id !== current.id) || current.settled) return;
+  markStartupStage('settled', {}, id);
   current.settled = true;
-  markStartupStage('settled');
+  save();
 }
 
 /** Whether recording is on for this page. */

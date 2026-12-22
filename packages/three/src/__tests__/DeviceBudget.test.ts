@@ -4,6 +4,7 @@ import {
   STANDARD_DEVICE_BUDGET,
   applySurfaceBudget,
   budgetedBytes,
+  dskTileResources,
   budgetedPixelRatio,
   detectDeviceTier,
   resolveDeviceBudget,
@@ -56,6 +57,7 @@ describe('budget resolution', () => {
     const b = STANDARD_DEVICE_BUDGET;
     expect([b.maxPixelRatio, b.maxDrawingBufferPixels, b.terrainCacheBytes, b.imageryTextureBytes]).toEqual([Infinity, Infinity, Infinity, Infinity]);
     expect([b.antialias, b.bloomResolutionScale, b.globeTexturesOnDemand, b.trajectoryWorkerIdleMs]).toEqual([true, 1, false, 0]);
+    expect(b.maxGlobeTextureTexels).toBe(Infinity);
   });
 });
 
@@ -112,5 +114,29 @@ describe('surface cache budgets', () => {
     const config = { cubeSphere: { cpuGrids: 'g.json', imagery: { maxTextureBytes: 1006632960 } } };
     applySurfaceBudget(config, STANDARD_DEVICE_BUDGET);
     expect(config).toEqual({ cubeSphere: { cpuGrids: 'g.json', imagery: { maxTextureBytes: 1006632960 } } });
+  });
+
+  it('bounds transient work too: terrain queues, imagery uploads and requests, CPU grids', () => {
+    const config: Record<string, any> = { cubeSphere: { cpuGrids: 'g.json', imagery: { maxTextureBytes: 1006632960 } } };
+    applySurfaceBudget(config, CONSTRAINED_DEVICE_BUDGET);
+    expect([config.maxDownloadJobs, config.maxParseJobs]).toEqual([4, 2]);
+    expect(config.cubeSphere.maxDetailTiles).toBe(512);
+    expect(config.cubeSphere.imagery).toMatchObject({ maxUploadsPerFrame: 2, maxConcurrentRequests: 4, sourceCacheBytes: 32 * MiB });
+  });
+
+  it('adds no keys to a desktop config', () => {
+    const config: Record<string, any> = { type: '3dtiles' };
+    applySurfaceBudget(config, STANDARD_DEVICE_BUDGET);
+    expect(config).toEqual({ type: '3dtiles' });
+  });
+});
+
+describe('DSK visual tile resources', () => {
+  it('are the desktop defaults on a desktop and smaller on a constrained device', () => {
+    expect(dskTileResources(STANDARD_DEVICE_BUDGET)).toEqual({
+      tileCacheBytes: 128 * MiB, imageryTextureBytes: 96 * MiB, imagerySourceCacheBytes: 48 * MiB,
+      downloadJobs: 4, parseJobs: 2, uploadsPerFrame: 2,
+    });
+    expect(dskTileResources(CONSTRAINED_DEVICE_BUDGET)).toMatchObject({ tileCacheBytes: 64 * MiB, imageryTextureBytes: 48 * MiB, imagerySourceCacheBytes: 24 * MiB });
   });
 });

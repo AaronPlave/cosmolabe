@@ -1,0 +1,191 @@
+/**
+ * Which file a globe map is loaded from, and how large it is, decided before
+ * anything is decoded (#88).
+ *
+ * The shared Earth system's Moon normal map is 16384 × 8192: 512 MiB as one
+ * uncompressed RGBA8 level, before mipmaps or the decode copy. Deferring it
+ * until the Moon is close on a phone only moves the moment the tab dies. So on
+ * a device with a finite `maxTexels`:
+ *
+ * 1. A catalog may declare lower-resolution variants of a map
+ *    (`Globe.textureVariants`). The largest declared variant that fits is used
+ *    instead of the original, which is then never fetched.
+ * 2. Whatever is chosen is measured before it is decoded: its declared size,
+ *    or the header of the file, read from its first bytes (`probeImageSize`).
+ * 3. A map that does not fit is refused (`GlobeMapTooLarge`), never fetched in
+ *    full and shrunk in the browser. The body draws without that map.
+ *
+ * With no limit (a desktop) the catalog's own map is used and nothing is
+ * probed, so desktop quality and loading are exactly as before.
+ */
+
+/** A lower-resolution copy of a globe map, as a catalog declares it. */
+export interface GlobeMapVariant {
+  source: string;
+  width: number;
+  height: number;
+}
+
+/** The globe fields that hold an equirectangular map. */
+export const GLOBE_MAP_ROLES = ['baseMap', 'normalMap', 'displacementMap', 'bumpMap'] as const;
+export type GlobeMapRole = typeof GLOBE_MAP_ROLES[number];
+
+/** The source a map will load from, and its size when known before fetching. */
+export interface GlobeMapChoice {
+  url: string;
+  width?: number;
+  height?: number;
+  /** True when a declared variant replaced the catalog's own map. */
+  variant: boolean;
+}
+
+/** Thrown for a map larger than the device allows; permanent, not retried. */
+export class GlobeMapTooLarge extends Error {
+  constructor(readonly url: string, readonly width: number, readonly height: number, readonly maxTexels: number) {
+    super(`${width}×${height} map exceeds this device's ${Math.round(maxTexels / 2 ** 20)} Mtexel budget: ${url}`);
+    this.name = 'GlobeMapTooLarge';
+  }
+}
+
+/** Read a Globe geometry's `textureVariants` for one map, dropping malformed entries. */
+export function declaredVariants(geometry: Record<string, unknown> | undefined, role: GlobeMapRole): GlobeMapVariant[] {
+  const all = geometry?.textureVariants;
+  if (!all || typeof all !== 'object') return [];
+  const list = (all as Record<string, unknown>)[role];
+  if (!Array.isArray(list)) return [];
+  return list.filter((v): v is GlobeMapVariant => !!v && typeof v === 'object'
+    && typeof (v as GlobeMapVariant).source === 'string'
+    && positive((v as GlobeMapVariant).width) && positive((v as GlobeMapVariant).height));
+}
+
+/**
+ * Pick the source for one map. Unlimited: always the catalog's own map. Under
+ * a limit: the largest declared variant within it; failing that the original,
+ * to be measured before it is decoded.
+ */
+export function chooseGlobeMapSource(
+  primary: string,
+  variants: readonly GlobeMapVariant[],
+  maxTexels: number,
+  resolve: (source: string) => string | undefined = source => source,
+): GlobeMapChoice | null {
+  const url = resolve(primary);
+  if (!Number.isFinite(maxTexels)) return url ? { url, variant: false } : null;
+  const fitting = variants
+    .filter(v => v.width * v.height <= maxTexels)
+    .sort((a, b) => b.width * b.height - a.width * a.height);
+  for (const v of fitting) {
+    const resolved = resolve(v.source);
+    if (resolved) return { url: resolved, width: v.width, height: v.height, variant: true };
+  }
+  return url ? { url, variant: false } : null;
+}
+
+export interface ImageSize {
+  width: number;
+  height: number;
+  format: 'jpeg' | 'png' | 'webp' | 'dds';
+}
+
+/**
+ * The pixel size in an image file's header, from its first bytes: JPEG (any
+ * SOF), PNG, WebP (lossy, lossless, extended) and DDS. Null when the bytes
+ * hold no recognisable header, or end before it.
+ */
+export function parseImageSize(bytes: Uint8Array): ImageSize | null {
+  const n = bytes.length;
+  const u16be = (i: number) => (bytes[i] << 8) | bytes[i + 1];
+  const u32le = (i: number) => (bytes[i] | (bytes[i + 1] << 8) | (bytes[i + 2] << 16) | (bytes[i + 3] << 24)) >>> 0;
+  const u32be = (i: number) => ((bytes[i] << 24) | (bytes[i + 1] << 16) | (bytes[i + 2] << 8) | bytes[i + 3]) >>> 0;
+  // PNG: signature, then IHDR.
+  if (n >= 24 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    return { width: u32be(16), height: u32be(20), format: 'png' };
+  }
+  // DDS: "DDS ", header height then width.
+  if (n >= 20 && bytes[0] === 0x44 && bytes[1] === 0x44 && bytes[2] === 0x53 && bytes[3] === 0x20) {
+    return { width: u32le(16), height: u32le(12), format: 'dds' };
+  }
+  // WebP: RIFF....WEBP, then VP8 / VP8L / VP8X.
+  if (n >= 30 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[8] === 0x57 && bytes[9] === 0x45) {
+    const chunk = String.fromCharCode(bytes[12], bytes[13], bytes[14], bytes[15]);
+    if (chunk === 'VP8 ') return { width: (bytes[26] | (bytes[27] << 8)) & 0x3fff, height: (bytes[28] | (bytes[29] << 8)) & 0x3fff, format: 'webp' };
+    if (chunk === 'VP8L') {
+      const bits = u32le(21);
+      return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1, format: 'webp' };
+    }
+    if (chunk === 'VP8X') {
+      return {
+        width: (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16)) + 1,
+        height: (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16)) + 1,
+        format: 'webp',
+      };
+    }
+    return null;
+  }
+  // JPEG: walk the markers to the first start-of-frame.
+  if (n >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+    let i = 2;
+    while (i + 9 < n) {
+      if (bytes[i] !== 0xff) return null;
+      const marker = bytes[i + 1];
+      if (marker === 0xff) { i++; continue; }
+      if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { i += 2; continue; }
+      const length = u16be(i + 2);
+      const sof = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+      if (sof) return { width: u16be(i + 7), height: u16be(i + 5), format: 'jpeg' };
+      i += 2 + length;
+    }
+  }
+  return null;
+}
+
+/** Bytes read to find a header: generous for a JPEG with a large EXIF block. */
+const PROBE_BYTES = 256 * 1024;
+
+/**
+ * Read a remote image's size from its first bytes, without decoding it or
+ * downloading the rest. Asks for a byte range; a server that ignores the range
+ * is read only until the header is found, then the transfer is cancelled.
+ * Null when no header is found in the first `PROBE_BYTES`.
+ */
+export async function probeImageSize(url: string, signal?: AbortSignal, fetchImpl: typeof fetch = fetch): Promise<ImageSize | null> {
+  const response = await fetchImpl(url, { headers: { Range: `bytes=0-${PROBE_BYTES - 1}` }, signal });
+  if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
+  const reader = response.body?.getReader();
+  if (!reader) return parseImageSize(new Uint8Array(await response.arrayBuffer()).subarray(0, PROBE_BYTES));
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  try {
+    while (length < PROBE_BYTES) {
+      const { done, value } = await reader.read();
+      if (done || !value) break;
+      chunks.push(value);
+      length += value.length;
+      const size = parseImageSize(concat(chunks, length));
+      if (size) return size;
+    }
+    return parseImageSize(concat(chunks, length));
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+}
+
+/** Refuse a size over the budget; a no-op without a limit. */
+export function assertWithinTexels(url: string, size: { width: number; height: number }, maxTexels: number): void {
+  if (Number.isFinite(maxTexels) && size.width * size.height > maxTexels) {
+    throw new GlobeMapTooLarge(url, size.width, size.height, maxTexels);
+  }
+}
+
+function concat(chunks: Uint8Array[], length: number): Uint8Array {
+  if (chunks.length === 1) return chunks[0];
+  const out = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) { out.set(chunk, offset); offset += chunk.length; }
+  chunks.splice(0, chunks.length, out);
+  return out;
+}
+
+function positive(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0;
+}
