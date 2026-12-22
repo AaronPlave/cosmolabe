@@ -116,6 +116,10 @@
   <div class="tl-row" class:stacked={!wide} class:focused class:inspected={timeline.hoverRow === track.id}
     data-tl-row={track.id} data-tl-resize-base style="height: {H}px">
     <div data-tl-no-axis class="tl-label">
+      <!-- The chevron and the name are one grid item: a stacked row lays the
+           label out with display: contents, and a loose chevron there took a
+           cell of its own and pushed the name and the band out of the row. -->
+      <span class="src-head">
       <button class="tl-icon-btn src-toggle" onclick={() => { expanded = !expanded; }} aria-expanded={expanded}
         aria-label={expanded ? 'Hide position and attitude rows' : 'Show position and attitude rows'}>
         {#if expanded}<ChevronDown size={14} />{:else}<ChevronRight size={14} />{/if}
@@ -124,6 +128,7 @@
         oncontextmenu={e => menu?.contextMenu(e)} title="{label}: is there usable position and attitude data, and where it comes from">
         <span class="tl-primary">{label}</span>
       </button>
+      </span>
       <span class="tl-label-controls">
         <Popover.Root>
           <Popover.Trigger class="tl-icon-btn" aria-label="What this row's marks mean" title="Legend">
@@ -197,11 +202,18 @@
   /* One line at any width: the name truncates, the chevron and legend stay. */
   .source-lane :global(.tl-label) { flex-wrap: nowrap; min-width: 0; }
   .source-lane :global(.tl-label-main) { min-width: 0; overflow: hidden; }
+  .src-head { display: flex; align-items: center; flex: 1; min-width: 0; }
+  .tl-row.stacked .src-head { grid-area: label; align-self: center; }
+  /* Stacked, the readout shares the label line: quieter and capped, so the
+     name always shows. */
+  .tl-row.stacked :global(.tl-readout) { max-width: 46vw; }
+  .tl-row.stacked :global(.tl-readout .tl-num) { font-family: inherit; font-size: var(--text-label); }
   .source-lane :global(.tl-label-main .tl-primary) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .source-lane :global(.tl-label-controls) { flex: none; }
   /* A long readout ends in an ellipsis; it never loses its start. */
   .source-lane :global(.tl-readout .tl-num) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .src-channel-label { padding-left: calc(var(--tl-label-inset) + 18px); }
+  .tl-row.stacked .src-channel-label .tl-secondary { grid-area: label; align-self: center; padding-left: 18px; }
   :global(.cov-legend) { font-size: var(--text-label); }
   :global(.cov-legend) ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
   :global(.cov-legend) li { display: flex; align-items: center; gap: 8px; color: var(--color-text-secondary); }

@@ -1126,6 +1126,8 @@
     // Collapsed on a desktop the axis comes first: the clock drops its
     // " UTC" suffix (the readout's label and the go-to dialog say it).
     if (!compact) return expanded ? Infinity : 19 * 7.3 + 16;
+    // A phone's collapsed bar: date over time, so the scrubber keeps the room.
+    if (!expanded) return 0;
     // Collapsed, the track keeps a usable width beside the clock; expanded,
     // the track has a line of its own and the clock shares with the actions.
     const beside = phoneStacked ? TOUCH_BTN + 84 : TOUCH_BTN + 110;
