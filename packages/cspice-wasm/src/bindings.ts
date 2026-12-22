@@ -493,6 +493,25 @@ export class SpiceBindings {
     });
   }
 
+  /**
+   * A frame's own definition (frinfo): its center, its class (1 inertial,
+   * 2 PCK, 3 CK, 4 TK, 5 dynamic, 6 switch) and the class's own id (for a CK
+   * frame, the CK structure its attitude is read from). Null when SPICE does
+   * not know the frame id. Throws if the build predates the `frinfo_c` export.
+   */
+  frinfo(frcode: number): { center: number; frameClass: number; classId: number } | null {
+    return this.scope(() => {
+      const cent = this.scratch(4);
+      const frclss = this.scratch(4);
+      const clssid = this.scratch(4);
+      const found = this.scratch(4);
+      this.call('frinfo_c', frcode, cent, frclss, clssid, found);
+      this.checkFailed();
+      if (this.readInt(found) === 0) return null;
+      return { center: this.readInt(cent), frameClass: this.readInt(frclss), classId: this.readInt(clssid) };
+    });
+  }
+
   /** NAIF frame id to frame name (frmnam); empty string when the id is unknown. */
   frmnam(code: number): string {
     return this.scope(() => {
@@ -1055,6 +1074,42 @@ export class SpiceBindings {
     });
   }
 
+  /**
+   * The loaded C-kernels that carry `inst`, in load order, each with its own
+   * coverage of it: {@link ckCoverageAll} before the union, so a caller can
+   * name the file behind an attitude window (#43).
+   *
+   * The loaded set and the structures each file carries are CSPICE's answers
+   * (kdata_c over the 'CK' kind, ckobj_c), and each window is ckcov_c's, with
+   * the options of {@link ckCoverage}. A file that does not carry `inst` is
+   * left out rather than reported with an empty window.
+   */
+  loadedCkSources(
+    inst: number,
+    options: CkCoverageOptions = {},
+  ): { file: string; windows: [number, number][] }[] {
+    const { needAv = false, level = 'SEGMENT', tol = 0, timeSystem = 'TDB' } = options;
+    const out: { file: string; windows: [number, number][] }[] = [];
+    for (const path of this.loadedKernelPaths('CK')) {
+      const carries = this.scope(() => {
+        const { cell } = this.makeIntCell(CK_MAX_OBJECTS);
+        this.call('ckobj_c', this.str(path), cell);
+        this.checkFailed();
+        return this.readIntCell(cell).includes(inst);
+      });
+      if (!carries) continue;
+      const windows = this.scope(() => {
+        const { cell } = this.makeWindowCell(2 * CK_MAX_INTERVALS);
+        this.call('ckcov_c', this.str(path), inst, needAv ? 1 : 0, this.str(level), tol, this.str(timeSystem), cell);
+        this.checkFailed();
+        return this.readWindowCell(cell);
+      });
+      const file = path.startsWith(`${KERNEL_DIR}/`) ? path.slice(KERNEL_DIR.length + 1) : path;
+      out.push({ file, windows });
+    }
+    return out;
+  }
+
   /** Ephemeris seconds past J2000 (ET) to continuous encoded SCLK ticks (sce2c). */
   sce2c(sc: number, et: number): number {
     return this.scope(() => {
@@ -1514,6 +1569,46 @@ export class SpiceBindings {
         this.str(observer),
         this.str(crdsys),
         this.str(coord),
+        this.str(relate),
+        refval,
+        adjust,
+        step,
+        maxIntervals,
+        cnfineCell,
+        resultCell,
+      ),
+    );
+  }
+
+  /**
+   * Phase-angle interval finder (gfpa): intervals over [start,stop] in which the
+   * phase angle (rad) at `target` between `illmn` and the observer satisfies
+   * `relate` (e.g. "<", ">", "=", "LOCMAX", "ABSMIN") against refval. The angle
+   * is the one phaseq_c evaluates, so the target sits at the observer's
+   * light-time epoch under a corrected `abcorr` -- which no gfsep call can
+   * express. `adjust` applies only to the ABSMAX/ABSMIN relations. Returns [s,e]
+   * ET-second intervals.
+   */
+  gfpa(
+    target: string,
+    illmn: string,
+    abcorr: AberrationCorrection,
+    observer: string,
+    relate: string,
+    refval: number,
+    adjust: number,
+    step: number,
+    start: number,
+    stop: number,
+    maxIntervals = 1000,
+  ): [number, number][] {
+    return this.runGfWindow(start, stop, maxIntervals, (cnfineCell, resultCell) =>
+      this.call(
+        'gfpa_c',
+        this.str(target),
+        this.str(illmn),
+        this.str(abcorr),
+        this.str(observer),
         this.str(relate),
         refval,
         adjust,

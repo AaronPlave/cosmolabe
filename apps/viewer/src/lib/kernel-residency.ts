@@ -90,6 +90,10 @@ export interface ManifestKernel {
   readonly ck?: readonly { readonly id: number; readonly refs?: readonly number[]; readonly windows?: readonly (readonly [number, number])[] }[];
   /** SPK (body, center, frame) chains the file carries, with each chain's coverage when recorded. */
   readonly spk?: readonly { readonly body: number; readonly center?: number; readonly windows?: readonly (readonly [number, number])[] }[];
+  /** CK structures the file carries (`ckobj`), where the manifest records them. */
+  readonly structures?: readonly number[];
+  /** SPK bodies the file has segments for (`spkobj`), where the manifest records them. */
+  readonly bodies?: readonly number[];
 }
 
 export interface KernelManifest {

@@ -568,7 +568,8 @@ function attachStreaming(): void {
     setSceneHidden: (hidden) => {
       r.renderer.domElement.style.visibility = hidden ? 'hidden' : '';
     },
-    framesChanged: () => u.frames.invalidate(),
+    // CK structure and coverage are re-read; SPK coverage and trails are not.
+    framesChanged: () => u.invalidateFrameKernels(),
     formatEt: (et) => etToIso(et + 0.5).replace('T', ' ').replace(/\.\d+Z$/, ' UTC'),
   });
   // A viewpoint that leans on attitude (an instrument-boresight view) cannot
