@@ -1,0 +1,60 @@
+/** The pull-request side: work type, implementation issue and matrix. */
+import { digest } from './baseline.mjs';
+import { cleanBody, fields, isBlank, oneLine, scanLines, sections, table } from './markdown.mjs';
+
+export const RESULTS = ['pass', 'fail', 'pending', 'n/a', 'deferred', 'post-merge'];
+export const SCIENCE_EVIDENCE = ['observational', 'analytic', 'reference implementation', 'regression'];
+export const OTHER_EVIDENCE = ['demonstration', 'inspection'];
+const COLUMNS = ['criterion', 'environment', 'evidence type', 'evidence', 'result'];
+
+const CLOSING = String.raw`\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)`;
+
+/** The text of a PR body that GitHub renders outside code. */
+const prose = (body) => scanLines(cleanBody(body)).filter(({ code }) => !code)
+  .map(({ line }) => line.replace(/(`+)(?!`).*?(?<!`)\1(?!`)/g, '')).join('\n');
+
+/** Issues that a PR body, or a commit message as plain text, closes on merge. */
+export function closingReferences(text, repository, { markdown = true } = {}) {
+  const visible = markdown ? prose(text) : String(text ?? '');
+  const escaped = repository.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(`${CLOSING}:?\\s+(?:${escaped}|https://github\\.com/${escaped}/issues/)?#?(\\d+)\\b`, 'gi');
+  return [...new Set([...visible.matchAll(pattern)]
+    .filter(([whole]) => /#|\/issues\//.test(whole)).map((match) => Number(match[1])))];
+}
+
+export const isCovered = (pr, firstPr) => (firstPr !== null && pr.number >= firstPr)
+  || sections(cleanBody(pr.body)).found.has('work type');
+
+export function parsePullRequest(body) {
+  const { found } = sections(cleanBody(body));
+  const work = fields(found.get('work type') ?? '', ['Type', 'Reason', 'Implementation issue']);
+  const type = oneLine(work.get('Type')).toLowerCase().replace(/[*_`.]/g, '');
+  const link = oneLine(work.get('Implementation issue'));
+  const issue = link.match(/^(closes|refs) #([1-9]\d*)\.?$/i);
+  const parsed = table(found.get('acceptance') ?? '');
+  const missingColumns = COLUMNS.filter((name) => !parsed?.header.includes(name));
+  const rows = missingColumns.length ? [] : parsed.rows.map((row) => ({
+    id: row.criterion.match(/^\W*(A[1-9]\d*)\b/)?.[1] ?? null,
+    label: oneLine(row.criterion),
+    environment: oneLine(row.environment),
+    types: row['evidence type'].split(/[,;/+]/).map((name) => oneLine(name).toLowerCase()).filter(Boolean),
+    evidence: oneLine(row.evidence),
+    result: oneLine(row.result).toLowerCase().replace(/[*_`.]/g, '').replace(/^na$/, 'n/a'),
+  }));
+  return {
+    type: ['lightweight', 'significant'].includes(type) ? type : null,
+    reason: isBlank(work.get('Reason')) ? null : oneLine(work.get('Reason')),
+    issue: issue ? Number(issue[2]) : null,
+    closes: issue?.[1].toLowerCase() === 'closes',
+    hasMatrix: Boolean(parsed), missingColumns, rows,
+    testPlan: isBlank(found.get('test plan')) ? null : found.get('test plan'),
+    captures: found.get('screenshots / clips') ?? found.get('screenshots') ?? '',
+    matrixDigest: digest(rows.map((row) => [row.id, row.environment, row.types, row.evidence, row.result])),
+  };
+}
+
+/**
+ * What a reviewer signs: this head, this baseline and this matrix. Changing any
+ * of them gives a new value, so an old verdict stops counting.
+ */
+export const reviewTarget = (head, baselineDigest, matrixDigest) => digest([head, baselineDigest, matrixDigest]);

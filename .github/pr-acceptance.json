@@ -1,0 +1,51 @@
+{
+  "maintainers": ["AaronPlave"],
+  "agentAccounts": ["AaronPlave"],
+  "agents": [
+    {
+      "app": "claude",
+      "name": "Claude",
+      "label": "agent:claude",
+      "branchPrefixes": ["claude/"],
+      "emails": ["noreply@anthropic.com"]
+    },
+    {
+      "app": "chatgpt-codex-connector",
+      "name": "ChatGPT/Codex",
+      "label": "agent:codex",
+      "branchPrefixes": ["codex/"],
+      "emails": []
+    }
+  ],
+  "blockingLabels": {
+    "review:direction": "direction is still waiting for a human decision",
+    "needs:human": "the review loop stopped and needs a human decision"
+  },
+  "lightweight": { "maxFiles": 12, "maxChangedLines": 150 },
+  "protectedPaths": [
+    ".github/workflows/",
+    ".github/actions/",
+    ".github/pr-acceptance.json",
+    ".github/rulesets/",
+    "scripts/ci/",
+    "scripts/pr-acceptance/",
+    "scripts/ingest-issue-relationships.mjs",
+    "scripts/check-lfs-pointers.sh",
+    "scripts/purity-lint.sh",
+    "package.json",
+    "vitest.config.ts",
+    "docs/development-workflow.md"
+  ],
+  "ci": {
+    "workflow": ".github/workflows/ci.yml",
+    "required": ["Fast PR CI"],
+    "selector": "Detect expensive-check changes",
+    "targeted": [
+      "Targeted terrain fixtures",
+      "Surface build executor",
+      "Embeddable workspace and reference host",
+      "Targeted StarField WebGL and viewer",
+      "Targeted geographic viewer smoke"
+    ]
+  }
+}

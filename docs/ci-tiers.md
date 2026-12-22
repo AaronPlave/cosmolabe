@@ -18,10 +18,13 @@ download and Cosmographia data setup are preserved. Do not remove fixture-depend
 improve CI time. Target ~2–4 minutes on warm runners, *measure rather than
 impose a hard four-minute cutoff*.
 
-The job's stable name is `Fast PR CI`. If branch protection is configured in
-the future, require that name; do not require skipped optional jobs. When this
-work was started, `main` had no enforced required status checks. This PR does
-not change branch protection.
+The job's stable name is `Fast PR CI`. Do not make it or a targeted job a
+required status: require only [`PR acceptance`](development-workflow.md#the-pr-acceptance-check),
+which reads the CI run of the same head, needs `Fast PR CI` to succeed, and
+accepts a skipped targeted job only when the change detector succeeded. When you
+add, rename or remove a job in `ci.yml`, update `.github/pr-acceptance.json` too;
+a test compares them. The check reads that file
+from `main`, so the PR that renames or removes a job needs a maintainer exception.
 
 ## Targeted PR checks
 
@@ -60,7 +63,8 @@ also retains the surface pilot's Ubuntu mirror workaround before browser
 installation; this does not add another check or change the job selection.
 
 Targeted jobs are **not required statuses**; they may be legitimately skipped.
-A failing targeted run is still a regression to fix before merging. The
+A failing targeted run is still a regression to fix before merging, and it fails
+`PR acceptance`. The
 geographic PR smoke runs global geography and planetary Places, then the inspector/source/framing acceptance **before** label-motion acceptance, followed by shared navigation/target checks. The same sequence runs at full sampling in nightly/manual smoke. All Places output directories are included in the geographic artifacts. The fast gate also runs the planetary nomenclature converter regressions. The
 geographic PR smoke uses the existing `CL_SMOKE=1, CL_FRAMES=1` preset;
 StarField PR calibration uses `CL_STAR_SMOKE=1`. Neither uses a fake graphics

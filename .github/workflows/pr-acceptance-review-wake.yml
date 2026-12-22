@@ -1,0 +1,19 @@
+name: PR acceptance review wake
+
+# GitHub runs review events from the PR's own copy of the workflow, so this one
+# gets no permissions and does nothing. Its completion wakes `PR acceptance`,
+# which runs from the default branch.
+
+on:
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+permissions: {}
+
+jobs:
+  wake:
+    name: Wake PR acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: 'true'

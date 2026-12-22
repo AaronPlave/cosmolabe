@@ -1,0 +1,83 @@
+name: PR acceptance
+
+# Reads PR and issue metadata and reports one status, `PR acceptance`, on the
+# PR's head. See docs/development-workflow.md.
+#
+# Every trigger below runs this file and its scripts from the default branch, so
+# a PR cannot change the code that judges it. Never check out PR code here. For a
+# manual run, leave the branch set to main.
+
+on:
+  pull_request_target:
+    types: [opened, reopened, closed, edited, synchronize, ready_for_review, converted_to_draft, labeled, unlabeled]
+    branches: [main]
+  issue_comment:
+    types: [created, edited, deleted]
+  issues:
+    types: [opened, edited, closed, reopened]
+  workflow_run:
+    # Every workflow that runs on pull_request, plus the review wake-up.
+    workflows:
+      - CI
+      - Issue dependency graph
+      - New issue relationship hygiene
+      - PR acceptance tests
+      - PR acceptance review wake
+    types: [in_progress, completed]
+  schedule:
+    # Catches events that GitHub dropped or never sends.
+    - cron: '11 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: PR to check again (blank for every open PR)
+        required: false
+        type: string
+
+permissions: {}
+
+jobs:
+  reconcile:
+    name: Check acceptance
+    if: >-
+      vars.PR_ACCEPTANCE_MODE != 'off'
+      && (github.event_name != 'issue_comment'
+        || (github.event.comment.user.type != 'Bot'
+          && contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), '/acceptance')))
+    # Newer events for the same PR, issue or commit replace a queued older one.
+    # Runs read everything again, so nothing is lost with the replaced run.
+    # Closing and reopening reach other PRs too, so they queue apart. This sits
+    # on the job so that comments the condition skips cannot replace a run.
+    concurrency:
+      group: pr-acceptance-${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.head_sha || github.event.inputs.pr_number || 'all' }}-${{ github.event.action == 'closed' || github.event.action == 'reopened' }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+      # The report comment and an assessed issue's baseline comment.
+      issues: write
+      # The PR acceptance status itself.
+      statuses: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          lfs: false
+          sparse-checkout: |
+            .github
+            scripts/pr-acceptance
+            scripts/ingest-issue-relationships.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Reconcile
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_ACCEPTANCE_MODE: ${{ vars.PR_ACCEPTANCE_MODE }}
+          PR_ACCEPTANCE_FIRST_PR: ${{ vars.PR_ACCEPTANCE_FIRST_PR }}
+        run: node scripts/pr-acceptance/cli.mjs event
