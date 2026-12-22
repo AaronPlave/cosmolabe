@@ -257,7 +257,13 @@
     const reach = 5 / Math.max(1, r.width);
     let near: (typeof model.encounters)[number] | null = null;
     for (const t of model.encounters) if (Math.abs(t.x - f) <= reach && (!near || Math.abs(t.x - f) < Math.abs(near.x - f))) near = t;
-    if (near) { tip({ title: near.label, lines: [etToUtcString(input.start + near.x * span)], ...anchor }); return; }
+    if (near) {
+      // Every record at that pixel, not only the one that stands for it.
+      const others = near.members.slice(1);
+      const more = others.length ? [`and ${others.length} more: ${others.slice(0, 4).join(', ')}${others.length > 4 ? ', …' : ''}`] : [];
+      tip({ title: near.label, lines: [etToUtcString(input.start + near.x * span), ...more], ...anchor });
+      return;
+    }
     // Density: the bin's interval and what it counts, only where it counts
     // something. Observations the provider has not been asked about here are
     // unknown, and say so. Anywhere else, just the time at the pointer: no
@@ -322,7 +328,7 @@
     {/if}
     {#if layout.labels}
       <div class="mo-labels" style="top:{layout.labels.top}px; height:{layout.labels.h}px" aria-hidden="true">
-        {#each labelled as t (t.id)}<span class="mo-label" style="left:{t.x * 100}%; max-width:{t.labelWidth}px">{t.label}</span>{/each}
+        {#each labelled as t (t.id)}<span class="mo-label" data-anchor={t.anchor} style="left:{t.x * 100}%; max-width:{t.labelWidth}px">{t.short}</span>{/each}
       </div>
     {/if}
     <!-- Outside the window the plot dims; text stays readable above it. -->
@@ -377,6 +383,8 @@
   .mo-tick { position: absolute; top: 0; bottom: 0; width: 1px; background: rgb(255 255 255 / 30%); }
   .mo-tick.labelled { background: rgb(255 255 255 / 65%); }
   .mo-labels { position: absolute; left: 0; right: 0; z-index: 2; pointer-events: none; }
+  .mo-label[data-anchor="start"] { transform: translateX(-2px); }
+  .mo-label[data-anchor="end"] { transform: translateX(calc(-100% + 2px)); }
   .mo-label { position: absolute; transform: translateX(-50%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); font-size: var(--text-section); line-height: 11px; }
   .mo-shade { position: absolute; top: 0; background: rgb(8 10 14 / 38%); pointer-events: none; z-index: 1; }
   /* The reference range's ends, inset, in the timeline's date type. */

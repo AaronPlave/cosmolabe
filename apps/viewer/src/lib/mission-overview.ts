@@ -17,7 +17,11 @@ export interface OverviewInput {
   /** Phase spans (mission activities of kind phase), drawn as labelled bands. */
   phases: readonly { id: string; label: string; start: number; end: number; color?: string }[];
   /** Candidate encounters: point-like activities and event results. */
-  encounters: readonly { id: string; label: string; et: number; weight?: number }[];
+  /**
+   * Milestone candidates. `weight` orders who gets a label (see
+   * `overviewWeight`); `short` is the label where it differs from the name.
+   */
+  encounters: readonly { id: string; label: string; et: number; weight?: number; short?: string }[];
   /** Record epochs for density: activities and events. */
   activityEts: readonly number[];
   /** Loaded observation epochs for density. */
@@ -47,8 +51,17 @@ export interface OverviewProvider {
 
 export interface OverviewModel {
   phases: { id: string; label: string; left: number; right: number; color?: string; labelled: boolean }[];
-  /** Encounter ticks; `labelled` where there is room for a label. */
-  encounters: { id: string; label: string; x: number; labelled: boolean; labelWidth: number }[];
+  /**
+   * Encounter ticks, one per pixel: the weightiest candidate there stands for
+   * it (`label`, `short`), and `members` names every candidate at that pixel,
+   * heaviest first, so none is hidden behind it. `labelled` where its label
+   * fits; `anchor` says which way the label runs from the tick (inward at
+   * the overview's ends rather than dropped).
+   */
+  encounters: {
+    id: string; label: string; short: string; x: number; labelled: boolean; labelWidth: number;
+    anchor: 'center' | 'start' | 'end'; members: string[];
+  }[];
   /** Density bins, 0..1 of the busiest bin, for activities/events and observations. */
   activityDensity: number[];
   observationDensity: number[];
@@ -70,6 +83,44 @@ const LABEL_GAP_PX = 6;
 /** Labels stay inside the strip by this much (the extent dates have their own row). */
 const DATE_PX = 2;
 
+/**
+ * Mission overview milestone policy (#344 re-review), for any catalog:
+ *
+ * - An interval phase is a band, never a milestone. An instant phase is a
+ *   milestone like any instant.
+ * - An activity is a milestone candidate when it is an instant or short
+ *   (at most 0.2% of the reference range). `showInSummary: false` keeps it
+ *   out of the overview's milestones as well as the collapsed marks, unless
+ *   the catalog gives it an explicit `overview.priority`.
+ * - Who gets a label goes by weight: a catalog's `landmark`, then `major`,
+ *   then a failed activity, then any other authored activity, then `minor`
+ *   and computed search results. Computed results and observations never
+ *   outrank what the catalog authored. A record without a label is still a
+ *   tick, and hover names every record at that pixel.
+ */
+export const OVERVIEW_WEIGHT = { landmark: 8, major: 4, failed: 3, activity: 2, minor: 1, event: 1 } as const;
+
+export interface OverviewActivity {
+  id: string; name: string; kind: string; temporality: 'instant' | 'interval'; start: number; end: number;
+  showInSummary?: boolean; outcome?: { status: string }; overview?: { priority?: 'landmark' | 'major' | 'minor'; shortLabel?: string };
+}
+
+/** Whether an activity is drawn as a phase band in the overview. */
+export function isOverviewPhase(a: Pick<OverviewActivity, 'kind' | 'temporality'>): boolean {
+  return a.kind === 'phase' && a.temporality === 'interval';
+}
+
+/** An activity as a milestone candidate, or null when the policy leaves it out. */
+export function overviewMilestone(a: OverviewActivity, referenceSpan: number): OverviewInput['encounters'][number] | null {
+  if (isOverviewPhase(a)) return null;
+  const priority = a.overview?.priority;
+  if (a.showInSummary === false && !priority) return null;
+  if (!priority && !(a.temporality === 'instant' || a.end - a.start <= referenceSpan * 0.002)) return null;
+  const weight = priority ? OVERVIEW_WEIGHT[priority]
+    : a.outcome?.status === 'failed' ? OVERVIEW_WEIGHT.failed : OVERVIEW_WEIGHT.activity;
+  return { id: `activity:${a.id}`, label: a.name, et: a.start, weight, ...(a.overview?.shortLabel ? { short: a.overview.shortLabel } : {}) };
+}
+
 export function missionOverviewModel(input: OverviewInput, widthPx: number): OverviewModel {
   const span = input.end - input.start;
   const width = Math.max(1, widthPx);
@@ -83,28 +134,42 @@ export function missionOverviewModel(input: OverviewInput, widthPx: number): Ove
       return { id: p.id, label: p.label, left, right, color: p.color, labelled: (right - left) * width >= Math.min(LABEL_PX, p.label.length * 6 + 8) };
     });
 
-  // Encounters: heaviest first get labels where they don't collide.
-  // One tick per pixel: the heaviest there stands for it (labels and hover
-  // still name the nearest encounter, never a random one).
-  const byPx = new Map<number, { id: string; label: string; x: number; weight: number }>();
+  // Encounters: heaviest first get labels where they don't collide. One
+  // tick per pixel, with every candidate there kept as a member.
+  type Tick = { id: string; label: string; short: string; x: number; weight: number; members: { label: string; weight: number }[] };
+  const byPx = new Map<number, Tick>();
   for (const e of input.encounters) {
     if (!(e.et >= input.start && e.et <= input.end)) continue;
     const x = frac(e.et), px = Math.round(x * width), w = e.weight ?? 1;
     const had = byPx.get(px);
-    if (!had || w > had.weight) byPx.set(px, { id: e.id, label: e.label, x, weight: w });
+    const member = { label: e.label, weight: w };
+    if (!had) byPx.set(px, { id: e.id, label: e.label, short: e.short ?? e.label, x, weight: w, members: [member] });
+    else {
+      had.members.push(member);
+      if (w > had.weight) Object.assign(had, { id: e.id, label: e.label, short: e.short ?? e.label, x, weight: w });
+    }
   }
   const ticks = [...byPx.values()];
-  // Each label is placed at its own estimated width, centred on its tick,
-  // never over another or over the extent's dates at both ends.
+  // Each label at its own estimated width, centred on its tick where it fits,
+  // else running inward from a tick near either end; never over another or
+  // over the extent's dates.
   const widthOf = (label: string) => Math.min(LABEL_MAX_PX, Math.ceil(label.length * LABEL_CHAR_PX) + 6);
   const taken: { from: number; to: number }[] = [{ from: -Infinity, to: DATE_PX }, { from: width - DATE_PX, to: Infinity }];
-  const labelled = new Set<string>();
-  for (const t of [...ticks].sort((a, b) => b.weight - a.weight)) {
-    const w = widthOf(t.label), px = t.x * width;
-    const box = { from: px - w / 2 - LABEL_GAP_PX, to: px + w / 2 + LABEL_GAP_PX };
-    if (taken.every(o => box.to <= o.from || box.from >= o.to)) { taken.push(box); labelled.add(t.id); }
+  const placed = new Map<string, 'center' | 'start' | 'end'>();
+  for (const t of [...ticks].sort((a, b) => b.weight - a.weight || a.x - b.x)) {
+    const w = widthOf(t.short), px = t.x * width;
+    let anchor: 'center' | 'start' | 'end' = 'center';
+    let box = { from: px - w / 2 - LABEL_GAP_PX, to: px + w / 2 + LABEL_GAP_PX };
+    if (box.from < DATE_PX) { anchor = 'start'; box = { from: px - LABEL_GAP_PX, to: px + w + LABEL_GAP_PX }; }
+    else if (box.to > width - DATE_PX) { anchor = 'end'; box = { from: px - w - LABEL_GAP_PX, to: px + LABEL_GAP_PX }; }
+    if (box.from < 0 - LABEL_GAP_PX || box.to > width + LABEL_GAP_PX) continue;
+    if (taken.slice(2).every(o => box.to <= o.from || box.from >= o.to)) { taken.push(box); placed.set(t.id, anchor); }
   }
-  const encounters = ticks.sort((a, b) => a.x - b.x).map(t => ({ id: t.id, label: t.label, x: t.x, labelled: labelled.has(t.id), labelWidth: widthOf(t.label) }));
+  const encounters = ticks.sort((a, b) => a.x - b.x).map(t => ({
+    id: t.id, label: t.label, short: t.short, x: t.x, labelled: placed.has(t.id), labelWidth: widthOf(t.short),
+    anchor: placed.get(t.id) ?? 'center',
+    members: [...t.members].sort((a, b) => b.weight - a.weight).map(m => m.label),
+  }));
 
   const bin = (ets: readonly number[]) => {
     const counts = new Array<number>(binCount).fill(0);

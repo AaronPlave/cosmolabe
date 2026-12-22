@@ -23,7 +23,16 @@ Activities are versioned metadata, independent of bodies, trajectory samples, li
 
 `enabled: false` retains records for discovery but disables selection, seeking and previous/next participation.
 
-The collapsed timeline shows activity marks on the transport track, with the timeline navigator under it. Select a mark to inspect the activity; selecting never moves the clock. Set `showInSummary: false` to omit an activity from the collapsed marks. Streamed catalogs use the collapsed space for the transport, marks and kernel buffer. Cassini uses this setting on its mission phases to leave room for encounter marks. Expand the timeline for the full activity tracks. The navigator and the host API always use the full activity list.
+The collapsed timeline shows activity marks on the transport track. Select a mark to inspect the activity and move the clock to it. Set `showInSummary: false` to omit an activity from the collapsed marks and from the mission overview's milestones (a phase interval still draws its band). Streamed catalogs use the collapsed space for the transport, marks and kernel buffer. Cassini uses this setting on its mission phases to leave room for encounter marks. Expand the timeline for the full activity tracks. The navigator and the host API always use the full activity list.
+
+### Mission overview curation
+
+The mission overview draws interval phases as bands and other activities that are instants, or shorter than 0.2% of the navigable range, as milestones. Optional `overview: { priority?, shortLabel? }` curates them:
+
+- `priority: "landmark"` for the few moments that define the mission (launch, arrival, end of mission), `"major"` for important encounters, `"minor"` for records that should stay marks unless there is room. An explicit priority also puts back an activity that `showInSummary: false` leaves out.
+- `shortLabel` is the overview label where room is tight; the full `name` stays in hover and everywhere else.
+
+Labels go by weight: landmark, major, a failed activity, any other authored activity, then minor and computed search results. A record without a label is still a tick, and hover names every record at that pixel. Labels near either end run inward instead of being dropped. Without curation every authored activity has the same weight, ahead of computed results. Cassini and OSIRIS-REx mark their landmarks this way, using only records the catalogs already hold.
 
 An optional `target` names the scene object to highlight alongside the vehicle on selection. Use the scene object's exact name. Object references remain metadata and their order has no effect on selection.
 

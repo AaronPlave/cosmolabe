@@ -15,8 +15,14 @@ describe('versioned mission activity metadata', () => {
     { timeSystem: 'UTC', start: '2014-02-06', end: '2014-02-07' }, { timeSystem: 'TAI' }, { timeSystem: 'UTC', start: '2028-02-30T00:00:00Z', end: '2028-03-02T00:00:00Z' },
     { references: { objects: [1] } }, { provenance: { ...spec().provenance, uncertaintySeconds: -1 } },
     { showInSummary: 'false' }, { target: ' ' }, { target: 42 },
+    { overview: 'landmark' }, { overview: { priority: 'top' } }, { overview: { shortLabel: ' ' } },
   ])('rejects invalid or missing metadata: %j', patch => {
     expect(() => parseMissionActivities([{ ...spec(), ...patch }])).toThrow(/activity/);
+  });
+  it('keeps overview curation when given and leaves it absent otherwise', () => {
+    const [plain, curated] = parseMissionActivities([spec('p', 1, 2), { ...spec('c', 3, 4), overview: { priority: 'landmark', shortLabel: 'Launch' } }]);
+    expect('overview' in plain).toBe(false);
+    expect(curated.overview).toEqual({ priority: 'landmark', shortLabel: 'Launch' });
   });
   it('keeps a stated outcome and leaves an unknown one absent, in the records and the store', () => {
     const [unknown, failed, done] = parseMissionActivities([spec('u', 1, 2), { ...spec('f', 3, 4), outcome: { status: 'failed', reason: 'Imager fault' } }, { ...spec('d', 5, 6), outcome: { status: 'completed' } }]);

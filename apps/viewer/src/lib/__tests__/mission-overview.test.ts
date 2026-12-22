@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { missionOverviewModel, overviewWindow } from '../mission-overview';
+import { isOverviewPhase, missionOverviewModel, overviewMilestone, overviewWindow, OVERVIEW_WEIGHT } from '../mission-overview';
 
 const base = { start: 0, end: 1000 };
 
@@ -15,13 +15,40 @@ describe('mission overview model (#344)', () => {
     ]);
   });
 
-  it('labels the weightiest encounters that fit, ticks the rest', () => {
+  it('labels the weightiest encounters that fit, ticks the rest, and runs edge labels inward', () => {
     const m = missionOverviewModel({ ...base, phases: [], activityEts: [], observationEts: [], encounters: [
-      { id: 'a', label: 'Ta', et: 200, weight: 1 }, { id: 'b', label: 'Huygens', et: 210, weight: 5 }, { id: 'c', label: 'T95', et: 800 },
-      // Too close to the end, where the extent's date sits: a tick only.
-      { id: 'd', label: 'End', et: 990, weight: 9 },
+      { id: 'a', label: 'Ta', et: 200, weight: 1 }, { id: 'b', label: 'Huygens probe release', short: 'Huygens', et: 210, weight: 5 }, { id: 'c', label: 'T95', et: 800 },
+      // Near the ends: labelled, running inward rather than dropped.
+      { id: 'd', label: 'End', et: 995, weight: 9 }, { id: 'l', label: 'Launch', et: 1, weight: 8 },
     ] }, 500);
-    expect(m.encounters.map(e => [e.id, e.labelled])).toEqual([['a', false], ['b', true], ['c', true], ['d', false]]);
+    expect(m.encounters.map(e => [e.id, e.labelled, e.anchor])).toEqual([
+      ['l', true, 'start'], ['a', false, 'center'], ['b', true, 'center'], ['c', true, 'center'], ['d', true, 'end'],
+    ]);
+    expect(m.encounters.find(e => e.id === 'b')).toMatchObject({ label: 'Huygens probe release', short: 'Huygens' });
+  });
+
+  it('keeps every record at a pixel as a member of its tick, heaviest first', () => {
+    const m = missionOverviewModel({ ...base, phases: [], activityEts: [], observationEts: [], encounters: [
+      { id: 'x', label: 'Search hit', et: 500.1, weight: 1 }, { id: 'y', label: 'Iapetus flyby', et: 500, weight: 4 }, { id: 'z', label: 'Other', et: 500.2, weight: 2 },
+    ] }, 100);
+    expect(m.encounters).toHaveLength(1);
+    expect(m.encounters[0]).toMatchObject({ id: 'y', label: 'Iapetus flyby', members: ['Iapetus flyby', 'Other', 'Search hit'] });
+  });
+
+  it('chooses milestones by the overview policy', () => {
+    const act = (over: object) => ({ id: 'a', name: 'A', kind: 'flyby', temporality: 'instant' as const, start: 10, end: 10, ...over });
+    expect(isOverviewPhase({ kind: 'phase', temporality: 'interval' })).toBe(true);
+    expect(isOverviewPhase({ kind: 'phase', temporality: 'instant' })).toBe(false);
+    expect(overviewMilestone(act({ kind: 'phase', temporality: 'interval', end: 500 }), 1000)).toBeNull();
+    expect(overviewMilestone(act({ kind: 'phase' }), 1000)).toMatchObject({ weight: OVERVIEW_WEIGHT.activity });
+    // Hidden from the summary: out of the overview too, unless the catalog says otherwise.
+    expect(overviewMilestone(act({ showInSummary: false }), 1000)).toBeNull();
+    expect(overviewMilestone(act({ showInSummary: false, overview: { priority: 'landmark' } }), 1000)).toMatchObject({ weight: OVERVIEW_WEIGHT.landmark });
+    expect(overviewMilestone(act({ overview: { priority: 'major', shortLabel: 'Iapetus' } }), 1000)).toEqual({ id: 'activity:a', label: 'A', et: 10, weight: OVERVIEW_WEIGHT.major, short: 'Iapetus' });
+    expect(overviewMilestone(act({ outcome: { status: 'failed' } }), 1000)).toMatchObject({ weight: OVERVIEW_WEIGHT.failed });
+    // A long interval is not a milestone unless the catalog names it one.
+    expect(overviewMilestone(act({ kind: 'other', temporality: 'interval', end: 400 }), 1000)).toBeNull();
+    expect(OVERVIEW_WEIGHT.event).toBeLessThan(OVERVIEW_WEIGHT.activity);
   });
 
   it('bins density by pixels, scaled to the busiest bin', () => {
@@ -88,17 +115,20 @@ describe('overview encounter labels (#344 browser pass)', () => {
     ];
     const model = missionOverviewModel({ start: 0, end: 100, phases: [], encounters, activityEts: [], observationEts: [], providers: null, recordExtent: null }, 600);
     const shown = model.encounters.filter(e => e.labelled);
+    // The label's box, by which way it runs from its tick.
+    const box = (e: (typeof shown)[number]) => {
+      const px = e.x * 600, w = e.labelWidth;
+      return e.anchor === 'start' ? [px - 2, px - 2 + w] : e.anchor === 'end' ? [px + 2 - w, px + 2] : [px - w / 2, px + w / 2];
+    };
     for (const e of shown) {
-      const px = e.x * 600;
-      expect(px - e.labelWidth / 2).toBeGreaterThanOrEqual(2);
-      expect(px + e.labelWidth / 2).toBeLessThanOrEqual(600 - 2);
+      const [from, to] = box(e);
+      expect(from).toBeGreaterThanOrEqual(-2);
+      expect(to).toBeLessThanOrEqual(600 + 2);
     }
-    for (let i = 1; i < shown.length; i++) {
-      const prev = shown[i - 1]!, cur = shown[i]!;
-      expect(cur.x * 600 - cur.labelWidth / 2).toBeGreaterThanOrEqual(prev.x * 600 + prev.labelWidth / 2);
-    }
+    for (let i = 1; i < shown.length; i++) expect(box(shown[i]!)[0]).toBeGreaterThanOrEqual(box(shown[i - 1]!)[1]);
     expect(shown.map(e => e.id)).toContain('b');
-    // A label that would leave the strip is not drawn (the tick still is).
-    expect(shown.map(e => e.id)).not.toContain('a');
+    // A label at either end runs inward instead of being dropped.
+    expect(shown.find(e => e.id === 'a')?.anchor).toBe('start');
+    expect(shown.find(e => e.id === 'd')?.anchor).toBe('end');
   });
 });

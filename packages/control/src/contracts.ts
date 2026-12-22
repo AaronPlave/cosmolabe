@@ -227,6 +227,8 @@ export type SurfaceView = 'overhead' | 'oblique' | 'surface';
 export interface ScriptActivity {
   readonly enabled?: boolean;
   readonly showInSummary?: boolean;
+  /** Mission overview curation (`landmark`, `major`, `minor`) and a short label. */
+  readonly overview?: { readonly priority?: 'landmark' | 'major' | 'minor'; readonly shortLabel?: string };
   readonly id: string; readonly name: string; readonly kind: string;
   readonly vehicle: string; readonly body: string;
   readonly mission?: string;

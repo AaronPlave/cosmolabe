@@ -57,23 +57,53 @@ height and which track has focus; the components only draw what it returns.
   move its scale and the brush is always the window's true proportion. The
   catalog declares no mission lifetime: the extent of the records on file
   (activities, else loaded observations or events) is marked for what it
-  is. Bands appear only for data the scene has: contiguous phase bands,
-  encounter pins with labels where they fit, activity/event starts and
+  is, without texture. Bands appear only for data the scene has: contiguous
+  phase bands as opaque fills whose labels take dark or light ink by the
+  fill (`label-contrast.ts`), milestone pins, activity/event starts and
   loaded observations as histograms, and hatching where window-limited
-  providers have not queried (unknown, not zero); the range's end dates have
-  their own inset row in the timeline's mono type. Outside the brush the
-  plot dims; text stays readable. Gestures, each with its own target: drag
-  the brush (at its true width, with a target at least 16 px wide and
-  handles just outside it) to pan, its handles to resize, click elsewhere to
-  centre the window there without seeking, click a phase twice to fit it,
+  providers have not queried (unknown, not zero) or failed (tinted); the
+  range's end dates have their own inset row in the timeline's mono type.
+  Milestones follow one policy (`overviewMilestone`, documented in
+  `mission-activities.md`): a catalog's `overview.priority` and
+  `shortLabel` first, then authored activities, then computed results; one
+  pin per pixel keeps every record there as a member for hover; labels near
+  either end run inward. Outside the brush the plot dims; text stays
+  readable. Gestures, each with its own target: drag the brush (an outline
+  at its true width with the standard small radius, and a pan target at
+  least 16 px wide) to pan; its resize handles sit on the true edges,
+  reaching outward, with grip blocks on the outline shown on hover or focus
+  of the brush, and an edge keeps the pointer's offset so it never jumps;
+  click elsewhere to centre the window there without seeking, click a phase
+  twice to fit it,
   wheel or pinch to zoom the same window the ruler zooms (`zoomScrubberBy`,
   anchored at the pointer clamped to the window), swipe to pan. Only the
   playhead's grip, a cap above the strip, seeks, through the transport's own
   scrub path (`scrubToEt`, `cancelScrub`). A cancelled gesture puts back what
-  it changed. Hover is band-aware and uses the timeline's shared callout: a
-  phase and its interval, an encounter and its exact time, a bin's interval
-  and what it counts (starts, loaded observations, unknown where unqueried),
-  or the time on the axis row.
+  it changed. Hover is band-aware and uses the timeline's one tooltip: a
+  phase and its interval, a milestone with its exact time and every other
+  record at that pixel, a bin's interval and what it counts where it counts
+  something (unknown where unqueried or failed), and otherwise just the time
+  at the pointer, never a report that nothing happened.
+- **Toolbar.** Expanded on desktop, the transport is one row: the label
+  gutter holds play, step, speed and **Tracks**; the ruler sits over the
+  track plots; the rail holds the range control and the clock. No second
+  row, and the playhead crosses the ruler and lanes, never a control.
+- **One gesture contract.** The ruler and every track plot share one
+  interaction plane (`timelineSurface`): a click seeks (snapped to a nearby
+  event), a background drag pans the window, a drag from the playhead (a
+  thin line with a wider grab target) scrubs the clock, and a press on a
+  mark waits for intent so a drag from it pans and never selects. Collapsed
+  or expanded, the ruler is the same. A cancelled or interrupted scrub
+  withdraws the seek it was holding for (a streamed seek not yet shown); a
+  seek already shown stays, the window never moves on cancel, and Follow
+  is left as the scrub set it. The overview minimap and the readiness strip
+  are chrome with their own handling and never preview an event.
+- **One tooltip.** Every transient hover (an event, observation or cluster
+  on a lane or the ruler, the overview, the readiness strip) shows in one
+  tooltip: a surface with its own hover owns it while the pointer is on it,
+  elsewhere an event preview does; never two at once, nothing while a drag
+  pans or scrubs, placed clear of the window's edges. The selected-event
+  inspector is persistent and separate.
 - **Transport.** The local window's scrubber and its time ruler: UTC ticks
   aligned to whole hours, days, months or years (`time-ruler.ts`), labelled
   throughout (quieter where marks share the track). The scene's readiness
@@ -104,16 +134,19 @@ height and which track has focus; the components only draw what it returns.
   start. It never moves the camera or replays. A cluster zooms in while the
   window can still separate its members; once it cannot, it offers them as
   a choice. Hover only previews, a track label focuses its track without
-  seeking, Fit and the range menu change the window only, and Fly to and
+  seeking (pressing it again, or Escape inside the timeline, clears the
+  focus; only the row focus changes), Fit and the range menu change the window only, and Fly to and
   Replay stay explicit. Lane bars and overview marks resolve to records
   through one mapping (`markRecord`), so both choose the same record.
-- **Navigator.** Expanded, one bar under the tracks (`TimelineNavigator`)
-  steps through the focused track's records: track, record, *n of N*,
+- **Navigator.** Expanded with a track focused, one bar under the tracks
+  (`TimelineNavigator`) steps through the focused track's records; with
+  nothing focused there is no bar, and nothing is focused for the user: track, record, *n of N*,
   Previous and Next, a searchable chooser, **Fit**, and **Fly to** /
   **Replay** for observations. Previous, Next and the chooser select the
   record and move the clock to it, like a mark click. [ and ] inside the
   timeline, and Shift+[ / Shift+] anywhere, step the focused track the same
-  way, collapsed too (the collapsed timeline is one transport bar, with no
+  way, or with none focused (or the focused track hidden or removed) the
+  nearest record on any shown track, which focuses its track; collapsed too (the collapsed timeline is one transport bar, with no
   navigator row). The host's selection-only calls stay selection-only.
   A step past a window-limited track's loaded span is one shared,
   cancellable operation for the keys, the dock and the bar
@@ -203,18 +236,30 @@ height and which track has focus; the components only draw what it returns.
   are not), declared but not shown held (trajectory bounds), not loaded or
   loading or failed (the body's own source only), no data, and unknown where
   metadata can't establish it, including time outside a streamed scene's
-  loaded files. The readout is concise (Position + attitude, Position only,
-  Coverage unknown …); hover, focus or click gives the full per-channel
-  detail, declared provenance ("source not specified" when none) and what
-  missing data means for the scene. No attitude model differs from missing
-  attitude data. Data coverage rows are part of the saved and shared layout.
+  loaded files. A composite model (Cassini's arcs from the Sun to Saturn)
+  composes its arcs' inventories, each with its own active centre, so the
+  rows follow the arcs rather than one static parent. Statuses are plain:
+  Loaded, Declared, Not loaded, Loading, Failed, No data, Coverage unknown.
+  The readout at the inspected time comes from the universe's own
+  availability answer (`stateAvailability`), not from geometry sampling;
+  click it for the per-channel detail and declared provenance ("source not
+  specified" when none). Expanded, each channel draws one plot and the
+  entity row is a header only. Nothing claims what the renderer does with
+  the data. No attitude model differs from missing attitude data. Data
+  coverage rows are part of the saved and shared layout.
+- **Profiles.** A streamed profile still computing its exact samples says
+  so in the readout rail ("Computing 37%"), never over the trace and never
+  100% before every sample is in; the trace breaks at gaps.
 - **Window-limited tracks.** A plugin or host track whose records can only
   be fetched over a bounded window declares `bounded` (`PluginTimelineTrack`):
   it is never asked for more than `maxSpan` at once or for the whole
   mission, the navigator counts what is loaded ("3 of 12 loaded · 340
   known"), Previous / Next past the loaded span ask its `neighbor`
   (cancelled by the next step, failures shown beside the navigator), and its
-  selection is kept while the window moves away. Eager tracks are unchanged.
+  selection is kept while the window moves away. A provider that fails for
+  a window stays listed and says so on its row, and the overview tints that
+  span as failed: unknown, which is neither "not asked" nor "none found".
+  Eager tracks are unchanged.
 
 ## Adding an analysis surface
 

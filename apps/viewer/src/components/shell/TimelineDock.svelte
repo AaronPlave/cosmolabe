@@ -35,6 +35,7 @@
   import ProfileRow from './ProfileRow.svelte';
   import TimelineNavigator from './TimelineNavigator.svelte';
   import MissionOverview, { type OverviewTip } from './MissionOverview.svelte';
+  import { isOverviewPhase, overviewMilestone, OVERVIEW_WEIGHT } from '../../lib/mission-overview';
   import TimelineTrackManager from './TimelineTrackManager.svelte';
   import EventLane from './EventLane.svelte';
   import PluginTrackLane from './PluginTrackLane.svelte';
@@ -1100,12 +1101,13 @@
   // viewport only.
   const overviewInput = $derived.by(() => {
     const activities = vs.activities;
-    const phases = activities.filter(a => a.kind === 'phase').map(a => ({ id: a.id, label: a.name, start: a.start, end: a.end }));
-    const pointLike = activities.filter(a => a.kind !== 'phase' && (a.temporality === 'instant' || a.end - a.start <= baseRange * 0.002));
+    // Phases are bands; milestones follow the overview policy in
+    // `overviewMilestone` (catalog priority, then authored, then computed).
+    const phases = activities.filter(isOverviewPhase).map(a => ({ id: a.id, label: a.name, start: a.start, end: a.end }));
     const events = visibleTimelineEvents().filter(e => e.kind !== 'mission-activity');
     const encounters = [
-      ...pointLike.map(a => ({ id: `activity:${a.id}`, label: a.name, et: a.start, weight: a.outcome?.status === 'failed' ? 2 : 1 })),
-      ...events.map(e => ({ id: `event:${eventKey(e)}`, label: e.label, et: eventStart(e), weight: 1 })),
+      ...activities.map(a => overviewMilestone(a, vs.scrubBaseMax - vs.scrubBaseMin)).filter(m => m != null),
+      ...events.map(e => ({ id: `event:${eventKey(e)}`, label: e.label, et: eventStart(e), weight: OVERVIEW_WEIGHT.event })),
     ];
     const bounded = pluginTracks.filter(t => t.track.bounded);
     // The overview's domain is the stable reference range: the catalog's
