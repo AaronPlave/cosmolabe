@@ -8,91 +8,103 @@
   "runs": [
     {
       "label": "cold",
-      "sceneSeconds": 34.7,
-      "readySeconds": 43.7,
+      "sceneSeconds": 10.8,
+      "readySeconds": 22.9,
       "transferMB": {
-        "application": 2.9,
         "other": 0.2,
+        "application": 2.9,
         "textures": 17.9,
         "models": 35.8,
-        "kernels": 176.3
+        "kernels": 13
       },
       "trails": {
-        "arcs": 28,
-        "points": 260725,
-        "totalMs": 10793,
+        "arcs": 2,
+        "points": 11968,
+        "totalMs": 413,
         "slowest": {
           "arc": "Europa Clipper arc27",
-          "points": 210901,
-          "ms": 8782
+          "points": 5984,
+          "ms": 400
         }
       },
       "memory": {
-        "pageHeapMB": 17.6,
+        "pageHeapMB": 20,
         "pageWasmMB": 167.8,
-        "workers": 1,
-        "workerWasmMB": [
-          167.8
-        ]
+        "workers": 0,
+        "workerWasmMB": []
       },
       "memoryAfterSeeks": {
-        "pageHeapMB": 19.1,
+        "pageHeapMB": 21.6,
         "pageWasmMB": 167.8,
-        "workers": 1,
-        "workerWasmMB": [
-          167.8
-        ]
+        "workers": 0,
+        "workerWasmMB": []
       }
     },
     {
       "label": "warm",
-      "sceneSeconds": 33.9,
-      "readySeconds": 43.7,
+      "sceneSeconds": 10.5,
+      "readySeconds": 21.1,
       "transferMB": {
         "other": 0.2,
         "application": 1.4,
-        "textures": 0.2,
-        "models": 35.7,
-        "kernels": 153.7
+        "textures": 17.9,
+        "models": 35.8,
+        "kernels": 2.5
       },
       "trails": {
-        "arcs": 28,
-        "points": 260725,
-        "totalMs": 10736,
+        "arcs": 2,
+        "points": 11968,
+        "totalMs": 321,
         "slowest": {
           "arc": "Europa Clipper arc27",
-          "points": 210901,
-          "ms": 8759
+          "points": 5984,
+          "ms": 308
         }
       },
       "memory": {
-        "pageHeapMB": 17.7,
+        "pageHeapMB": 19.9,
         "pageWasmMB": 167.8,
-        "workers": 1,
-        "workerWasmMB": [
-          167.8
-        ]
+        "workers": 0,
+        "workerWasmMB": []
       }
     }
   ],
   "seeks": {
     "count": 40,
-    "medianMs": 551.1,
-    "p95Ms": 736.1,
-    "worstMs": 1458.4
+    "first": {
+      "medianMs": 1748.8,
+      "p95Ms": 2700,
+      "worstMs": 2867
+    },
+    "again": {
+      "medianMs": 1716.4,
+      "p95Ms": 2231.1,
+      "worstMs": 3186.3
+    }
   },
-  "afterSwitch": {
-    "to": "Solar System",
-    "before": {
-      "pageHeapMB": 17.7,
+  "search": {
+    "status": "complete",
+    "found": 8,
+    "seconds": 6.5,
+    "memory": {
+      "pageHeapMB": 23.5,
       "pageWasmMB": 167.8,
       "workers": 1,
       "workerWasmMB": [
         167.8
       ]
+    }
+  },
+  "afterSwitch": {
+    "to": "Solar System",
+    "before": {
+      "pageHeapMB": 20,
+      "pageWasmMB": 167.8,
+      "workers": 0,
+      "workerWasmMB": []
     },
     "after": {
-      "pageHeapMB": 24,
+      "pageHeapMB": 26.6,
       "pageWasmMB": 335.6,
       "workers": 1,
       "workerWasmMB": [

@@ -134,6 +134,8 @@ To compare with loading everything at once, write that version of the catalog be
 node scripts/build-europa-clipper-streaming.mjs eager apps/viewer/test-catalogs/europa-clipper-eager.json
 ```
 
+The last results for both are the `load-*.json` files in [validation/europa-clipper](validation/europa-clipper/). Loading by time opens the scene in about half the time, and each seek takes about three times as long.
+
 The mobile run is a phone-sized window on a slowed desktop. It cannot show a phone's memory limit, so check a real phone too. With the kernels published, a computer on the same Wi-Fi can serve the viewer:
 
 ```bash

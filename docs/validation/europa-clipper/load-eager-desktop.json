@@ -1,0 +1,125 @@
+{
+  "catalog": "test-catalogs/europa-clipper-eager",
+  "mobile": false,
+  "browser": "Chromium 159.0.8154.112",
+  "processor": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "server": "http://localhost:4173",
+  "date": "2026-12-22",
+  "runs": [
+    {
+      "label": "cold",
+      "sceneSeconds": 12.7,
+      "readySeconds": 17.5,
+      "transferMB": {
+        "other": 0.2,
+        "application": 2.9,
+        "textures": 17.9,
+        "models": 35.8,
+        "kernels": 172.8
+      },
+      "trails": {
+        "arcs": 28,
+        "points": 149824,
+        "totalMs": 2112,
+        "slowest": {
+          "arc": "Europa Clipper arc27",
+          "points": 100000,
+          "ms": 1692
+        }
+      },
+      "memory": {
+        "pageHeapMB": 18.6,
+        "pageWasmMB": 167.8,
+        "workers": 1,
+        "workerWasmMB": [
+          167.8
+        ]
+      },
+      "memoryAfterSeeks": {
+        "pageHeapMB": 19.6,
+        "pageWasmMB": 167.8,
+        "workers": 1,
+        "workerWasmMB": [
+          167.8
+        ]
+      }
+    },
+    {
+      "label": "warm",
+      "sceneSeconds": 11.2,
+      "readySeconds": 14.8,
+      "transferMB": {
+        "other": 0.2,
+        "application": 1.4,
+        "textures": 0.2,
+        "models": 35.7,
+        "kernels": 148.5
+      },
+      "trails": {
+        "arcs": 28,
+        "points": 149824,
+        "totalMs": 2206,
+        "slowest": {
+          "arc": "Europa Clipper arc27",
+          "points": 100000,
+          "ms": 1845
+        }
+      },
+      "memory": {
+        "pageHeapMB": 18.5,
+        "pageWasmMB": 167.8,
+        "workers": 1,
+        "workerWasmMB": [
+          167.8
+        ]
+      }
+    }
+  ],
+  "seeks": {
+    "count": 40,
+    "first": {
+      "medianMs": 194.1,
+      "p95Ms": 329.6,
+      "worstMs": 1133.5
+    },
+    "again": {
+      "medianMs": 170.8,
+      "p95Ms": 273.6,
+      "worstMs": 349.3
+    }
+  },
+  "search": {
+    "status": "complete",
+    "found": 8,
+    "seconds": 5.8,
+    "memory": {
+      "pageHeapMB": 20.2,
+      "pageWasmMB": 167.8,
+      "workers": 2,
+      "workerWasmMB": [
+        167.8,
+        167.8
+      ]
+    }
+  },
+  "afterSwitch": {
+    "to": "Solar System",
+    "before": {
+      "pageHeapMB": 18.6,
+      "pageWasmMB": 167.8,
+      "workers": 1,
+      "workerWasmMB": [
+        167.8
+      ]
+    },
+    "after": {
+      "pageHeapMB": 23.5,
+      "pageWasmMB": 335.6,
+      "workers": 1,
+      "workerWasmMB": [
+        167.8
+      ]
+    }
+  },
+  "errors": []
+}
