@@ -35,8 +35,12 @@ describe('streamed viewpoint gate', () => {
     from: { kind: 'axis', axis: '-Z', frame: 'LRO_LROCNACL' } } as const;
 
   function setup(views: Record<string, { epoch?: number; definition?: ViewpointDefinition }>) {
-    vi.stubGlobal('requestAnimationFrame', () => 1);
-    vi.stubGlobal('cancelAnimationFrame', () => {});
+    // Drive the clock's real playback loop one animation frame at a time.
+    let frame: FrameRequestCallback | undefined;
+    let wall = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => wall);
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frame = callback; return 1; });
+    vi.stubGlobal('cancelAnimationFrame', () => { frame = undefined; });
     const clock = new TimeController(100);
     let cameraReady = false;
     const buffer: (() => void)[] = [];
@@ -48,8 +52,13 @@ describe('streamed viewpoint gate', () => {
       onBufferChange: (listener) => buffer.push(listener),
     });
     const cameraArrives = () => { cameraReady = true; buffer.forEach(fn => fn()); };
-    /** What playback does every frame. */
-    const tick = (dt = 1) => clock.setTime(clock.et + dt);
+    /** One playback frame, a second of wall time later. */
+    const tick = () => {
+      wall += 1000;
+      const next = frame;
+      frame = undefined;
+      next?.(wall);
+    };
     return { clock, go, apply, cameraArrives, tick };
   }
 
@@ -59,7 +68,9 @@ describe('streamed viewpoint gate', () => {
       clock.play();
       expect(go('Boresight', { animate: true })).toBe(true);
       expect(apply).not.toHaveBeenCalled();
+      const before = clock.et;
       for (let i = 0; i < 5; i++) tick(); // the old gate abandoned the view here
+      expect(clock.et).toBeGreaterThan(before);
       expect(clock.playing).toBe(true); // playback is left alone
       expect(apply).not.toHaveBeenCalled();
       cameraArrives();
@@ -68,6 +79,7 @@ describe('streamed viewpoint gate', () => {
       expect(apply).toHaveBeenCalledOnce();
     } finally {
       vi.unstubAllGlobals();
+      vi.restoreAllMocks();
     }
   });
 
@@ -83,6 +95,7 @@ describe('streamed viewpoint gate', () => {
       expect(clock.playing).toBe(true);
     } finally {
       vi.unstubAllGlobals();
+      vi.restoreAllMocks();
     }
   });
 
@@ -97,6 +110,52 @@ describe('streamed viewpoint gate', () => {
       expect(clock.playing).toBe(true);
     } finally {
       vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('lets a deliberate seek supersede a timeless view, while playback ticks do not', () => {
+    try {
+      const { clock, go, apply, cameraArrives, tick } = setup({ Boresight: { definition: boresight } });
+      clock.play();
+      go('Boresight');
+      tick();
+      clock.setTime(5000); // the user seeks
+      cameraArrives();
+      expect(apply).not.toHaveBeenCalled();
+      expect(clock.playing).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('resumes the playback a dated view paused when an immediately available view replaces it', () => {
+    try {
+      const { clock, go, apply } = setup({ Dated: { epoch: 500, definition: boresight },
+        Overview: { definition: { name: 'Overview', center: 'Moon', distance: 6000 } } });
+      clock.play();
+      go('Dated');
+      expect(clock.playing).toBe(false);
+      expect(go('Overview')).toBe(true);
+      expect(apply.mock.calls.map(([name]) => name)).toEqual(['Overview']);
+      expect(clock.playing).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('leaves playback paused when the user had it paused', () => {
+    try {
+      const { clock, go } = setup({ Dated: { epoch: 500, definition: boresight },
+        Overview: { definition: { name: 'Overview', center: 'Moon', distance: 6000 } } });
+      go('Dated');
+      go('Overview');
+      expect(clock.playing).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
     }
   });
 
@@ -109,6 +168,7 @@ describe('streamed viewpoint gate', () => {
       expect(apply.mock.calls.map(([name]) => name)).toEqual(['Overview']);
     } finally {
       vi.unstubAllGlobals();
+      vi.restoreAllMocks();
     }
   });
 });

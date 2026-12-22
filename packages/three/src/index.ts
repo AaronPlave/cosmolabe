@@ -81,7 +81,7 @@ export { SpatialRelationshipLayer, type SpatialInteraction } from './SpatialRela
 
 // Controls
 export { TimeController, rateLabel } from './controls/TimeController.js';
-export type { TimeListener } from './controls/TimeController.js';
+export type { TimeListener, TimeRequestListener, TimeRequestSource } from './controls/TimeController.js';
 export { CameraController, SURFACE_PIVOT_CLEARANCE_KM, surfaceAttitude } from './controls/CameraController.js';
 export type {
   CameraFlight, CameraFlightOutcome, CameraViewpoint, FlightPath, FlyToOptions, ViewpointPose,

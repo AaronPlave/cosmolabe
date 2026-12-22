@@ -100,7 +100,7 @@ export interface ViewpointClock {
   setTime(et: number): void;
   play(): void;
   pause(): void;
-  onRequest(listener: (et: number) => void): unknown;
+  onRequest(listener: (et: number, source: 'seek' | 'playback' | 'retry') => void): unknown;
   onTimeChange(listener: (et: number) => void): unknown;
 }
 
@@ -111,12 +111,14 @@ export interface ViewpointClock {
  * - A timeless viewpoint (no epoch of its own) needing attitude waits at
  *   whatever epoch the clock shows: playback keeps running, and the view is
  *   applied at the first displayed epoch whose positions and frames are ready.
- *   Clock requests do not cancel it, because playback makes one every frame.
+ *   Playback ticks do not cancel it; a deliberate seek does.
  * - A viewpoint with its own epoch seeks there. Playback is paused while it
  *   waits (an ordinary tick would otherwise move the clock off the epoch) and
  *   resumed once it is applied, fails, or is superseded. Any other clock
  *   request -- the user seeking or pressing play -- supersedes it.
- * - Another viewpoint supersedes either kind.
+ * - Another viewpoint supersedes either kind, and inherits the playback the
+ *   waiting view paused: it is resumed whether the new view applies at once,
+ *   fails or waits in turn.
  */
 export function gateStreamedViewpoints<O extends object>(opts: {
   clock: ViewpointClock;
@@ -137,8 +139,11 @@ export function gateStreamedViewpoints<O extends object>(opts: {
     if (pending === p) pending = null;
     if (p.resume && !clock.playing && pending === null) clock.play();
   };
-  clock.onRequest((et) => {
-    if (pending && pending.epoch !== null && et !== pending.epoch) settle(pending);
+  clock.onRequest((et, source) => {
+    if (!pending) return;
+    // Dated: playback is paused for it, so any move off its epoch is deliberate.
+    // Timeless: only a seek is; playback ticks and held-epoch retries are not.
+    if (pending.epoch !== null ? et !== pending.epoch : source === 'seek') settle(pending);
   });
   const tryApply = () => {
     const p = pending;
@@ -157,24 +162,27 @@ export function gateStreamedViewpoints<O extends object>(opts: {
     // A viewpoint that replaces a waiting one inherits its paused playback.
     const resume = !!pending?.resume;
     pending = null;
+    /** Settled at once (applied or failed): give back playback a replaced view paused. */
+    const now = (result: boolean) => {
+      if (resume && !clock.playing) clock.play();
+      return result;
+    };
     const frames = viewpointAttitudeFrames(opts.attitude, view?.definition);
     const epoch = view?.epoch;
     if (epoch === undefined) {
-      if (!frames) return opts.apply(name, applyOpts);
+      if (!frames) return now(opts.apply(name, applyOpts));
       const readiness = opts.readiness(clock.et, frames);
-      if (readiness !== 'pending') {
-        if (resume && !clock.playing) clock.play();
-        return readiness === 'ready' ? opts.apply(name, applyOpts) : false;
-      }
-      pending = { name, epoch: null, frames, applyOpts, resume };
+      if (readiness !== 'pending') return now(readiness === 'ready' ? opts.apply(name, applyOpts) : false);
+      if (resume && !clock.playing) clock.play(); // a timeless view waits with playback running
+      pending = { name, epoch: null, frames, applyOpts, resume: false };
       return true;
     }
-    if (!frames && opts.positionsReady(epoch)) return opts.apply(name, applyOpts);
+    if (!frames && opts.positionsReady(epoch)) return now(opts.apply(name, applyOpts));
     const readiness = opts.readiness(epoch, frames);
-    if (readiness === 'ready') return opts.apply(name, applyOpts);
+    if (readiness === 'ready') return now(opts.apply(name, applyOpts));
     if (readiness === 'failed') {
       clock.setTime(epoch);
-      return false;
+      return now(false);
     }
     const p: Pending = { name, epoch, frames, applyOpts, resume: resume || clock.playing };
     clock.pause();
