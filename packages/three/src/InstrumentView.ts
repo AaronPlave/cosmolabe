@@ -382,9 +382,9 @@ export class InstrumentView {
     const tanH = Math.tan((hFovDeg / 2) * Math.PI / 180);
     const tanV = Math.tan((vFovDeg / 2) * Math.PI / 180);
 
-    // Build camera-convention orthonormal frame around boresight.
-    // Must match THREE.js camera axes: right=+X, up=+Y when looking along boresight.
-    // right = worldUp × boresight (not boresight × worldUp, which gives the opposite sign)
+    // The camera looks along the boresight with `up` up, so its image right is
+    // boresight × up, the opposite of the instrument's own `right`. An outline
+    // that is not symmetric comes out mirrored without this.
     const { right, up, boresight: bsN } = boresightAxes(fov.boresight);
 
     if (fov.shape === 'CIRCLE' && fov.bounds.length >= 1) {
@@ -407,7 +407,7 @@ export class InstrumentView {
       const vComp = v[0] * up[0] + v[1] * up[1] + v[2] * up[2];
       const ndcX = (hComp / along - tanCH) / tanH;
       const ndcY = (vComp / along - tanCV) / tanV;
-      return [(ndcX + 1) / 2, (1 - ndcY) / 2];
+      return [(1 - ndcX) / 2, (1 - ndcY) / 2];
     });
     return { kind: 'polygon', points };
   }
