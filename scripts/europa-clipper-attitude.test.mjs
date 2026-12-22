@@ -54,7 +54,9 @@ describe('Europa Clipper pointing selection', () => {
 /** Made-up pointing with a slow drift, a fast turn and a telemetry gap, written and read by CSPICE. */
 describe('Europa Clipper pointing reduction', () => {
   const kernels = new URL('../apps/viewer/test-catalogs/kernels/', import.meta.url);
-  const text = ['naif0012.tls', 'europa-clipper/clipper_v16.tf', 'europa-clipper/europaclipper_00227.tsc'];
+  // The versions change when the kernels are refreshed, so take them from the selection.
+  const { text: selected } = JSON.parse(readFileSync(new URL('europa-clipper-kernels.json', import.meta.url), 'utf8'));
+  const text = ['naif0012.tls', ...selected.filter(k => /^clipper_v\d+\.tf$|\.tsc$/.test(k.name)).map(k => `europa-clipper/${k.name}`)];
   const ANGLE = 0.005 * Math.PI / 180, LIMITS = { angle: ANGLE, rate: 2e-4 };
   const fresh = async () => {
     const s = await createSpiceBindings();

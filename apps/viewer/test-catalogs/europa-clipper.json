@@ -1,20 +1,20 @@
 {
   "name": "Europa Clipper — Launch to Jupiter",
   "version": "2.0",
-  "defaultTime": "2031-03-06T12:00:00Z",
-  "defaultViewpoint": "Track Clipper",
+  "defaultTime": "2031-03-07T02:39:52Z",
+  "defaultViewpoint": "First Europa flyby (2031-03-07)",
   "require": [
     "base/naif.json"
   ],
   "spiceKernels": [
-    "kernels/europa-clipper/clipper_v16.tf",
+    "kernels/europa-clipper/clipper_v17.tf",
     "kernels/europa-clipper/clipper_dyn_v06.tf",
-    "kernels/europa-clipper/europaclipper_00227.tsc",
-    "kernels/europa-clipper/gm_de440.tpc",
-    "kernels/europa-clipper/clipper_eis_v06.ti",
-    "kernels/europa-clipper/clipper_ethemis_v06.ti",
+    "kernels/europa-clipper/europaclipper_00418.tsc",
+    "kernels/europa-clipper/clipper_eis_v07.ti",
+    "kernels/europa-clipper/clipper_ethemis_v07.ti",
     "kernels/europa-clipper/clipper_mise_v05.ti",
-    "kernels/europa-clipper/clipper_uvs_v07.ti",
+    "kernels/europa-clipper/clipper_uvs_v09.ti",
+    "kernels/europa-clipper/gm_de440.tpc",
     "models/clipper-illustrative-frames.tf",
     {
       "url": "kernels/europa-clipper/ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
@@ -125,6 +125,16 @@
       "url": "kernels/europa-clipper/trj_261001-261112-dco2611191008-cruise018-reconstruct-OD098-v1.bsp",
       "label": "Trajectory OD098 (reconstructed)",
       "size": 1123304
+    },
+    {
+      "url": "kernels/europa-clipper/clipper-attitude-planned.bc",
+      "label": "Planned pointing, reduced",
+      "size": 281600
+    },
+    {
+      "url": "kernels/europa-clipper/clipper-attitude-flown.bc",
+      "label": "Flown pointing, reduced",
+      "size": 8065024
     }
   ],
   "items": [
@@ -208,6 +218,15 @@
       "latitude": 15,
       "longitude": 30,
       "time": "2032-09-29T15:51:28Z"
+    },
+    {
+      "name": "Tour overview (2033-05-27)",
+      "type": "Viewpoint",
+      "center": "Jupiter",
+      "distance": 9000000,
+      "latitude": 60,
+      "longitude": 0,
+      "time": "2033-05-27T16:03:49Z"
     },
     {
       "name": "Jupiter System Overview",
@@ -519,8 +538,8 @@
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
-            "duration": "1y",
-            "visible": true
+            "visible": true,
+            "duration": "1y"
           }
         },
         {
@@ -536,8 +555,8 @@
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
-            "duration": "1y",
-            "visible": true
+            "visible": true,
+            "duration": "1y"
           }
         },
         {
@@ -553,8 +572,8 @@
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
-            "duration": "1y",
-            "visible": true
+            "visible": true,
+            "duration": "1y"
           }
         },
         {
@@ -570,8 +589,8 @@
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
-            "duration": "1y",
-            "visible": true
+            "visible": true,
+            "duration": "1y"
           }
         },
         {
@@ -587,8 +606,8 @@
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
-            "duration": "1y",
-            "visible": true
+            "visible": true,
+            "duration": "1y"
           }
         },
         {
@@ -604,8 +623,8 @@
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
-            "duration": "1y",
-            "visible": true
+            "visible": true,
+            "duration": "1y"
           }
         },
         {
@@ -621,8 +640,8 @@
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
-            "duration": "1y",
-            "visible": true
+            "visible": true,
+            "duration": "1y"
           }
         },
         {
@@ -638,8 +657,8 @@
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
-            "duration": "1y",
-            "visible": true
+            "visible": true,
+            "duration": "1y"
           }
         },
         {
@@ -655,8 +674,8 @@
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
-            "duration": "1y",
-            "visible": true
+            "visible": true,
+            "duration": "1y"
           }
         },
         {
@@ -672,8 +691,8 @@
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
-            "duration": "1y",
-            "visible": true
+            "visible": true,
+            "duration": "1y"
           }
         },
         {
@@ -689,8 +708,8 @@
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
-            "duration": "1y",
-            "visible": true
+            "visible": true,
+            "duration": "1y"
           }
         },
         {
@@ -706,8 +725,8 @@
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
-            "duration": "1y",
-            "visible": true
+            "visible": true,
+            "duration": "1y"
           }
         },
         {
@@ -723,8 +742,8 @@
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
-            "duration": "1y",
-            "visible": true
+            "visible": true,
+            "duration": "1y"
           }
         },
         {
@@ -740,8 +759,8 @@
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
-            "duration": "1y",
-            "visible": true
+            "visible": true,
+            "duration": "1y"
           }
         },
         {
@@ -757,8 +776,8 @@
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
-            "duration": "1y",
-            "visible": true
+            "visible": true,
+            "duration": "1y"
           }
         },
         {
@@ -774,8 +793,8 @@
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
-            "duration": "1y",
-            "visible": true
+            "visible": true,
+            "duration": "1y"
           }
         },
         {
@@ -791,8 +810,8 @@
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
-            "duration": "1y",
-            "visible": true
+            "visible": true,
+            "duration": "1y"
           }
         },
         {
@@ -808,8 +827,8 @@
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
-            "duration": "1y",
-            "visible": true
+            "visible": true,
+            "duration": "1y"
           }
         },
         {
@@ -825,8 +844,8 @@
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
-            "duration": "1y",
-            "visible": true
+            "visible": true,
+            "duration": "1y"
           }
         },
         {
@@ -842,8 +861,8 @@
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
-            "duration": "1y",
-            "visible": true
+            "visible": true,
+            "duration": "1y"
           }
         },
         {
@@ -859,8 +878,8 @@
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
-            "duration": "1y",
-            "visible": true
+            "visible": true,
+            "duration": "1y"
           }
         },
         {
@@ -876,8 +895,8 @@
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
-            "duration": "1y",
-            "visible": true
+            "visible": true,
+            "duration": "1y"
           }
         },
         {
@@ -893,8 +912,8 @@
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
-            "duration": "1y",
-            "visible": true
+            "visible": true,
+            "duration": "1y"
           }
         },
         {
@@ -910,8 +929,8 @@
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
-            "duration": "1y",
-            "visible": true
+            "visible": true,
+            "duration": "1y"
           }
         },
         {
@@ -927,12 +946,12 @@
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
-            "duration": "1y",
-            "visible": true
+            "visible": true,
+            "duration": "1y"
           }
         },
         {
-          "description": "NAIF reference trajectory · planned, not flown",
+          "description": "NAIF reference trajectory · planned, not flown · starts 8,503 km from OD100",
           "center": "Sun",
           "startTime": 861192069.1856183,
           "endTime": 951825669.1853765,
@@ -944,14 +963,35 @@
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
-            "duration": "1y",
-            "visible": true
+            "visible": true,
+            "duration": "1y"
+          }
+        },
+        {
+          "description": "NAIF reference trajectory · planned, not flown",
+          "center": "Jupiter",
+          "startTime": 951825669.1853766,
+          "endTime": 956750170.8020736,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-159",
+            "center": "JUPITER"
+          },
+          "trajectoryPlot": {
+            "color": "#66ccff",
+            "fade": 0.5,
+            "visible": true,
+            "duration": "45d",
+            "lead": "15d",
+            "cacheToleranceKm": 0.0005,
+            "cacheMaxDeviationKm": 5,
+            "cachePoints": 300000
           }
         },
         {
           "description": "NAIF reference trajectory · planned, not flown · attitude is illustrative, facing Europa",
           "center": "Jupiter",
-          "startTime": 951825669.1853766,
+          "startTime": 956750170.8020737,
           "endTime": 1094143573.0131,
           "trajectory": {
             "type": "Spice",
@@ -959,15 +999,19 @@
             "center": "JUPITER"
           },
           "rotationModel": {
-            "type": "Nadir",
-            "target": "-159",
-            "center": "502"
+            "type": "Spice",
+            "bodyFrame": "EUROPAM_CG_E_POLE_NADIR",
+            "inertialFrame": "J2000"
           },
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
-            "duration": "1y",
-            "visible": true
+            "visible": true,
+            "duration": "45d",
+            "lead": "15d",
+            "cacheToleranceKm": 0.0005,
+            "cacheMaxDeviationKm": 5,
+            "cachePoints": 300000
           }
         }
       ],
@@ -1126,15 +1170,176 @@
               0.2
             ]
           }
+        },
+        {
+          "name": "Europa Clipper +X solar array",
+          "class": "spacecraft",
+          "attached": true,
+          "description": "Turns with NAIF array pointing where it exists, and sits in the frame kernel’s zero position through gaps in it. In the Jupiter tour the array angle is illustrative.",
+          "trajectoryFrame": {
+            "type": "BodyFixed",
+            "body": "Europa Clipper"
+          },
+          "arcs": [
+            {
+              "startTime": 782197783.0723654,
+              "endTime": 956750170.8020736,
+              "trajectoryFrame": {
+                "type": "BodyFixed",
+                "body": "Europa Clipper"
+              },
+              "trajectory": {
+                "type": "FixedPoint",
+                "position": [
+                  0,
+                  0,
+                  0.00176
+                ]
+              },
+              "rotationModel": {
+                "type": "Spice",
+                "bodyFrame": "EUROPAM_SA+X",
+                "inertialFrame": "J2000",
+                "fallbackFrame": "EUROPAM_SA_BASE"
+              }
+            },
+            {
+              "startTime": 956750170.8020737,
+              "endTime": 1094143573.0131,
+              "trajectoryFrame": {
+                "type": "BodyFixed",
+                "body": "Europa Clipper"
+              },
+              "trajectory": {
+                "type": "FixedPoint",
+                "position": [
+                  0,
+                  0,
+                  0.00176
+                ]
+              },
+              "rotationModel": {
+                "type": "Spice",
+                "bodyFrame": "COSMOLABE_CLIPPER_ARRAYS",
+                "inertialFrame": "J2000"
+              }
+            }
+          ],
+          "geometry": {
+            "type": "Mesh",
+            "source": "models/clipper-array-plus-x.gltf",
+            "requireAttitude": true
+          },
+          "label": {
+            "visible": false
+          },
+          "trajectoryPlot": {
+            "visible": false
+          }
+        },
+        {
+          "name": "Europa Clipper -X solar array",
+          "class": "spacecraft",
+          "attached": true,
+          "description": "Turns with NAIF array pointing where it exists, and sits in the frame kernel’s zero position through gaps in it. In the Jupiter tour the array angle is illustrative.",
+          "trajectoryFrame": {
+            "type": "BodyFixed",
+            "body": "Europa Clipper"
+          },
+          "arcs": [
+            {
+              "startTime": 782197783.0723654,
+              "endTime": 956750170.8020736,
+              "trajectoryFrame": {
+                "type": "BodyFixed",
+                "body": "Europa Clipper"
+              },
+              "trajectory": {
+                "type": "FixedPoint",
+                "position": [
+                  0,
+                  0,
+                  0.00176
+                ]
+              },
+              "rotationModel": {
+                "type": "Spice",
+                "bodyFrame": "EUROPAM_SA-X",
+                "inertialFrame": "J2000",
+                "fallbackFrame": "EUROPAM_SA_BASE"
+              }
+            },
+            {
+              "startTime": 956750170.8020737,
+              "endTime": 1094143573.0131,
+              "trajectoryFrame": {
+                "type": "BodyFixed",
+                "body": "Europa Clipper"
+              },
+              "trajectory": {
+                "type": "FixedPoint",
+                "position": [
+                  0,
+                  0,
+                  0.00176
+                ]
+              },
+              "rotationModel": {
+                "type": "Spice",
+                "bodyFrame": "COSMOLABE_CLIPPER_ARRAYS",
+                "inertialFrame": "J2000"
+              }
+            }
+          ],
+          "geometry": {
+            "type": "Mesh",
+            "source": "models/clipper-array-minus-x.gltf",
+            "requireAttitude": true
+          },
+          "label": {
+            "visible": false
+          },
+          "trajectoryPlot": {
+            "visible": false
+          }
         }
-      ]
+      ],
+      "trajectoryOverview": {
+        "label": "Whole mission path, sampled from the kernels for display",
+        "frame": "J2000",
+        "segments": [
+          {
+            "center": "Sun",
+            "trajectory": {
+              "type": "InterpolatedStates",
+              "source": "data/europa-clipper-overview/cruise.xyzv"
+            },
+            "fadeNear": 20000
+          },
+          {
+            "center": "Jupiter",
+            "trajectory": {
+              "type": "InterpolatedStates",
+              "source": "data/europa-clipper-overview/tour.xyzv"
+            },
+            "fadeNear": 2000,
+            "showBeyond": 3000000
+          }
+        ],
+        "color": [
+          0.4,
+          0.8,
+          1
+        ],
+        "opacity": 0.3
+      }
     }
   ],
   "activities": [
     {
       "version": 1,
       "id": "clipper:launch",
-      "name": "Launch",
+      "name": "Launch (positions start at 17:08 UTC)",
       "kind": "other",
       "vehicle": "Europa Clipper",
       "mission": "Europa Clipper",
@@ -1142,14 +1347,36 @@
       "timeSystem": "UTC",
       "start": "2024-10-14T16:06:00Z",
       "end": "2024-10-14T16:06:00Z",
-      "body": "Earth",
       "group": "Mission phases",
+      "body": "Earth",
       "provenance": {
         "source": "https://science.nasa.gov/mission/europa-clipper/",
         "version": "2026-12",
         "authority": "authored",
         "timing": "estimated",
-        "limitations": "Reported liftoff. The first position in the trajectory kernels is later, after separation."
+        "limitations": "Reported liftoff. NAIF’s first position is at 17:08 UTC, after separation, so there is no spacecraft to show at this moment."
+      }
+    },
+    {
+      "version": 1,
+      "id": "clipper:first-position",
+      "name": "First published position",
+      "kind": "other",
+      "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "instant",
+      "timeSystem": "ET",
+      "start": 782197783.0723654,
+      "end": 782197783.0723654,
+      "group": "Mission phases",
+      "body": "Earth",
+      "showInSummary": false,
+      "provenance": {
+        "source": "trj_241014-241103-dco2410142047-postLaunch-OD001-v1.bsp",
+        "version": "OD001",
+        "authority": "estimated",
+        "timing": "exact",
+        "limitations": "The start of the first trajectory file. Not a mission event."
       }
     },
     {
@@ -1160,18 +1387,18 @@
       "vehicle": "Europa Clipper",
       "mission": "Europa Clipper",
       "temporality": "interval",
-      "timeSystem": "UTC",
-      "start": "2024-10-14T17:08:33.890Z",
-      "end": "2030-04-11T00:00:00Z",
-      "body": "Sun",
+      "timeSystem": "ET",
+      "start": 782197783.0723654,
+      "end": 955368069.1856455,
       "group": "Mission phases",
+      "body": "Sun",
       "showInSummary": false,
       "provenance": {
         "source": "https://science.nasa.gov/mission/europa-clipper/",
         "version": "2026-12",
         "authority": "authored",
         "timing": "estimated",
-        "limitations": "From the first kernel state to the planned arrival date."
+        "limitations": "From the first published position to the planned arrival date."
       }
     },
     {
@@ -1182,11 +1409,11 @@
       "vehicle": "Europa Clipper",
       "mission": "Europa Clipper",
       "temporality": "instant",
-      "timeSystem": "UTC",
-      "start": "2030-04-11T00:00:00Z",
-      "end": "2030-04-11T00:00:00Z",
-      "body": "Jupiter",
+      "timeSystem": "ET",
+      "start": 955368069.1856455,
+      "end": 955368069.1856455,
       "group": "Mission phases",
+      "body": "Jupiter",
       "provenance": {
         "source": "https://science.nasa.gov/mission/europa-clipper/",
         "version": "2026-12",
@@ -1204,41 +1431,40 @@
       "vehicle": "Europa Clipper",
       "mission": "Europa Clipper",
       "temporality": "interval",
-      "timeSystem": "UTC",
-      "start": "2030-04-11T00:00:00Z",
-      "end": "2034-09-03T04:45:04Z",
-      "body": "Jupiter",
+      "timeSystem": "ET",
+      "start": 955368069.1856455,
+      "end": 1094143573.0131,
       "group": "Mission phases",
+      "body": "Jupiter",
       "showInSummary": false,
       "provenance": {
         "source": "https://science.nasa.gov/mission/europa-clipper/",
         "version": "2026-12",
         "authority": "authored",
         "timing": "estimated",
-        "limitations": "From the planned arrival date to the end of the reference trajectory. The tour has not been flown."
+        "limitations": "From the planned arrival date to the last position in the reference trajectory. The tour has not been flown."
       }
     },
     {
       "version": 1,
-      "id": "clipper:mars-1",
+      "id": "clipper:mars-assist",
       "name": "Mars gravity assist",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Mars",
-      "target": "Mars",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
       "start": 794123883.178,
       "end": 794123883.178,
+      "body": "Mars",
+      "target": "Mars",
+      "group": "Encounters",
       "provenance": {
         "source": "trj_250215-250726-dco2504160749-cruise006-final-OD055-v1.bsp",
         "version": "scripts/europa-clipper-kernels.json",
-        "authority": "observed",
-        "timing": "exact",
-        "limitations": "Closest approach computed from this kernel, without light time: 886 km above the reference spheroid at 11.2 km/s. Flybys are counted from the trajectory; the numbers are not mission designations.",
-        "uncertaintySeconds": 1
+        "authority": "estimated",
+        "timing": "estimated",
+        "limitations": "Computed closest approach, without light time: 886 km above the reference spheroid at 11.2 km/s. The kernel gives no navigation uncertainty. Pointing comes from flown data."
       },
       "references": {
         "viewpoint": "Mars gravity assist (2025-03-01)"
@@ -1246,25 +1472,24 @@
     },
     {
       "version": 1,
-      "id": "clipper:earth-1",
+      "id": "clipper:earth-assist",
       "name": "Earth gravity assist",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Earth",
-      "target": "Earth",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
       "start": 849600920.883,
       "end": 849600920.883,
+      "body": "Earth",
+      "target": "Earth",
+      "group": "Encounters",
       "provenance": {
         "source": "trj_260808-270417-dco2612090712-cruise021-predict-OD100-v1.bsp",
         "version": "scripts/europa-clipper-kernels.json",
-        "authority": "observed",
-        "timing": "exact",
-        "limitations": "Closest approach computed from this kernel, without light time: 3225 km above the reference spheroid at 14.7 km/s. Flybys are counted from the trajectory; the numbers are not mission designations.",
-        "uncertaintySeconds": 1
+        "authority": "estimated",
+        "timing": "estimated",
+        "limitations": "Computed closest approach, without light time: 3225 km above the reference spheroid at 14.7 km/s. The kernel gives no navigation uncertainty. Pointing comes from flown data."
       },
       "references": {
         "viewpoint": "Earth gravity assist (2026-12-03)"
@@ -1272,24 +1497,24 @@
     },
     {
       "version": 1,
-      "id": "clipper:ganymede-1",
-      "name": "Ganymede flyby 1 (planned)",
+      "id": "clipper:g00",
+      "name": "Ganymede flyby G00 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Ganymede",
-      "target": "Ganymede",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 955343541.881,
-      "end": 955343541.881,
+      "start": 955343541.88,
+      "end": 955343541.88,
+      "body": "Ganymede",
+      "target": "Ganymede",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 203 km above the reference spheroid at 9.2 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 203 km above the reference spheroid at 9.2 km/s. The kernel gives no navigation uncertainty. The published tour design has G00 11.5 minutes later. Pointing is planned, not flown."
       },
       "references": {
         "viewpoint": "First Ganymede flyby (2030-04-10)"
@@ -1297,90 +1522,90 @@
     },
     {
       "version": 1,
-      "id": "clipper:ganymede-2",
-      "name": "Ganymede flyby 2 (planned)",
+      "id": "clipper:g01",
+      "name": "Ganymede flyby G01 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Ganymede",
-      "target": "Ganymede",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 972871772.179,
-      "end": 972871772.179,
+      "start": 972871772.178,
+      "end": 972871772.178,
+      "body": "Ganymede",
+      "target": "Ganymede",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 250 km above the reference spheroid at 8.7 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 250 km above the reference spheroid at 8.7 km/s. The kernel gives no navigation uncertainty. The published tour design has G01 12.5 seconds earlier. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:ganymede-3",
-      "name": "Ganymede flyby 3 (planned)",
+      "id": "clipper:g02",
+      "name": "Ganymede flyby G02 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Ganymede",
-      "target": "Ganymede",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 978436160.915,
-      "end": 978436160.915,
+      "start": 978436160.917,
+      "end": 978436160.917,
+      "body": "Ganymede",
+      "target": "Ganymede",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 905 km above the reference spheroid at 8.7 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 905 km above the reference spheroid at 8.7 km/s. The kernel gives no navigation uncertainty. The published tour design has G02 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:ganymede-4",
-      "name": "Ganymede flyby 4 (planned)",
+      "id": "clipper:g03",
+      "name": "Ganymede flyby G03 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Ganymede",
-      "target": "Ganymede",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 981526647.695,
-      "end": 981526647.695,
+      "start": 981526647.694,
+      "end": 981526647.694,
+      "body": "Ganymede",
+      "target": "Ganymede",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 4038 km above the reference spheroid at 8.5 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 4038 km above the reference spheroid at 8.5 km/s. The kernel gives no navigation uncertainty. The published tour design has G03 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-1",
-      "name": "Europa flyby 1 (planned)",
+      "id": "clipper:e01",
+      "name": "Europa flyby E01 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "instant",
+      "timeSystem": "ET",
+      "start": 983889661.002,
+      "end": 983889661.002,
       "body": "Europa",
       "target": "Europa",
-      "mission": "Europa Clipper",
       "group": "Encounters",
-      "temporality": "instant",
-      "timeSystem": "ET",
-      "start": 983889661.004,
-      "end": 983889661.004,
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 630 km above the reference spheroid at 6.5 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 630 km above the reference spheroid at 6.5 km/s. The kernel gives no navigation uncertainty. The published tour design has E01 within a second of this time. No pointing is published for this time."
       },
       "references": {
         "viewpoint": "First Europa flyby (2031-03-07)"
@@ -1388,244 +1613,244 @@
     },
     {
       "version": 1,
-      "id": "clipper:europa-2",
-      "name": "Europa flyby 2 (planned)",
+      "id": "clipper:e02",
+      "name": "Europa flyby E02 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 985658652.613,
-      "end": 985658652.613,
+      "start": 985658652.611,
+      "end": 985658652.611,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 277 km above the reference spheroid at 6.6 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 277 km above the reference spheroid at 6.6 km/s. The kernel gives no navigation uncertainty. The published tour design has E02 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:ganymede-5",
-      "name": "Ganymede flyby 5 (planned)",
+      "id": "clipper:g04",
+      "name": "Ganymede flyby G04 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "instant",
+      "timeSystem": "ET",
+      "start": 987106571.144,
+      "end": 987106571.144,
       "body": "Ganymede",
       "target": "Ganymede",
-      "mission": "Europa Clipper",
       "group": "Encounters",
-      "temporality": "instant",
-      "timeSystem": "ET",
-      "start": 987106571.143,
-      "end": 987106571.143,
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 2603 km above the reference spheroid at 8 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 2603 km above the reference spheroid at 8 km/s. The kernel gives no navigation uncertainty. The published tour design has G04 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:ganymede-6",
-      "name": "Ganymede flyby 6 (planned)",
+      "id": "clipper:g05",
+      "name": "Ganymede flyby G05 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "instant",
+      "timeSystem": "ET",
+      "start": 988648984.185,
+      "end": 988648984.185,
       "body": "Ganymede",
       "target": "Ganymede",
-      "mission": "Europa Clipper",
       "group": "Encounters",
-      "temporality": "instant",
-      "timeSystem": "ET",
-      "start": 988648984.182,
-      "end": 988648984.182,
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 3016 km above the reference spheroid at 7.9 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 3016 km above the reference spheroid at 7.9 km/s. The kernel gives no navigation uncertainty. The published tour design has G05 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-3",
-      "name": "Europa flyby 3 (planned)",
+      "id": "clipper:e03",
+      "name": "Europa flyby E03 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 990925423.255,
-      "end": 990925423.255,
+      "start": 990925423.258,
+      "end": 990925423.258,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 50.3 km above the reference spheroid at 4.9 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 50.3 km above the reference spheroid at 4.9 km/s. The kernel gives no navigation uncertainty. The published tour design has E03 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-4",
-      "name": "Europa flyby 4 (planned)",
+      "id": "clipper:e04",
+      "name": "Europa flyby E04 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 992765124.995,
-      "end": 992765124.995,
+      "start": 992765124.992,
+      "end": 992765124.992,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 50.2 km above the reference spheroid at 4.9 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 50.2 km above the reference spheroid at 4.9 km/s. The kernel gives no navigation uncertainty. The published tour design has E04 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-5",
-      "name": "Europa flyby 5 (planned)",
+      "id": "clipper:e05",
+      "name": "Europa flyby E05 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
       "start": 994605310.696,
       "end": 994605310.696,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 50.8 km above the reference spheroid at 4.8 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 50.8 km above the reference spheroid at 4.8 km/s. The kernel gives no navigation uncertainty. The published tour design has E05 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-6",
-      "name": "Europa flyby 6 (planned)",
+      "id": "clipper:e06",
+      "name": "Europa flyby E06 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
       "start": 996446629.344,
       "end": 996446629.344,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 36.1 km above the reference spheroid at 4.8 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 36.1 km above the reference spheroid at 4.8 km/s. The kernel gives no navigation uncertainty. The published tour design has E06 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-7",
-      "name": "Europa flyby 7 (planned)",
+      "id": "clipper:e07",
+      "name": "Europa flyby E07 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 998287959.309,
-      "end": 998287959.309,
+      "start": 998287959.305,
+      "end": 998287959.305,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 86 km above the reference spheroid at 4.8 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 86 km above the reference spheroid at 4.8 km/s. The kernel gives no navigation uncertainty. The published tour design has E07 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-8",
-      "name": "Europa flyby 8 (planned)",
+      "id": "clipper:e08",
+      "name": "Europa flyby E08 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1000129259.843,
-      "end": 1000129259.843,
+      "start": 1000129259.84,
+      "end": 1000129259.84,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 50.5 km above the reference spheroid at 4.8 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 50.5 km above the reference spheroid at 4.8 km/s. The kernel gives no navigation uncertainty. The published tour design has E08 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-9",
-      "name": "Europa flyby 9 (planned)",
+      "id": "clipper:e09",
+      "name": "Europa flyby E09 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1001970660.568,
-      "end": 1001970660.568,
+      "start": 1001970660.57,
+      "end": 1001970660.57,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 100 km above the reference spheroid at 4.8 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 100 km above the reference spheroid at 4.8 km/s. The kernel gives no navigation uncertainty. The published tour design has E09 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-10",
-      "name": "Europa flyby 10 (planned)",
+      "id": "clipper:e10",
+      "name": "Europa flyby E10 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1003830456.805,
-      "end": 1003830456.805,
+      "start": 1003830456.802,
+      "end": 1003830456.802,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 25.1 km above the reference spheroid at 4.8 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 25.1 km above the reference spheroid at 4.8 km/s. The kernel gives no navigation uncertainty. The published tour design has E10 within a second of this time. No pointing is published for this time."
       },
       "references": {
         "viewpoint": "Closest Europa flyby (2031-10-23)"
@@ -1633,376 +1858,376 @@
     },
     {
       "version": 1,
-      "id": "clipper:europa-11",
-      "name": "Europa flyby 11 (planned)",
+      "id": "clipper:e11",
+      "name": "Europa flyby E11 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1005671955.4,
-      "end": 1005671955.4,
+      "start": 1005671955.399,
+      "end": 1005671955.399,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 35.6 km above the reference spheroid at 4.8 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 35.6 km above the reference spheroid at 4.8 km/s. The kernel gives no navigation uncertainty. The published tour design has E11 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-12",
-      "name": "Europa flyby 12 (planned)",
+      "id": "clipper:e12",
+      "name": "Europa flyby E12 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1007513940.968,
-      "end": 1007513940.968,
+      "start": 1007513940.965,
+      "end": 1007513940.965,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 66.1 km above the reference spheroid at 4.8 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 66.1 km above the reference spheroid at 4.8 km/s. The kernel gives no navigation uncertainty. The published tour design has E12 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-13",
-      "name": "Europa flyby 13 (planned)",
+      "id": "clipper:e13",
+      "name": "Europa flyby E13 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
       "start": 1011502068.26,
       "end": 1011502068.26,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 51.1 km above the reference spheroid at 4.8 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 51.1 km above the reference spheroid at 4.8 km/s. The kernel gives no navigation uncertainty. The published tour design has E13 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-14",
-      "name": "Europa flyby 14 (planned)",
+      "id": "clipper:e14",
+      "name": "Europa flyby E14 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
       "start": 1013344200.58,
       "end": 1013344200.58,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 35.6 km above the reference spheroid at 4.8 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 35.6 km above the reference spheroid at 4.8 km/s. The kernel gives no navigation uncertainty. The published tour design has E14 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-15",
-      "name": "Europa flyby 15 (planned)",
+      "id": "clipper:e15",
+      "name": "Europa flyby E15 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
       "start": 1015185448.206,
       "end": 1015185448.206,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 100 km above the reference spheroid at 4.7 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 100 km above the reference spheroid at 4.7 km/s. The kernel gives no navigation uncertainty. The published tour design has E15 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-16",
-      "name": "Europa flyby 16 (planned)",
+      "id": "clipper:e16",
+      "name": "Europa flyby E16 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
       "start": 1017028849.87,
       "end": 1017028849.87,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 202 km above the reference spheroid at 4.6 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 202 km above the reference spheroid at 4.6 km/s. The kernel gives no navigation uncertainty. The published tour design has E16 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-17",
-      "name": "Europa flyby 17 (planned)",
+      "id": "clipper:e17",
+      "name": "Europa flyby E17 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1018565420.095,
-      "end": 1018565420.095,
+      "start": 1018565420.094,
+      "end": 1018565420.094,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 25.7 km above the reference spheroid at 4.5 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 25.7 km above the reference spheroid at 4.5 km/s. The kernel gives no navigation uncertainty. The published tour design has E17 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-18",
-      "name": "Europa flyby 18 (planned)",
+      "id": "clipper:e18",
+      "name": "Europa flyby E18 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1019822523.866,
-      "end": 1019822523.866,
+      "start": 1019822523.869,
+      "end": 1019822523.869,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 75.8 km above the reference spheroid at 4.5 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 75.8 km above the reference spheroid at 4.5 km/s. The kernel gives no navigation uncertainty. The published tour design has E18 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-19",
-      "name": "Europa flyby 19 (planned)",
+      "id": "clipper:e19",
+      "name": "Europa flyby E19 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1021340605.76,
-      "end": 1021340605.76,
+      "start": 1021340605.761,
+      "end": 1021340605.761,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 50.8 km above the reference spheroid at 4.5 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 50.8 km above the reference spheroid at 4.5 km/s. The kernel gives no navigation uncertainty. The published tour design has E19 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-20",
-      "name": "Europa flyby 20 (planned)",
+      "id": "clipper:e20",
+      "name": "Europa flyby E20 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1022596930.81,
-      "end": 1022596930.81,
+      "start": 1022596930.812,
+      "end": 1022596930.812,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 100 km above the reference spheroid at 4.5 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 100 km above the reference spheroid at 4.5 km/s. The kernel gives no navigation uncertainty. The published tour design has E20 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-21",
-      "name": "Europa flyby 21 (planned)",
+      "id": "clipper:e21",
+      "name": "Europa flyby E21 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1024114103.75,
-      "end": 1024114103.75,
+      "start": 1024114103.749,
+      "end": 1024114103.749,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 35.8 km above the reference spheroid at 4.5 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 35.8 km above the reference spheroid at 4.5 km/s. The kernel gives no navigation uncertainty. The published tour design has E21 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-22",
-      "name": "Europa flyby 22 (planned)",
+      "id": "clipper:e22",
+      "name": "Europa flyby E22 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1025369851.925,
-      "end": 1025369851.925,
+      "start": 1025369851.924,
+      "end": 1025369851.924,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 75.8 km above the reference spheroid at 4.5 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 75.8 km above the reference spheroid at 4.5 km/s. The kernel gives no navigation uncertainty. The published tour design has E22 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-23",
-      "name": "Europa flyby 23 (planned)",
+      "id": "clipper:e23",
+      "name": "Europa flyby E23 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
       "start": 1026888120.187,
       "end": 1026888120.187,
-      "provenance": {
-        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
-        "version": "scripts/europa-clipper-kernels.json",
-        "authority": "estimated",
-        "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 25.8 km above the reference spheroid at 4.5 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
-      }
-    },
-    {
-      "version": 1,
-      "id": "clipper:europa-24",
-      "name": "Europa flyby 24 (planned)",
-      "kind": "flyby",
-      "vehicle": "Europa Clipper",
       "body": "Europa",
       "target": "Europa",
-      "mission": "Europa Clipper",
       "group": "Encounters",
-      "temporality": "instant",
-      "timeSystem": "ET",
-      "start": 1028146570.853,
-      "end": 1028146570.853,
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 99.7 km above the reference spheroid at 4.6 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 25.8 km above the reference spheroid at 4.5 km/s. The kernel gives no navigation uncertainty. The published tour design has E23 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-25",
-      "name": "Europa flyby 25 (planned)",
+      "id": "clipper:e24",
+      "name": "Europa flyby E24 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "instant",
+      "timeSystem": "ET",
+      "start": 1028146570.851,
+      "end": 1028146570.851,
       "body": "Europa",
       "target": "Europa",
-      "mission": "Europa Clipper",
       "group": "Encounters",
-      "temporality": "instant",
-      "timeSystem": "ET",
-      "start": 1029681939.777,
-      "end": 1029681939.777,
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 35.5 km above the reference spheroid at 4.7 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 99.7 km above the reference spheroid at 4.6 km/s. The kernel gives no navigation uncertainty. The published tour design has E24 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-26",
-      "name": "Europa flyby 26 (planned)",
+      "id": "clipper:e25",
+      "name": "Europa flyby E25 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "instant",
+      "timeSystem": "ET",
+      "start": 1029681939.774,
+      "end": 1029681939.774,
       "body": "Europa",
       "target": "Europa",
-      "mission": "Europa Clipper",
       "group": "Encounters",
-      "temporality": "instant",
-      "timeSystem": "ET",
-      "start": 1030908509.591,
-      "end": 1030908509.591,
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 2707 km above the reference spheroid at 4.5 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 35.5 km above the reference spheroid at 4.7 km/s. The kernel gives no navigation uncertainty. The published tour design has E25 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:callisto-1",
-      "name": "Callisto flyby 1 (planned)",
+      "id": "clipper:e26",
+      "name": "Europa flyby E26 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "instant",
+      "timeSystem": "ET",
+      "start": 1030908509.589,
+      "end": 1030908509.589,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
+      "provenance": {
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
+        "version": "scripts/europa-clipper-kernels.json",
+        "authority": "estimated",
+        "timing": "estimated",
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 2707 km above the reference spheroid at 4.5 km/s. The kernel gives no navigation uncertainty. The published tour design has E26 within a second of this time. No pointing is published for this time."
+      }
+    },
+    {
+      "version": 1,
+      "id": "clipper:c01",
+      "name": "Callisto flyby C01 (planned)",
+      "kind": "flyby",
+      "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "instant",
+      "timeSystem": "ET",
+      "start": 1033357957.159,
+      "end": 1033357957.159,
       "body": "Callisto",
       "target": "Callisto",
-      "mission": "Europa Clipper",
       "group": "Encounters",
-      "temporality": "instant",
-      "timeSystem": "ET",
-      "start": 1033357957.161,
-      "end": 1033357957.161,
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 1333 km above the reference spheroid at 5.2 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 1333 km above the reference spheroid at 5.2 km/s. The kernel gives no navigation uncertainty. The published tour design has C01 within a second of this time. No pointing is published for this time."
       },
       "references": {
         "viewpoint": "First Callisto flyby (2032-09-29)"
@@ -2010,794 +2235,838 @@
     },
     {
       "version": 1,
-      "id": "clipper:ganymede-7",
-      "name": "Ganymede flyby 7 (planned)",
+      "id": "clipper:g06",
+      "name": "Ganymede flyby G06 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "instant",
+      "timeSystem": "ET",
+      "start": 1035846806.385,
+      "end": 1035846806.385,
       "body": "Ganymede",
       "target": "Ganymede",
-      "mission": "Europa Clipper",
       "group": "Encounters",
-      "temporality": "instant",
-      "timeSystem": "ET",
-      "start": 1035846806.383,
-      "end": 1035846806.383,
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 1654 km above the reference spheroid at 5.8 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 1654 km above the reference spheroid at 5.8 km/s. The kernel gives no navigation uncertainty. The published tour design has G06 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:callisto-2",
-      "name": "Callisto flyby 2 (planned)",
+      "id": "clipper:c02",
+      "name": "Callisto flyby C02 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Callisto",
-      "target": "Callisto",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1036656360.416,
-      "end": 1036656360.416,
+      "start": 1036656360.418,
+      "end": 1036656360.418,
+      "body": "Callisto",
+      "target": "Callisto",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 203 km above the reference spheroid at 4.3 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 203 km above the reference spheroid at 4.3 km/s. The kernel gives no navigation uncertainty. The published tour design has C02 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:callisto-3",
-      "name": "Callisto flyby 3 (planned)",
+      "id": "clipper:c03",
+      "name": "Callisto flyby C03 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Callisto",
-      "target": "Callisto",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1038097684.236,
-      "end": 1038097684.236,
+      "start": 1038097684.237,
+      "end": 1038097684.237,
+      "body": "Callisto",
+      "target": "Callisto",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 4641 km above the reference spheroid at 3.9 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 4641 km above the reference spheroid at 3.9 km/s. The kernel gives no navigation uncertainty. The published tour design has C03 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:callisto-4",
-      "name": "Callisto flyby 4 (planned)",
+      "id": "clipper:c04",
+      "name": "Callisto flyby C04 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Callisto",
-      "target": "Callisto",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
       "start": 1040333045.863,
       "end": 1040333045.863,
-      "provenance": {
-        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
-        "version": "scripts/europa-clipper-kernels.json",
-        "authority": "estimated",
-        "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 604 km above the reference spheroid at 4.2 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
-      }
-    },
-    {
-      "version": 1,
-      "id": "clipper:callisto-5",
-      "name": "Callisto flyby 5 (planned)",
-      "kind": "flyby",
-      "vehicle": "Europa Clipper",
       "body": "Callisto",
       "target": "Callisto",
-      "mission": "Europa Clipper",
       "group": "Encounters",
-      "temporality": "instant",
-      "timeSystem": "ET",
-      "start": 1042160383.714,
-      "end": 1042160383.714,
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 1461 km above the reference spheroid at 4.1 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 604 km above the reference spheroid at 4.2 km/s. The kernel gives no navigation uncertainty. The published tour design has C04 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:callisto-6",
-      "name": "Callisto flyby 6 (planned)",
+      "id": "clipper:c05",
+      "name": "Callisto flyby C05 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "instant",
+      "timeSystem": "ET",
+      "start": 1042160383.711,
+      "end": 1042160383.711,
       "body": "Callisto",
       "target": "Callisto",
-      "mission": "Europa Clipper",
       "group": "Encounters",
-      "temporality": "instant",
-      "timeSystem": "ET",
-      "start": 1047331836.629,
-      "end": 1047331836.629,
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 3064 km above the reference spheroid at 3.9 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 1461 km above the reference spheroid at 4.1 km/s. The kernel gives no navigation uncertainty. The published tour design has C05 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:ganymede-8",
-      "name": "Ganymede flyby 8 (planned)",
+      "id": "clipper:c06",
+      "name": "Callisto flyby C06 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "instant",
+      "timeSystem": "ET",
+      "start": 1045890307.952,
+      "end": 1045890307.952,
+      "body": "Callisto",
+      "target": "Callisto",
+      "group": "Encounters",
+      "provenance": {
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
+        "version": "scripts/europa-clipper-kernels.json",
+        "authority": "estimated",
+        "timing": "estimated",
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 10056 km above the reference spheroid at 3.7 km/s. The kernel gives no navigation uncertainty. The published tour design has C06 within a second of this time. No pointing is published for this time."
+      }
+    },
+    {
+      "version": 1,
+      "id": "clipper:c07",
+      "name": "Callisto flyby C07 (planned)",
+      "kind": "flyby",
+      "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "instant",
+      "timeSystem": "ET",
+      "start": 1047331836.63,
+      "end": 1047331836.63,
+      "body": "Callisto",
+      "target": "Callisto",
+      "group": "Encounters",
+      "provenance": {
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
+        "version": "scripts/europa-clipper-kernels.json",
+        "authority": "estimated",
+        "timing": "estimated",
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 3064 km above the reference spheroid at 3.9 km/s. The kernel gives no navigation uncertainty. The published tour design has C07 within a second of this time. No pointing is published for this time."
+      }
+    },
+    {
+      "version": 1,
+      "id": "clipper:g07",
+      "name": "Ganymede flyby G07 (planned)",
+      "kind": "flyby",
+      "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "instant",
+      "timeSystem": "ET",
+      "start": 1049473599.644,
+      "end": 1049473599.644,
       "body": "Ganymede",
       "target": "Ganymede",
-      "mission": "Europa Clipper",
       "group": "Encounters",
-      "temporality": "instant",
-      "timeSystem": "ET",
-      "start": 1049473599.642,
-      "end": 1049473599.642,
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 969 km above the reference spheroid at 4.9 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 969 km above the reference spheroid at 4.9 km/s. The kernel gives no navigation uncertainty. The published tour design has G07 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:callisto-7",
-      "name": "Callisto flyby 7 (planned)",
+      "id": "clipper:c08",
+      "name": "Callisto flyby C08 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "instant",
+      "timeSystem": "ET",
+      "start": 1051639140.666,
+      "end": 1051639140.666,
       "body": "Callisto",
       "target": "Callisto",
-      "mission": "Europa Clipper",
       "group": "Encounters",
-      "temporality": "instant",
-      "timeSystem": "ET",
-      "start": 1051639140.664,
-      "end": 1051639140.664,
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 628 km above the reference spheroid at 5.6 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 628 km above the reference spheroid at 5.6 km/s. The kernel gives no navigation uncertainty. The published tour design has C08 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:callisto-8",
-      "name": "Callisto flyby 8 (planned)",
+      "id": "clipper:c09",
+      "name": "Callisto flyby C09 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "instant",
+      "timeSystem": "ET",
+      "start": 1053080658.55,
+      "end": 1053080658.55,
       "body": "Callisto",
       "target": "Callisto",
-      "mission": "Europa Clipper",
       "group": "Encounters",
-      "temporality": "instant",
-      "timeSystem": "ET",
-      "start": 1053080658.552,
-      "end": 1053080658.552,
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 3679 km above the reference spheroid at 5.3 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 3679 km above the reference spheroid at 5.3 km/s. The kernel gives no navigation uncertainty. The published tour design has C09 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-27",
-      "name": "Europa flyby 27 (planned)",
+      "id": "clipper:e27",
+      "name": "Europa flyby E27 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1054094698.239,
-      "end": 1054094698.239,
+      "start": 1054094698.237,
+      "end": 1054094698.237,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 90.1 km above the reference spheroid at 4.7 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 90.1 km above the reference spheroid at 4.7 km/s. The kernel gives no navigation uncertainty. The published tour design has E27 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-28",
-      "name": "Europa flyby 28 (planned)",
+      "id": "clipper:e28",
+      "name": "Europa flyby E28 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1055651142.116,
-      "end": 1055651142.116,
+      "start": 1055651142.113,
+      "end": 1055651142.113,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 35.5 km above the reference spheroid at 4.7 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 35.5 km above the reference spheroid at 4.7 km/s. The kernel gives no navigation uncertainty. The published tour design has E28 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-29",
-      "name": "Europa flyby 29 (planned)",
+      "id": "clipper:e29",
+      "name": "Europa flyby E29 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
       "start": 1056841214.079,
       "end": 1056841214.079,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 56.8 km above the reference spheroid at 4.7 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 56.8 km above the reference spheroid at 4.7 km/s. The kernel gives no navigation uncertainty. The published tour design has E29 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-30",
-      "name": "Europa flyby 30 (planned)",
+      "id": "clipper:e30",
+      "name": "Europa flyby E30 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1058399478.575,
-      "end": 1058399478.575,
+      "start": 1058399478.576,
+      "end": 1058399478.576,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 25.5 km above the reference spheroid at 4.7 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 25.5 km above the reference spheroid at 4.7 km/s. The kernel gives no navigation uncertainty. The published tour design has E30 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-31",
-      "name": "Europa flyby 31 (planned)",
+      "id": "clipper:e31",
+      "name": "Europa flyby E31 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1059590135.505,
-      "end": 1059590135.505,
+      "start": 1059590135.504,
+      "end": 1059590135.504,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 125 km above the reference spheroid at 4.7 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 125 km above the reference spheroid at 4.7 km/s. The kernel gives no navigation uncertainty. The published tour design has E31 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-32",
-      "name": "Europa flyby 32 (planned)",
+      "id": "clipper:e32",
+      "name": "Europa flyby E32 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1060817772.784,
-      "end": 1060817772.784,
+      "start": 1060817772.782,
+      "end": 1060817772.782,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 50.3 km above the reference spheroid at 4.7 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 50.3 km above the reference spheroid at 4.7 km/s. The kernel gives no navigation uncertainty. The published tour design has E32 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-33",
-      "name": "Europa flyby 33 (planned)",
+      "id": "clipper:e33",
+      "name": "Europa flyby E33 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1062045124.497,
-      "end": 1062045124.497,
+      "start": 1062045124.495,
+      "end": 1062045124.495,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 35.8 km above the reference spheroid at 4.7 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 35.8 km above the reference spheroid at 4.7 km/s. The kernel gives no navigation uncertainty. The published tour design has E33 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-34",
-      "name": "Europa flyby 34 (planned)",
+      "id": "clipper:e34",
+      "name": "Europa flyby E34 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1063272426.644,
-      "end": 1063272426.644,
+      "start": 1063272426.643,
+      "end": 1063272426.643,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 51.1 km above the reference spheroid at 4.6 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 51.1 km above the reference spheroid at 4.6 km/s. The kernel gives no navigation uncertainty. The published tour design has E34 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-35",
-      "name": "Europa flyby 35 (planned)",
+      "id": "clipper:e35",
+      "name": "Europa flyby E35 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1064499706.002,
-      "end": 1064499706.002,
+      "start": 1064499706.005,
+      "end": 1064499706.005,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 26.1 km above the reference spheroid at 4.6 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 26.1 km above the reference spheroid at 4.6 km/s. The kernel gives no navigation uncertainty. The published tour design has E35 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-36",
-      "name": "Europa flyby 36 (planned)",
+      "id": "clipper:e36",
+      "name": "Europa flyby E36 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1065726959.102,
-      "end": 1065726959.102,
+      "start": 1065726959.099,
+      "end": 1065726959.099,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 35.9 km above the reference spheroid at 4.6 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 35.9 km above the reference spheroid at 4.6 km/s. The kernel gives no navigation uncertainty. The published tour design has E36 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-37",
-      "name": "Europa flyby 37 (planned)",
+      "id": "clipper:e37",
+      "name": "Europa flyby E37 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1066954202.391,
-      "end": 1066954202.391,
+      "start": 1066954202.389,
+      "end": 1066954202.389,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 50.4 km above the reference spheroid at 4.6 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 50.4 km above the reference spheroid at 4.6 km/s. The kernel gives no navigation uncertainty. The published tour design has E37 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-38",
-      "name": "Europa flyby 38 (planned)",
+      "id": "clipper:e38",
+      "name": "Europa flyby E38 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1068181170.424,
-      "end": 1068181170.424,
+      "start": 1068181170.426,
+      "end": 1068181170.426,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 35.1 km above the reference spheroid at 4.6 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 35.1 km above the reference spheroid at 4.6 km/s. The kernel gives no navigation uncertainty. The published tour design has E38 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-39",
-      "name": "Europa flyby 39 (planned)",
+      "id": "clipper:e39",
+      "name": "Europa flyby E39 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1069403995.456,
-      "end": 1069403995.456,
+      "start": 1069403995.452,
+      "end": 1069403995.452,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 858 km above the reference spheroid at 4.3 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 858 km above the reference spheroid at 4.3 km/s. The kernel gives no navigation uncertainty. The published tour design has E39 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-40",
-      "name": "Europa flyby 40 (planned)",
+      "id": "clipper:e40",
+      "name": "Europa flyby E40 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
       "start": 1071516818.172,
       "end": 1071516818.172,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 25.1 km above the reference spheroid at 4.5 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 25.1 km above the reference spheroid at 4.5 km/s. The kernel gives no navigation uncertainty. The published tour design has E40 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-41",
-      "name": "Europa flyby 41 (planned)",
+      "id": "clipper:e41",
+      "name": "Europa flyby E41 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1073664984.344,
-      "end": 1073664984.344,
+      "start": 1073664984.341,
+      "end": 1073664984.341,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 50.9 km above the reference spheroid at 4.4 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 50.9 km above the reference spheroid at 4.4 km/s. The kernel gives no navigation uncertainty. The published tour design has E41 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-42",
-      "name": "Europa flyby 42 (planned)",
+      "id": "clipper:e42",
+      "name": "Europa flyby E42 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1074890704.299,
-      "end": 1074890704.299,
+      "start": 1074890704.303,
+      "end": 1074890704.303,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 101 km above the reference spheroid at 4.4 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 101 km above the reference spheroid at 4.4 km/s. The kernel gives no navigation uncertainty. The published tour design has E42 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-43",
-      "name": "Europa flyby 43 (planned)",
+      "id": "clipper:e43",
+      "name": "Europa flyby E43 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1076117208.911,
-      "end": 1076117208.911,
+      "start": 1076117208.91,
+      "end": 1076117208.91,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 50.5 km above the reference spheroid at 4.4 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 50.5 km above the reference spheroid at 4.4 km/s. The kernel gives no navigation uncertainty. The published tour design has E43 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-44",
-      "name": "Europa flyby 44 (planned)",
+      "id": "clipper:e44",
+      "name": "Europa flyby E44 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1078264887.029,
-      "end": 1078264887.029,
+      "start": 1078264887.028,
+      "end": 1078264887.028,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 36.1 km above the reference spheroid at 4.4 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 36.1 km above the reference spheroid at 4.4 km/s. The kernel gives no navigation uncertainty. The published tour design has E44 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-45",
-      "name": "Europa flyby 45 (planned)",
+      "id": "clipper:e45",
+      "name": "Europa flyby E45 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
       "start": 1080412345.701,
       "end": 1080412345.701,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 25.1 km above the reference spheroid at 4.4 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 25.1 km above the reference spheroid at 4.4 km/s. The kernel gives no navigation uncertainty. The published tour design has E45 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-46",
-      "name": "Europa flyby 46 (planned)",
+      "id": "clipper:e46",
+      "name": "Europa flyby E46 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
       "start": 1081638816.051,
       "end": 1081638816.051,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 25.2 km above the reference spheroid at 4.4 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 25.2 km above the reference spheroid at 4.4 km/s. The kernel gives no navigation uncertainty. The published tour design has E46 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-47",
-      "name": "Europa flyby 47 (planned)",
+      "id": "clipper:e47",
+      "name": "Europa flyby E47 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1082866028.902,
-      "end": 1082866028.902,
+      "start": 1082866028.901,
+      "end": 1082866028.901,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 50 km above the reference spheroid at 4.4 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 50 km above the reference spheroid at 4.4 km/s. The kernel gives no navigation uncertainty. The published tour design has E47 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-48",
-      "name": "Europa flyby 48 (planned)",
+      "id": "clipper:e48",
+      "name": "Europa flyby E48 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1084092386.488,
-      "end": 1084092386.488,
+      "start": 1084092386.487,
+      "end": 1084092386.487,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 35.4 km above the reference spheroid at 4.4 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 35.4 km above the reference spheroid at 4.4 km/s. The kernel gives no navigation uncertainty. The published tour design has E48 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-49",
-      "name": "Europa flyby 49 (planned)",
+      "id": "clipper:e49",
+      "name": "Europa flyby E49 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1085319600.055,
-      "end": 1085319600.055,
+      "start": 1085319600.054,
+      "end": 1085319600.054,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 36 km above the reference spheroid at 4.4 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 36 km above the reference spheroid at 4.4 km/s. The kernel gives no navigation uncertainty. The published tour design has E49 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-50",
-      "name": "Europa flyby 50 (planned)",
+      "id": "clipper:e50",
+      "name": "Europa flyby E50 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1086546967.459,
-      "end": 1086546967.459,
+      "start": 1086546967.457,
+      "end": 1086546967.457,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 51.1 km above the reference spheroid at 4.4 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 51.1 km above the reference spheroid at 4.4 km/s. The kernel gives no navigation uncertainty. The published tour design has E50 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-51",
-      "name": "Europa flyby 51 (planned)",
+      "id": "clipper:e51",
+      "name": "Europa flyby E51 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1087774374.074,
-      "end": 1087774374.074,
+      "start": 1087774374.072,
+      "end": 1087774374.072,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 35.6 km above the reference spheroid at 4.4 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 35.6 km above the reference spheroid at 4.4 km/s. The kernel gives no navigation uncertainty. The published tour design has E51 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-52",
-      "name": "Europa flyby 52 (planned)",
+      "id": "clipper:e52",
+      "name": "Europa flyby E52 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1089001806.77,
-      "end": 1089001806.77,
+      "start": 1089001806.769,
+      "end": 1089001806.769,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 75 km above the reference spheroid at 4.4 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 75 km above the reference spheroid at 4.4 km/s. The kernel gives no navigation uncertainty. The published tour design has E52 within a second of this time. No pointing is published for this time."
       }
     },
     {
       "version": 1,
-      "id": "clipper:europa-53",
-      "name": "Europa flyby 53 (planned)",
+      "id": "clipper:e53",
+      "name": "Europa flyby E53 (planned)",
       "kind": "flyby",
       "vehicle": "Europa Clipper",
-      "body": "Europa",
-      "target": "Europa",
       "mission": "Europa Clipper",
-      "group": "Encounters",
       "temporality": "instant",
       "timeSystem": "ET",
-      "start": 1090251125.875,
-      "end": 1090251125.875,
+      "start": 1090251125.876,
+      "end": 1090251125.876,
+      "body": "Europa",
+      "target": "Europa",
+      "group": "Encounters",
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
-        "limitations": "Closest approach computed from this kernel, without light time: 70.6 km above the reference spheroid at 4.4 km/s. Planned trajectory, not flown. Flybys are counted from the trajectory; the numbers are not mission designations."
+        "limitations": "Planned trajectory, not flown. Computed closest approach, without light time: 70.6 km above the reference spheroid at 4.4 km/s. The kernel gives no navigation uncertainty. The published tour design has E53 within a second of this time. No pointing is published for this time."
+      }
+    },
+    {
+      "version": 1,
+      "id": "clipper:impact",
+      "name": "Ganymede impact and end of the design (planned)",
+      "kind": "other",
+      "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "instant",
+      "timeSystem": "ET",
+      "start": 1094143573.0131,
+      "end": 1094143573.0131,
+      "group": "Mission phases",
+      "body": "Ganymede",
+      "target": "Ganymede",
+      "provenance": {
+        "source": "https://issfd.org/ISSFD_2024/ISSFD2024_19-3.pdf",
+        "version": "Table 1, Time of Encounter (ET/TDB)",
+        "authority": "authored",
+        "timing": "estimated",
+        "limitations": "Planned disposal, not flown. The kernel ends 0 km above Ganymede’s reference spheroid."
       }
     },
     {
@@ -2806,20 +3075,20 @@
       "name": "OD001 · navigation solution, tracking data to 2024-10-14",
       "kind": "other",
       "vehicle": "Europa Clipper",
-      "body": "Sun",
       "mission": "Europa Clipper",
-      "group": "Trajectory source",
-      "showInSummary": false,
       "temporality": "interval",
       "timeSystem": "ET",
       "start": 782197783.0723654,
       "end": 782210889.1823661,
+      "body": "Sun",
+      "group": "Trajectory source",
+      "showInSummary": false,
       "provenance": {
         "source": "trj_241014-241103-dco2410142047-postLaunch-OD001-v1.bsp",
         "version": "OD001",
-        "authority": "observed",
+        "authority": "estimated",
         "timing": "exact",
-        "limitations": "Which NAIF file supplies the position over this span. It does not describe attitude or observations."
+        "limitations": "Which NAIF file supplies the position over this span."
       }
     },
     {
@@ -2828,20 +3097,20 @@
       "name": "OD001 · predicted from tracking data to 2024-10-14",
       "kind": "other",
       "vehicle": "Europa Clipper",
-      "body": "Sun",
       "mission": "Europa Clipper",
-      "group": "Trajectory source",
-      "showInSummary": false,
       "temporality": "interval",
       "timeSystem": "ET",
       "start": 782210889.1823663,
       "end": 782506869.1823852,
+      "body": "Sun",
+      "group": "Trajectory source",
+      "showInSummary": false,
       "provenance": {
         "source": "trj_241014-241103-dco2410142047-postLaunch-OD001-v1.bsp",
         "version": "OD001",
         "authority": "estimated",
         "timing": "exact",
-        "limitations": "Which NAIF file supplies the position over this span. It does not describe attitude or observations."
+        "limitations": "Which NAIF file supplies the position over this span."
       }
     },
     {
@@ -2850,20 +3119,20 @@
       "name": "OD018 · navigation solution, tracking data to 2024-11-08",
       "kind": "other",
       "vehicle": "Europa Clipper",
-      "body": "Sun",
       "mission": "Europa Clipper",
-      "group": "Trajectory source",
-      "showInSummary": false,
       "temporality": "interval",
       "timeSystem": "ET",
       "start": 782506869.1823853,
       "end": 784373649.182633,
+      "body": "Sun",
+      "group": "Trajectory source",
+      "showInSummary": false,
       "provenance": {
         "source": "trj_241018-250130-dco2411082133-cruise002-final-OD018-v1.bsp",
         "version": "OD018",
-        "authority": "observed",
+        "authority": "estimated",
         "timing": "exact",
-        "limitations": "Which NAIF file supplies the position over this span. It does not describe attitude or observations."
+        "limitations": "Which NAIF file supplies the position over this span."
       }
     },
     {
@@ -2872,20 +3141,20 @@
       "name": "OD018 · predicted from tracking data to 2024-11-08",
       "kind": "other",
       "vehicle": "Europa Clipper",
-      "body": "Sun",
       "mission": "Europa Clipper",
-      "group": "Trajectory source",
-      "showInSummary": false,
       "temporality": "interval",
       "timeSystem": "ET",
       "start": 784373649.1826332,
       "end": 785592069.1829013,
+      "body": "Sun",
+      "group": "Trajectory source",
+      "showInSummary": false,
       "provenance": {
         "source": "trj_241018-250130-dco2411082133-cruise002-final-OD018-v1.bsp",
         "version": "OD018",
         "authority": "estimated",
         "timing": "exact",
-        "limitations": "Which NAIF file supplies the position over this span. It does not describe attitude or observations."
+        "limitations": "Which NAIF file supplies the position over this span."
       }
     },
     {
@@ -2894,20 +3163,20 @@
       "name": "OD020 · navigation solution, tracking data to 2024-12-03",
       "kind": "other",
       "vehicle": "Europa Clipper",
-      "body": "Sun",
       "mission": "Europa Clipper",
-      "group": "Trajectory source",
-      "showInSummary": false,
       "temporality": "interval",
       "timeSystem": "ET",
       "start": 785592069.1829014,
       "end": 786515949.1831504,
+      "body": "Sun",
+      "group": "Trajectory source",
+      "showInSummary": false,
       "provenance": {
         "source": "trj_241123-250315-dco2412031638-cruise003-final-OD020-v1.bsp",
         "version": "OD020",
-        "authority": "observed",
+        "authority": "estimated",
         "timing": "exact",
-        "limitations": "Which NAIF file supplies the position over this span. It does not describe attitude or observations."
+        "limitations": "Which NAIF file supplies the position over this span."
       }
     },
     {
@@ -2916,20 +3185,20 @@
       "name": "OD020 · predicted from tracking data to 2024-12-03",
       "kind": "other",
       "vehicle": "Europa Clipper",
-      "body": "Sun",
       "mission": "Europa Clipper",
-      "group": "Trajectory source",
-      "showInSummary": false,
       "temporality": "interval",
       "timeSystem": "ET",
       "start": 786515949.1831505,
       "end": 786542469.1831578,
+      "body": "Sun",
+      "group": "Trajectory source",
+      "showInSummary": false,
       "provenance": {
         "source": "trj_241123-250315-dco2412031638-cruise003-final-OD020-v1.bsp",
         "version": "OD020",
         "authority": "estimated",
         "timing": "exact",
-        "limitations": "Which NAIF file supplies the position over this span. It does not describe attitude or observations."
+        "limitations": "Which NAIF file supplies the position over this span."
       }
     },
     {
@@ -2938,20 +3207,20 @@
       "name": "OD032 · navigation solution, tracking data to 2025-01-15",
       "kind": "other",
       "vehicle": "Europa Clipper",
-      "body": "Sun",
       "mission": "Europa Clipper",
-      "group": "Trajectory source",
-      "showInSummary": false,
       "temporality": "interval",
       "timeSystem": "ET",
       "start": 786542469.1831579,
       "end": 789220869.1840143,
+      "body": "Sun",
+      "group": "Trajectory source",
+      "showInSummary": false,
       "provenance": {
         "source": "trj_241204-250503-dco2501151244-cruise004-final-OD032-v1.bsp",
         "version": "OD032",
-        "authority": "observed",
+        "authority": "estimated",
         "timing": "exact",
-        "limitations": "Which NAIF file supplies the position over this span. It does not describe attitude or observations."
+        "limitations": "Which NAIF file supplies the position over this span."
       }
     },
     {
@@ -2960,20 +3229,20 @@
       "name": "OD042 · navigation solution, tracking data to 2025-02-25",
       "kind": "other",
       "vehicle": "Europa Clipper",
-      "body": "Sun",
       "mission": "Europa Clipper",
-      "group": "Trajectory source",
-      "showInSummary": false,
       "temporality": "interval",
       "timeSystem": "ET",
       "start": 789220869.1840144,
       "end": 792849669.1851199,
+      "body": "Sun",
+      "group": "Trajectory source",
+      "showInSummary": false,
       "provenance": {
         "source": "trj_250104-250614-dco2502250958-cruise005-final-OD042-v1.bsp",
         "version": "OD042",
-        "authority": "observed",
+        "authority": "estimated",
         "timing": "exact",
-        "limitations": "Which NAIF file supplies the position over this span. It does not describe attitude or observations."
+        "limitations": "Which NAIF file supplies the position over this span."
       }
     },
     {
@@ -2982,20 +3251,20 @@
       "name": "OD055 · navigation solution, tracking data to 2025-04-16",
       "kind": "other",
       "vehicle": "Europa Clipper",
-      "body": "Sun",
       "mission": "Europa Clipper",
-      "group": "Trajectory source",
-      "showInSummary": false,
       "temporality": "interval",
       "timeSystem": "ET",
       "start": 792849669.18512,
       "end": 795528069.1855874,
+      "body": "Sun",
+      "group": "Trajectory source",
+      "showInSummary": false,
       "provenance": {
         "source": "trj_250215-250726-dco2504160749-cruise006-final-OD055-v1.bsp",
         "version": "OD055",
-        "authority": "observed",
+        "authority": "estimated",
         "timing": "exact",
-        "limitations": "Which NAIF file supplies the position over this span. It does not describe attitude or observations."
+        "limitations": "Which NAIF file supplies the position over this span."
       }
     },
     {
@@ -3004,20 +3273,20 @@
       "name": "OD063 · reconstructed from tracking data to 2025-06-11",
       "kind": "other",
       "vehicle": "Europa Clipper",
-      "body": "Sun",
       "mission": "Europa Clipper",
-      "group": "Trajectory source",
-      "showInSummary": false,
       "temporality": "interval",
       "timeSystem": "ET",
       "start": 795528069.1855875,
       "end": 800539269.1852628,
+      "body": "Sun",
+      "group": "Trajectory source",
+      "showInSummary": false,
       "provenance": {
         "source": "trj_250318-250611-dco2506112124-OVRO-all-tests-reconstruction-OD063-v1.bsp",
         "version": "OD063",
-        "authority": "observed",
+        "authority": "estimated",
         "timing": "exact",
-        "limitations": "Which NAIF file supplies the position over this span. It does not describe attitude or observations."
+        "limitations": "Which NAIF file supplies the position over this span."
       }
     },
     {
@@ -3026,20 +3295,20 @@
       "name": "OD067 · reconstructed from tracking data to 2025-07-09",
       "kind": "other",
       "vehicle": "Europa Clipper",
-      "body": "Sun",
       "mission": "Europa Clipper",
-      "group": "Trajectory source",
-      "showInSummary": false,
       "temporality": "interval",
       "timeSystem": "ET",
       "start": 800539269.1852629,
       "end": 804168069.1842548,
+      "body": "Sun",
+      "group": "Trajectory source",
+      "showInSummary": false,
       "provenance": {
         "source": "trj_250515-250626-dco2507090443-cruise006-reconstruct-OD067-v1.bsp",
         "version": "OD067",
-        "authority": "observed",
+        "authority": "estimated",
         "timing": "exact",
-        "limitations": "Which NAIF file supplies the position over this span. It does not describe attitude or observations."
+        "limitations": "Which NAIF file supplies the position over this span."
       }
     },
     {
@@ -3048,20 +3317,20 @@
       "name": "OD071 · reconstructed from tracking data to 2025-08-19",
       "kind": "other",
       "vehicle": "Europa Clipper",
-      "body": "Sun",
       "mission": "Europa Clipper",
-      "group": "Trajectory source",
-      "showInSummary": false,
       "temporality": "interval",
       "timeSystem": "ET",
       "start": 804168069.1842549,
       "end": 807796869.1831247,
+      "body": "Sun",
+      "group": "Trajectory source",
+      "showInSummary": false,
       "provenance": {
         "source": "trj_250626-250807-dco2508190634-cruise007-reconstruct-OD071-v1.bsp",
         "version": "OD071",
-        "authority": "observed",
+        "authority": "estimated",
         "timing": "exact",
-        "limitations": "Which NAIF file supplies the position over this span. It does not describe attitude or observations."
+        "limitations": "Which NAIF file supplies the position over this span."
       }
     },
     {
@@ -3070,20 +3339,20 @@
       "name": "OD073 · reconstructed from tracking data to 2025-09-30",
       "kind": "other",
       "vehicle": "Europa Clipper",
-      "body": "Sun",
       "mission": "Europa Clipper",
-      "group": "Trajectory source",
-      "showInSummary": false,
       "temporality": "interval",
       "timeSystem": "ET",
       "start": 807796869.1831248,
       "end": 811425669.1824163,
+      "body": "Sun",
+      "group": "Trajectory source",
+      "showInSummary": false,
       "provenance": {
         "source": "trj_250807-250918-dco2509300424-cruise008-reconstruct-OD073-v1.bsp",
         "version": "OD073",
-        "authority": "observed",
+        "authority": "estimated",
         "timing": "exact",
-        "limitations": "Which NAIF file supplies the position over this span. It does not describe attitude or observations."
+        "limitations": "Which NAIF file supplies the position over this span."
       }
     },
     {
@@ -3092,20 +3361,20 @@
       "name": "OD075 · reconstructed from tracking data to 2025-11-11",
       "kind": "other",
       "vehicle": "Europa Clipper",
-      "body": "Sun",
       "mission": "Europa Clipper",
-      "group": "Trajectory source",
-      "showInSummary": false,
       "temporality": "interval",
       "timeSystem": "ET",
       "start": 811425669.1824164,
       "end": 815054469.1824899,
+      "body": "Sun",
+      "group": "Trajectory source",
+      "showInSummary": false,
       "provenance": {
         "source": "trj_250918-251030-dco2511110259-cruise009-reconstruct-OD075-v1.bsp",
         "version": "OD075",
-        "authority": "observed",
+        "authority": "estimated",
         "timing": "exact",
-        "limitations": "Which NAIF file supplies the position over this span. It does not describe attitude or observations."
+        "limitations": "Which NAIF file supplies the position over this span."
       }
     },
     {
@@ -3114,20 +3383,20 @@
       "name": "OD077 · reconstructed from tracking data to 2025-12-18",
       "kind": "other",
       "vehicle": "Europa Clipper",
-      "body": "Sun",
       "mission": "Europa Clipper",
-      "group": "Trajectory source",
-      "showInSummary": false,
       "temporality": "interval",
       "timeSystem": "ET",
       "start": 815054469.18249,
       "end": 818683269.1833313,
+      "body": "Sun",
+      "group": "Trajectory source",
+      "showInSummary": false,
       "provenance": {
         "source": "trj_251030-251211-dco2512180748-cruise010-reconstruct-OD077-v1.bsp",
         "version": "OD077",
-        "authority": "observed",
+        "authority": "estimated",
         "timing": "exact",
-        "limitations": "Which NAIF file supplies the position over this span. It does not describe attitude or observations."
+        "limitations": "Which NAIF file supplies the position over this span."
       }
     },
     {
@@ -3136,20 +3405,20 @@
       "name": "OD079 · reconstructed from tracking data to 2026-02-03",
       "kind": "other",
       "vehicle": "Europa Clipper",
-      "body": "Sun",
       "mission": "Europa Clipper",
-      "group": "Trajectory source",
-      "showInSummary": false,
       "temporality": "interval",
       "timeSystem": "ET",
       "start": 818683269.1833314,
       "end": 822312069.1845194,
+      "body": "Sun",
+      "group": "Trajectory source",
+      "showInSummary": false,
       "provenance": {
         "source": "trj_251211-260122-dco2602031544-cruise011-reconstruct-OD079-v1.bsp",
         "version": "OD079",
-        "authority": "observed",
+        "authority": "estimated",
         "timing": "exact",
-        "limitations": "Which NAIF file supplies the position over this span. It does not describe attitude or observations."
+        "limitations": "Which NAIF file supplies the position over this span."
       }
     },
     {
@@ -3158,20 +3427,20 @@
       "name": "OD081 · reconstructed from tracking data to 2026-03-19",
       "kind": "other",
       "vehicle": "Europa Clipper",
-      "body": "Sun",
       "mission": "Europa Clipper",
-      "group": "Trajectory source",
-      "showInSummary": false,
       "temporality": "interval",
       "timeSystem": "ET",
       "start": 822312069.1845195,
       "end": 825940869.1854377,
+      "body": "Sun",
+      "group": "Trajectory source",
+      "showInSummary": false,
       "provenance": {
         "source": "trj_260122-260305-dco2603192035-cruise012-reconstruct-OD081-v1.bsp",
         "version": "OD081",
-        "authority": "observed",
+        "authority": "estimated",
         "timing": "exact",
-        "limitations": "Which NAIF file supplies the position over this span. It does not describe attitude or observations."
+        "limitations": "Which NAIF file supplies the position over this span."
       }
     },
     {
@@ -3180,20 +3449,20 @@
       "name": "OD083 · reconstructed from tracking data to 2026-04-28",
       "kind": "other",
       "vehicle": "Europa Clipper",
-      "body": "Sun",
       "mission": "Europa Clipper",
-      "group": "Trajectory source",
-      "showInSummary": false,
       "temporality": "interval",
       "timeSystem": "ET",
       "start": 825940869.1854378,
       "end": 829569669.1856225,
+      "body": "Sun",
+      "group": "Trajectory source",
+      "showInSummary": false,
       "provenance": {
         "source": "trj_260305-260416-dco2604280459-cruise013-reconstruct-OD083-v1.bsp",
         "version": "OD083",
-        "authority": "observed",
+        "authority": "estimated",
         "timing": "exact",
-        "limitations": "Which NAIF file supplies the position over this span. It does not describe attitude or observations."
+        "limitations": "Which NAIF file supplies the position over this span."
       }
     },
     {
@@ -3202,20 +3471,20 @@
       "name": "OD085 · reconstructed from tracking data to 2026-06-09",
       "kind": "other",
       "vehicle": "Europa Clipper",
-      "body": "Sun",
       "mission": "Europa Clipper",
-      "group": "Trajectory source",
-      "showInSummary": false,
       "temporality": "interval",
       "timeSystem": "ET",
       "start": 829569669.1856226,
       "end": 833198469.1850028,
+      "body": "Sun",
+      "group": "Trajectory source",
+      "showInSummary": false,
       "provenance": {
         "source": "trj_260416-260528-dco2606090943-cruise014-reconstruct-OD085-v1.bsp",
         "version": "OD085",
-        "authority": "observed",
+        "authority": "estimated",
         "timing": "exact",
-        "limitations": "Which NAIF file supplies the position over this span. It does not describe attitude or observations."
+        "limitations": "Which NAIF file supplies the position over this span."
       }
     },
     {
@@ -3224,20 +3493,20 @@
       "name": "OD087 · reconstructed from tracking data to 2026-07-21",
       "kind": "other",
       "vehicle": "Europa Clipper",
-      "body": "Sun",
       "mission": "Europa Clipper",
-      "group": "Trajectory source",
-      "showInSummary": false,
       "temporality": "interval",
       "timeSystem": "ET",
       "start": 833198469.1850029,
       "end": 836827269.1838988,
+      "body": "Sun",
+      "group": "Trajectory source",
+      "showInSummary": false,
       "provenance": {
         "source": "trj_260528-260709-dco2607211149-cruise015-reconstruct-OD087-v1.bsp",
         "version": "OD087",
-        "authority": "observed",
+        "authority": "estimated",
         "timing": "exact",
-        "limitations": "Which NAIF file supplies the position over this span. It does not describe attitude or observations."
+        "limitations": "Which NAIF file supplies the position over this span."
       }
     },
     {
@@ -3246,20 +3515,20 @@
       "name": "OD091 · reconstructed from tracking data to 2026-09-03",
       "kind": "other",
       "vehicle": "Europa Clipper",
-      "body": "Sun",
       "mission": "Europa Clipper",
-      "group": "Trajectory source",
-      "showInSummary": false,
       "temporality": "interval",
       "timeSystem": "ET",
       "start": 836827269.1838989,
       "end": 840456069.1828431,
+      "body": "Sun",
+      "group": "Trajectory source",
+      "showInSummary": false,
       "provenance": {
         "source": "trj_260709-260820-dco2609030539-cruise016-reconstruct-OD091-v1.bsp",
         "version": "OD091",
-        "authority": "observed",
+        "authority": "estimated",
         "timing": "exact",
-        "limitations": "Which NAIF file supplies the position over this span. It does not describe attitude or observations."
+        "limitations": "Which NAIF file supplies the position over this span."
       }
     },
     {
@@ -3268,20 +3537,20 @@
       "name": "OD094 · reconstructed from tracking data to 2026-10-15",
       "kind": "other",
       "vehicle": "Europa Clipper",
-      "body": "Sun",
       "mission": "Europa Clipper",
-      "group": "Trajectory source",
-      "showInSummary": false,
       "temporality": "interval",
       "timeSystem": "ET",
       "start": 840456069.1828432,
       "end": 844084869.1823483,
+      "body": "Sun",
+      "group": "Trajectory source",
+      "showInSummary": false,
       "provenance": {
         "source": "trj_260820-261001-dco2610150529-cruise017-reconstruct-OD094-v1.bsp",
         "version": "OD094",
-        "authority": "observed",
+        "authority": "estimated",
         "timing": "exact",
-        "limitations": "Which NAIF file supplies the position over this span. It does not describe attitude or observations."
+        "limitations": "Which NAIF file supplies the position over this span."
       }
     },
     {
@@ -3290,20 +3559,20 @@
       "name": "OD098 · reconstructed from tracking data to 2026-11-19",
       "kind": "other",
       "vehicle": "Europa Clipper",
-      "body": "Sun",
       "mission": "Europa Clipper",
-      "group": "Trajectory source",
-      "showInSummary": false,
       "temporality": "interval",
       "timeSystem": "ET",
       "start": 844084869.1823484,
       "end": 847713669.1826764,
+      "body": "Sun",
+      "group": "Trajectory source",
+      "showInSummary": false,
       "provenance": {
         "source": "trj_261001-261112-dco2611191008-cruise018-reconstruct-OD098-v1.bsp",
         "version": "OD098",
-        "authority": "observed",
+        "authority": "estimated",
         "timing": "exact",
-        "limitations": "Which NAIF file supplies the position over this span. It does not describe attitude or observations."
+        "limitations": "Which NAIF file supplies the position over this span."
       }
     },
     {
@@ -3312,20 +3581,20 @@
       "name": "OD100 · navigation solution, tracking data to 2026-12-09",
       "kind": "other",
       "vehicle": "Europa Clipper",
-      "body": "Sun",
       "mission": "Europa Clipper",
-      "group": "Trajectory source",
-      "showInSummary": false,
       "temporality": "interval",
       "timeSystem": "ET",
       "start": 847713669.1826766,
       "end": 850072389.1832799,
+      "body": "Sun",
+      "group": "Trajectory source",
+      "showInSummary": false,
       "provenance": {
         "source": "trj_260808-270417-dco2612090712-cruise021-predict-OD100-v1.bsp",
         "version": "OD100",
-        "authority": "observed",
+        "authority": "estimated",
         "timing": "exact",
-        "limitations": "Which NAIF file supplies the position over this span. It does not describe attitude or observations."
+        "limitations": "Which NAIF file supplies the position over this span."
       }
     },
     {
@@ -3334,20 +3603,41 @@
       "name": "OD100 · predicted from tracking data to 2026-12-09",
       "kind": "other",
       "vehicle": "Europa Clipper",
-      "body": "Sun",
       "mission": "Europa Clipper",
-      "group": "Trajectory source",
-      "showInSummary": false,
       "temporality": "interval",
       "timeSystem": "ET",
       "start": 850072389.18328,
       "end": 861192069.1856182,
+      "body": "Sun",
+      "group": "Trajectory source",
+      "showInSummary": false,
       "provenance": {
         "source": "trj_260808-270417-dco2612090712-cruise021-predict-OD100-v1.bsp",
         "version": "OD100",
         "authority": "estimated",
         "timing": "exact",
-        "limitations": "Which NAIF file supplies the position over this span. It does not describe attitude or observations."
+        "limitations": "Which NAIF file supplies the position over this span."
+      }
+    },
+    {
+      "version": 1,
+      "id": "clipper:step:26",
+      "name": "Trajectory source change: position steps 8,503 km",
+      "kind": "other",
+      "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "instant",
+      "timeSystem": "ET",
+      "start": 861192069.1856183,
+      "end": 861192069.1856183,
+      "body": "Sun",
+      "group": "Trajectory source",
+      "provenance": {
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
+        "version": "reference",
+        "authority": "estimated",
+        "timing": "exact",
+        "limitations": "OD100 ends here and the next file does not start from the same state. The spacecraft does not move; the two solutions differ."
       }
     },
     {
@@ -3356,20 +3646,218 @@
       "name": "reference trajectory · planned, not flown",
       "kind": "other",
       "vehicle": "Europa Clipper",
-      "body": "Sun",
       "mission": "Europa Clipper",
-      "group": "Trajectory source",
-      "showInSummary": false,
       "temporality": "interval",
       "timeSystem": "ET",
       "start": 861192069.1856183,
       "end": 1094143573.0131,
+      "body": "Sun",
+      "group": "Trajectory source",
+      "showInSummary": false,
       "provenance": {
         "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "reference",
         "authority": "estimated",
         "timing": "exact",
-        "limitations": "Which NAIF file supplies the position over this span. It does not describe attitude or observations."
+        "limitations": "Which NAIF file supplies the position over this span."
+      }
+    },
+    {
+      "version": 1,
+      "id": "clipper:pointing:flown:1",
+      "name": "Flown pointing",
+      "kind": "other",
+      "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "interval",
+      "timeSystem": "ET",
+      "start": 782197783.0723654,
+      "end": 784038872.2354672,
+      "body": "Sun",
+      "group": "Pointing source",
+      "showInSummary": false,
+      "provenance": {
+        "source": "clipper-attitude-flown.bc",
+        "version": "2026-12-22",
+        "authority": "estimated",
+        "timing": "exact",
+        "limitations": "Spacecraft and solar array pointing, reduced from NAIF’s files to within 0.005° for the spacecraft."
+      }
+    },
+    {
+      "version": 1,
+      "id": "clipper:pointing:flown:2",
+      "name": "Flown pointing",
+      "kind": "other",
+      "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "interval",
+      "timeSystem": "ET",
+      "start": 784039733.8606094,
+      "end": 785718891.5491811,
+      "body": "Sun",
+      "group": "Pointing source",
+      "showInSummary": false,
+      "provenance": {
+        "source": "clipper-attitude-flown.bc",
+        "version": "2026-12-22",
+        "authority": "estimated",
+        "timing": "exact",
+        "limitations": "Spacecraft and solar array pointing, reduced from NAIF’s files to within 0.005° for the spacecraft."
+      }
+    },
+    {
+      "version": 1,
+      "id": "clipper:pointing:flown:3",
+      "name": "Flown pointing",
+      "kind": "other",
+      "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "interval",
+      "timeSystem": "ET",
+      "start": 785719812.5494462,
+      "end": 785908791.3055598,
+      "body": "Sun",
+      "group": "Pointing source",
+      "showInSummary": false,
+      "provenance": {
+        "source": "clipper-attitude-flown.bc",
+        "version": "2026-12-22",
+        "authority": "estimated",
+        "timing": "exact",
+        "limitations": "Spacecraft and solar array pointing, reduced from NAIF’s files to within 0.005° for the spacecraft."
+      }
+    },
+    {
+      "version": 1,
+      "id": "clipper:pointing:flown:4",
+      "name": "Flown pointing",
+      "kind": "other",
+      "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "interval",
+      "timeSystem": "ET",
+      "start": 785909911.9307624,
+      "end": 785928381.0575936,
+      "body": "Sun",
+      "group": "Pointing source",
+      "showInSummary": false,
+      "provenance": {
+        "source": "clipper-attitude-flown.bc",
+        "version": "2026-12-22",
+        "authority": "estimated",
+        "timing": "exact",
+        "limitations": "Spacecraft and solar array pointing, reduced from NAIF’s files to within 0.005° for the spacecraft."
+      }
+    },
+    {
+      "version": 1,
+      "id": "clipper:pointing:flown:5",
+      "name": "Flown pointing",
+      "kind": "other",
+      "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "interval",
+      "timeSystem": "ET",
+      "start": 785929232.5569057,
+      "end": 789626161.8222294,
+      "body": "Sun",
+      "group": "Pointing source",
+      "showInSummary": false,
+      "provenance": {
+        "source": "clipper-attitude-flown.bc",
+        "version": "2026-12-22",
+        "authority": "estimated",
+        "timing": "exact",
+        "limitations": "Spacecraft and solar array pointing, reduced from NAIF’s files to within 0.005° for the spacecraft."
+      }
+    },
+    {
+      "version": 1,
+      "id": "clipper:pointing:flown:6",
+      "name": "Flown pointing",
+      "kind": "other",
+      "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "interval",
+      "timeSystem": "ET",
+      "start": 789633815.4468375,
+      "end": 841840796.1918526,
+      "body": "Sun",
+      "group": "Pointing source",
+      "showInSummary": false,
+      "provenance": {
+        "source": "clipper-attitude-flown.bc",
+        "version": "2026-12-22",
+        "authority": "estimated",
+        "timing": "exact",
+        "limitations": "Spacecraft and solar array pointing, reduced from NAIF’s files to within 0.005° for the spacecraft."
+      }
+    },
+    {
+      "version": 1,
+      "id": "clipper:pointing:flown:7",
+      "name": "Flown pointing",
+      "kind": "other",
+      "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "interval",
+      "timeSystem": "ET",
+      "start": 841856161.6927724,
+      "end": 849790868.891858,
+      "body": "Sun",
+      "group": "Pointing source",
+      "showInSummary": false,
+      "provenance": {
+        "source": "clipper-attitude-flown.bc",
+        "version": "2026-12-22",
+        "authority": "estimated",
+        "timing": "exact",
+        "limitations": "Spacecraft and solar array pointing, reduced from NAIF’s files to within 0.005° for the spacecraft."
+      }
+    },
+    {
+      "version": 1,
+      "id": "clipper:pointing:planned:1",
+      "name": "Planned pointing",
+      "kind": "other",
+      "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "interval",
+      "timeSystem": "ET",
+      "start": 849790868.891858,
+      "end": 956750170.8020736,
+      "body": "Sun",
+      "group": "Pointing source",
+      "showInSummary": false,
+      "provenance": {
+        "source": "clipper-attitude-planned.bc",
+        "version": "2026-12-22",
+        "authority": "estimated",
+        "timing": "exact",
+        "limitations": "Spacecraft and solar array pointing, reduced from NAIF’s files to within 0.005° for the spacecraft."
+      }
+    },
+    {
+      "version": 1,
+      "id": "clipper:pointing:none",
+      "name": "No published pointing",
+      "kind": "other",
+      "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "interval",
+      "timeSystem": "ET",
+      "start": 956750170.8020736,
+      "end": 1094143573.0131,
+      "body": "Sun",
+      "group": "Pointing source",
+      "showInSummary": false,
+      "provenance": {
+        "source": "https://naif.jpl.nasa.gov/pub/naif/EUROPACLIPPER/kernels/ck/",
+        "version": "2026-12-22",
+        "authority": "estimated",
+        "timing": "exact",
+        "limitations": "In the Jupiter tour the model faces Europa as an illustration, and instrument views are off."
       }
     }
   ]

@@ -3,9 +3,9 @@
   "listed": "2026-12-22",
   "text": [
     {
-      "name": "clipper_v16.tf",
+      "name": "clipper_v17.tf",
       "directory": "fk",
-      "sha256": "da36732b42acaca2644d4fea9db1d9358c9da4082cdfaf9be95dddec6a3dc94a"
+      "sha256": "b6ce4c828b71699d6715a579ca45996f4936d823bb56f9bec623d8aa384175e3"
     },
     {
       "name": "clipper_dyn_v06.tf",
@@ -13,19 +13,19 @@
       "sha256": "8e29ed18827ae4b11826b0fbafeb6b79de85c1913c12dc726a0c2734c5b36f4a"
     },
     {
-      "name": "europaclipper_00227.tsc",
+      "name": "europaclipper_00418.tsc",
       "directory": "sclk",
-      "sha256": "586879eb41deaeba8a484f997278bc166bd544a2dfc697e9f120e726378c2a76"
+      "sha256": "5c0eed807d467be1473cc49fc834978fd7e79e28e8a0d44ed5a57aba5cda873c"
     },
     {
-      "name": "clipper_eis_v06.ti",
+      "name": "clipper_eis_v07.ti",
       "directory": "ik",
-      "sha256": "a2d7c5528f46f5bd5bc04f6f948763605f6ae14ba2a3aac13bc4afdc59fedd06"
+      "sha256": "946c4b708ec632a2213e585cdc457966ec7a954302c123224771006fa8fd561a"
     },
     {
-      "name": "clipper_ethemis_v06.ti",
+      "name": "clipper_ethemis_v07.ti",
       "directory": "ik",
-      "sha256": "3d79b5ce9e9fe8831d9f27a1b5b62c6934802a1622846e47d9dd22b7db766951"
+      "sha256": "3e0e92c1f739056fba93104c9f56baab2c81d02b632fa92266ba3a031b9117be"
     },
     {
       "name": "clipper_mise_v05.ti",
@@ -33,9 +33,9 @@
       "sha256": "23b9bb44fd63f27c3dd4913f37dee0d161ec1f37bd635f3e78f26e0f0c8ce409"
     },
     {
-      "name": "clipper_uvs_v07.ti",
+      "name": "clipper_uvs_v09.ti",
       "directory": "ik",
-      "sha256": "4bc4116eadefa7be78c2666428c24f5ae1808127388cd47920e321b2355fe6bd"
+      "sha256": "d249ad7128cea56b81ebcc0704c75fda5bcd63b05899009a276dafe78b9c20d2"
     }
   ],
   "trajectories": [
@@ -148,6 +148,422 @@
       "name": "trj_261001-261112-dco2611191008-cruise018-reconstruct-OD098-v1.bsp",
       "bytes": 1123304,
       "sha256": "fa6dc85bc2e67058f64d30f120f182a769077c3ec468a73026921988ac172fd8"
+    }
+  ],
+  "candidates": [
+    {
+      "name": "ref_trj_241014_310207_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
+      "coverage": [
+        [
+          782198877.4723655,
+          981526647.6954
+        ]
+      ]
+    },
+    {
+      "name": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
+      "coverage": [
+        [
+          782198877.4723655,
+          1094143573.0131
+        ]
+      ]
+    },
+    {
+      "name": "trj_241014-241103-dco2410142047-postLaunch-OD001-v1.bsp",
+      "coverage": [
+        [
+          782197783.0723654,
+          783925783.0725545
+        ]
+      ]
+    },
+    {
+      "name": "trj_241018-250130-dco2411082133-cruise002-final-OD018-v1.bsp",
+      "coverage": [
+        [
+          782506869.1823853,
+          791528469.1847587
+        ]
+      ]
+    },
+    {
+      "name": "trj_241123-250315-dco2412031638-cruise003-final-OD020-v1.bsp",
+      "coverage": [
+        [
+          785592069.1829014,
+          795330069.1855675
+        ]
+      ]
+    },
+    {
+      "name": "trj_241204-250311-dco2501031729-MGATRG-OD029-v1.bsp",
+      "coverage": [
+        [
+          786542469.1831579,
+          794984469.1855266
+        ]
+      ]
+    },
+    {
+      "name": "trj_241204-250503-dco2501151244-cruise004-final-OD032-v1.bsp",
+      "coverage": [
+        [
+          786542469.1831579,
+          799502469.1854545
+        ]
+      ]
+    },
+    {
+      "name": "trj_250104-250311-dco2502082037-MGAAPR1-FINAL-OD039-v1.bsp",
+      "coverage": [
+        [
+          789220869.1840144,
+          794923269.1855186
+        ]
+      ]
+    },
+    {
+      "name": "trj_250104-250401-dco2502191029-MFB-FINAL-PREDICT-OD041-v1.bsp",
+      "coverage": [
+        [
+          789220869.1840144,
+          796737669.185655
+        ]
+      ]
+    },
+    {
+      "name": "trj_250104-250614-dco2502250958-cruise005-final-OD042-v1.bsp",
+      "coverage": [
+        [
+          789220869.1840144,
+          803131269.18458
+        ]
+      ]
+    },
+    {
+      "name": "trj_250215-250614-dco2503101633-MGACU1-FINAL-OD046-v1.bsp",
+      "coverage": [
+        [
+          792849669.18512,
+          803131269.18458
+        ]
+      ]
+    },
+    {
+      "name": "trj_250215-250726-dco2504160749-cruise006-final-OD055-v1.bsp",
+      "coverage": [
+        [
+          792849669.18512,
+          806760069.183427
+        ]
+      ]
+    },
+    {
+      "name": "trj_250318-250905-dco2505280203-cruise007-final-OD061-v1.bsp",
+      "coverage": [
+        [
+          795528069.1855875,
+          810302469.182563
+        ]
+      ]
+    },
+    {
+      "name": "trj_250318-251018-dco2506180204-cruise008-final-OD064-v1.bsp",
+      "coverage": [
+        [
+          795528069.1855875,
+          814017669.1823819
+        ]
+      ]
+    },
+    {
+      "name": "trj_250601-251129-dco2507310113-cruise009-predict-OD070-v1.bsp",
+      "coverage": [
+        [
+          802008069.184905,
+          817646469.1830307
+        ]
+      ]
+    },
+    {
+      "name": "trj_250626-260110-dco2509081213-cruise010-predict-OD072-v1.bsp",
+      "coverage": [
+        [
+          804168069.1842549,
+          821275269.1841805
+        ]
+      ]
+    },
+    {
+      "name": "trj_250801-260221-dco2510231804-cruise011-predict-OD074-v1.bsp",
+      "coverage": [
+        [
+          807278469.1832721,
+          824904069.1852362
+        ]
+      ]
+    },
+    {
+      "name": "trj_251001-260404-dco2511191859-cruise012-predict-OD076-v1.bsp",
+      "coverage": [
+        [
+          812548869.1823478,
+          828532869.185657
+        ]
+      ]
+    },
+    {
+      "name": "trj_251001-260516-dco2601141914-cruise013-predict-OD078-v1.bsp",
+      "coverage": [
+        [
+          812548869.1823478,
+          832161669.1852493
+        ]
+      ]
+    },
+    {
+      "name": "trj_260101-260627-dco2602251849-cruise014-predict-OD080-v1.bsp",
+      "coverage": [
+        [
+          820497669.18392,
+          835790469.1842344
+        ]
+      ]
+    },
+    {
+      "name": "trj_260101-260808-dco2604091245-cruise015-predict-OD082-v1.bsp",
+      "coverage": [
+        [
+          820497669.18392,
+          839419269.1831073
+        ]
+      ]
+    },
+    {
+      "name": "trj_260401-260919-dco2605201244-cruise016-predict-OD084-v1.bsp",
+      "coverage": [
+        [
+          828273669.1856546,
+          843048069.1824105
+        ]
+      ]
+    },
+    {
+      "name": "trj_260401-261031-dco2606292318-cruise017-predict-OD086-v1.bsp",
+      "coverage": [
+        [
+          828273669.1856546,
+          846676869.1824989
+        ]
+      ]
+    },
+    {
+      "name": "trj_260401-261230-dco2607291439-EGATRG2-FINAL-OD089-v1.bsp",
+      "coverage": [
+        [
+          828273669.1856546,
+          851860869.1838547
+        ]
+      ]
+    },
+    {
+      "name": "trj_260401-261212-dco2608111039-cruise018-predict-OD090-v1.bsp",
+      "coverage": [
+        [
+          828273669.1856546,
+          850305669.183351
+        ]
+      ]
+    },
+    {
+      "name": "trj_260808-270123-dco2609230549-cruise019-predict-OD092-v1.bsp",
+      "coverage": [
+        [
+          839419269.1831073,
+          853934469.1845398
+        ]
+      ]
+    },
+    {
+      "name": "trj_260808-270306-dco2611042330-cruise020-predict-OD095-v1.bsp",
+      "coverage": [
+        [
+          839419269.1831073,
+          857563269.1854483
+        ]
+      ]
+    },
+    {
+      "name": "trj_260808-261231-dco2611170629-EGAAPR1-FINAL-OD097-v1.bsp",
+      "coverage": [
+        [
+          839419269.1831073,
+          851947269.1838835
+        ]
+      ]
+    },
+    {
+      "name": "trj_260808-271231-dco2611170629-EGAAPR1-FINAL-OD097-v1.bsp",
+      "coverage": [
+        [
+          839419269.1831073,
+          851947269.1838835
+        ]
+      ]
+    },
+    {
+      "name": "trj_260808-270101-dco2612011602-EFB-FINAL-PREDICT-OD099-v1.bsp",
+      "coverage": [
+        [
+          839419269.1831073,
+          852033669.1839125
+        ]
+      ]
+    },
+    {
+      "name": "trj_260808-270417-dco2612090712-cruise021-predict-OD100-v1.bsp",
+      "coverage": [
+        [
+          839419269.1831073,
+          861192069.1856182
+        ]
+      ]
+    },
+    {
+      "name": "trj_250318-250611-dco2506022259-OVRO-test1-reconstruction-OD062-v1.bsp",
+      "coverage": [
+        [
+          795528069.1855875,
+          802872069.184658
+        ]
+      ]
+    },
+    {
+      "name": "trj_250318-250611-dco2506112124-OVRO-all-tests-reconstruction-OD063-v1.bsp",
+      "coverage": [
+        [
+          795528069.1855875,
+          802872069.184658
+        ]
+      ]
+    },
+    {
+      "name": "trj_250515-250626-dco2507090443-cruise006-reconstruct-OD067-v1.bsp",
+      "coverage": [
+        [
+          800539269.1852629,
+          804168069.1842549
+        ]
+      ]
+    },
+    {
+      "name": "trj_250626-250807-dco2508190634-cruise007-reconstruct-OD071-v1.bsp",
+      "coverage": [
+        [
+          804168069.1842549,
+          807796869.1831248
+        ]
+      ]
+    },
+    {
+      "name": "trj_250807-250918-dco2509300424-cruise008-reconstruct-OD073-v1.bsp",
+      "coverage": [
+        [
+          807796869.1831248,
+          811425669.1824164
+        ]
+      ]
+    },
+    {
+      "name": "trj_250918-251030-dco2511110259-cruise009-reconstruct-OD075-v1.bsp",
+      "coverage": [
+        [
+          811425669.1824164,
+          815054469.18249
+        ]
+      ]
+    },
+    {
+      "name": "trj_251030-251211-dco2512180748-cruise010-reconstruct-OD077-v1.bsp",
+      "coverage": [
+        [
+          815054469.18249,
+          818683269.1833314
+        ]
+      ]
+    },
+    {
+      "name": "trj_251211-260122-dco2602031544-cruise011-reconstruct-OD079-v1.bsp",
+      "coverage": [
+        [
+          818683269.1833314,
+          822312069.1845195
+        ]
+      ]
+    },
+    {
+      "name": "trj_260122-260305-dco2603192035-cruise012-reconstruct-OD081-v1.bsp",
+      "coverage": [
+        [
+          822312069.1845195,
+          825940869.1854378
+        ]
+      ]
+    },
+    {
+      "name": "trj_260305-260416-dco2604280459-cruise013-reconstruct-OD083-v1.bsp",
+      "coverage": [
+        [
+          825940869.1854378,
+          829569669.1856226
+        ]
+      ]
+    },
+    {
+      "name": "trj_260416-260528-dco2606090943-cruise014-reconstruct-OD085-v1.bsp",
+      "coverage": [
+        [
+          829569669.1856226,
+          833198469.1850029
+        ]
+      ]
+    },
+    {
+      "name": "trj_260528-260709-dco2607211149-cruise015-reconstruct-OD087-v1.bsp",
+      "coverage": [
+        [
+          833198469.1850029,
+          836827269.1838989
+        ]
+      ]
+    },
+    {
+      "name": "trj_260709-260820-dco2609030539-cruise016-reconstruct-OD091-v1.bsp",
+      "coverage": [
+        [
+          836827269.1838989,
+          840456069.1828432
+        ]
+      ]
+    },
+    {
+      "name": "trj_260820-261001-dco2610150529-cruise017-reconstruct-OD094-v1.bsp",
+      "coverage": [
+        [
+          840456069.1828432,
+          844084869.1823484
+        ]
+      ]
+    },
+    {
+      "name": "trj_261001-261112-dco2611191008-cruise018-reconstruct-OD098-v1.bsp",
+      "coverage": [
+        [
+          844084869.1823484,
+          847713669.1826764
+        ]
+      ]
     }
   ]
 }

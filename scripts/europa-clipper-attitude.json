@@ -1,0 +1,2372 @@
+{
+ "source": "https://naif.jpl.nasa.gov/pub/naif/EUROPACLIPPER/kernels/ck/",
+ "listed": "2026-12-22",
+ "limits": {
+  "busDegrees": 0.005,
+  "arraysDegrees": 0.05,
+  "radiansPerSecond": 0.0002
+ },
+ "measured": 384,
+ "sources": [
+  {
+   "name": "clipper_sc_rq_241103_241109_24308_v03.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-07-02 12:03",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-11-02T23:00:01Z",
+   "end": "2024-11-10T00:59:57Z",
+   "sha256": "dec522f83c8641b9796ab2290639fc0dbec9961cecf3b7144fdfff5cc11ef3a3"
+  },
+  {
+   "name": "clipper_sc_rq_241027_241102_24301_v03.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:11",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-10-26T23:00:00Z",
+   "end": "2024-11-03T00:59:56Z",
+   "sha256": "2922f7e22b9b8ebf2fa37f60a22ad3438d27697ed2daf4e6bd5ce7e17b92ca7d"
+  },
+  {
+   "name": "clipper_sc_rq_241020_241026_24294_v03.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:07",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-10-19T23:00:05Z",
+   "end": "2024-10-27T00:59:56Z",
+   "sha256": "5a711e2af725223039191851298daa2d74e8462c8518f7c84dba37887a54723a"
+  },
+  {
+   "name": "clipper_sc_rq_241016_241019_24290_v03.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 14:11",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-10-15T22:59:59Z",
+   "end": "2024-10-20T00:59:55Z",
+   "sha256": "0c4915bebc40093f1b61e4d1fd8e77735909a7cde2ce534f83fc4766dca8872d"
+  },
+  {
+   "name": "clipper_sc_rq_260712_260718_26193_v02.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-12-09 10:25",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-07-11T23:00:01Z",
+   "end": "2026-07-19T00:59:59Z",
+   "sha256": "808ac29f8430c044de793e8771d2e10cc2933aa6338c16d08770daad7c8e866c"
+  },
+  {
+   "name": "clipper_sc_rq_260705_260711_26186_v02.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-12-09 10:24",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-07-04T23:00:00Z",
+   "end": "2026-07-12T01:00:00Z",
+   "sha256": "87461bc6cacbb4f4daaedc7ee03ce4b0bd1ee7cdd500793ebc53f77b8dc7ca4a"
+  },
+  {
+   "name": "clipper_sc_rq_250223_250301_25054_v02.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:26",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-02-22T23:00:02Z",
+   "end": "2025-03-02T00:59:59Z",
+   "sha256": "fd8adef89c4ea782bffefbacb67a0df8191e43f38b78996b6ed90b4f1a46395f"
+  },
+  {
+   "name": "clipper_sc_rq_250216_250222_25047_v02.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:25",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-02-15T23:00:02Z",
+   "end": "2025-02-23T00:59:58Z",
+   "sha256": "d6ad72b2b4faf3fc1ccf24f1dce92b27204de7941d315cb67f197a4556e11c8a"
+  },
+  {
+   "name": "clipper_sc_rq_250209_250215_25040_v02.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:24",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-02-08T23:00:01Z",
+   "end": "2025-02-16T00:59:57Z",
+   "sha256": "26359d947ca0f3002ea3f7aa3d5ef5662b217e578f8de5c9a07d4ec4e49571f5"
+  },
+  {
+   "name": "clipper_sc_rq_250202_250208_25033_v02.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:23",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-02-01T23:00:00Z",
+   "end": "2025-02-09T00:59:56Z",
+   "sha256": "797763652c656f9041b91a3e58577cdf8b2b14ec69163ff47ee34053af09d0db"
+  },
+  {
+   "name": "clipper_sc_rq_250126_250201_25026_v02.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:23",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-01-25T23:00:04Z",
+   "end": "2025-02-02T00:59:55Z",
+   "sha256": "e6dbeab784699314c33cd9cb3b753749a2dd8ef28ee31a13203eb11ee5446ae1"
+  },
+  {
+   "name": "clipper_sc_rq_250119_250125_25019_v02.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:22",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-01-18T23:00:04Z",
+   "end": "2025-01-26T01:00:00Z",
+   "sha256": "3a1600c087674030c4f96c80d42ae4ec74d25b5e0a46ae111d63da3ba084711c"
+  },
+  {
+   "name": "clipper_sc_rq_250112_250118_25012_v02.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:21",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-01-11T23:00:03Z",
+   "end": "2025-01-19T00:59:59Z",
+   "sha256": "017d8ac67766c54337cc45c524dbc3bf5501acd4d36da3eb78bc41ab72de789c"
+  },
+  {
+   "name": "clipper_sc_rq_250105_250111_25005_v02.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:21",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-01-04T23:00:02Z",
+   "end": "2025-01-12T00:59:59Z",
+   "sha256": "bb2c37722cff0df41862e4c0afa7ccddebf4a1d9b84c649361100ffb646c27bc"
+  },
+  {
+   "name": "clipper_sc_rq_241229_250104_24364_v02.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:20",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-12-28T23:00:02Z",
+   "end": "2025-01-05T00:59:58Z",
+   "sha256": "93f05de7aa1bfe74ef385db156a212d512cad58575521de1ebc77c6e744c47fd"
+  },
+  {
+   "name": "clipper_sc_rq_241222_241228_24357_v02.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:19",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-12-21T23:00:01Z",
+   "end": "2024-12-29T00:59:57Z",
+   "sha256": "7eecd890cea7f95cd7f5b8d960e7272c4d185fad471c9317de2cec72d0de211a"
+  },
+  {
+   "name": "clipper_sc_rq_241215_241221_24350_v02.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:18",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-12-14T23:00:00Z",
+   "end": "2024-12-22T00:59:56Z",
+   "sha256": "93d27da3865db15597948bf86d6fabaf32251109e15c20d88a308074ed6d93b3"
+  },
+  {
+   "name": "clipper_sc_rq_241208_241214_24343_v02.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:17",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-12-07T23:00:05Z",
+   "end": "2024-12-15T00:59:56Z",
+   "sha256": "faf5125268cbae3a2a3fcc70ec460090e72b716097391c4dea385fa341b37b63"
+  },
+  {
+   "name": "clipper_sc_rq_241201_241207_24336_v02.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:17",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-11-30T23:00:04Z",
+   "end": "2024-12-08T01:00:00Z",
+   "sha256": "33dfb8773a30dac94bfb6b173f0020f21d4cef0e496ebf709b1845004c774406"
+  },
+  {
+   "name": "clipper_sc_rq_241124_241130_24329_v02.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:16",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-11-23T23:00:03Z",
+   "end": "2024-12-01T00:59:59Z",
+   "sha256": "2ccd9ad793860b2e27914fc48bfd7edbb24bcc8f8bccb38adda8cf4fc21bef36"
+  },
+  {
+   "name": "clipper_sc_rq_241117_241123_24322_v02.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:14",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-11-16T23:00:02Z",
+   "end": "2024-11-24T00:59:59Z",
+   "sha256": "124fe353c3556febe9cbcead556e6afdef499d9f2b7ccbfb824faf35465e4229"
+  },
+  {
+   "name": "clipper_sc_rq_241110_241116_24315_v02.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:13",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-11-09T23:00:02Z",
+   "end": "2024-11-17T00:59:58Z",
+   "sha256": "27d89ae4fd2d15b33edc96c28946c82f64e825a2e80c546146343cc8b6bbcdae"
+  },
+  {
+   "name": "clipper_sc_rq_261129_261205_26333_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-12-09 10:44",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-11-28T23:00:01Z",
+   "end": "2026-12-06T01:00:00Z",
+   "sha256": "a3e9650a3655cc5c95f57a534b68655ece214cc467d705deb3c5793928792b54"
+  },
+  {
+   "name": "clipper_sc_rq_261122_261128_26326_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-12-09 10:43",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-11-21T23:00:01Z",
+   "end": "2026-11-29T01:00:00Z",
+   "sha256": "4d090fd16b16a955080556cc9023c0a3962d499a34addebb043a711370051c4f"
+  },
+  {
+   "name": "clipper_sc_rq_261115_261121_26319_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-12-09 10:42",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-11-14T23:00:01Z",
+   "end": "2026-11-22T01:00:00Z",
+   "sha256": "339e5f02c37856e44c477c146b356d1e1dc3cd83d3f8fd08161b3420185f16eb"
+  },
+  {
+   "name": "clipper_sc_rq_261108_261114_26312_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-12-09 10:41",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-11-07T23:00:01Z",
+   "end": "2026-11-15T01:00:00Z",
+   "sha256": "f2e9281325d1959663088026a7d37e1d431ae1e93fc4b9f770781259253b3c47"
+  },
+  {
+   "name": "clipper_sc_rq_261101_261107_26305_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-12-09 10:40",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-10-31T23:00:01Z",
+   "end": "2026-11-08T01:00:00Z",
+   "sha256": "fd6bd34973a509124a15b2f4f0d61e2453301a7a832cc580d303d48699e7fd20"
+  },
+  {
+   "name": "clipper_sc_rq_261025_261031_26298_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-12-09 10:39",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-10-24T23:00:00Z",
+   "end": "2026-11-01T01:00:00Z",
+   "sha256": "8fe199a0874c0b67b1ea4af745c0d9de7d162be68f26bf864c7cf840ebd25e9a"
+  },
+  {
+   "name": "clipper_sc_rq_261018_261024_26291_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-12-09 10:38",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-10-17T23:00:00Z",
+   "end": "2026-10-25T00:59:59Z",
+   "sha256": "874cdfebac010e0e3535f6c7a7f490d34267e23016df7b921e290713d89f94c5"
+  },
+  {
+   "name": "clipper_sc_rq_261011_261017_26284_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-12-09 10:37",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-10-10T23:00:00Z",
+   "end": "2026-10-18T00:59:59Z",
+   "sha256": "cd4560291423a742f719353f367aa20fd35a37a345b380326a1c4346734580c2"
+  },
+  {
+   "name": "clipper_sc_rq_261004_261010_26277_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-12-09 10:36",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-10-03T23:00:00Z",
+   "end": "2026-10-11T00:59:59Z",
+   "sha256": "116d7036cfa62c150ef38308c9ba0ebed8a4e0ebe16d3e46c7312d9403aea519"
+  },
+  {
+   "name": "clipper_sc_rq_260927_261003_26270_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-12-09 10:35",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-09-26T23:00:00Z",
+   "end": "2026-10-04T00:59:59Z",
+   "sha256": "18fd20ac95afab0f2282fbc7c5aa37eadf1a325c56a28b9d6fd0d0411c37e1f1"
+  },
+  {
+   "name": "clipper_sc_rq_260920_260926_26263_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-12-09 10:34",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-09-19T23:00:00Z",
+   "end": "2026-09-27T00:59:59Z",
+   "sha256": "f4c5c188ae85ab136da9c4f6d80a12bdf0b145eb817db24b39d5513ef152da84"
+  },
+  {
+   "name": "clipper_sc_rq_260913_260919_26256_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-12-09 10:33",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-09-12T23:00:00Z",
+   "end": "2026-09-20T00:59:59Z",
+   "sha256": "476621468230fd557a32fb7b87033fb254385f9286455132ae661c0f8fcab756"
+  },
+  {
+   "name": "clipper_sc_rq_260906_260912_26249_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-12-09 10:32",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-09-05T23:00:08Z",
+   "end": "2026-09-13T00:59:59Z",
+   "sha256": "e4c2c466b0cc4199f8df80d622bbadf23b7c53951d2c7210647933e6022fea67"
+  },
+  {
+   "name": "clipper_sc_rq_260830_260905_26242_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-12-09 10:31",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-08-29T23:00:00Z",
+   "end": "2026-09-06T01:00:00Z",
+   "sha256": "f4490328666f561244a867bb3135ede5f39e847ea4b57cb097e9f46d42e65fd4"
+  },
+  {
+   "name": "clipper_sc_rq_260823_260829_26235_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-12-09 10:30",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-08-22T23:00:00Z",
+   "end": "2026-08-30T00:59:59Z",
+   "sha256": "205e0d244002a635b8d4435216e1ad461d487a024bde017178de121b90f99a78"
+  },
+  {
+   "name": "clipper_sc_rq_260816_260822_26228_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-12-09 10:30",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-08-15T23:00:00Z",
+   "end": "2026-08-23T00:59:59Z",
+   "sha256": "944f88db6ce3bc9fc9154289c396d70c8b6567053b728d1bf41656ea0ee4462b"
+  },
+  {
+   "name": "clipper_sc_rq_260809_260815_26221_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-12-09 10:29",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-08-08T23:00:00Z",
+   "end": "2026-08-16T00:59:59Z",
+   "sha256": "b02ebfa9dabde7b0a035199aa7cd07ddbe0cd1a96eb37e50425abbdab732dfd4"
+  },
+  {
+   "name": "clipper_sc_rq_260802_260808_26214_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-12-09 10:28",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-08-01T23:00:00Z",
+   "end": "2026-08-09T00:59:59Z",
+   "sha256": "b1612957432fc28e4a69b5df1db79f0652816ccbc7c39beb1288c8b943bbc909"
+  },
+  {
+   "name": "clipper_sc_rq_260726_260801_26207_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-12-09 10:27",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-07-25T23:00:00Z",
+   "end": "2026-08-02T00:59:59Z",
+   "sha256": "e037d9b4095bf758eb64e5d8aa1be93f9f147e4340c291d872aecf795362e73e"
+  },
+  {
+   "name": "clipper_sc_rq_260719_260725_26200_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-12-09 10:26",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-07-18T23:00:00Z",
+   "end": "2026-07-26T00:59:59Z",
+   "sha256": "4831b2a8ba54dfaafdd597a1088241dd7e308c3a1cf188838b5e9e0a555ab4c2"
+  },
+  {
+   "name": "clipper_sc_rq_260628_260704_26179_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-07-09 13:12",
+   "clock": "europaclipper_00311.tsc",
+   "start": "2026-06-27T23:00:01Z",
+   "end": "2026-07-05T01:00:00Z",
+   "sha256": "3b2bb9192c59eb5edffdb0f51c0be542e9ba9b3275af3849b54b5e038c302b8f"
+  },
+  {
+   "name": "clipper_sc_rq_260621_260627_26172_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-07-02 13:07",
+   "clock": "europaclipper_00311.tsc",
+   "start": "2026-06-20T23:00:01Z",
+   "end": "2026-06-28T01:00:00Z",
+   "sha256": "5e784568fbff0b2ba27927e49372f2f3d8408ffd80ebf5a9d874f42099c259c3"
+  },
+  {
+   "name": "clipper_sc_rq_260614_260620_26165_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-06-25 13:08",
+   "clock": "europaclipper_00309.tsc",
+   "start": "2026-06-13T23:00:01Z",
+   "end": "2026-06-21T01:00:00Z",
+   "sha256": "282509735dc31c986845e6d8d350e86fdc8631c61c9a5c8982d8cb6a8beba2d8"
+  },
+  {
+   "name": "clipper_sc_rq_260607_260613_26158_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-06-18 13:07",
+   "clock": "europaclipper_00307.tsc",
+   "start": "2026-06-06T23:00:01Z",
+   "end": "2026-06-14T01:00:00Z",
+   "sha256": "ad0e0778b5b958f22a14f8b6e51858718194d7fc2000685d1f4107ccfd239e94"
+  },
+  {
+   "name": "clipper_sc_rq_260531_260606_26151_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-06-11 13:08",
+   "clock": "europaclipper_00304.tsc",
+   "start": "2026-05-30T23:00:01Z",
+   "end": "2026-06-07T01:00:00Z",
+   "sha256": "c3cf2b5df62c5bfdaf830a9c1786ddcfbcd0dc8efb691edd97ef6651a832c71b"
+  },
+  {
+   "name": "clipper_sc_rq_260524_260530_26144_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-06-04 13:07",
+   "clock": "europaclipper_00297.tsc",
+   "start": "2026-05-23T23:00:01Z",
+   "end": "2026-05-31T01:00:00Z",
+   "sha256": "ea8f66b2bde08ce726c7d0c07c5a6f4d0b84ac44b860a4045197f3b9f650fa95"
+  },
+  {
+   "name": "clipper_sc_rq_260517_260523_26137_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-05-28 13:07",
+   "clock": "europaclipper_00292.tsc",
+   "start": "2026-05-16T23:00:01Z",
+   "end": "2026-05-24T01:00:00Z",
+   "sha256": "1279976c7ad20f40b4e47c444db992462347fdb8743132e21676580ea5bf1acf"
+  },
+  {
+   "name": "clipper_sc_rq_260510_260516_26130_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-05-21 13:08",
+   "clock": "europaclipper_00287.tsc",
+   "start": "2026-05-09T23:00:01Z",
+   "end": "2026-05-17T01:00:00Z",
+   "sha256": "8a4b5486caec987bd1ddaa5a54b5fd30e6d5f72cbc0ed37cf6894b557c9fa311"
+  },
+  {
+   "name": "clipper_sc_rq_260503_260509_26123_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-05-14 13:08",
+   "clock": "europaclipper_00282.tsc",
+   "start": "2026-05-02T23:00:01Z",
+   "end": "2026-05-10T01:00:00Z",
+   "sha256": "ed3d629eb9e688386a363c2a6196238f90aa0efb497b5dab7455f190c6498efc"
+  },
+  {
+   "name": "clipper_sc_rq_260426_260502_26116_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-05-07 13:08",
+   "clock": "europaclipper_00266.tsc",
+   "start": "2026-04-25T23:00:01Z",
+   "end": "2026-05-03T01:00:00Z",
+   "sha256": "71df7b09f577eb6b687216476febf8c6c915f75a58a15263868982e7ca64fab8"
+  },
+  {
+   "name": "clipper_sc_rq_260419_260425_26109_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-04-30 13:07",
+   "clock": "europaclipper_00266.tsc",
+   "start": "2026-04-18T23:00:01Z",
+   "end": "2026-04-26T01:00:00Z",
+   "sha256": "4b78e352350a7a26225c94feabc4ba192d84a7183d56b0071cd16b7af9e1e3e8"
+  },
+  {
+   "name": "clipper_sc_rq_260412_260418_26102_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-04-23 13:07",
+   "clock": "europaclipper_00266.tsc",
+   "start": "2026-04-11T23:00:01Z",
+   "end": "2026-04-19T01:00:00Z",
+   "sha256": "5b5147dbae6ec179bca1734854890a2407760da8e763d0f32f94e5c2a24e92cb"
+  },
+  {
+   "name": "clipper_sc_rq_260405_260411_26095_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-04-16 13:08",
+   "clock": "europaclipper_00266.tsc",
+   "start": "2026-04-04T23:00:01Z",
+   "end": "2026-04-12T01:00:00Z",
+   "sha256": "fb3d73b24704bad04a96cab53a87fd06ca68c0bd13633809fa022ee4aedc2d48"
+  },
+  {
+   "name": "clipper_sc_rq_260329_260404_26088_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-04-09 14:02",
+   "clock": "europaclipper_00266.tsc",
+   "start": "2026-03-28T23:00:01Z",
+   "end": "2026-04-05T01:00:00Z",
+   "sha256": "5368078b9309aa62e32ba3f11dbead1054dfb8a1159832bed0edc10607f4863c"
+  },
+  {
+   "name": "clipper_sc_rq_260322_260328_26081_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-07-22 14:44",
+   "clock": "europaclipper_00319.tsc",
+   "start": "2026-03-21T23:00:01Z",
+   "end": "2026-03-29T01:00:00Z",
+   "sha256": "b52531f1b544a9b8efe465f39b30b9efcac1603562c3b6da9c513601a2fb9571"
+  },
+  {
+   "name": "clipper_sc_rq_260315_260321_26074_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-03-30 18:27",
+   "clock": "europaclipper_00227.tsc",
+   "start": "2026-03-14T23:00:00Z",
+   "end": "2026-03-22T01:00:00Z",
+   "sha256": "36eecec5335c6dd608ce8ffe224cb52686828ce3c07f09794a48b46de5e119b6"
+  },
+  {
+   "name": "clipper_sc_rq_260308_260314_26067_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-03-30 18:26",
+   "clock": "europaclipper_00227.tsc",
+   "start": "2026-03-07T23:00:00Z",
+   "end": "2026-03-15T00:59:59Z",
+   "sha256": "4f1329babf92c066a523d3c2fda8e2f6213703af6816790badb7ef72bdc30f41"
+  },
+  {
+   "name": "clipper_sc_rq_260301_260307_26060_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-03-30 18:26",
+   "clock": "europaclipper_00227.tsc",
+   "start": "2026-02-28T23:00:00Z",
+   "end": "2026-03-08T00:59:59Z",
+   "sha256": "e6933d753ba8c77080a3a431f7ef374354d2d469a82ebb2f5d2832295c4e3132"
+  },
+  {
+   "name": "clipper_sc_rq_260222_260228_26053_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-03-30 18:26",
+   "clock": "europaclipper_00227.tsc",
+   "start": "2026-02-21T23:00:00Z",
+   "end": "2026-03-01T00:59:59Z",
+   "sha256": "ad994863ff01f14e7a1b79f86f652f4ce5a9677bb97d56ba402c427f925712a8"
+  },
+  {
+   "name": "clipper_sc_rq_260215_260221_26046_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-03-30 18:26",
+   "clock": "europaclipper_00227.tsc",
+   "start": "2026-02-14T23:00:00Z",
+   "end": "2026-02-22T00:59:59Z",
+   "sha256": "944fa42aba24583b75816e5fb04d078fcf7a9224c325ce360ad13d85417f6cdd"
+  },
+  {
+   "name": "clipper_sc_rq_260208_260214_26039_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-03-30 18:25",
+   "clock": "europaclipper_00227.tsc",
+   "start": "2026-02-07T23:00:00Z",
+   "end": "2026-02-15T00:59:59Z",
+   "sha256": "389a0c310f1531d20c8b0d7ddf72236dcbcf166c77defe0f2f1f3c5c1f140775"
+  },
+  {
+   "name": "clipper_sc_rq_260201_260207_26032_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-03-30 18:24",
+   "clock": "europaclipper_00227.tsc",
+   "start": "2026-01-31T23:00:00Z",
+   "end": "2026-02-08T00:59:59Z",
+   "sha256": "e37c4b538eb79d2592cb534060d062b2eedd68c0b7837703e7a23672d8d8329b"
+  },
+  {
+   "name": "clipper_sc_rq_260125_260131_26025_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-02-05 13:02",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2026-01-24T23:00:00Z",
+   "end": "2026-02-01T00:59:59Z",
+   "sha256": "62a0c76f0a9a056637ef98934148c270f6ca327d778a32d38987fad2cc5cd2b8"
+  },
+  {
+   "name": "clipper_sc_rq_260118_260124_26018_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-01-29 13:03",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2026-01-17T23:00:00Z",
+   "end": "2026-01-25T00:59:59Z",
+   "sha256": "09f2a86be9e89ccff8a5c6e6b0eb24d51aaa40466e987d4a8f6e4fa5d66f8a32"
+  },
+  {
+   "name": "clipper_sc_rq_260111_260117_26011_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-01-22 13:02",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2026-01-10T23:00:00Z",
+   "end": "2026-01-18T00:59:59Z",
+   "sha256": "0bf33cab8fb5a01225b0cf7db82250c5c9250d8b0dff61982ac4a9c0b66c9d37"
+  },
+  {
+   "name": "clipper_sc_rq_260104_260110_26004_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-01-15 13:03",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2026-01-03T23:00:00Z",
+   "end": "2026-01-11T00:59:59Z",
+   "sha256": "85923d863fd0c8f776bb16256ae246847e824f591be4d352f8c66c1cfd848e73"
+  },
+  {
+   "name": "clipper_sc_rq_251228_260103_25362_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-07-22 14:30",
+   "clock": "europaclipper_00319.tsc",
+   "start": "2025-12-27T23:00:00Z",
+   "end": "2026-01-04T00:59:59Z",
+   "sha256": "a9ed1e3a8286ebb45fe4d217f28382d82c32564b35f5a65b3b6ab78dd72f89f4"
+  },
+  {
+   "name": "clipper_sc_rq_251221_251227_25355_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-07-21 16:47",
+   "clock": "europaclipper_00318.tsc",
+   "start": "2025-12-20T23:00:00Z",
+   "end": "2025-12-28T00:59:59Z",
+   "sha256": "14512a4a12261af2ddbbae6f9b661eb3be42ebcfab7b3228b6106e08cf8d7f76"
+  },
+  {
+   "name": "clipper_sc_rq_251214_251220_25348_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-12-25 13:03",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-12-13T23:00:00Z",
+   "end": "2025-12-21T00:59:59Z",
+   "sha256": "4a360bb79d99284b11aa7b0b0acc6a7f6e25183021379e3557d5d28b7fd096c7"
+  },
+  {
+   "name": "clipper_sc_rq_251207_251213_25341_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-07-21 15:47",
+   "clock": "europaclipper_00318.tsc",
+   "start": "2025-12-06T23:00:00Z",
+   "end": "2025-12-14T00:59:59Z",
+   "sha256": "89012b39090603545271efea4781a3ebf7f32f1b39ec49cac2be5b008afb0469"
+  },
+  {
+   "name": "clipper_sc_rq_251130_251206_25334_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-12-11 13:02",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-11-29T23:00:00Z",
+   "end": "2025-12-07T00:59:59Z",
+   "sha256": "7245b11726c77ec0923739a5b87e2b6a80ea9f7bee317a46e2a9422648f075af"
+  },
+  {
+   "name": "clipper_sc_rq_251123_251129_25327_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-12-04 13:02",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-11-22T23:00:00Z",
+   "end": "2025-11-30T00:59:59Z",
+   "sha256": "02f01f37f4cb2d3c5a29e4eb0e4b64202e4be46365f18eb9ca1de6b61807143e"
+  },
+  {
+   "name": "clipper_sc_rq_251116_251122_25320_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-11-27 13:03",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-11-15T23:00:00Z",
+   "end": "2025-11-23T00:59:59Z",
+   "sha256": "ac71b874935fc500f93bd584cd961d84c995921e2be7d7fc8edf6d65961b527c"
+  },
+  {
+   "name": "clipper_sc_rq_251109_251115_25313_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-11-20 13:02",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-11-08T23:00:01Z",
+   "end": "2025-11-16T00:59:59Z",
+   "sha256": "c0554f29cfcca900cbcc8526c006dc5d42e7a159a79d02269e83bbd76d5528a8"
+  },
+  {
+   "name": "clipper_sc_rq_251102_251108_25306_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-11-13 13:03",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-11-01T23:00:01Z",
+   "end": "2025-11-09T01:00:00Z",
+   "sha256": "4458775c49c5e45eb1981f73293231f53caf8714c20e8b20508a305dc3a392db"
+  },
+  {
+   "name": "clipper_sc_rq_251026_251101_25299_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-11-06 13:03",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-10-25T23:00:01Z",
+   "end": "2025-11-02T01:00:00Z",
+   "sha256": "6d6a5acf6795c106e414acdd6bcb86404045e8ea8dc38f8d2c2991915f4aeb0e"
+  },
+  {
+   "name": "clipper_sc_rq_251019_251025_25292_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-10-30 14:03",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-10-18T23:00:01Z",
+   "end": "2025-10-26T01:00:00Z",
+   "sha256": "11e24f8d37558be5339e8827a03c5128122801ba396c70807952efa62a6e7adf"
+  },
+  {
+   "name": "clipper_sc_rq_251012_251018_25285_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-10-23 14:02",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-10-11T23:00:01Z",
+   "end": "2025-10-19T01:00:00Z",
+   "sha256": "9fee065c6656dd32f547721a7930f813335772d0538720b7239e2882cac58b1a"
+  },
+  {
+   "name": "clipper_sc_rq_251005_251011_25278_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-10-16 14:02",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-10-04T23:00:01Z",
+   "end": "2025-10-12T01:00:00Z",
+   "sha256": "d01f33fcdba31f66f713307785a6574a8b3a6ad0e2d741902ab8357ca45f05fe"
+  },
+  {
+   "name": "clipper_sc_rq_250928_251004_25271_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-10-09 14:02",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-09-27T23:00:01Z",
+   "end": "2025-10-05T01:00:00Z",
+   "sha256": "300f3d3ba440c3f19e3148d1a9efae4d228860746b0a6ee47bad4dff77f8c8f9"
+  },
+  {
+   "name": "clipper_sc_rq_250921_250927_25264_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-10-02 14:03",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-09-20T23:00:01Z",
+   "end": "2025-09-28T01:00:00Z",
+   "sha256": "a034813a1aa56fe1fca83ac7577a31b6760ee8bdbb2ddde035162a7b87d509d3"
+  },
+  {
+   "name": "clipper_sc_rq_250914_250920_25257_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-09-30 14:31",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-09-13T23:00:01Z",
+   "end": "2025-09-21T01:00:00Z",
+   "sha256": "5b8c82d1a897bf381248bff580e83d4ecbb58675ead6bec604f09c973cbd4d99"
+  },
+  {
+   "name": "clipper_sc_rq_250907_250913_25250_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-09-30 14:24",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-09-06T23:00:01Z",
+   "end": "2025-09-14T01:00:00Z",
+   "sha256": "a734c246d3d6227773d66df5cda00bd7beb370e927f98dcbb1850fc63345ff2f"
+  },
+  {
+   "name": "clipper_sc_rq_250831_250906_25243_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-09-30 14:20",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-08-30T23:00:01Z",
+   "end": "2025-09-07T01:00:00Z",
+   "sha256": "273619280a9dfb11225af52243a84079ec725429e2a768defe7c6d43e8ede873"
+  },
+  {
+   "name": "clipper_sc_rq_250824_250830_25236_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-09-30 14:10",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-08-23T23:00:01Z",
+   "end": "2025-08-31T01:00:00Z",
+   "sha256": "d8a44920020d215b6fdbbfe624b05668666d968433ae1875e3b2d27d3034b49f"
+  },
+  {
+   "name": "clipper_sc_rq_250817_250823_25229_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-08-28 14:03",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-08-16T23:00:01Z",
+   "end": "2025-08-24T01:00:00Z",
+   "sha256": "e57476565bc552bedeba689e80583847b08aa2c6540ab40d2b51348c87643388"
+  },
+  {
+   "name": "clipper_sc_rq_250810_250816_25222_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-08-25 14:53",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-08-09T23:00:01Z",
+   "end": "2025-08-17T01:00:00Z",
+   "sha256": "22e641f0cd1763d49cf618fc2df82576e1fe4da2e827067ec889082845a30ff0"
+  },
+  {
+   "name": "clipper_sc_rq_250803_250809_25215_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-08-14 14:03",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-08-02T23:00:01Z",
+   "end": "2025-08-10T01:00:00Z",
+   "sha256": "017372f9395ed4fd5b9466d622d8c82c8b7a5ee4a200db169b31ae2d8dd22c91"
+  },
+  {
+   "name": "clipper_sc_rq_250727_250802_25208_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-08-07 13:17",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-07-26T23:00:01Z",
+   "end": "2025-08-03T01:00:00Z",
+   "sha256": "d89776e4e825eaa3a8e2c52c7e563dc2cd7622dd194eb2234961cac6b0874be6"
+  },
+  {
+   "name": "clipper_sc_rq_250720_250726_25201_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-08-04 16:56",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-07-19T23:00:03Z",
+   "end": "2025-07-27T01:00:00Z",
+   "sha256": "4f9413113b2207c41359fce4a0677364aa9a17abdbc28bab614741da8dff1b2c"
+  },
+  {
+   "name": "clipper_sc_rq_250713_250719_25194_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-07-28 17:19",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-07-12T23:00:02Z",
+   "end": "2025-07-20T00:59:58Z",
+   "sha256": "97133f3d685171ff1570399e9dc608af91bb4d070ae38bd6613386d200fcefc4"
+  },
+  {
+   "name": "clipper_sc_rq_250706_250712_25187_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-07-22 11:27",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-07-05T23:00:01Z",
+   "end": "2025-07-13T00:59:57Z",
+   "sha256": "6f37510ea6618ba48e8fb09505f604f0386a0cdc7dc6d8cc7a329ba61f290a28"
+  },
+  {
+   "name": "clipper_sc_rq_250629_250705_25180_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-07-14 10:58",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-06-28T23:00:00Z",
+   "end": "2025-07-06T00:59:57Z",
+   "sha256": "8c1f3eff3aa322634f3231a65e4f17e65562c39dede16ff016998cf3ea298ef9"
+  },
+  {
+   "name": "clipper_sc_rq_250622_250628_25173_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-07-03 15:17",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-06-21T23:00:05Z",
+   "end": "2025-06-29T00:59:51Z",
+   "sha256": "090074e5b91e0c24bb4c275468e67f4655b320b9243848a544e3a446d8f91a86"
+  },
+  {
+   "name": "clipper_sc_rq_250615_250621_25166_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-07-02 12:38",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-06-14T23:00:04Z",
+   "end": "2025-06-22T01:00:00Z",
+   "sha256": "642758c928234bb2aee0452282012713f4393ffc0c28b2e0b57937093cd8cf12"
+  },
+  {
+   "name": "clipper_sc_rq_250608_250614_25159_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:37",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-06-07T23:00:03Z",
+   "end": "2025-06-15T00:59:59Z",
+   "sha256": "7ea72c5614c546f1911251fe2e6b1fb8e70655c98e6e7ef5ab905cd30e54bc32"
+  },
+  {
+   "name": "clipper_sc_rq_250601_250607_25152_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:36",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-05-31T23:00:02Z",
+   "end": "2025-06-08T00:59:59Z",
+   "sha256": "1379d6d132d5e4c82979e2454274b2774146410caf79afd7e71523bd6de6172f"
+  },
+  {
+   "name": "clipper_sc_rq_250525_250531_25145_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:35",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-05-24T23:00:02Z",
+   "end": "2025-06-01T00:59:58Z",
+   "sha256": "5a649f79e0ef5155fa2d65464acbec3df26e1f6e081550a9650e4da06d2d24e0"
+  },
+  {
+   "name": "clipper_sc_rq_250518_250524_25138_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:35",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-05-17T23:00:01Z",
+   "end": "2025-05-25T00:59:57Z",
+   "sha256": "5562c5dea2d1a8bc3e3a05dfb0c301047fa63f8bd576f5f7a07aaa1b8fbafffd"
+  },
+  {
+   "name": "clipper_sc_rq_250511_250517_25131_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:34",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-05-10T23:00:00Z",
+   "end": "2025-05-18T00:59:56Z",
+   "sha256": "65e82dce162c309cad6dc53453c94b12a4cf1e811081e2511fd285e3278ac2ea"
+  },
+  {
+   "name": "clipper_sc_rq_250504_250510_25124_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:33",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-05-03T23:00:05Z",
+   "end": "2025-05-11T00:59:56Z",
+   "sha256": "23c36343b766a16a2095891b87b328a6ae81e07456626e7c7722e49d2d2310b1"
+  },
+  {
+   "name": "clipper_sc_rq_250427_250503_25117_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:33",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-04-26T23:00:04Z",
+   "end": "2025-05-04T01:00:00Z",
+   "sha256": "69424ce89007f58ab28804907bafb36ae8c8d6c5c0dab8448f3dd5e563ec127c"
+  },
+  {
+   "name": "clipper_sc_rq_250420_250426_25110_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:32",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-04-19T23:00:03Z",
+   "end": "2025-04-27T00:59:59Z",
+   "sha256": "99f118122b52fb74744d673fac076bc6e18df41f1bf81fe51765ddcad5f9ed5d"
+  },
+  {
+   "name": "clipper_sc_rq_250413_250419_25103_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:31",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-04-12T23:00:02Z",
+   "end": "2025-04-20T00:59:59Z",
+   "sha256": "48a7a205f119433b24f8f760f4531f94459b14e62c6d471d7ec048a363ada2c5"
+  },
+  {
+   "name": "clipper_sc_rq_250406_250412_25096_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:30",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-04-05T23:00:02Z",
+   "end": "2025-04-13T00:59:58Z",
+   "sha256": "ff03d6f58bc1b5db398f841f3298ab422a2f37068b3d82fd542f3e0df4b6cc6e"
+  },
+  {
+   "name": "clipper_sc_rq_250330_250405_25089_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:30",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-03-29T23:00:01Z",
+   "end": "2025-04-06T00:59:57Z",
+   "sha256": "0f0ddf34f12160a49b6c49d4b6e160a6d55cdde87b82e44ee4704cf2ec125f3f"
+  },
+  {
+   "name": "clipper_sc_rq_250323_250329_25082_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:30",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-03-22T23:00:00Z",
+   "end": "2025-03-30T00:59:56Z",
+   "sha256": "19e176160db372531eaa29877974810d708645c75e9328c8d50907fcb1532869"
+  },
+  {
+   "name": "clipper_sc_rq_250316_250322_25075_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:29",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-03-15T23:00:05Z",
+   "end": "2025-03-23T00:59:56Z",
+   "sha256": "d45fd561d1e40ef62cc47f900a150157aea219f42219289c5a969e7f549ecec2"
+  },
+  {
+   "name": "clipper_sc_rq_250309_250315_25068_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:28",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-03-08T23:00:04Z",
+   "end": "2025-03-16T00:59:55Z",
+   "sha256": "c5a1266173f41273ccc8350f2fb2f3b84c8ff9005ed5a0a3b8ebf71a7a841c23"
+  },
+  {
+   "name": "clipper_sc_rq_250302_250308_25061_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-06-20 15:27",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-03-01T23:00:03Z",
+   "end": "2025-03-09T00:59:59Z",
+   "sha256": "0008e254ff7d9a0340b94843a1963d49242a03cb4b7f2c410a87c594b0e6e960"
+  },
+  {
+   "name": "clipper_sc_rq_241015_241017_day290_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2024-10-17 14:51",
+   "clock": "europaclipper_00000.tsc",
+   "start": "2024-10-15T11:00:07Z",
+   "end": "2024-10-17T00:59:55Z",
+   "sha256": "177e27f4fdcbbcb4e8738fab777559d9d1fe15e062c4a649cc77290bea45b9f8"
+  },
+  {
+   "name": "clipper_sc_rq_241014_241016_24day288_24day290_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-03-11 13:45",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-10-14T17:08:46Z",
+   "end": "2024-10-16T01:25:08Z",
+   "sha256": "98e2fb1cd1623af4ca4066bf3a31e69488c2e93c59338e84d88f7e242a3407a8"
+  },
+  {
+   "name": "clipper_sc_rq_241014_241014_LaunchAscent_Thru_LV_Sep_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-10-05 07:44",
+   "clock": "europaclipper_00335.tsc",
+   "start": "2024-10-14T16:10:31Z",
+   "end": "2024-10-14T17:08:33Z",
+   "sha256": "e7ab2c1f18f0cd82f51d341b7e5b124fc5303ddaad290bf31f5c850e2360b2a3"
+  },
+  {
+   "name": "clipper_sc_pb_270204_270318_v01.bc",
+   "structure": "bus",
+   "kind": "planned",
+   "listed": "2026-12-16 15:49",
+   "clock": "europaclipper_00413.tsc",
+   "start": "2027-02-04T00:00:00Z",
+   "end": "2027-03-18T00:00:00Z",
+   "sha256": "3db3026d3eb73c6048aa2821453fa14baf48622acaf75fcd2a34bab88309dc76"
+  },
+  {
+   "name": "clipper_sc_pb_261224_270204_v02.bc",
+   "structure": "bus",
+   "kind": "planned",
+   "listed": "2026-12-01 12:08",
+   "clock": "europaclipper_00390.tsc",
+   "start": "2026-12-24T00:00:00Z",
+   "end": "2027-02-04T00:00:00Z",
+   "sha256": "5329130d7d18e046deb138d5a619437ce4c3ff5ca446620b31719f2645a9c4e6"
+  },
+  {
+   "name": "clipper_sc_pb_261112_261224_v20261020_174945_cruise019_pass1.bc",
+   "structure": "bus",
+   "kind": "planned",
+   "listed": "2026-10-20 12:19",
+   "clock": "europaclipper_00342.tsc",
+   "start": "2026-11-12T00:00:00Z",
+   "end": "2026-12-24T00:00:00Z",
+   "sha256": "2abab9a4e484694b30d299cef530018c52c1da1369aa1b244107020cacf35e0c"
+  },
+  {
+   "name": "clipper_sc_pa_251023_300426_cruise_bg_attitude.bc",
+   "structure": "bus",
+   "kind": "planned",
+   "listed": "2026-02-26 13:35",
+   "clock": "europaclipper_00227.tsc",
+   "start": "2025-10-23T00:10:00Z",
+   "end": "2030-04-26T23:55:02Z",
+   "sha256": "6345118fe586d6ee4c6fb24492c9320e4e3630de86b2ebe91b5e299b0d6e61db"
+  },
+  {
+   "name": "clipper_sa_rq_241103_241109_24308_v03.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-07-02 12:03",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-11-02T23:00:36Z",
+   "end": "2024-11-10T00:59:42Z",
+   "sha256": "702d4e5e79d8fd29c96c04698438635c9081c1b890957652fe5a89a85d79c6b9"
+  },
+  {
+   "name": "clipper_sa_rq_241027_241102_24301_v03.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:11",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-10-26T23:00:35Z",
+   "end": "2024-11-03T00:59:36Z",
+   "sha256": "1f10644d73de77a5411a54ef5c47d16d28fb34a17ad6f9cbbef13ea4be90ed6d"
+  },
+  {
+   "name": "clipper_sa_rq_241020_241026_24294_v03.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:07",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-10-19T23:00:34Z",
+   "end": "2024-10-27T00:59:36Z",
+   "sha256": "9fadbca53ba01b9b1737c9a2914dbda14abb8890d861501ae53fb5e54e6404a0"
+  },
+  {
+   "name": "clipper_sa_rq_241016_241019_24290_v03.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 14:11",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-10-15T23:00:34Z",
+   "end": "2024-10-20T00:59:35Z",
+   "sha256": "2663e5579774408d0d57670dec626c4de5e3c4017fc5c64ed0e3bfd28730aa39"
+  },
+  {
+   "name": "clipper_sa_rq_260712_260718_26193_v02.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-12-09 10:25",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-07-11T23:03:01Z",
+   "end": "2026-07-19T00:58:07Z",
+   "sha256": "283609235d48482e51de39749da56f62b745938d6026f5fdab68a748154b49a6"
+  },
+  {
+   "name": "clipper_sa_rq_260705_260711_26186_v02.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-12-09 10:24",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-07-04T23:04:17Z",
+   "end": "2026-07-12T00:58:22Z",
+   "sha256": "d80956801efbbef2b9489c73ed9f9632922fd0cdba8a2a2d9ec2f07749e8d2f3"
+  },
+  {
+   "name": "clipper_sa_rq_250223_250301_25054_v02.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:26",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-02-22T23:03:51Z",
+   "end": "2025-03-02T00:56:15Z",
+   "sha256": "ab39b93a7a1355ab50408c593dba9079e46697319c139ce7e82d8bff3ebc5b4f"
+  },
+  {
+   "name": "clipper_sa_rq_250216_250222_25047_v02.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:25",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-02-15T23:03:46Z",
+   "end": "2025-02-23T00:58:48Z",
+   "sha256": "0d0b9953f8ae177b307bad5885204d347d382fd9431661e0ce75292722763ea7"
+  },
+  {
+   "name": "clipper_sa_rq_250209_250215_25040_v02.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:24",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-02-08T23:05:00Z",
+   "end": "2025-02-16T00:58:47Z",
+   "sha256": "34d0424342f03d5d6049ef902b0f7f90918a6eb2840e1f99f14fab6f3641ff72"
+  },
+  {
+   "name": "clipper_sa_rq_250202_250208_25033_v02.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:23",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-02-01T23:00:35Z",
+   "end": "2025-02-09T00:59:56Z",
+   "sha256": "bf4611233eff09ae041b342c760560224fcbf40b9c47b72f9da590bbae8fd2c4"
+  },
+  {
+   "name": "clipper_sa_rq_250126_250201_25026_v02.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:23",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-01-25T23:01:19Z",
+   "end": "2025-02-02T00:55:32Z",
+   "sha256": "a098be1ec880659f78749caa07edfac0677a24edff89c0f1a02cce8e540681eb"
+  },
+  {
+   "name": "clipper_sa_rq_250119_250125_25019_v02.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:22",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-01-18T23:01:48Z",
+   "end": "2025-01-26T00:56:21Z",
+   "sha256": "c68b78ba9225c09c236c2dee911d9942ea4650f3735c4bc83619d7befb60ddbe"
+  },
+  {
+   "name": "clipper_sa_rq_250112_250118_25012_v02.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:21",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-01-11T23:02:32Z",
+   "end": "2025-01-19T00:56:05Z",
+   "sha256": "af2773186affdbd75f89948c0fb121515e414c35d70d4c149a6d4dfdc1c98181"
+  },
+  {
+   "name": "clipper_sa_rq_250105_250111_25005_v02.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:21",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-01-04T23:02:52Z",
+   "end": "2025-01-12T00:57:34Z",
+   "sha256": "cdb4f27b706655edbffd0f36c89de21aa34ecaaa23463e0e593b861dfdbfffd8"
+  },
+  {
+   "name": "clipper_sa_rq_241229_250104_24364_v02.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:20",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-12-28T23:03:11Z",
+   "end": "2025-01-05T00:57:53Z",
+   "sha256": "44b39b05c866830ee861efb729161a60ba2012c450aa9adb160e1149a02d5cdb"
+  },
+  {
+   "name": "clipper_sa_rq_241222_241228_24357_v02.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:19",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-12-21T23:03:30Z",
+   "end": "2024-12-29T00:58:13Z",
+   "sha256": "3f8a5244d24871f9966e958245a471ce3f0887b8c433cd9771f697bece19ca74"
+  },
+  {
+   "name": "clipper_sa_rq_241215_241221_24350_v02.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:18",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-12-14T23:03:44Z",
+   "end": "2024-12-22T00:53:28Z",
+   "sha256": "17520c4cd7f4c5c63be82d8989ab5fe665fad4b3ad253459e04d93a10e48e7de"
+  },
+  {
+   "name": "clipper_sa_rq_241208_241214_24343_v02.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:17",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-12-07T23:04:14Z",
+   "end": "2024-12-15T00:58:41Z",
+   "sha256": "5761e8b8fe7792c93f52c4d79b5f3255aaf38ee867d2bcf637a4d085cfb90437"
+  },
+  {
+   "name": "clipper_sa_rq_241201_241207_24336_v02.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:17",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-11-30T23:00:59Z",
+   "end": "2024-12-08T00:59:15Z",
+   "sha256": "3a32862990425a575cb0d4fc1b57982d5eb94874c5f5ae236e3ac0af7731c077"
+  },
+  {
+   "name": "clipper_sa_rq_241124_241130_24329_v02.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:16",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-11-23T23:01:03Z",
+   "end": "2024-12-01T00:59:59Z",
+   "sha256": "f05aff40ab05ba32b79e75cdb0cebfefbc35800fd1db7955cbe87403c7f42713"
+  },
+  {
+   "name": "clipper_sa_rq_241117_241123_24322_v02.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:14",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-11-16T23:00:02Z",
+   "end": "2024-11-24T00:59:59Z",
+   "sha256": "1ef18e179e2c8020b164bb6801e1d7f0df6c20bb0619c82ae42edf5691bd055a"
+  },
+  {
+   "name": "clipper_sa_rq_241110_241116_24315_v02.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:13",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-11-09T23:00:41Z",
+   "end": "2024-11-17T00:58:58Z",
+   "sha256": "699413608361fd40b4dfc57b916d4ae5074969e9688ae90783eceda5b6615a91"
+  },
+  {
+   "name": "clipper_sa_rq_261129_261205_26333_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-12-09 10:44",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-11-28T23:00:55Z",
+   "end": "2026-12-06T00:58:32Z",
+   "sha256": "1ee9e86169adfe14953ef9f168e13a1b01d4969f35e04b0c55d34b35fee7d25f"
+  },
+  {
+   "name": "clipper_sa_rq_261122_261128_26326_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-12-09 10:43",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-11-21T23:03:35Z",
+   "end": "2026-11-29T00:56:21Z",
+   "sha256": "9f0ee1adfb14bbfa8f9b3fa5933846cac2e5c79be3efebdfc9c952b6aea04c1e"
+  },
+  {
+   "name": "clipper_sa_rq_261115_261121_26319_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-12-09 10:42",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-11-14T23:04:01Z",
+   "end": "2026-11-22T00:59:06Z",
+   "sha256": "ece3b7889326f1ea3e1ec343ed17b931133fe6bbb27faaf3445ed8cdc335b371"
+  },
+  {
+   "name": "clipper_sa_rq_261108_261114_26312_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-12-09 10:41",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-11-07T23:00:01Z",
+   "end": "2026-11-15T00:59:10Z",
+   "sha256": "5b39cb7e59f4ebaf80b6a20fa67cc975ecb06d39c1e4942f4762b266529632b5"
+  },
+  {
+   "name": "clipper_sa_rq_261101_261107_26305_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-12-09 10:40",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-10-31T23:00:05Z",
+   "end": "2026-11-08T00:59:55Z",
+   "sha256": "a64b5f03ce2e98fcfa548a6309d9a85d098b50f474f2569be2d6895c1412c2c1"
+  },
+  {
+   "name": "clipper_sa_rq_261025_261031_26298_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-12-09 10:39",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-10-24T23:00:45Z",
+   "end": "2026-11-01T00:59:54Z",
+   "sha256": "73dc304e5694811dedc3e2689af28c6582afce635e32716f21ea2b04dfddc380"
+  },
+  {
+   "name": "clipper_sa_rq_261018_261024_26291_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-12-09 10:38",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-10-17T23:00:44Z",
+   "end": "2026-10-25T00:56:01Z",
+   "sha256": "1b9a24e49f2291d91f215ebdf528c55ae2573069f0f774b99f814dbeebd049dd"
+  },
+  {
+   "name": "clipper_sa_rq_261011_261017_26284_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-12-09 10:37",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-10-10T23:01:15Z",
+   "end": "2026-10-18T00:55:55Z",
+   "sha256": "4f7a4ff7e7112106b23fccb7b204d3b2b8c60a55a87ece22e9bc5e105fd041f0"
+  },
+  {
+   "name": "clipper_sa_rq_261004_261010_26277_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-12-09 10:36",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-10-03T23:01:41Z",
+   "end": "2026-10-11T00:56:51Z",
+   "sha256": "ba8807461bdd2440e06744ef967be2343760069d33e144d725e53e7065b4572e"
+  },
+  {
+   "name": "clipper_sa_rq_260927_261003_26270_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-12-09 10:35",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-09-26T23:01:59Z",
+   "end": "2026-10-04T00:56:49Z",
+   "sha256": "05543f02e7932ddefcd680393f24e1ed1c2602fae12c86cb51fd70551235648a"
+  },
+  {
+   "name": "clipper_sa_rq_260920_260926_26263_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-12-09 10:34",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-09-19T23:02:20Z",
+   "end": "2026-09-27T00:57:25Z",
+   "sha256": "1ca61d2e6f6222679c720e2f7096a68b56fa3cfa55dde20bb14b31ce5c74ccc1"
+  },
+  {
+   "name": "clipper_sa_rq_260913_260919_26256_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-12-09 10:33",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-09-12T23:01:14Z",
+   "end": "2026-09-20T00:57:21Z",
+   "sha256": "21e64f0b289fddfa52d608db37cdab4ea46fd73a6eedf50d682854cfe6cb201b"
+  },
+  {
+   "name": "clipper_sa_rq_260906_260912_26249_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-12-09 10:33",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-09-05T23:04:39Z",
+   "end": "2026-09-13T00:56:15Z",
+   "sha256": "5eb2349eac42b5d7d9a725567f71803515b98f5a2dfcbe1978dcb944694445da"
+  },
+  {
+   "name": "clipper_sa_rq_260830_260905_26242_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-12-09 10:31",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-08-29T23:02:57Z",
+   "end": "2026-09-06T00:59:40Z",
+   "sha256": "e7684bfed973247db1748ca857973738974dda3f7c4328ee0a8c65ef0bdc3f1f"
+  },
+  {
+   "name": "clipper_sa_rq_260823_260829_26235_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-12-09 10:30",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-08-22T23:03:09Z",
+   "end": "2026-08-30T00:58:13Z",
+   "sha256": "c5867aa70f84efd2fbe5246645041e8a0ac0a26d1467fd653e0a76edd38def7f"
+  },
+  {
+   "name": "clipper_sa_rq_260816_260822_26228_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-12-09 10:30",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-08-15T23:03:10Z",
+   "end": "2026-08-23T00:58:39Z",
+   "sha256": "3fff5818acfce72b7c558d4fc7a9706e674c62d14705b185438dff85535065ed"
+  },
+  {
+   "name": "clipper_sa_rq_260809_260815_26221_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-12-09 10:29",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-08-08T23:03:08Z",
+   "end": "2026-08-16T00:58:13Z",
+   "sha256": "b9f018efc59b185ed9e096b3e47efbba6ff7cf7fa520d9f034a0750bbab84627"
+  },
+  {
+   "name": "clipper_sa_rq_260802_260808_26214_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-12-09 10:28",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-08-01T23:03:09Z",
+   "end": "2026-08-09T00:58:39Z",
+   "sha256": "b66eb9a3b138e9e796f3bd881bef2eba01ca7cc28b5a479da3a4f6c927bb9c9d"
+  },
+  {
+   "name": "clipper_sa_rq_260726_260801_26207_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-12-09 10:27",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-07-25T23:03:07Z",
+   "end": "2026-08-02T00:56:18Z",
+   "sha256": "f5d63c3f167996281c7145fbe6302ef78868d5a68ee9d8ca70059b9de25d0ee0"
+  },
+  {
+   "name": "clipper_sa_rq_260719_260725_26200_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-12-09 10:26",
+   "clock": "europaclipper_00404.tsc",
+   "start": "2026-07-18T23:03:03Z",
+   "end": "2026-07-26T00:58:38Z",
+   "sha256": "23dc1335ebe385625615c9bc17812a67d698b2c0e671178fde6db67004b8b127"
+  },
+  {
+   "name": "clipper_sa_rq_260628_260704_26179_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-07-09 13:12",
+   "clock": "europaclipper_00311.tsc",
+   "start": "2026-06-27T23:02:58Z",
+   "end": "2026-07-05T00:59:57Z",
+   "sha256": "c3a30c28c616684d12a17a03084eea8d7ec9a6df849fe3d99f970da6b0b434c7"
+  },
+  {
+   "name": "clipper_sa_rq_260621_260627_26172_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-07-02 13:07",
+   "clock": "europaclipper_00311.tsc",
+   "start": "2026-06-20T23:03:01Z",
+   "end": "2026-06-28T00:58:16Z",
+   "sha256": "54450c7cf83e4bc60a0c6032763c8b2cce17079e4f49a1ac64e543cf7baccbda"
+  },
+  {
+   "name": "clipper_sa_rq_260614_260620_26165_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-06-25 13:08",
+   "clock": "europaclipper_00309.tsc",
+   "start": "2026-06-13T23:03:10Z",
+   "end": "2026-06-21T00:58:42Z",
+   "sha256": "adc98c909e22af1c8b0e07e1a83ab798e5d97b9639dbc0a4a0faa3cff9db7f11"
+  },
+  {
+   "name": "clipper_sa_rq_260607_260613_26158_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-06-18 13:07",
+   "clock": "europaclipper_00307.tsc",
+   "start": "2026-06-06T23:00:49Z",
+   "end": "2026-06-14T00:58:26Z",
+   "sha256": "c2f038dbfd03ae7779fa13028f83ea41016ef6044624e7651158ae4d30d4be88"
+  },
+  {
+   "name": "clipper_sa_rq_260531_260606_26151_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-06-11 13:07",
+   "clock": "europaclipper_00304.tsc",
+   "start": "2026-05-30T23:03:42Z",
+   "end": "2026-06-07T00:58:52Z",
+   "sha256": "af97096439ea886263a88f89a2fb78238a3c750544bfd232c231993d8d590b57"
+  },
+  {
+   "name": "clipper_sa_rq_260524_260530_26144_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-06-04 13:07",
+   "clock": "europaclipper_00297.tsc",
+   "start": "2026-05-23T23:04:25Z",
+   "end": "2026-05-31T00:58:50Z",
+   "sha256": "e706a36cb44f0f9b56853eb78636eac171532242d05acd83480e70729f719eef"
+  },
+  {
+   "name": "clipper_sa_rq_260517_260523_26137_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-05-28 13:07",
+   "clock": "europaclipper_00292.tsc",
+   "start": "2026-05-16T23:04:46Z",
+   "end": "2026-05-24T00:59:51Z",
+   "sha256": "b560fcc94b0ef7c0725cfd6e866eeafa1f6018be13a8d385a68c28b4dbf7ccde"
+  },
+  {
+   "name": "clipper_sa_rq_260510_260516_26130_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-05-21 13:07",
+   "clock": "europaclipper_00287.tsc",
+   "start": "2026-05-09T23:00:16Z",
+   "end": "2026-05-17T00:59:44Z",
+   "sha256": "fb5e89eaf0232ad5913400f32e7bd4bc048dc3c55f6a6bbf8062494f4f2cf06e"
+  },
+  {
+   "name": "clipper_sa_rq_260503_260509_26123_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-05-14 13:08",
+   "clock": "europaclipper_00282.tsc",
+   "start": "2026-05-02T23:00:59Z",
+   "end": "2026-05-10T00:55:51Z",
+   "sha256": "2756d491e6040844c1e4141013234b29f4659f34d8fd7f5c81381d6072cab79f"
+  },
+  {
+   "name": "clipper_sa_rq_260426_260502_26116_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-05-07 13:08",
+   "clock": "europaclipper_00266.tsc",
+   "start": "2026-04-25T23:01:45Z",
+   "end": "2026-05-03T00:56:10Z",
+   "sha256": "4ac2da8dec344a7479e064f60493afc4e0cb3cc6dd1ec999e5ea5029bb80857c"
+  },
+  {
+   "name": "clipper_sa_rq_260419_260425_26109_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-04-30 13:09",
+   "clock": "europaclipper_00266.tsc",
+   "start": "2026-04-18T23:02:26Z",
+   "end": "2026-04-26T00:57:11Z",
+   "sha256": "53c5f56805f44bdd8d00e3c258e783a25fe0611e149efe742a95f611d6a3b0df"
+  },
+  {
+   "name": "clipper_sa_rq_260412_260418_26102_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-04-23 13:08",
+   "clock": "europaclipper_00266.tsc",
+   "start": "2026-04-11T23:03:17Z",
+   "end": "2026-04-19T00:57:34Z",
+   "sha256": "bb529db0ab5fe3e82dfebad73cfed172fdfd5801928546f64a350862fdafd7ca"
+  },
+  {
+   "name": "clipper_sa_rq_260405_260411_26095_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-04-16 13:08",
+   "clock": "europaclipper_00266.tsc",
+   "start": "2026-04-04T23:04:00Z",
+   "end": "2026-04-12T00:58:35Z",
+   "sha256": "7481f7904a4422708f0743d09a45dd9ee7e372393d605355786287863f8e4868"
+  },
+  {
+   "name": "clipper_sa_rq_260329_260404_26088_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-04-09 14:02",
+   "clock": "europaclipper_00266.tsc",
+   "start": "2026-03-28T23:02:56Z",
+   "end": "2026-04-05T00:59:46Z",
+   "sha256": "36f3e8024ee2a42e1dc1dcf874dc9b394f9ed4893df9aef26629bd6e86e1bb89"
+  },
+  {
+   "name": "clipper_sa_rq_260322_260328_26081_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-07-22 14:44",
+   "clock": "europaclipper_00319.tsc",
+   "start": "2026-03-21T23:02:55Z",
+   "end": "2026-03-29T00:58:15Z",
+   "sha256": "23da16542571f0e528acf02868faecb9fe9b81d354212f3f61f173b2a5629faf"
+  },
+  {
+   "name": "clipper_sa_rq_260315_260321_26074_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-03-30 18:27",
+   "clock": "europaclipper_00227.tsc",
+   "start": "2026-03-14T23:00:04Z",
+   "end": "2026-03-22T00:58:36Z",
+   "sha256": "c804f50bd03f9b2044c8f1ab08a89d127113dae51d3a711e0248a3d2b6e7511a"
+  },
+  {
+   "name": "clipper_sa_rq_260308_260314_26067_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-03-30 18:26",
+   "clock": "europaclipper_00227.tsc",
+   "start": "2026-03-07T23:02:55Z",
+   "end": "2026-03-15T00:58:09Z",
+   "sha256": "5d76f1ba00ec51c4c9f5f6bf3786b0769ecac6bf19ae3e37e617e249042b1192"
+  },
+  {
+   "name": "clipper_sa_rq_260301_260307_26060_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-03-30 18:26",
+   "clock": "europaclipper_00227.tsc",
+   "start": "2026-02-28T23:03:16Z",
+   "end": "2026-03-08T00:58:26Z",
+   "sha256": "d9d9dd5e62f6df8ff698982820e799087095a7434d95ad65aa35cb9857f01d02"
+  },
+  {
+   "name": "clipper_sa_rq_260222_260228_26053_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-03-30 18:26",
+   "clock": "europaclipper_00227.tsc",
+   "start": "2026-02-21T23:03:14Z",
+   "end": "2026-03-01T00:58:19Z",
+   "sha256": "d8163fc06e1ef1d2d7ee8e8a0ac33800d086b520ccf34f829b87de5f6456a106"
+  },
+  {
+   "name": "clipper_sa_rq_260215_260221_26046_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-03-30 18:26",
+   "clock": "europaclipper_00227.tsc",
+   "start": "2026-02-14T23:03:15Z",
+   "end": "2026-02-22T00:58:45Z",
+   "sha256": "152d3c3f481115dc8f60bc27e27eeac21c358e3964420f67e1e43dad5b72099e"
+  },
+  {
+   "name": "clipper_sa_rq_260208_260214_26039_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-03-30 18:25",
+   "clock": "europaclipper_00227.tsc",
+   "start": "2026-02-07T23:03:14Z",
+   "end": "2026-02-15T00:58:24Z",
+   "sha256": "ce234446ca930f563b5cd5fc2626b7806d81fd4476f4d319930a043de623869e"
+  },
+  {
+   "name": "clipper_sa_rq_260201_260207_26032_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-03-30 18:24",
+   "clock": "europaclipper_00227.tsc",
+   "start": "2026-01-31T23:03:15Z",
+   "end": "2026-02-08T00:58:45Z",
+   "sha256": "8c543e199389c5ab01e4cd4ea7222ab81e11ad1015c82cd53c56dd607810500a"
+  },
+  {
+   "name": "clipper_sa_rq_260125_260131_26025_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-02-05 13:02",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2026-01-24T23:03:11Z",
+   "end": "2026-02-01T00:58:18Z",
+   "sha256": "6700b98c7002e2ec9ce43569d66ef7c64ca29a1744c35416a7f2b87a0d341d1b"
+  },
+  {
+   "name": "clipper_sa_rq_260118_260124_26018_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-01-29 13:03",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2026-01-17T23:03:15Z",
+   "end": "2026-01-25T00:58:34Z",
+   "sha256": "2949d5e20b2ec3183525ac868bf977c6d2a787ae7f71df70ca9345bfd3668280"
+  },
+  {
+   "name": "clipper_sa_rq_260111_260117_26011_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-01-22 13:02",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2026-01-10T23:03:11Z",
+   "end": "2026-01-18T00:58:16Z",
+   "sha256": "5017b6808045edf14d6d881f1ebd5478dd6f072abce300451d2cd0e27455b379"
+  },
+  {
+   "name": "clipper_sa_rq_260104_260110_26004_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-01-15 13:03",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2026-01-03T23:03:15Z",
+   "end": "2026-01-11T00:58:29Z",
+   "sha256": "8fb9834c72b9ec915cc16b6127834da86e4b16ee646d128394028dd23101c770"
+  },
+  {
+   "name": "clipper_sa_rq_251228_260103_25362_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-07-22 14:30",
+   "clock": "europaclipper_00319.tsc",
+   "start": "2025-12-27T23:03:13Z",
+   "end": "2026-01-04T00:58:15Z",
+   "sha256": "20793890b7aa0172e29be54b535dfbb13fcd6871109182298d68373275f8bcbb"
+  },
+  {
+   "name": "clipper_sa_rq_251221_251227_25355_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-07-21 16:47",
+   "clock": "europaclipper_00318.tsc",
+   "start": "2025-12-20T23:03:14Z",
+   "end": "2025-12-28T00:58:24Z",
+   "sha256": "896dc2e91a0721ecb6b42b18b5d411979c602dabfaf294103a3cd49135fdfa7d"
+  },
+  {
+   "name": "clipper_sa_rq_251214_251220_25348_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-12-25 13:03",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-12-13T23:03:15Z",
+   "end": "2025-12-21T00:58:50Z",
+   "sha256": "4f8e70fb6bc2ab932c2436e63ff91e2035cf1124aaee526baa25ae4c2b0cda54"
+  },
+  {
+   "name": "clipper_sa_rq_251207_251213_25341_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-07-21 15:47",
+   "clock": "europaclipper_00318.tsc",
+   "start": "2025-12-06T23:03:49Z",
+   "end": "2025-12-14T00:58:24Z",
+   "sha256": "2ef40608fa6a3e17d99a176be49b92a155a1c77cc865cd070ce32e95082669ab"
+  },
+  {
+   "name": "clipper_sa_rq_251130_251206_25334_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-12-11 13:02",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-11-29T23:03:50Z",
+   "end": "2025-12-07T00:59:15Z",
+   "sha256": "3d0a6d2f0bfb1d16461fbc53a888d5274378717c17abbfa03b5a8209941077ff"
+  },
+  {
+   "name": "clipper_sa_rq_251123_251129_25327_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-12-04 13:03",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-11-22T23:03:49Z",
+   "end": "2025-11-30T00:58:53Z",
+   "sha256": "641b269fa2cb14d23e3ae7ce57452198b8ac86d3718481927b55c59c82c9a562"
+  },
+  {
+   "name": "clipper_sa_rq_251116_251122_25320_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-11-27 13:03",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-11-15T23:03:50Z",
+   "end": "2025-11-23T00:59:19Z",
+   "sha256": "5eeb90664f28df303e2e049978f9ace05439b88e46a436977d6b44f160ff19ce"
+  },
+  {
+   "name": "clipper_sa_rq_251109_251115_25313_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-11-20 13:02",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-11-08T23:04:03Z",
+   "end": "2025-11-16T00:58:53Z",
+   "sha256": "3d7b0f60a36dcfa1501258a9e0e55ea2f2e3a5fa93d9d59af14d4d40b734c89e"
+  },
+  {
+   "name": "clipper_sa_rq_251102_251108_25306_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-11-13 13:03",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-11-01T23:03:49Z",
+   "end": "2025-11-09T00:59:09Z",
+   "sha256": "f6d886b5724233c34b5b425b83aff45f5cb885d9ac9351d9e3aff1fff2fc5c1b"
+  },
+  {
+   "name": "clipper_sa_rq_251026_251101_25299_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-11-06 13:03",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-10-25T23:03:18Z",
+   "end": "2025-11-02T00:58:48Z",
+   "sha256": "63c274a20efa637438d9a40cb18b5f048bd1f6ae7de9da8502076ad04c9e475d"
+  },
+  {
+   "name": "clipper_sa_rq_251019_251025_25292_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-10-30 14:03",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-10-18T23:03:14Z",
+   "end": "2025-10-26T00:58:34Z",
+   "sha256": "162895fca0bb55c0adaa1f2cc0e414653b21895d8701ebd61f4c22ced0106fc8"
+  },
+  {
+   "name": "clipper_sa_rq_251012_251018_25285_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-10-23 14:03",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-10-11T23:03:15Z",
+   "end": "2025-10-19T00:58:50Z",
+   "sha256": "bec5469ddd4c164d8cdb6295b41e80a51dc020dc306872e175b98493fc9d18b3"
+  },
+  {
+   "name": "clipper_sa_rq_251005_251011_25278_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-10-16 14:02",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-10-04T23:03:34Z",
+   "end": "2025-10-12T00:58:29Z",
+   "sha256": "3a102179fff3172ed38ff4fd13dcea5a5b5d0ff4ede8659199a4d9c1b112a6f4"
+  },
+  {
+   "name": "clipper_sa_rq_250928_251004_25271_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-10-09 14:02",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-09-27T23:03:13Z",
+   "end": "2025-10-05T00:58:45Z",
+   "sha256": "1bb185b3c864689c29109906071a69eca83dd7f144bda806e41dcaef2b365c70"
+  },
+  {
+   "name": "clipper_sa_rq_250921_250927_25264_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-10-02 14:02",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-09-20T23:03:29Z",
+   "end": "2025-09-28T00:58:23Z",
+   "sha256": "c8a8d2ea225e0fce10bac92ebeec671e124c424e9d3e7883bd2448a706153349"
+  },
+  {
+   "name": "clipper_sa_rq_250914_250920_25257_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-09-30 14:31",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-09-13T23:04:19Z",
+   "end": "2025-09-21T00:58:44Z",
+   "sha256": "d2bdeb73af7139cf15d592bce5b73e4f4eee365689192c9784898e08f6acfade"
+  },
+  {
+   "name": "clipper_sa_rq_250907_250913_25250_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-09-30 14:24",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-09-06T23:03:43Z",
+   "end": "2025-09-14T00:58:53Z",
+   "sha256": "f011f9fa71ae07618865dbfcd1e84d75cb7b708154acffd36ce0209b9975bb84"
+  },
+  {
+   "name": "clipper_sa_rq_250831_250906_25243_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-09-30 14:20",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-08-30T23:03:42Z",
+   "end": "2025-09-07T00:59:14Z",
+   "sha256": "a02ea8bbb5cd5b39bf383a9e47e087c2124afc752d4c8bd2f50a9b096c6258bf"
+  },
+  {
+   "name": "clipper_sa_rq_250824_250830_25236_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-09-30 14:10",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-08-23T23:03:43Z",
+   "end": "2025-08-31T00:58:48Z",
+   "sha256": "493dbf5ab641bcd82e48790b591403f9e0bb22d05c81ded72a3d8a940f18c6a1"
+  },
+  {
+   "name": "clipper_sa_rq_250817_250823_25229_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-08-28 14:03",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-08-16T23:03:44Z",
+   "end": "2025-08-24T00:59:09Z",
+   "sha256": "40ba233de09f62e81b1bf39850ff93e125434ba3dcd3b3cc988537685097ecf9"
+  },
+  {
+   "name": "clipper_sa_rq_250810_250816_25222_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-08-25 14:53",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-08-09T23:03:23Z",
+   "end": "2025-08-17T00:58:45Z",
+   "sha256": "11f9ac4d088e3c58a852851a2c1d8b7327cb182a5b9ad13dce7f6db8da6e2abc"
+  },
+  {
+   "name": "clipper_sa_rq_250803_250809_25215_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-08-14 14:03",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-08-02T23:03:18Z",
+   "end": "2025-08-10T00:58:20Z",
+   "sha256": "d8d9c74ee2e809a124791b3dfcf021ae59d71174cdf1a83aa38243948011d7f0"
+  },
+  {
+   "name": "clipper_sa_rq_250727_250802_25208_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-08-07 13:17",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-07-26T23:03:17Z",
+   "end": "2025-08-03T00:58:15Z",
+   "sha256": "b08b88195859950d0736c5fcad12aaec7d4118cf768a7be1aeeeead36ce5c12b"
+  },
+  {
+   "name": "clipper_sa_rq_250720_250726_25201_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-08-04 16:56",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-07-19T23:03:17Z",
+   "end": "2025-07-27T00:58:19Z",
+   "sha256": "9409e1d873ce1f3352242b1b4375186e8433b4f5e7fad8105a50619663258a2d"
+  },
+  {
+   "name": "clipper_sa_rq_250713_250719_25194_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-07-28 17:19",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-07-12T23:03:16Z",
+   "end": "2025-07-20T00:58:18Z",
+   "sha256": "99e457438fad7a652ad71c44f44b1c8715a2a92c23e7993311952fcecece3b0e"
+  },
+  {
+   "name": "clipper_sa_rq_250706_250712_25187_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-07-22 11:27",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-07-05T23:03:15Z",
+   "end": "2025-07-13T00:58:18Z",
+   "sha256": "4283ff28d76e761dc953fec41aaa4d4ce0b6f3f867c806ad98be164ede297d18"
+  },
+  {
+   "name": "clipper_sa_rq_250629_250705_25180_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-07-14 10:58",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-06-28T23:03:15Z",
+   "end": "2025-07-06T00:58:17Z",
+   "sha256": "9ccd3c6bf82c59a6d42bc82cf0b7e27fe98edaea081400bfe1c06b93038a1340"
+  },
+  {
+   "name": "clipper_sa_rq_250622_250628_25173_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-07-03 15:17",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-06-21T23:03:49Z",
+   "end": "2025-06-29T00:58:16Z",
+   "sha256": "acdd36c9a5c98a14b463aeb3ecd3dcad460f88a30a35b17a0ba28798d3aeb93c"
+  },
+  {
+   "name": "clipper_sa_rq_250615_250621_25166_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-07-02 12:38",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-06-14T23:04:58Z",
+   "end": "2025-06-22T01:00:00Z",
+   "sha256": "87dd2467922973e56a7e7e0647a9e99c38a762ae41b1d305ceb1b4baed8bad2d"
+  },
+  {
+   "name": "clipper_sa_rq_250608_250614_25159_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:37",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-06-07T23:00:33Z",
+   "end": "2025-06-15T00:59:54Z",
+   "sha256": "d589a7c8edb49673a281077df9bacd6a345a0ec8ff6b6c662bd7ee0744c40c52"
+  },
+  {
+   "name": "clipper_sa_rq_250601_250607_25152_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:36",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-05-31T23:01:27Z",
+   "end": "2025-06-08T00:55:35Z",
+   "sha256": "e262dceb50ff9779b54fe23430bc7fc95d6a2caf1093a4bf4d580acd605f499f"
+  },
+  {
+   "name": "clipper_sa_rq_250525_250531_25145_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:35",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-05-24T23:02:21Z",
+   "end": "2025-06-01T00:56:29Z",
+   "sha256": "39fd90253658058e817727f5bd4d6bf307ef47961e3b202c820f34dfc6f45c59"
+  },
+  {
+   "name": "clipper_sa_rq_250518_250524_25138_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:35",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-05-17T23:03:10Z",
+   "end": "2025-05-25T00:57:18Z",
+   "sha256": "115c203ceb613f8169c838edb68a888fdbad24125474c9939bb25f4e3a13e91e"
+  },
+  {
+   "name": "clipper_sa_rq_250511_250517_25131_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:34",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-05-10T23:04:49Z",
+   "end": "2025-05-18T00:58:12Z",
+   "sha256": "e7322457f42c3ad3710a9e0de6f6e496c86e47c6fac58586a432cdc8b600b632"
+  },
+  {
+   "name": "clipper_sa_rq_250504_250510_25124_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:33",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-05-03T23:04:48Z",
+   "end": "2025-05-11T00:58:56Z",
+   "sha256": "662d4ccef2da279f314f00bc81c8c9decc6635ff0786e99183a9e82ec20d510a"
+  },
+  {
+   "name": "clipper_sa_rq_250427_250503_25117_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:33",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-04-26T23:04:03Z",
+   "end": "2025-05-04T00:59:50Z",
+   "sha256": "96696e4e52090f2b4dffc5892408d16603c9d89fd63eb6ab22bfd5f6f507e582"
+  },
+  {
+   "name": "clipper_sa_rq_250420_250426_25110_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:32",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-04-19T23:01:38Z",
+   "end": "2025-04-27T00:59:04Z",
+   "sha256": "c96c2a16a0ca786b589eb48d8e169d40a020e8e38f35ccd0c9dfa7a629ac7f83"
+  },
+  {
+   "name": "clipper_sa_rq_250413_250419_25103_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:31",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-04-12T23:02:37Z",
+   "end": "2025-04-20T00:56:39Z",
+   "sha256": "13c7365c96718fd47fb41d32bcf84b3baa495e8435398efa2bba744a6640fb6b"
+  },
+  {
+   "name": "clipper_sa_rq_250406_250412_25096_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:30",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-04-05T23:03:31Z",
+   "end": "2025-04-13T00:57:34Z",
+   "sha256": "117789718091ce1cba91796ab1203a3292981232fcf09b4f5ec0cea0993c83ce"
+  },
+  {
+   "name": "clipper_sa_rq_250330_250405_25089_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:30",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-03-29T23:04:35Z",
+   "end": "2025-04-06T00:58:32Z",
+   "sha256": "846bc8df5d72c079ecb48cdededd00b54e8b918b127f4e10d7b7dc26e9084bd4"
+  },
+  {
+   "name": "clipper_sa_rq_250323_250329_25082_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:30",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-03-22T23:04:44Z",
+   "end": "2025-03-30T00:59:32Z",
+   "sha256": "ff230db29e602ad40d05ed02d62e6dd91d7273b25805ee03e3f4f76a71b88889"
+  },
+  {
+   "name": "clipper_sa_rq_250316_250322_25075_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:29",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-03-15T23:00:34Z",
+   "end": "2025-03-23T00:59:41Z",
+   "sha256": "5ce575dbdd5f27d0f5ddfe2216e7050910fad5fa3ca409d46afe14deb5b1ad12"
+  },
+  {
+   "name": "clipper_sa_rq_250309_250315_25068_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:28",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-03-08T23:01:24Z",
+   "end": "2025-03-16T00:55:36Z",
+   "sha256": "5948124dca4cbbf0b4d0760a801e9da1911d75b572ebde26cb33710546e9112c"
+  },
+  {
+   "name": "clipper_sa_rq_250302_250308_25061_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-06-20 15:27",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-03-01T23:01:13Z",
+   "end": "2025-03-09T00:57:50Z",
+   "sha256": "dfd87811e92f5860a35b101eeeb5e9f089e491b08375736fe3d7a15a9aed297a"
+  },
+  {
+   "name": "clipper_sa_rq_241015_241017_day290_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2024-10-17 14:51",
+   "clock": "europaclipper_00000.tsc",
+   "start": "2024-10-15T11:00:36Z",
+   "end": "2024-10-17T00:59:40Z",
+   "sha256": "453175106e192028dcc85ce3e420345689931287979f060981aa46ca884539ef"
+  },
+  {
+   "name": "clipper_sa_pb_270204_270318_v01.bc",
+   "structure": "arrays",
+   "kind": "planned",
+   "listed": "2026-12-16 15:49",
+   "clock": "europaclipper_00413.tsc",
+   "start": "2027-02-04T00:00:00Z",
+   "end": "2027-03-18T00:00:00Z",
+   "sha256": "d4b502f065aa247e492062f9e421ed15573f39aa4c751f665226b5a82f77490e"
+  },
+  {
+   "name": "clipper_sa_pb_261224_270204_v02.bc",
+   "structure": "arrays",
+   "kind": "planned",
+   "listed": "2026-12-01 12:08",
+   "clock": "europaclipper_00390.tsc",
+   "start": "2026-12-24T00:00:00Z",
+   "end": "2027-02-04T00:00:00Z",
+   "sha256": "d23eea2ee2078f6ac054b871856e99ad95db94576a577d1a64c997102b88a599"
+  },
+  {
+   "name": "clipper_sa_pb_261112_261224_v20261020_174945_cruise019_pass1.bc",
+   "structure": "arrays",
+   "kind": "planned",
+   "listed": "2026-10-20 12:19",
+   "clock": "europaclipper_00342.tsc",
+   "start": "2026-11-12T00:00:00Z",
+   "end": "2026-12-24T00:00:00Z",
+   "sha256": "ba00346160edf0ae3235ac9268c0ce8865981d2ad58f1f0d3e6415b9c2f299b0"
+  },
+  {
+   "name": "clipper_sa_pa_251023_300426_cruise_bg_attitude.bc",
+   "structure": "arrays",
+   "kind": "planned",
+   "listed": "2026-02-26 13:35",
+   "clock": "europaclipper_00227.tsc",
+   "start": "2025-10-23T00:10:00Z",
+   "end": "2030-04-26T23:55:02Z",
+   "sha256": "0110af8d9762590c567e121826f5295fe0ce6ce51a2d77263320c568e07073d0"
+  }
+ ]
+}

@@ -8,7 +8,7 @@
  * byte offset, so the 35 MB binary is stored and downloaded once. Lengths are
  * scaled to true size: the source is in meters, a catalog mesh in kilometers.
  *
- * Axes. The model's axes are those of EUROPAM_SPACECRAFT in clipper_v16.tf: the
+ * Axes. The model's axes are those of EUROPAM_SPACECRAFT in clipper_v17.tf: the
  * high-gain antenna is on -Y, the nadir instruments on +Y, and the launch
  * vehicle interface at Z = 0. An array frame has +X along the rotation axis and
  * +Z out of the cell side. The model draws the cells toward spacecraft +Z.
