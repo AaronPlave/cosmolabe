@@ -106,8 +106,13 @@ without one uses the item's `rotationModel`.
 An arc's optional `description` identifies the active source in Body Info.
 `trajectoryPlot.cacheToleranceKm` gives the adaptive display cache's chord
 deviation threshold, currently used for composite trails. It affects trail
-sampling only. Use separate arc bounds when adjacent source solutions can
-jump. An outgoing arc's last sample should belong to its own source.
+sampling only. `trajectoryPlot.cachePoints` (1,000 to 500,000, default 100,000)
+is how many points one arc keeps. Above it the cache drops the points that change
+the line least, which can move a trail several kilometers off a close flyby in an
+arc that spans years. Each point costs about 50 bytes.
+
+Use separate arc bounds when adjacent source solutions can jump. An outgoing
+arc's last sample should belong to its own source.
 
 A lander that rides its mothership until separation is the case this is for:
 

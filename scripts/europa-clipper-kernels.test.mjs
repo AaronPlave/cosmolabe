@@ -13,6 +13,7 @@ import { kernelsForWindow } from '../apps/viewer/src/lib/geometry-kernels.ts';
 import { furnishOrder, kernelName, workerKernels } from '../apps/viewer/src/lib/kernel-set.ts';
 import { furnishMission, measure, PATHS, readSelection } from './build-europa-clipper-mission.mjs';
 import { CLIPPER } from './lib/clipper-audit.mjs';
+import { TOUR_TRAIL } from './lib/clipper-catalog.mjs';
 import { selectTrajectories } from './lib/clipper-navigation.mjs';
 import { catalogUniverse, trailError, worstPositionError } from './lib/clipper-universe.mjs';
 
@@ -108,11 +109,12 @@ describe.skipIf(!present && !process.env.CI)('Europa Clipper mission kernels', (
 
   it('draws a tour trail that keeps every flyby', () => {
     const at = et => { const p = spice.spkpos('-159', et, 'J2000', 'NONE', '599').position; return [p.x, p.y, p.z]; };
-    const cache = TrajectoryCache.build(at, audit.arrival, audit.end, { maxPoints: 100_000, coverageWindows: [{ start: audit.arrival, end: audit.end }] });
-    for (const e of audit.encounters.filter(e => e.designation)) {
-      const span = Math.min(1800, audit.end - e.et - 1);
-      expect(trailError(cache, at, e.et - 1800, e.et + span, 20), e.designation).toBeLessThan(10);
-    }
+    // The settings the catalog gives the renderer, for the arc that holds the tour.
+    const cache = TrajectoryCache.build(at, audit.arrival, audit.end, { maxPoints: TOUR_TRAIL.cachePoints, coverageWindows: [{ start: audit.arrival, end: audit.end }] });
+    const errors = Object.fromEntries(audit.encounters.filter(e => e.designation).map(e => [e.designation, Number(trailError(cache, at, e.et - 1800, e.et + Math.min(1800, audit.end - e.et - 1), 20).toFixed(1))]));
+    const worst = Math.max(...Object.values(errors));
+    console.log(`Clipper tour trail: ${cache.count} points, at most ${worst} km from the path at a flyby`);
+    expect(Object.entries(errors).filter(([, km]) => km >= 10)).toEqual([]);
   }, 120_000);
 });
 

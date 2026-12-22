@@ -11,7 +11,7 @@ import { fetchScriptWith, PATHS, pinned } from './build-europa-clipper-mission.m
 import { catalogUniverse, trailError, worstPositionError } from './lib/clipper-universe.mjs';
 import { ARRAYS, BUS, CLOCK } from './lib/clipper-attitude.mjs';
 import { auditMission, compareEphemerides, etOfTdb, matchTour, nextAfter } from './lib/clipper-audit.mjs';
-import { applyAudit, auditReport, JUPITER_ARRIVAL } from './lib/clipper-catalog.mjs';
+import { applyAudit, auditReport, JUPITER_ARRIVAL, TOUR_TRAIL } from './lib/clipper-catalog.mjs';
 import { cutoffOf, describeSource, effectiveWindows, listingNames, listingRows, parseTrajectoryName, selectTextKernels, selectTrajectories, trajectoryCandidates } from './lib/clipper-navigation.mjs';
 import { hermitePosition, sampleOverview } from './lib/clipper-overview.mjs';
 import { bufferReader, spkCoverage } from './lib/daf.mjs';
@@ -367,6 +367,20 @@ describe('Europa Clipper kernel measurement', () => {
     const worst = trailError(cache, at, pass - 3 * 3600, pass + 3 * 3600);
     expect(worst).toBeGreaterThan(0);
     expect(worst).toBeLessThan(10);
+  });
+
+  it('gives the tour arc enough points that a years-long trail stays on every flyby', () => {
+    // Resonant 21-day orbits about Jupiter with a moon's pull (1.25e-3 km/s²) at each perijove, for the length of the tour.
+    const GM = 1.26686534e8, P = 21.31 * 86400, a = Math.cbrt(GM * (P / (2 * Math.PI)) ** 2), rp = 660_000, e = 1 - rp / a, years = 4.5 * 365.25 * 86400;
+    const at = t => {
+      const s = t - P * Math.round(t / P), M = 2 * Math.PI * s / P;
+      let E = M + e * Math.sin(M);
+      for (let i = 0; i < 20; i++) E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
+      return [a * (Math.cos(E) - e), a * Math.sqrt(1 - e * e) * Math.sin(E), 800 / Math.sqrt(1 + (s / 800) ** 2)];
+    };
+    const worst = maxPoints => { const cache = TrajectoryCache.build(at, P / 2, years, { maxPoints }); return Math.max(...[1, 20, 40, 70].map(k => trailError(cache, at, k * P - 1800, k * P + 1800, 20))); };
+    expect(worst(TOUR_TRAIL.cachePoints)).toBeLessThan(10);
+    expect(worst(TOUR_TRAIL.cachePoints)).toBeLessThan(worst(60_000));
   });
 
   it('samples the overview within its tolerance', () => {
