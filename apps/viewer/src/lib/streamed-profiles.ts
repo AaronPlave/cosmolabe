@@ -19,7 +19,8 @@
  *   drops queued work for the old one (computed samples stay).
  */
 import type { GeometrySearchWorker } from '@cosmolabe/three';
-import type { StreamedAnalysisPlan, StreamedScope } from './streamed-analysis';
+import { AnalysisBudgetError, type StreamedAnalysisPlan, type StreamedScope } from './streamed-analysis';
+import { mergeDependencies, type SearchDependencies } from './frame-dependencies';
 import type { ProfileBodies, ProfileQuantityId, ProfileSeries } from './profile-sampling';
 import { plotBounds } from './profile-sampling';
 
@@ -93,6 +94,8 @@ export interface StreamedSeries extends ProfileSeries {
   progress: number;
   /** The grid spacing, seconds: what a reader should know about how fine the trace is. */
   step: number;
+  /** Why the samples could not be computed at all, when that is known (the analysis memory limit). */
+  message?: string;
 }
 
 export class StreamedProfileSampler {
@@ -110,9 +113,15 @@ export class StreamedProfileSampler {
   revision = 0;
   onChange: (() => void) | null = null;
 
+  /**
+   * `depsFor` names what a target-from-observer state reads (#361), so each
+   * chunk's working set carries the attitude kernels that state's chains
+   * need. Without it the working sets are position-only.
+   */
   constructor(
     private readonly plan: StreamedAnalysisPlan,
     private readonly worker: GeometrySearchWorker,
+    private readonly depsFor: (target: string, observer: string) => SearchDependencies | null = () => null,
   ) {}
 
   private store(key: string): Store {
@@ -223,7 +232,21 @@ export class StreamedProfileSampler {
     const active = this.active;
     if (active?.job.owner === owner &&
         (active.job.ets.at(-1)! < window.start || active.job.ets[0] > window.end)) active.cancel.abort();
-    const chunks = this.plan.chunks(window);
+    // Chunks are sized for every vector this view queues -- the illuminator's
+    // too -- so each job's working set, a part of that, fits the budget.
+    const vectors: [string, string][] = [[bodies.target, bodies.observer]];
+    if (sun) vectors.push([bodies.illuminator || 'SUN', bodies.target]);
+    let chunks: { start: number; end: number }[];
+    try {
+      chunks = this.plan.chunks(window, mergeDependencies(vectors.map(([t, o]) => this.depsFor(t, o))));
+    } catch (err) {
+      if (!(err instanceof AnalysisBudgetError)) throw err;
+      // Too large however it is split: nothing is loaded, and the view says why.
+      console.warn('[Cosmolabe] profile samples refused:', err.message);
+      for (const store of sun ? [rel, sun] : [rel]) for (const t of grid) if (!store.states.has(t)) store.failed.add(t);
+      return { ets, values, pending: pending.map(() => false), failed: true, progress: 0, step, message: err.message,
+        ...plotBounds(values, quantity === 'range-rate') };
+    }
     const enq = (key: string, target: string, observer: string, ets: number[]) =>
       this.enqueue(owner, view, key, target, observer, ets, chunks);
     const missingRel = grid.filter((t) => !rel.states.has(t) && !rel.hasFailed(t));
@@ -266,7 +289,15 @@ export class StreamedProfileSampler {
     for (const [index, chunk] of chunks.entries()) {
       const inChunk = ets.filter((t) => t >= chunk.start &&
         (index === chunks.length - 1 ? t <= chunk.end : t < chunk.end));
-      const scope = this.plan.scope(chunk);
+      let scope: StreamedScope;
+      try {
+        scope = this.plan.boundedScope(chunk, this.depsFor(target, observer) ?? false);
+      } catch (err) {
+        if (!(err instanceof AnalysisBudgetError)) throw err;
+        console.warn('[Cosmolabe] profile samples refused:', err.message);
+        for (const t of inChunk) this.store(key).failed.add(t);
+        continue;
+      }
       for (let i = 0; i < inChunk.length; i += BATCH) {
         this.queue.push({ owner, key, target, observer, ets: inChunk.slice(i, i + BATCH), view, scope });
       }

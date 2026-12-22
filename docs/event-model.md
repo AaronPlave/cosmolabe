@@ -384,11 +384,63 @@ tiers over the same kernels and requires them to agree interval for interval, an
 `packages/frames/src/reference-regression.test.ts` checks reporting results
 against committed independent CSPICE outputs (see `docs/spice-retirement.md`).
 
-Worker kernels are the one way the two paths can diverge: the viewer furnishes
-SPK, LSK and text PCK into the worker, which is what the shipped kinds' `gfdist`
-searches read. A kind that needs attitude, frame or instrument kernels has to
-widen that set (`WORKER_KERNEL_EXTS` in the viewer's loader) or it will find
-nothing off-thread that the main thread would have found.
+Worker kernels are the one way the two paths can diverge. The viewer furnishes
+SPK, LSK and text PCK into every worker, which is what a `gfdist` search reads
+while its SPK chains stay in inertial frames. A chain can leave them: Rosetta's
+bus origin (-226000) is placed relative to its centre of mass in the CK frame
+ROS_SPACECRAFT, so even a center-to-center distance from it needs that frame's
+definition, its spacecraft clock and its attitude (#361).
+
+Each search's worker therefore gets the frame closure of what it reads
+(`apps/viewer/src/lib/frame-dependencies.ts`), decided the same way for an eager
+scene (facts measured from the furnished kernels, `search-kernels.ts`) and a
+streamed one (facts from the manifest, `streamed-analysis.ts`, per padded chunk
+and for the range/altitude lookups after it). The closure is a selection, never
+a verdict: a superset of what SPICE could read, used only to decide what the
+worker holds. Whether those kernels answer is decided by the search itself, in
+the worker, with SPICE's own message when they do not.
+
+- For each body read, the SPK segments SPICE could select over the window, and
+  recursively each one's center, to the solar-system barycenter (SPICE may stop
+  sooner, at a node target and observer share). A segment is passed over only
+  where one SPICE certainly prefers covers it: a later kernel, or a later
+  descriptor in the same file when the descriptor order is known (eager scenes).
+  The manifest's grouped `spk` chains are a set, so within a file they mask
+  nothing. Every non-inertial segment frame is followed over the span it may be
+  used.
+- For each such frame, by class: the text kernels that define it; for a CK
+  frame, its clock (`CK_<id>_SCLK`, else id/1000) and that clock's text kernels,
+  and every C-kernel carrying the structure over the span, whose base frames are
+  then followed; for TK, dynamic and switch frames every frame they name (all of
+  a switch frame's alternatives) and the bodies they name, whose chains are
+  walked in turn; for PCK-class and built-in body-fixed frames, binary PCKs
+  covering the span.
+- The window is padded by a day plus, for an aberration-corrected search, the
+  longest light time between its bodies (measured on the main thread; 20 000 s
+  assumed where it cannot be), since a corrected state is read up to a light
+  time from the search epoch. The same reach widens the position kernels chosen.
+- Any fact the closure cannot establish -- an SPK with no recorded segment
+  frames (an older manifest), a binary kernel of unknown type (a legacy
+  `NAIF/DAF` file CSPICE has not identified), a text kernel that could not be
+  read, a CK with unrecorded structures or base frames -- could hide a
+  dependency on anything. The closure then selects every C-kernel, binary PCK,
+  text kernel and unidentified kernel that can reach the padded window, and says
+  why in its `incomplete` list.
+
+Instrument kernels are not followed; no worker search reads an FOV. Frames a
+kind declares in its `geometry` are followed the same way. A legacy `NAIF/DAF`
+kernel is identified by CSPICE's own reading (`kdata_c`), in the eager loader
+and in the manifest builder, never by its extension, and an eager search's base
+set (position kernels, leapseconds, text PCKs) is chosen by each kernel's
+measured type, so an SPK named `.spk` or a PCK named `.txt` is kept.
+
+The plan and the search name participants through one resolver
+(`search-participants.ts`): a streamed composite trajectory is planned under
+the SPICE target its calls use, not its display name. A participant the
+planner cannot resolve, or a query it cannot plan, selects everything rather
+than a position-only set. Coverage is closed: a CK with a single discrete
+record covers that instant, and a segment SPICE prefers masks an earlier one
+exactly over its own closed coverage.
 
 ## The kinds that ship
 

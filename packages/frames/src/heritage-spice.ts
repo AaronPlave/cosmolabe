@@ -211,6 +211,17 @@ export interface HSpkSegment {
   end: number;
 }
 
+/** One CK segment descriptor; see {@link HeritageSpice.ckSegments}. */
+export interface HCkSegment {
+  file: string;
+  /** CK structure id the segment orients. */
+  inst: number;
+  /** NAIF id of the frame that orientation is relative to. */
+  reference: number;
+  type: number;
+  angularVelocity: boolean;
+}
+
 /**
  * `ckcov` options. These are `ckcov_c`'s own arguments, forwarded unchanged --
  * the adapter adds no default CSPICE does not already have, and reinterprets
@@ -278,6 +289,8 @@ export interface HeritageSpice {
   pxform(from: string, to: string, et: number): HMat3;
   sxform(from: string, to: string, et: number): number[];
   frmnam(frcode: number): string | null;
+  /** Frame name to NAIF frame id (namfrm); null when the name is not recognized. */
+  namfrm(frname: string): number | null;
   cidfrm(cent: number): { frcode: number; frname: string } | null;
   sincpt(
     method: string,
@@ -387,6 +400,14 @@ export interface HeritageSpice {
   ckcov(idcode: number, options?: CkCoverageOptions): HTimeWindow[];
   ckFileCoverage(filename: string, idcode: number, options?: CkCoverageOptions): HTimeWindow[];
   ckobj(filename: string): number[];
+  /** Every segment of a furnished C-kernel: structure, and the frame it is relative to. */
+  ckSegments(filename: string): HCkSegment[];
+  /**
+   * CSPICE's type for a loaded kernel (kdata_c): 'SPK', 'CK', 'PCK', 'TEXT',
+   * ..., or null when none is loaded under that name. The one identification
+   * that is right for a legacy NAIF/DAF file.
+   */
+  kernelType(filename: string): string | null;
   getfov(instId: number, maxBounds?: number): HInstrumentFov;
   /**
    * Read a DSK's type-2 segments as one mesh. The bytes are read, not furnished:
@@ -556,6 +577,10 @@ export async function createHeritageSpice(options?: HeritageSpiceOptions): Promi
     frmnam(frcode) {
       const name = bindings.frmnam(frcode);
       return name === '' ? null : name;
+    },
+    namfrm(frname) {
+      const code = bindings.namfrm(frname);
+      return code === 0 ? null : code;
     },
     cidfrm() {
       throw new SpiceError(
@@ -741,6 +766,13 @@ export async function createHeritageSpice(options?: HeritageSpiceOptions): Promi
     /** The CK structure ids a furnished C-kernel carries (ckobj). */
     ckobj(filename) {
       return bindings.ckObjects(filename);
+    },
+
+    ckSegments(filename) {
+      return bindings.ckSegments(filename);
+    },
+    kernelType(filename) {
+      return bindings.kernelType(filename);
     },
 
     getfov(instId, maxBounds = 20) {

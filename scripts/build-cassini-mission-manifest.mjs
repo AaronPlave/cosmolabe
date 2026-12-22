@@ -243,15 +243,27 @@ async function main() {
     if (dir !== 'spk' && dir !== 'ck') {
       const res = await fetchRetry(url, { method: 'HEAD' });
       const bytes = Number(res.headers.get('content-length'));
-      return { name, url: SERVED_PREFIX + k.path, kind: dir.toUpperCase(), bytes, firstYear: k.firstYear };
+      // A binary PCK can sit with the text PCKs; it orients body-fixed frames.
+      const kind = dir === 'pck' && /\.bpc$/i.test(name) ? 'BPCK' : dir.toUpperCase();
+      return { name, url: SERVED_PREFIX + k.path, kind, bytes, firstYear: k.firstYear };
     }
     const { idword, total, summaries } = await dafSummaries(url);
     if (dir === 'spk') {
       if (idword !== 'DAF/SPK' && idword !== 'NAIF/DAF') throw new Error(`${name}: id word ${idword}`);
       const bodies = [...new Set(summaries.map((s) => s.ic[0]))].sort((a, b) => a - b);
+      // Every (body, center, frame) chain with its windows: what a search's
+      // frame closure walks (#361). Same descriptors, no extra reads. A set:
+      // merged windows keep no descriptor order, and the closure assumes none.
+      const chains = new Map();
+      for (const s of summaries) {
+        const key = `${s.ic[0]}|${s.ic[1]}|${s.ic[2]}`;
+        if (!chains.has(key)) chains.set(key, { body: s.ic[0], center: s.ic[1], frame: s.ic[2], windows: [] });
+        chains.get(key).windows.push([s.dc[0], s.dc[1]]);
+      }
+      const spk = [...chains.values()].map((c) => ({ ...c, windows: merge(c.windows) }));
       return {
         name, url: SERVED_PREFIX + k.path, kind: 'SPK', bytes: total, firstYear: k.firstYear,
-        coverage: merge(summaries.map((s) => [s.dc[0], s.dc[1]])), bodies,
+        coverage: merge(summaries.map((s) => [s.dc[0], s.dc[1]])), bodies, spk,
       };
     }
     if (idword !== 'DAF/CK' && idword !== 'NAIF/DAF') throw new Error(`${name}: id word ${idword}`);
@@ -260,7 +272,13 @@ async function main() {
       return [spice.sct2e(sc, s.dc[0]), spice.sct2e(sc, s.dc[1])];
     });
     const structures = [...new Set(summaries.map((s) => s.ic[0]))].sort((a, b) => a - b);
-    return { name, url: SERVED_PREFIX + k.path, kind: 'CK', bytes: total, firstYear: k.firstYear, coverage: merge(windows), structures };
+    // Per structure: its descriptor windows and the frames it is relative to (#361).
+    const ck = structures.map((id) => ({
+      id,
+      windows: merge(summaries.flatMap((s, i) => (s.ic[0] === id ? [windows[i]] : []))),
+      references: [...new Set(summaries.filter((s) => s.ic[0] === id).map((s) => s.ic[1]))].sort((a, b) => a - b),
+    }));
+    return { name, url: SERVED_PREFIX + k.path, kind: 'CK', bytes: total, firstYear: k.firstYear, coverage: merge(windows), structures, ck };
   });
 
   entries.splice(0, entries.length, ...precedenceOrder(entries, years));
@@ -271,10 +289,21 @@ async function main() {
   const deBytes = readFileSync(de);
   if (deBytes.subarray(0, 7).toString('latin1') !== 'DAF/SPK') throw new Error('de440s.bsp is not a DAF (git lfs pull?)');
   const firstSpk = entries.findIndex((e) => e.kind === 'SPK');
+  // Its chains too: an SPK without them makes every search's closure select
+  // every attitude kernel, since nothing proves its segments inertial (#361).
+  spice.furnsh('de440s.bsp', new Uint8Array(deBytes.buffer, deBytes.byteOffset, deBytes.byteLength));
+  const deChains = new Map();
+  for (const s of spice.spkSegments('de440s.bsp')) {
+    const key = `${s.body}|${s.center}|${s.frame}`;
+    if (!deChains.has(key)) deChains.set(key, { body: s.body, center: s.center, frame: s.frame, windows: [] });
+    deChains.get(key).windows.push([s.start, s.end]);
+  }
+  spice.unload('de440s.bsp');
   entries.splice(firstSpk, 0, {
     name: 'de440s.bsp', url: 'kernels/de440s.bsp', kind: 'SPK', bytes: deBytes.length, firstYear: 1997,
     sha256: createHash('sha256').update(deBytes).digest('hex'),
     coverage: [[-4.734072e9, 4.735368e9]], note: 'stands in for 180927AP_RE_90165_18018.bsp',
+    spk: [...deChains.values()].map((c) => ({ ...c, windows: merge(c.windows) })),
   });
 
   const spans = entries.filter((e) => e.coverage).map((e) => e.coverage.at(-1)[1] - e.coverage[0][0]);

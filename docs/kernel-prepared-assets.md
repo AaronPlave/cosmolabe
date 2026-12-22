@@ -50,7 +50,7 @@ The prepared manifest uses the same schema (`cosmolabe.kernel-manifest/1`) as `c
 - Each entry has a `source` field:
   - `"prepared"`: the URL is `../naif-prepared/<dir>/<name>.gz`. `bytes` is the decoded size, `transferBytes` is the gzip size, and `sha256` is the hash of the decoded bytes.
   - `"original"`: the kernel is not in the local cache, so it keeps its archive URL through `/naif/`, along with `de440s.bsp`. This fallback is explicit, never silent.
-- A chunk is named `<original>.pNN.bc`. It sits at its original's place in the canonical order, with chunks consecutive and in segment order, and the orders renumbered. It records `preparedFrom` and `segments`, and its `coverage` comes from its own segment descriptors (SCLK→ET through CSPICE, as in the manifest builder).
+- A chunk is named `<original>.pNN.bc`. It sits at its original's place in the canonical order, with chunks consecutive and in segment order, and the orders renumbered. It records `preparedFrom` and `segments`, and its `coverage` comes from its own segment descriptors (SCLK→ET through CSPICE, as in the manifest builder). Its `ck` lists each structure's windows and `references`, the base frames a search's frame closure follows (#361), and its `structures` are the ids in that `ck`, never the original file's; other entries keep the facts of the manifest they came from, as that manifest is now. The cache index records the version of these facts, and an entry written under another version is prepared again.
 
 ### What the viewer needs to use it
 
