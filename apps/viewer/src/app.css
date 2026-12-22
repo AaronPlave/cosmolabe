@@ -631,6 +631,7 @@
   [data-tl-cursor='playhead'],
   [data-tl-cursor='playhead'] .tl-row,
   [data-tl-cursor='playhead'] .tl-plot,
+  [data-tl-cursor='playhead'] .tl-axis,
   [data-tl-cursor='scrub'],
   [data-tl-cursor='scrub'] * {
     cursor: ew-resize;

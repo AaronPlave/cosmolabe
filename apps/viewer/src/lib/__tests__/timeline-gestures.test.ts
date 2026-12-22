@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const scrubTo = vi.fn();
+const cancelScrub = vi.fn();
 vi.mock('../viewer-state.svelte', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../viewer-state.svelte')>()),
   scrubTo: (f: number) => scrubTo(f),
+  cancelScrub: (et: number | undefined) => cancelScrub(et),
 }));
 
 const { timeline, timelineSurface, wheelIntent, wheelGesture, wheelPixels, wheelZoomFactor, hoverTarget, eventKey, ghostEt, profileRowHeight, clockLines, TL_HEAD_PX } =
@@ -100,7 +102,9 @@ describe('timeline surface gestures', () => {
   let dock: ReturnType<typeof fakeDock>;
 
   beforeEach(() => {
-    scrubTo.mockClear();
+    scrubTo.mockReset();
+    cancelScrub.mockClear();
+    timeline.dragMode = null;
     vs.scrubBaseMin = 0;
     vs.scrubBaseMax = 10_000;
     vs.scrubMin = 1000;
@@ -161,11 +165,48 @@ describe('timeline surface gestures', () => {
     expect([vs.scrubMin, vs.scrubMax]).toEqual(before);
   });
 
-  it('leaves presses on the transport track to the track', () => {
-    pointer(dock, 'pointerdown', 50, 5, 'mouse', 1, fakeTarget(transport, 'chrome'));
-    pointer(dock, 'pointerup', 50, 5, 'mouse', 1, fakeTarget(transport, 'chrome'));
+  it('gives the ruler the tracks\' gestures: a click seeks, a background drag pans', () => {
+    const ruler = fakeTarget(transport, 'plot');
+    pointer(dock, 'pointerdown', 50, 5, 'mouse', 1, ruler);
+    pointer(dock, 'pointerup', 50, 5, 'mouse', 1, ruler);
+    expect(scrubTo).toHaveBeenCalledWith(0.5);
+    scrubTo.mockClear();
+    pointer(dock, 'pointerdown', 50, 5, 'mouse', 1, ruler);
+    pointer(dock, 'pointermove', 70, 5, 'mouse', 1, ruler, 1);
+    expect(timeline.dragMode).toBe('pan');
+    pointer(dock, 'pointerup', 70, 5, 'mouse', 1, ruler);
     expect(scrubTo).not.toHaveBeenCalled();
-    expect(dock.captured.size).toBe(0);
+    expect(vs.scrubMin).toBe(800);
+    expect(timeline.dragMode).toBeNull();
+  });
+
+  it('withdraws a scrub\'s held request when the drag is cancelled, leaving the window alone', () => {
+    vs.et = 1500;
+    scrubTo.mockReturnValue(1700);
+    const ruler = fakeTarget(transport, 'plot');
+    pointer(dock, 'pointerdown', 50, 5, 'mouse', 1, ruler);
+    pointer(dock, 'pointermove', 70, 5, 'mouse', 1, ruler, 1);
+    expect(timeline.dragMode).toBe('scrub');
+    pointer(dock, 'pointercancel', 70, 5, 'mouse', 1, ruler);
+    expect(cancelScrub).toHaveBeenCalledWith(1700);
+    expect([vs.scrubMin, vs.scrubMax]).toEqual([1000, 2000]);
+    expect(timeline.dragMode).toBeNull();
+
+    // A cancelled pan withdraws no seek.
+    cancelScrub.mockClear();
+    vs.et = 0;
+    pointer(dock, 'pointerdown', 50, 5, 'mouse', 1, ruler);
+    pointer(dock, 'pointermove', 60, 5, 'mouse', 1, ruler, 1);
+    pointer(dock, 'pointercancel', 60, 5, 'mouse', 1, ruler);
+    expect(cancelScrub).not.toHaveBeenCalled();
+  });
+
+  it('does not preview an event from chrome inside the axis, such as the readiness strip', () => {
+    pointer(dock, 'pointermove', 50, 25, 'mouse', 1, fakeTarget(lane));
+    expect(timeline.previewEventId).toBe('ca');
+    pointer(dock, 'pointermove', 50, 8, 'mouse', 1, fakeTarget(transport, 'chrome'));
+    expect(timeline.hoverEt).toBeNull();
+    expect(timeline.previewEventId).toBeNull();
   });
 
   it('selects on a click on an event mark: no capture, no seek, the click reaches the mark', () => {

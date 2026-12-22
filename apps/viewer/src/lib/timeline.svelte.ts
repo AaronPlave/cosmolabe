@@ -8,7 +8,7 @@
  * ghost playhead the timeline's one interaction surface sets and every row
  * reads, the event it is snapped to, if any, and the row being inspected.
  */
-import { vs, scrubTo, zoomScrubberBy, panScrubberBy, detachTimelineFollow } from './viewer-state.svelte';
+import { vs, scrubTo, cancelScrub, zoomScrubberBy, panScrubberBy, detachTimelineFollow } from './viewer-state.svelte';
 import { clampFraction, snapFraction, windowFraction } from './scrubber-math';
 import { resettable } from './session.svelte';
 
@@ -63,6 +63,12 @@ export const timeline = $state({
    */
   /** A plain plugin interval selected on a track; `record` remembers it while it is outside a window-limited track's loaded span. */
   selectedInterval: null as { trackId: string; recordId: string; record?: { label: string; et: number; end?: number } } | null,
+  /**
+   * What a drag on the timeline axis is doing right now, if anything: `pan`
+   * moves the window, `scrub` moves the clock. Hover and tooltips stand down
+   * while it is set, and the ruler shows a scrub as a preview.
+   */
+  dragMode: null as 'pan' | 'scrub' | null,
 });
 resettable(timeline);
 
@@ -367,9 +373,11 @@ export function isTimelineControl(target: EventTarget | null): boolean {
  *   scrubs, from the playhead) like any press on the plot, and the click that
  *   would follow is swallowed so the drag does not also select.
  *
- * Presses on the transport track are the track's own (they scrub, as they
- * always have; the track opts out of the axis). The transport manipulates time, the analysis background
- * manipulates the view, and the playhead manipulates time everywhere.
+ * The ruler (the transport track) is part of the same axis, collapsed or
+ * expanded (#344 re-review): a click seeks, a background drag pans, a drag
+ * from the playhead scrubs. The background manipulates the view and the
+ * playhead manipulates time, everywhere; the overview minimap and the
+ * readiness strip under the ruler are chrome with their own handling.
  *
  * Touch reads direction before committing: the lanes sit in a region that
  * scrolls vertically, so horizontal travel pans (or scrubs, from the
@@ -389,6 +397,13 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
   /** The pointer driving a drag, what it drives, and where it was last. */
   // The axis a drag started on is the one it keeps, wherever it wanders.
   let drag: { id: number; x: number; mode: 'pan' | 'scrub'; bounds: AxisBounds } | null = null;
+  /**
+   * The time a scrub drag last asked for. A cancelled scrub withdraws it if
+   * the clock is still holding for it (a streamed seek not yet shown); a seek
+   * already shown stays, as a released one would. The window never moves on
+   * cancel, and Follow is left as the scrub set it.
+   */
+  let scrubRequest: number | undefined;
 
   /**
    * Cursor state as a data attribute, which the stylesheet applies to the
@@ -421,7 +436,9 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
     const row = rowOf(e.target);
     if (timeline.hoverRow !== (row?.id ?? null)) timeline.hoverRow = row?.id ?? null;
     const b = opts.bounds(e);
-    const f = fractionAt(e, false, b);
+    // Chrome under the pointer (the readiness strip, a control, a label) has
+    // its own hover, if any: it never also previews the event at that x.
+    const f = isTimelineControl(e.target) ? null : fractionAt(e, false, b);
     if (f == null || !b) {
       if (timeline.hoverEt != null) setTimelineHover(null);
       setCursor(null);
@@ -443,11 +460,15 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
   };
   const endDrag = () => {
     drag = null;
+    scrubRequest = undefined;
+    timeline.dragMode = null;
     setCursor(null);
     if (!pending) holdSelection(false);
   };
 
   const reset = () => {
+    // An interrupted scrub (cancel, lost capture) withdraws its held request.
+    if (drag?.mode === 'scrub') cancelScrub(scrubRequest);
     pending = null;
     swallowClick = false;
     endDrag();
@@ -461,6 +482,7 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
     setCursor(mode);
     setTimelineHover(null);
     drag = { id: e.pointerId, x: fromX, mode, bounds };
+    timeline.dragMode = mode;
   };
 
   const down = (e: PointerEvent) => {
@@ -494,7 +516,7 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
     if (drag && drag.id === e.pointerId) {
       if (drag.mode === 'scrub') {
         const f = fractionAt(e, true, drag.bounds);
-        if (f != null) scrubTo(f);
+        if (f != null) scrubRequest = scrubTo(f);
       } else {
         // Content follows the pointer: dragging right shows earlier time.
         panTimelineByPixels(drag.x - e.clientX, drag.bounds.width);

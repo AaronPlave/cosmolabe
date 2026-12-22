@@ -152,7 +152,6 @@
     };
   });
   const requestedFraction = $derived(vs.kernelRequestedEt == null ? null : timelineFraction(vs.kernelRequestedEt));
-  let scrubRequest: number | undefined;
 
   let baseRange = $derived(vs.scrubBaseMax - vs.scrubBaseMin);
   let currentRange = $derived(vs.scrubMax - vs.scrubMin);
@@ -1323,12 +1322,13 @@
       {/if}
     </div>
 
-    <!-- The track handles its own presses (it scrubs): not the surface's. -->
+    <!-- The ruler is the surface's axis like any track (data-tl-plot on the
+         track); the cell around it, with the readiness strip, is chrome. -->
     <div bind:this={transportCellEl} class="transport-axis flex min-w-24 flex-1 items-center self-stretch" data-tl-row="transport" data-tl-no-axis>
       <TimeScrubber
         fraction={currentFraction}
-        onScrub={(fraction) => { scrubRequest = scrubTo(fraction); }}
-        onScrubCancel={() => cancelScrub(scrubRequest)}
+        onScrub={(fraction) => { scrubTo(fraction); }}
+        dragMode={timeline.dragMode}
         {hoverFraction}
         {hoverLabel}
         ghostLine={!gridded}

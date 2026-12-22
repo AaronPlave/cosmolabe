@@ -9,13 +9,15 @@
      * playhead is out of view and is not drawn.
      */
     fraction: number;
-    /** Called during drag with the new fraction */
+    /**
+     * Seeks to a fraction, from the keyboard. Presses on the track belong to
+     * the timeline surface (`timelineSurface`), which gives the ruler the
+     * same gestures as the tracks: a click seeks, a background drag pans,
+     * a drag from the playhead scrubs.
+     */
     onScrub: (fraction: number) => void;
-    /** Called when drag begins */
-    onScrubStart?: () => void;
-    /** Called when drag ends */
-    onScrubEnd?: () => void;
-    onScrubCancel?: () => void;
+    /** What the surface's drag is doing: hover stands down, a scrub previews. */
+    dragMode?: 'pan' | 'scrub' | null;
     /**
      * The timeline's ghost playhead, as a fraction of the zoomed range, or
      * null. Hover, like the wheel, is the dock's interaction surface's — the
@@ -119,7 +121,7 @@
   }
 
   let {
-    fraction, onScrub, onScrubStart, onScrubEnd, onScrubCancel,
+    fraction, onScrub, dragMode = null,
     startLabel, endLabel,
     isZoomed = false, viewportStart = 0, viewportEnd = 1, globalPlayhead = 0.5,
     buffer = null, requestedFraction = null, nowFraction = null, ruler = null, onReadinessTip,
@@ -150,25 +152,15 @@
     onReadinessTip({ title, lines, x: e.clientX, y: r.top - 22 });
   }
 
-  let dragging = $state(false);
-  let dragFraction = $state(0);
-  let lastClientX = 0;
-  let pointerStartX = 0;
-  let pointerMoved = false;
-  let pendingMarkerSelect: (() => void) | undefined;
-  let markerPointerDown = $state(false);
-  let pointerId: number | null = null;
-  let trackRect: DOMRect | null = null;
-
   /**
    * Height of the minimap strip along the track's bottom edge: about a
    * quarter of the track, so the viewport is easy to see and to grab.
    */
   const MINIMAP_PX = $derived(Math.max(4, Math.min(6, Math.round(trackHeight * 0.27))));
 
-  const scrubbing = $derived(dragging && !markerPointerDown);
-  const displayFraction = $derived(!buffer && scrubbing ? dragFraction : fraction);
-  const targetFraction = $derived(buffer && scrubbing ? dragFraction : requestedFraction);
+  const scrubbing = $derived(dragMode === 'scrub');
+  const displayFraction = $derived(fraction);
+  const targetFraction = $derived(requestedFraction);
 
   // ── Minimap: where the visible window sits in the whole mission ──
   //
@@ -195,66 +187,6 @@
     if (minimapDrag?.id !== e.pointerId) return;
     minimapDrag = null;
     if (minimapEl?.hasPointerCapture(e.pointerId)) minimapEl.releasePointerCapture(e.pointerId);
-  }
-
-  function onPointerDown(e: PointerEvent) {
-    if (!trackEl || pointerId != null || e.button !== 0) return;
-    pointerId = e.pointerId;
-    markerPointerDown = e.target instanceof Element && !!e.target.closest('.event-marker');
-    if (!markerPointerDown) {
-      pendingMarkerSelect = undefined;
-    }
-    trackRect = trackEl.getBoundingClientRect();
-    trackEl.setPointerCapture(e.pointerId);
-    dragFraction = clampFraction((e.clientX - trackRect.left) / trackRect.width);
-    lastClientX = e.clientX;
-    pointerStartX = e.clientX;
-    pointerMoved = false;
-    dragging = true;
-    if (!markerPointerDown) {
-      onScrubStart?.();
-      onScrub(dragFraction);
-    }
-  }
-
-  function onPointerMove(e: PointerEvent) {
-    if (pointerId !== e.pointerId || !trackRect) return;
-    const dx = e.clientX - lastClientX;
-    if (Math.abs(e.clientX - pointerStartX) > 3) pointerMoved = true;
-    if (markerPointerDown && pointerMoved) {
-      markerPointerDown = false;
-      onScrubStart?.();
-    }
-    lastClientX = e.clientX;
-    dragFraction = clampFraction(dragFraction + dx / trackRect.width);
-    if (!markerPointerDown) onScrub(dragFraction);
-  }
-
-  function onMarkerClick(event: MouseEvent, onSelect?: () => void) {
-    event.stopPropagation();
-    // Pointer activation is resolved in onPointerUp because capture retargets
-    // the click to the track. A keyboard-generated click has detail === 0.
-    if (event.detail === 0) onSelect?.();
-  }
-
-  function onPointerUp(e: PointerEvent) {
-    if (pointerId !== e.pointerId) return;
-    pointerId = null;
-    dragging = false;
-    if (!markerPointerDown) onScrubEnd?.();
-    const select = pendingMarkerSelect;
-    pendingMarkerSelect = undefined;
-    markerPointerDown = false;
-    if (!pointerMoved) select?.();
-  }
-
-  function onPointerCancel(e: PointerEvent) {
-    if (pointerId !== e.pointerId) return;
-    pointerId = null;
-    dragging = false;
-    if (!markerPointerDown) onScrubCancel?.();
-    pendingMarkerSelect = undefined;
-    markerPointerDown = false;
   }
 
   function onKeyDown(e: KeyboardEvent) {
@@ -302,15 +234,11 @@
       <div
         bind:this={trackEl}
         bind:clientWidth={trackWidth}
-        class="track"
+        class="track tl-axis"
         style="height: {trackHeight}px; --mini: {MINIMAP_PX}px"
         class:banded={bands > 1}
         class:dense
-        onpointerdown={onPointerDown}
-        onpointermove={onPointerMove}
-        onpointerup={onPointerUp}
-        onpointercancel={onPointerCancel}
-        onlostpointercapture={onPointerCancel}
+        data-tl-plot
       >
         {#if ticks.length}
           <div class="ruler" class:labelled={!markers.length} class:with-marks={markers.length > 0} aria-hidden="true">
@@ -344,16 +272,16 @@
                 ? ` top: ${(marker.band! / bands) * 100}%; height: ${100 / bands}%; bottom: auto;`
                 : ''}"
               aria-label={marker.title ?? 'Select timeline event'}
-              onpointerdown={() => { pendingMarkerSelect = marker.onSelect; }}
+              data-tl-event-mark
               onfocus={marker.onPreview}
               onblur={marker.onPreviewEnd}
               class:tl-cluster={(marker.count ?? 0) > 1}
               class:density={(marker.count ?? 0) > 1 && marker.display !== 'capsule'}
               title={(marker.count ?? 0) > 1 ? marker.title : undefined}
-              onclick={(event) => onMarkerClick(event, marker.onSelect)}
+              onclick={(event) => { event.stopPropagation(); marker.onSelect?.(); }}
             >{#if (marker.count ?? 0) > 1 && marker.display === 'capsule'}<span>{marker.count}</span>{/if}</button>
           {/each}
-          {#if ghostLine && hoverFraction != null && !dragging && hoverFraction >= 0 && hoverFraction <= 1}
+          {#if ghostLine && hoverFraction != null && !dragMode && hoverFraction >= 0 && hoverFraction <= 1}
             <div class="ghost-playhead" style="left: {hoverFraction * 100}%"></div>
           {/if}
           {#if inWindow(displayFraction)}
@@ -370,6 +298,7 @@
           bind:this={minimapEl}
           class="minimap"
           class:interactive={isZoomed}
+          data-tl-no-axis
           onpointerdown={onMinimapDown}
           onpointermove={onMinimapMove}
           onpointerup={onMinimapUp}
@@ -405,7 +334,7 @@
           {/each}
         </div>
       {/if}
-      {#if hoverLabel && hoverFraction != null && !dragging && hoverFraction >= 0 && hoverFraction <= 1}
+      {#if hoverLabel && hoverFraction != null && !dragMode && hoverFraction >= 0 && hoverFraction <= 1}
         <div class="ghost-label" style="left: {hoverFraction * 100}%">{hoverLabel}</div>
       {/if}
     </div>
@@ -516,8 +445,9 @@
     border: 1px solid var(--color-chrome-divider);
     border-radius: 3px;
     background: rgba(255, 255, 255, 0.07);
-    cursor: pointer;
-    touch-action: none;
+    cursor: crosshair;
+    /* Horizontal drags pan or scrub, vertical swipes scroll the page. */
+    touch-action: pan-y;
     user-select: none;
     overflow: hidden;
   }
