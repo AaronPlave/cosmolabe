@@ -1,0 +1,951 @@
+{
+  "source": "https://naif.jpl.nasa.gov/pub/naif/EUROPACLIPPER/kernels/spk/",
+  "listed": "2026-12-22",
+  "coverage": {
+    "start": "2024-10-14T17:08:33.890Z",
+    "end": "2034-09-03T04:45:03.831Z",
+    "days": 3610.48
+  },
+  "kernels": [
+    {
+      "name": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
+      "kind": "reference",
+      "bytes": 46451712
+    },
+    {
+      "name": "trj_241014-241103-dco2410142047-postLaunch-OD001-v1.bsp",
+      "kind": "navigation",
+      "bytes": 1108992
+    },
+    {
+      "name": "trj_241018-250130-dco2411082133-cruise002-final-OD018-v1.bsp",
+      "kind": "navigation",
+      "bytes": 4760576
+    },
+    {
+      "name": "trj_241123-250315-dco2412031638-cruise003-final-OD020-v1.bsp",
+      "kind": "navigation",
+      "bytes": 2330624
+    },
+    {
+      "name": "trj_241204-250503-dco2501151244-cruise004-final-OD032-v1.bsp",
+      "kind": "navigation",
+      "bytes": 2242560
+    },
+    {
+      "name": "trj_250104-250614-dco2502250958-cruise005-final-OD042-v1.bsp",
+      "kind": "navigation",
+      "bytes": 2766848
+    },
+    {
+      "name": "trj_250215-250726-dco2504160749-cruise006-final-OD055-v1.bsp",
+      "kind": "navigation",
+      "bytes": 2649088
+    },
+    {
+      "name": "trj_260808-270417-dco2612090712-cruise021-predict-OD100-v1.bsp",
+      "kind": "navigation",
+      "bytes": 6035456
+    },
+    {
+      "name": "trj_250318-250611-dco2506112124-OVRO-all-tests-reconstruction-OD063-v1.bsp",
+      "kind": "reconstructed",
+      "bytes": 2617344
+    },
+    {
+      "name": "trj_250515-250626-dco2507090443-cruise006-reconstruct-OD067-v1.bsp",
+      "kind": "reconstructed",
+      "bytes": 1447936
+    },
+    {
+      "name": "trj_250626-250807-dco2508190634-cruise007-reconstruct-OD071-v1.bsp",
+      "kind": "reconstructed",
+      "bytes": 1615872
+    },
+    {
+      "name": "trj_250807-250918-dco2509300424-cruise008-reconstruct-OD073-v1.bsp",
+      "kind": "reconstructed",
+      "bytes": 1490920
+    },
+    {
+      "name": "trj_250918-251030-dco2511110259-cruise009-reconstruct-OD075-v1.bsp",
+      "kind": "reconstructed",
+      "bytes": 1505280
+    },
+    {
+      "name": "trj_251030-251211-dco2512180748-cruise010-reconstruct-OD077-v1.bsp",
+      "kind": "reconstructed",
+      "bytes": 1215464
+    },
+    {
+      "name": "trj_251211-260122-dco2602031544-cruise011-reconstruct-OD079-v1.bsp",
+      "kind": "reconstructed",
+      "bytes": 1199104
+    },
+    {
+      "name": "trj_260122-260305-dco2603192035-cruise012-reconstruct-OD081-v1.bsp",
+      "kind": "reconstructed",
+      "bytes": 1336296
+    },
+    {
+      "name": "trj_260305-260416-dco2604280459-cruise013-reconstruct-OD083-v1.bsp",
+      "kind": "reconstructed",
+      "bytes": 1218536
+    },
+    {
+      "name": "trj_260416-260528-dco2606090943-cruise014-reconstruct-OD085-v1.bsp",
+      "kind": "reconstructed",
+      "bytes": 1098728
+    },
+    {
+      "name": "trj_260528-260709-dco2607211149-cruise015-reconstruct-OD087-v1.bsp",
+      "kind": "reconstructed",
+      "bytes": 1491944
+    },
+    {
+      "name": "trj_260709-260820-dco2609030539-cruise016-reconstruct-OD091-v1.bsp",
+      "kind": "reconstructed",
+      "bytes": 937960
+    },
+    {
+      "name": "trj_260820-261001-dco2610150529-cruise017-reconstruct-OD094-v1.bsp",
+      "kind": "reconstructed",
+      "bytes": 914408
+    },
+    {
+      "name": "trj_261001-261112-dco2611191008-cruise018-reconstruct-OD098-v1.bsp",
+      "kind": "reconstructed",
+      "bytes": 1123304
+    }
+  ],
+  "pieces": [
+    {
+      "file": "trj_241014-241103-dco2410142047-postLaunch-OD001-v1.bsp",
+      "start": "2024-10-14T17:08:33.890Z",
+      "end": "2024-10-18T07:00:00.000Z",
+      "centers": [
+        10,
+        399
+      ]
+    },
+    {
+      "file": "trj_241018-250130-dco2411082133-cruise002-final-OD018-v1.bsp",
+      "start": "2024-10-18T07:00:00.000Z",
+      "end": "2024-11-23T00:00:00.000Z",
+      "centers": [
+        10
+      ]
+    },
+    {
+      "file": "trj_241123-250315-dco2412031638-cruise003-final-OD020-v1.bsp",
+      "start": "2024-11-23T00:00:00.000Z",
+      "end": "2024-12-04T00:00:00.000Z",
+      "centers": [
+        10
+      ]
+    },
+    {
+      "file": "trj_241204-250503-dco2501151244-cruise004-final-OD032-v1.bsp",
+      "start": "2024-12-04T00:00:00.000Z",
+      "end": "2025-01-04T00:00:00.000Z",
+      "centers": [
+        10
+      ]
+    },
+    {
+      "file": "trj_250104-250614-dco2502250958-cruise005-final-OD042-v1.bsp",
+      "start": "2025-01-04T00:00:00.000Z",
+      "end": "2025-02-15T00:00:00.000Z",
+      "centers": [
+        10
+      ]
+    },
+    {
+      "file": "trj_250215-250726-dco2504160749-cruise006-final-OD055-v1.bsp",
+      "start": "2025-02-15T00:00:00.000Z",
+      "end": "2025-03-18T00:00:00.000Z",
+      "centers": [
+        4,
+        10
+      ]
+    },
+    {
+      "file": "trj_250318-250611-dco2506112124-OVRO-all-tests-reconstruction-OD063-v1.bsp",
+      "start": "2025-03-18T00:00:00.000Z",
+      "end": "2025-05-15T00:00:00.000Z",
+      "centers": [
+        10
+      ]
+    },
+    {
+      "file": "trj_250515-250626-dco2507090443-cruise006-reconstruct-OD067-v1.bsp",
+      "start": "2025-05-15T00:00:00.000Z",
+      "end": "2025-06-26T00:00:00.000Z",
+      "centers": [
+        10
+      ]
+    },
+    {
+      "file": "trj_250626-250807-dco2508190634-cruise007-reconstruct-OD071-v1.bsp",
+      "start": "2025-06-26T00:00:00.000Z",
+      "end": "2025-08-07T00:00:00.000Z",
+      "centers": [
+        10
+      ]
+    },
+    {
+      "file": "trj_250807-250918-dco2509300424-cruise008-reconstruct-OD073-v1.bsp",
+      "start": "2025-08-07T00:00:00.000Z",
+      "end": "2025-09-18T00:00:00.000Z",
+      "centers": [
+        10
+      ]
+    },
+    {
+      "file": "trj_250918-251030-dco2511110259-cruise009-reconstruct-OD075-v1.bsp",
+      "start": "2025-09-18T00:00:00.000Z",
+      "end": "2025-10-30T00:00:00.000Z",
+      "centers": [
+        10
+      ]
+    },
+    {
+      "file": "trj_251030-251211-dco2512180748-cruise010-reconstruct-OD077-v1.bsp",
+      "start": "2025-10-30T00:00:00.000Z",
+      "end": "2025-12-11T00:00:00.000Z",
+      "centers": [
+        10
+      ]
+    },
+    {
+      "file": "trj_251211-260122-dco2602031544-cruise011-reconstruct-OD079-v1.bsp",
+      "start": "2025-12-11T00:00:00.000Z",
+      "end": "2026-01-22T00:00:00.000Z",
+      "centers": [
+        10
+      ]
+    },
+    {
+      "file": "trj_260122-260305-dco2603192035-cruise012-reconstruct-OD081-v1.bsp",
+      "start": "2026-01-22T00:00:00.000Z",
+      "end": "2026-03-05T00:00:00.000Z",
+      "centers": [
+        10
+      ]
+    },
+    {
+      "file": "trj_260305-260416-dco2604280459-cruise013-reconstruct-OD083-v1.bsp",
+      "start": "2026-03-05T00:00:00.000Z",
+      "end": "2026-04-16T00:00:00.000Z",
+      "centers": [
+        10
+      ]
+    },
+    {
+      "file": "trj_260416-260528-dco2606090943-cruise014-reconstruct-OD085-v1.bsp",
+      "start": "2026-04-16T00:00:00.000Z",
+      "end": "2026-05-28T00:00:00.000Z",
+      "centers": [
+        10
+      ]
+    },
+    {
+      "file": "trj_260528-260709-dco2607211149-cruise015-reconstruct-OD087-v1.bsp",
+      "start": "2026-05-28T00:00:00.000Z",
+      "end": "2026-07-09T00:00:00.000Z",
+      "centers": [
+        10
+      ]
+    },
+    {
+      "file": "trj_260709-260820-dco2609030539-cruise016-reconstruct-OD091-v1.bsp",
+      "start": "2026-07-09T00:00:00.000Z",
+      "end": "2026-08-20T00:00:00.000Z",
+      "centers": [
+        10
+      ]
+    },
+    {
+      "file": "trj_260820-261001-dco2610150529-cruise017-reconstruct-OD094-v1.bsp",
+      "start": "2026-08-20T00:00:00.000Z",
+      "end": "2026-10-01T00:00:00.000Z",
+      "centers": [
+        10
+      ]
+    },
+    {
+      "file": "trj_261001-261112-dco2611191008-cruise018-reconstruct-OD098-v1.bsp",
+      "start": "2026-10-01T00:00:00.000Z",
+      "end": "2026-11-12T00:00:00.000Z",
+      "centers": [
+        10
+      ]
+    },
+    {
+      "file": "trj_260808-270417-dco2612090712-cruise021-predict-OD100-v1.bsp",
+      "start": "2026-11-12T00:00:00.000Z",
+      "end": "2027-04-17T00:00:00.000Z",
+      "centers": [
+        10,
+        399
+      ]
+    },
+    {
+      "file": "ref_trj_scpse.bsp",
+      "start": "2027-04-17T00:00:00.000Z",
+      "end": "2034-09-03T04:45:03.831Z",
+      "centers": [
+        5,
+        10
+      ]
+    }
+  ],
+  "handoffs": [
+    {
+      "at": "2024-10-18T07:00:00.000Z",
+      "from": "trj_241014-241103-dco2410142047-postLaunch-OD001-v1.bsp",
+      "to": "trj_241018-250130-dco2411082133-cruise002-final-OD018-v1.bsp",
+      "positionKm": 48.446,
+      "velocityMetersPerSecond": 0.3722
+    },
+    {
+      "at": "2024-11-23T00:00:00.000Z",
+      "from": "trj_241018-250130-dco2411082133-cruise002-final-OD018-v1.bsp",
+      "to": "trj_241123-250315-dco2412031638-cruise003-final-OD020-v1.bsp",
+      "positionKm": 163.497,
+      "velocityMetersPerSecond": 0.1621
+    },
+    {
+      "at": "2024-12-04T00:00:00.000Z",
+      "from": "trj_241123-250315-dco2412031638-cruise003-final-OD020-v1.bsp",
+      "to": "trj_241204-250503-dco2501151244-cruise004-final-OD032-v1.bsp",
+      "positionKm": 0.432,
+      "velocityMetersPerSecond": 0.0008
+    },
+    {
+      "at": "2025-01-04T00:00:00.000Z",
+      "from": "trj_241204-250503-dco2501151244-cruise004-final-OD032-v1.bsp",
+      "to": "trj_250104-250614-dco2502250958-cruise005-final-OD042-v1.bsp",
+      "positionKm": 0.106,
+      "velocityMetersPerSecond": 0.0004
+    },
+    {
+      "at": "2025-02-15T00:00:00.000Z",
+      "from": "trj_250104-250614-dco2502250958-cruise005-final-OD042-v1.bsp",
+      "to": "trj_250215-250726-dco2504160749-cruise006-final-OD055-v1.bsp",
+      "positionKm": 0.098,
+      "velocityMetersPerSecond": 0.0003
+    },
+    {
+      "at": "2025-03-18T00:00:00.000Z",
+      "from": "trj_250215-250726-dco2504160749-cruise006-final-OD055-v1.bsp",
+      "to": "trj_250318-250611-dco2506112124-OVRO-all-tests-reconstruction-OD063-v1.bsp",
+      "positionKm": 0.832,
+      "velocityMetersPerSecond": 0.0022
+    },
+    {
+      "at": "2025-05-15T00:00:00.000Z",
+      "from": "trj_250318-250611-dco2506112124-OVRO-all-tests-reconstruction-OD063-v1.bsp",
+      "to": "trj_250515-250626-dco2507090443-cruise006-reconstruct-OD067-v1.bsp",
+      "positionKm": 0.043,
+      "velocityMetersPerSecond": 0
+    },
+    {
+      "at": "2025-06-26T00:00:00.000Z",
+      "from": "trj_250515-250626-dco2507090443-cruise006-reconstruct-OD067-v1.bsp",
+      "to": "trj_250626-250807-dco2508190634-cruise007-reconstruct-OD071-v1.bsp",
+      "positionKm": 0.125,
+      "velocityMetersPerSecond": 0.0002
+    },
+    {
+      "at": "2025-08-07T00:00:00.000Z",
+      "from": "trj_250626-250807-dco2508190634-cruise007-reconstruct-OD071-v1.bsp",
+      "to": "trj_250807-250918-dco2509300424-cruise008-reconstruct-OD073-v1.bsp",
+      "positionKm": 1.457,
+      "velocityMetersPerSecond": 0.0014
+    },
+    {
+      "at": "2025-09-18T00:00:00.000Z",
+      "from": "trj_250807-250918-dco2509300424-cruise008-reconstruct-OD073-v1.bsp",
+      "to": "trj_250918-251030-dco2511110259-cruise009-reconstruct-OD075-v1.bsp",
+      "positionKm": 0.716,
+      "velocityMetersPerSecond": 0.0004
+    },
+    {
+      "at": "2025-10-30T00:00:00.000Z",
+      "from": "trj_250918-251030-dco2511110259-cruise009-reconstruct-OD075-v1.bsp",
+      "to": "trj_251030-251211-dco2512180748-cruise010-reconstruct-OD077-v1.bsp",
+      "positionKm": 1.349,
+      "velocityMetersPerSecond": 0.0017
+    },
+    {
+      "at": "2025-12-11T00:00:00.000Z",
+      "from": "trj_251030-251211-dco2512180748-cruise010-reconstruct-OD077-v1.bsp",
+      "to": "trj_251211-260122-dco2602031544-cruise011-reconstruct-OD079-v1.bsp",
+      "positionKm": 8.808,
+      "velocityMetersPerSecond": 0.0027
+    },
+    {
+      "at": "2026-01-22T00:00:00.000Z",
+      "from": "trj_251211-260122-dco2602031544-cruise011-reconstruct-OD079-v1.bsp",
+      "to": "trj_260122-260305-dco2603192035-cruise012-reconstruct-OD081-v1.bsp",
+      "positionKm": 9.522,
+      "velocityMetersPerSecond": 0.0036
+    },
+    {
+      "at": "2026-03-05T00:00:00.000Z",
+      "from": "trj_260122-260305-dco2603192035-cruise012-reconstruct-OD081-v1.bsp",
+      "to": "trj_260305-260416-dco2604280459-cruise013-reconstruct-OD083-v1.bsp",
+      "positionKm": 3.138,
+      "velocityMetersPerSecond": 0.0004
+    },
+    {
+      "at": "2026-04-16T00:00:00.000Z",
+      "from": "trj_260305-260416-dco2604280459-cruise013-reconstruct-OD083-v1.bsp",
+      "to": "trj_260416-260528-dco2606090943-cruise014-reconstruct-OD085-v1.bsp",
+      "positionKm": 0.334,
+      "velocityMetersPerSecond": 0.0013
+    },
+    {
+      "at": "2026-05-28T00:00:00.000Z",
+      "from": "trj_260416-260528-dco2606090943-cruise014-reconstruct-OD085-v1.bsp",
+      "to": "trj_260528-260709-dco2607211149-cruise015-reconstruct-OD087-v1.bsp",
+      "positionKm": 0.802,
+      "velocityMetersPerSecond": 0.0004
+    },
+    {
+      "at": "2026-07-09T00:00:00.000Z",
+      "from": "trj_260528-260709-dco2607211149-cruise015-reconstruct-OD087-v1.bsp",
+      "to": "trj_260709-260820-dco2609030539-cruise016-reconstruct-OD091-v1.bsp",
+      "positionKm": 0.427,
+      "velocityMetersPerSecond": 0.0002
+    },
+    {
+      "at": "2026-08-20T00:00:00.000Z",
+      "from": "trj_260709-260820-dco2609030539-cruise016-reconstruct-OD091-v1.bsp",
+      "to": "trj_260820-261001-dco2610150529-cruise017-reconstruct-OD094-v1.bsp",
+      "positionKm": 1.819,
+      "velocityMetersPerSecond": 0.0019
+    },
+    {
+      "at": "2026-10-01T00:00:00.000Z",
+      "from": "trj_260820-261001-dco2610150529-cruise017-reconstruct-OD094-v1.bsp",
+      "to": "trj_261001-261112-dco2611191008-cruise018-reconstruct-OD098-v1.bsp",
+      "positionKm": 1.122,
+      "velocityMetersPerSecond": 0.0018
+    },
+    {
+      "at": "2026-11-12T00:00:00.000Z",
+      "from": "trj_261001-261112-dco2611191008-cruise018-reconstruct-OD098-v1.bsp",
+      "to": "trj_260808-270417-dco2612090712-cruise021-predict-OD100-v1.bsp",
+      "positionKm": 0.065,
+      "velocityMetersPerSecond": 0.0002
+    },
+    {
+      "at": "2027-04-17T00:00:00.000Z",
+      "from": "trj_260808-270417-dco2612090712-cruise021-predict-OD100-v1.bsp",
+      "to": "ref_trj_scpse.bsp",
+      "positionKm": 8503.29,
+      "velocityMetersPerSecond": 0.2659
+    }
+  ],
+  "encounters": [
+    {
+      "name": "Mars gravity assist",
+      "at": "2025-03-01T17:56:54.0Z",
+      "altitudeKm": 885.5,
+      "speedKms": 11.16,
+      "status": "navigation"
+    },
+    {
+      "name": "Earth gravity assist",
+      "at": "2026-12-03T20:14:11.7Z",
+      "altitudeKm": 3224.6,
+      "speedKms": 14.72,
+      "status": "navigation"
+    },
+    {
+      "name": "Ganymede flyby 1",
+      "at": "2030-04-10T17:11:12.7Z",
+      "altitudeKm": 202.8,
+      "speedKms": 9.16,
+      "status": "planned"
+    },
+    {
+      "name": "Ganymede flyby 2",
+      "at": "2030-10-30T14:08:23.0Z",
+      "altitudeKm": 250,
+      "speedKms": 8.75,
+      "status": "planned"
+    },
+    {
+      "name": "Ganymede flyby 3",
+      "at": "2031-01-02T23:48:11.7Z",
+      "altitudeKm": 904.7,
+      "speedKms": 8.72,
+      "status": "planned"
+    },
+    {
+      "name": "Ganymede flyby 4",
+      "at": "2031-02-07T18:16:18.5Z",
+      "altitudeKm": 4037.9,
+      "speedKms": 8.54,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 1",
+      "at": "2031-03-07T02:39:51.8Z",
+      "altitudeKm": 630.1,
+      "speedKms": 6.53,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 2",
+      "at": "2031-03-27T14:03:03.4Z",
+      "altitudeKm": 277.2,
+      "speedKms": 6.65,
+      "status": "planned"
+    },
+    {
+      "name": "Ganymede flyby 5",
+      "at": "2031-04-13T08:15:02.0Z",
+      "altitudeKm": 2603.4,
+      "speedKms": 7.99,
+      "status": "planned"
+    },
+    {
+      "name": "Ganymede flyby 6",
+      "at": "2031-05-01T04:41:55.0Z",
+      "altitudeKm": 3015.6,
+      "speedKms": 7.87,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 3",
+      "at": "2031-05-27T13:02:34.1Z",
+      "altitudeKm": 50.3,
+      "speedKms": 4.93,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 4",
+      "at": "2031-06-17T20:04:15.8Z",
+      "altitudeKm": 50.2,
+      "speedKms": 4.87,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 5",
+      "at": "2031-07-09T03:14:01.5Z",
+      "altitudeKm": 50.8,
+      "speedKms": 4.82,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 6",
+      "at": "2031-07-30T10:42:40.2Z",
+      "altitudeKm": 36.1,
+      "speedKms": 4.84,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 7",
+      "at": "2031-08-20T18:11:30.1Z",
+      "altitudeKm": 86,
+      "speedKms": 4.83,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 8",
+      "at": "2031-09-11T01:39:50.7Z",
+      "altitudeKm": 50.5,
+      "speedKms": 4.83,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 9",
+      "at": "2031-10-02T09:09:51.4Z",
+      "altitudeKm": 100.1,
+      "speedKms": 4.8,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 10",
+      "at": "2031-10-23T21:46:27.6Z",
+      "altitudeKm": 25.1,
+      "speedKms": 4.79,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 11",
+      "at": "2031-11-14T05:18:06.2Z",
+      "altitudeKm": 35.6,
+      "speedKms": 4.8,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 12",
+      "at": "2031-12-05T12:57:51.8Z",
+      "altitudeKm": 66.1,
+      "speedKms": 4.81,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 13",
+      "at": "2032-01-20T16:46:39.1Z",
+      "altitudeKm": 51.1,
+      "speedKms": 4.8,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 14",
+      "at": "2032-02-11T00:28:51.4Z",
+      "altitudeKm": 35.6,
+      "speedKms": 4.77,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 15",
+      "at": "2032-03-03T07:56:19.0Z",
+      "altitudeKm": 100,
+      "speedKms": 4.74,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 16",
+      "at": "2032-03-24T15:59:40.7Z",
+      "altitudeKm": 202.4,
+      "speedKms": 4.61,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 17",
+      "at": "2032-04-11T10:49:10.9Z",
+      "altitudeKm": 25.7,
+      "speedKms": 4.54,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 18",
+      "at": "2032-04-26T00:00:54.7Z",
+      "altitudeKm": 75.8,
+      "speedKms": 4.48,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 19",
+      "at": "2032-05-13T13:42:16.6Z",
+      "altitudeKm": 50.8,
+      "speedKms": 4.48,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 20",
+      "at": "2032-05-28T02:41:01.6Z",
+      "altitudeKm": 100.4,
+      "speedKms": 4.49,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 21",
+      "at": "2032-06-14T16:07:14.6Z",
+      "altitudeKm": 35.8,
+      "speedKms": 4.51,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 22",
+      "at": "2032-06-29T04:56:22.7Z",
+      "altitudeKm": 75.8,
+      "speedKms": 4.5,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 23",
+      "at": "2032-07-16T18:40:51.0Z",
+      "altitudeKm": 25.8,
+      "speedKms": 4.51,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 24",
+      "at": "2032-07-31T08:15:01.7Z",
+      "altitudeKm": 99.7,
+      "speedKms": 4.61,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 25",
+      "at": "2032-08-18T02:44:30.6Z",
+      "altitudeKm": 35.5,
+      "speedKms": 4.74,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 26",
+      "at": "2032-09-01T07:27:20.4Z",
+      "altitudeKm": 2707.5,
+      "speedKms": 4.46,
+      "status": "planned"
+    },
+    {
+      "name": "Callisto flyby 1",
+      "at": "2032-09-29T15:51:28.0Z",
+      "altitudeKm": 1333,
+      "speedKms": 5.2,
+      "status": "planned"
+    },
+    {
+      "name": "Ganymede flyby 7",
+      "at": "2032-10-28T11:12:17.2Z",
+      "altitudeKm": 1653.9,
+      "speedKms": 5.76,
+      "status": "planned"
+    },
+    {
+      "name": "Callisto flyby 2",
+      "at": "2032-11-06T20:04:51.2Z",
+      "altitudeKm": 203.2,
+      "speedKms": 4.29,
+      "status": "planned"
+    },
+    {
+      "name": "Callisto flyby 3",
+      "at": "2032-11-23T12:26:55.1Z",
+      "altitudeKm": 4641.3,
+      "speedKms": 3.85,
+      "status": "planned"
+    },
+    {
+      "name": "Callisto flyby 4",
+      "at": "2032-12-19T09:22:56.7Z",
+      "altitudeKm": 603.8,
+      "speedKms": 4.2,
+      "status": "planned"
+    },
+    {
+      "name": "Callisto flyby 5",
+      "at": "2033-01-09T12:58:34.5Z",
+      "altitudeKm": 1460.5,
+      "speedKms": 4.06,
+      "status": "planned"
+    },
+    {
+      "name": "Callisto flyby 6",
+      "at": "2033-03-10T09:29:27.4Z",
+      "altitudeKm": 3064.5,
+      "speedKms": 3.91,
+      "status": "planned"
+    },
+    {
+      "name": "Ganymede flyby 8",
+      "at": "2033-04-04T04:25:30.5Z",
+      "altitudeKm": 969.3,
+      "speedKms": 4.89,
+      "status": "planned"
+    },
+    {
+      "name": "Callisto flyby 7",
+      "at": "2033-04-29T05:57:51.5Z",
+      "altitudeKm": 627.5,
+      "speedKms": 5.56,
+      "status": "planned"
+    },
+    {
+      "name": "Callisto flyby 8",
+      "at": "2033-05-15T22:23:09.4Z",
+      "altitudeKm": 3678.5,
+      "speedKms": 5.33,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 27",
+      "at": "2033-05-27T16:03:49.1Z",
+      "altitudeKm": 90.1,
+      "speedKms": 4.67,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 28",
+      "at": "2033-06-14T16:24:32.9Z",
+      "altitudeKm": 35.5,
+      "speedKms": 4.71,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 29",
+      "at": "2033-06-28T10:59:04.9Z",
+      "altitudeKm": 56.8,
+      "speedKms": 4.74,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 30",
+      "at": "2033-07-16T11:50:09.4Z",
+      "altitudeKm": 25.5,
+      "speedKms": 4.72,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 31",
+      "at": "2033-07-30T06:34:26.3Z",
+      "altitudeKm": 125.1,
+      "speedKms": 4.68,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 32",
+      "at": "2033-08-13T11:35:03.6Z",
+      "altitudeKm": 50.3,
+      "speedKms": 4.66,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 33",
+      "at": "2033-08-27T16:30:55.3Z",
+      "altitudeKm": 35.8,
+      "speedKms": 4.66,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 34",
+      "at": "2033-09-10T21:25:57.5Z",
+      "altitudeKm": 51.1,
+      "speedKms": 4.64,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 35",
+      "at": "2033-09-25T02:20:36.8Z",
+      "altitudeKm": 26.1,
+      "speedKms": 4.65,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 36",
+      "at": "2033-10-09T07:14:49.9Z",
+      "altitudeKm": 35.9,
+      "speedKms": 4.65,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 37",
+      "at": "2033-10-23T12:08:53.2Z",
+      "altitudeKm": 50.4,
+      "speedKms": 4.65,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 38",
+      "at": "2033-11-06T16:58:21.2Z",
+      "altitudeKm": 35.1,
+      "speedKms": 4.65,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 39",
+      "at": "2033-11-20T20:38:46.3Z",
+      "altitudeKm": 858.5,
+      "speedKms": 4.32,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 40",
+      "at": "2033-12-15T07:32:29.0Z",
+      "altitudeKm": 25.1,
+      "speedKms": 4.45,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 41",
+      "at": "2034-01-09T04:15:15.2Z",
+      "altitudeKm": 50.9,
+      "speedKms": 4.39,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 42",
+      "at": "2034-01-23T08:43:55.1Z",
+      "altitudeKm": 100.9,
+      "speedKms": 4.4,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 43",
+      "at": "2034-02-06T13:25:39.7Z",
+      "altitudeKm": 50.5,
+      "speedKms": 4.42,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 44",
+      "at": "2034-03-03T10:00:17.8Z",
+      "altitudeKm": 36.1,
+      "speedKms": 4.43,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 45",
+      "at": "2034-03-28T06:31:16.5Z",
+      "altitudeKm": 25.1,
+      "speedKms": 4.42,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 46",
+      "at": "2034-04-11T11:12:26.9Z",
+      "altitudeKm": 25.2,
+      "speedKms": 4.41,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 47",
+      "at": "2034-04-25T16:05:59.7Z",
+      "altitudeKm": 50,
+      "speedKms": 4.4,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 48",
+      "at": "2034-05-09T20:45:17.3Z",
+      "altitudeKm": 35.4,
+      "speedKms": 4.37,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 49",
+      "at": "2034-05-24T01:38:50.9Z",
+      "altitudeKm": 36,
+      "speedKms": 4.37,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 50",
+      "at": "2034-06-07T06:34:58.3Z",
+      "altitudeKm": 51.1,
+      "speedKms": 4.37,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 51",
+      "at": "2034-06-21T11:31:44.9Z",
+      "altitudeKm": 35.6,
+      "speedKms": 4.38,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 52",
+      "at": "2034-07-05T16:28:57.6Z",
+      "altitudeKm": 75,
+      "speedKms": 4.36,
+      "status": "planned"
+    },
+    {
+      "name": "Europa flyby 53",
+      "at": "2034-07-20T03:30:56.7Z",
+      "altitudeKm": 70.6,
+      "speedKms": 4.38,
+      "status": "planned"
+    }
+  ]
+}

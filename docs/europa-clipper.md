@@ -10,13 +10,13 @@ NAIF publishes several overlapping trajectories. The catalog loads the smallest 
 2. **Navigation solution:** fitted to tracking data up to a cutoff, and a prediction after it. The two parts are labeled separately, and the newest cutoff wins.
 3. **Reference trajectory:** the mission design. It is planned, not flown, and it supplies the whole Jupiter tour.
 
-**Body Info** names the solution in force, and the **Trajectory source** lane on the timeline shows where each one applies. Positions can step by a small amount where one solution hands over to the next. Trails are split there and are not joined. The measured steps, coverage and encounters are in [navigation.json](validation/europa-clipper/navigation.json).
+**Body Info** names the solution in force, and the **Trajectory source** lane on the timeline shows where each one applies. Positions step where one solution hands over to the next: by under 200 km between navigation solutions, and by about 8,500 km in April 2027, where the last navigation solution ends and the reference trajectory takes over. Trails are split there and are not joined. The measured steps, coverage and encounters are in [navigation.json](validation/europa-clipper/navigation.json).
 
 ## Flybys
 
-Encounters are the local minima of distance in the loaded trajectory, without light time. They count approaches within 10,000 km of the centers of Europa, Ganymede and Callisto, and within 20,000 km of Io. Altitudes are above the reference spheroid in `pck00011.tpc`. The numbers count flybys in time order. They are not the mission's own designations.
+Encounters are the local minima of distance in the loaded trajectory, without light time. They count approaches within 10,000 km of the centers of Europa, Ganymede and Callisto, and within 20,000 km of Io. Altitudes are above the reference spheroid in `pck00011.tpc`. Europa has 53: 49 at altitudes up to about 200 km, and four more distant passes. The numbers count flybys in time order. They are not the mission's own designations.
 
-Planets and moons use SPICE ephemerides throughout, so flyby geometry does not mix in analytical positions. Mars uses its system barycenter, which its two small moons move by less than a metre.
+Every trajectory file also carries the planets and Galilean moons, so it overrides DE440s for them. The copies agree with DE440s and with each other, so they add no steps of their own. Planets and moons use SPICE ephemerides throughout, so flyby geometry does not mix in analytical positions. Mars uses its system barycenter, which its two small moons move by less than a metre.
 
 ## Attitude
 

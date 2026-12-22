@@ -15,7 +15,7 @@
  * docs/europa-clipper.md.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createSpiceBindings } from 'cspice-wasm';
@@ -107,6 +107,7 @@ async function main([command, ...args]) {
   const { catalog, report, audit } = await measure(command === 'build' && args.includes('--pin'));
   if (command === 'build') {
     writeFileSync(PATHS.catalog, catalog);
+    mkdirSync(dirname(PATHS.report), { recursive: true });
     writeFileSync(PATHS.report, report);
   } else {
     for (const [path, want] of [[PATHS.catalog, catalog], [PATHS.report, report]]) {
