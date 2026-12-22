@@ -43,7 +43,7 @@ try {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => {
-    if (/shader error|VALIDATE_STATUS|texture image units|GL_INVALID|WebGLProgram|THREE\.WebGLProgram/i.test(m.text())) errors.push(m.text());
+    if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text());
   });
   await page.goto(server.resolvedUrls.local[0]);
   await page.waitForFunction(() => window.budgetTest);

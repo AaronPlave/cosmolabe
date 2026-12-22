@@ -186,10 +186,11 @@ try {
 
     const ridge = { d0: 30, width: 2, height: 1.5 };
     const site = (() => {
-      // (6) From 20 km up a move of 100 km north moves the site (past 4 × 20 km) without resetting the anchor (10°).
-      const view = { elDeg: 2.5, azDeg: 90, ridge, mode: 1, cameraAltKm: 20 };
-      const r = render({ ...view, siteMoveKm: 100 });
-      const fresh = render({ ...view, focusNorthKm: 100, anchorNorthKm: 0 });
+      // (6) From 5 km up a move of 25 km north moves the site (past 4 × 5 km). The strip then lies in the 80 km level
+      // (0.62 km texels), fine enough to hold the 2 km ridge, so it still casts its shadow.
+      const view = { elDeg: 2.5, azDeg: 90, ridge, mode: 1, cameraAltKm: 5 };
+      const r = render({ ...view, siteMoveKm: 25 });
+      const fresh = render({ ...view, focusNorthKm: 25, anchorNorthKm: 0 });
       const diff = (a, b) => a.reduce((m, p, x) => Math.max(m, Math.abs(p[0] - b[x][0])), 0);
       const green = r.settled.alignment.filter(([rr, g]) => g > 0.5 && rr < 0.5).length;
       return {
