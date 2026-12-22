@@ -192,9 +192,12 @@ describe('streamed Europa Clipper kernels, on made-up data', () => {
   }, 60_000);
 
   it('marks on the timeline only pointing gaps wide enough to see', () => {
-    const gaps = (a, b) => KernelStreaming.prototype.attitudeGaps.call({ manifest }, start + a * DAY, start + b * DAY).map(g => g.map(et => Math.round((et - start) / DAY * 1000) / 1000));
-    expect(gaps(0, 60)).toEqual([[40, 45]]);
-    expect(gaps(19.99, 20.01)).toEqual([[20, 20.001]]);
+    const archive = residencyArchive(manifest, () => 'absent');
+    const gaps = (id, a, b) => KernelStreaming.prototype.attitudeGaps.call({ manifest, archive }, id, start + a * DAY, start + b * DAY).map(g => g.map(et => Math.round((et - start) / DAY * 1000) / 1000));
+    expect(gaps(BUS, 0, 60)).toEqual([[40, 45]]);
+    expect(gaps(BUS, 19.99, 20.01)).toEqual([[20, 20.001]]);
+    // One array's missing stretch is its own, not the spacecraft's.
+    expect(gaps(ARRAYS[1], 0, 60)).toEqual([[40, 60]]);
   });
 });
 

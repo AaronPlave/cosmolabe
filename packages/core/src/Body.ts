@@ -83,6 +83,8 @@ export interface BodyProperties {
   labelColor?: [number, number, number];
   /** If false, the body has no label. Defaults to true. */
   labelVisible?: boolean;
+  /** Starts out of view until the user shows it. Defaults to false. */
+  startsHidden?: boolean;
   classification?: string; // 'planet' | 'moon' | 'spacecraft' | 'barycenter' | 'star' | 'asteroid' | 'comet'
   geometryType?: string;   // 'Globe' | 'Mesh' | 'Axes' | 'Sensor' | etc.
   geometryData?: Record<string, unknown>;
@@ -135,6 +137,7 @@ export class Body {
   readonly mu?: number;
   readonly labelColor?: [number, number, number];
   readonly labelVisible: boolean;
+  readonly startsHidden: boolean;
   readonly classification?: string;
   readonly geometryType?: string;
   readonly geometryData?: Record<string, unknown>;
@@ -164,6 +167,7 @@ export class Body {
     this.mu = props.mu;
     this.labelColor = props.labelColor;
     this.labelVisible = props.labelVisible ?? !this.attached;
+    this.startsHidden = props.startsHidden === true;
     this.classification = props.classification;
     this.geometryType = props.geometryType;
     this.geometryData = props.geometryData;

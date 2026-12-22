@@ -103,6 +103,9 @@ function arcsFor(source, arrival, illustrativeFrom) {
   });
 }
 
+/** Where the radar antennas sit on an array (km, array frame), read from the spacecraft model. */
+const REASON_MOUNTS = [['VHF inner', 0.0034, -0.00206], ['VHF outer', 0.00598, -0.00206], ['HF', 0.00884, -0.0021]];
+
 function solarArray(side, audit, illustrativeFrom) {
   const frame = `EUROPAM_SA${side}X`;
   const trajectory = { type: 'FixedPoint', position: [0, 0, 0.00176] };
@@ -118,6 +121,16 @@ function solarArray(side, audit, illustrativeFrom) {
     geometry: { type: 'Mesh', source: `models/clipper-array-${side === '+' ? 'plus' : 'minus'}-x.gltf`, requireAttitude: true },
     label: { visible: false },
     trajectoryPlot: { visible: false },
+    items: REASON_MOUNTS.map(([antenna, x, y]) => ({
+      name: `REASON ${antenna} ${side}X`, class: 'instrument',
+      description: `Radar antenna on the ${side}X solar array, which it turns with. The marker is the place where it is mounted. NAIF publishes no beam, only shapes for testing frames, so none is drawn.`,
+      visible: false,
+      center: `Europa Clipper ${side}X solar array`,
+      trajectoryFrame: { type: 'BodyFixed', body: `Europa Clipper ${side}X solar array` },
+      trajectory: { type: 'FixedPoint', position: [side === '+' ? x : -x, y, 0.00002] },
+      geometry: { type: 'Point' },
+      label: { color: [0.7, 0.9, 0.5] },
+    })),
   };
 }
 

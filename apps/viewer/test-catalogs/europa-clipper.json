@@ -931,13 +931,18 @@
         {
           "name": "EIS NAC",
           "class": "instrument",
+          "description": "Narrow-angle camera. It turns on two gimbals and NAIF has published no gimbal angles, so its field of view is known but its pointing is not. Nothing is drawn.",
           "center": "Europa Clipper",
+          "trajectoryFrame": {
+            "type": "BodyFixed",
+            "body": "Europa Clipper"
+          },
           "trajectory": {
             "type": "FixedPoint",
             "position": [
-              0,
-              0,
-              0
+              -0.00039,
+              0.00191,
+              0.00316
             ]
           },
           "geometry": {
@@ -951,7 +956,8 @@
               0.6,
               1
             ],
-            "frustumOpacity": 0.3
+            "frustumOpacity": 0.3,
+            "displayLength": "adaptive"
           },
           "label": {
             "color": [
@@ -964,6 +970,7 @@
         {
           "name": "EIS WAC",
           "class": "instrument",
+          "description": "Wide-angle camera, fixed to the spacecraft. Field of view from NAIF’s instrument kernel, pointed by the spacecraft’s own attitude.",
           "center": "Europa Clipper",
           "trajectoryFrame": {
             "type": "BodyFixed",
@@ -988,7 +995,8 @@
               0.6,
               0.2
             ],
-            "frustumOpacity": 0.15
+            "frustumOpacity": 0.15,
+            "displayLength": "adaptive"
           },
           "label": {
             "color": [
@@ -1001,13 +1009,18 @@
         {
           "name": "MISE",
           "class": "instrument",
+          "description": "Infrared spectrometer. A scan mirror sets where it looks and NAIF has published no mirror angles, so its field of view is known but its pointing is not. Nothing is drawn.",
           "center": "Europa Clipper",
+          "trajectoryFrame": {
+            "type": "BodyFixed",
+            "body": "Europa Clipper"
+          },
           "trajectory": {
             "type": "FixedPoint",
             "position": [
-              0,
-              0,
-              0
+              0.000395,
+              0.0013,
+              0.00368
             ]
           },
           "geometry": {
@@ -1021,7 +1034,8 @@
               0.9,
               0.3
             ],
-            "frustumOpacity": 0.25
+            "frustumOpacity": 0.25,
+            "displayLength": "adaptive"
           },
           "label": {
             "color": [
@@ -1034,6 +1048,7 @@
         {
           "name": "E-THEMIS",
           "class": "instrument",
+          "description": "Thermal camera, fixed to the spacecraft. Field of view from NAIF’s instrument kernel, pointed by the spacecraft’s own attitude.",
           "center": "Europa Clipper",
           "trajectoryFrame": {
             "type": "BodyFixed",
@@ -1058,7 +1073,8 @@
               0.3,
               0.2
             ],
-            "frustumOpacity": 0.2
+            "frustumOpacity": 0.2,
+            "displayLength": "adaptive"
           },
           "label": {
             "color": [
@@ -1066,6 +1082,397 @@
               0.3,
               0.2
             ]
+          }
+        },
+        {
+          "name": "UVS airglow port",
+          "class": "instrument",
+          "description": "Europa-UVS, looking to the side that faces Europa: a slit 7.3° by 0.1° with a wider box at one end. Field of view from NAIF’s instrument kernel, pointed by the spacecraft’s own attitude.",
+          "center": "Europa Clipper",
+          "trajectoryFrame": {
+            "type": "BodyFixed",
+            "body": "Europa Clipper"
+          },
+          "label": {
+            "color": [
+              0.7,
+              0.4,
+              1
+            ]
+          },
+          "trajectory": {
+            "type": "FixedPoint",
+            "position": [
+              -0.000795,
+              0.001366,
+              0.00373
+            ]
+          },
+          "geometry": {
+            "type": "Sensor",
+            "spiceId": -159300,
+            "target": "Europa",
+            "range": 50000,
+            "displayLength": "adaptive",
+            "frustumColor": [
+              0.7,
+              0.4,
+              1
+            ],
+            "frustumOpacity": 0.35
+          }
+        },
+        {
+          "name": "UVS solar port",
+          "class": "instrument",
+          "description": "Europa-UVS’s second opening, tilted 40° toward the direction of flight for watching the Sun through Europa’s atmosphere. Field of view from NAIF’s instrument kernel, pointed by the spacecraft’s own attitude.",
+          "center": "Europa Clipper",
+          "trajectoryFrame": {
+            "type": "BodyFixed",
+            "body": "Europa Clipper"
+          },
+          "label": {
+            "color": [
+              0.7,
+              0.4,
+              1
+            ]
+          },
+          "trajectory": {
+            "type": "FixedPoint",
+            "position": [
+              -0.00081,
+              0.001265,
+              0.0039
+            ]
+          },
+          "geometry": {
+            "type": "Sensor",
+            "spiceId": -159301,
+            "range": 50000,
+            "displayLength": "adaptive",
+            "frustumColor": [
+              0.7,
+              0.4,
+              1
+            ],
+            "frustumOpacity": 0.35
+          }
+        },
+        {
+          "name": "SUDA",
+          "class": "instrument",
+          "description": "Dust analyzer. The cone is the 15° half-angle within which it accepts dust, from NAIF’s SUDA instrument kernel (version 2), pointed by the spacecraft’s own attitude. It is not an optical field of view.",
+          "visible": false,
+          "center": "Europa Clipper",
+          "trajectoryFrame": {
+            "type": "BodyFixed",
+            "body": "Europa Clipper"
+          },
+          "label": {
+            "color": [
+              0.9,
+              0.8,
+              0.3
+            ]
+          },
+          "trajectory": {
+            "type": "FixedPoint",
+            "position": [
+              -0.000835,
+              0.000345,
+              0.004075
+            ]
+          },
+          "geometry": {
+            "type": "Sensor",
+            "spiceFrame": "EUROPAM_SUDA",
+            "horizontalFov": 30,
+            "verticalFov": 30,
+            "range": 1000,
+            "displayLength": "adaptive",
+            "frustumColor": [
+              0.9,
+              0.8,
+              0.3
+            ],
+            "frustumOpacity": 0.2
+          }
+        },
+        {
+          "name": "PIMS ram cup",
+          "class": "instrument",
+          "description": "One of four plasma collectors, facing forward along the direction of flight. The cone is the 45° half-angle from NAIF’s PIMS instrument kernel (version 2), pointed by the spacecraft’s own attitude. It is not an optical field of view.",
+          "visible": false,
+          "center": "Europa Clipper",
+          "trajectoryFrame": {
+            "type": "BodyFixed",
+            "body": "Europa Clipper"
+          },
+          "label": {
+            "color": [
+              0.4,
+              0.9,
+              0.9
+            ]
+          },
+          "trajectory": {
+            "type": "FixedPoint",
+            "position": [
+              0.000695,
+              -0.001585,
+              0.00406
+            ]
+          },
+          "geometry": {
+            "type": "Sensor",
+            "spiceFrame": "EUROPAM_PIMS_RAM",
+            "horizontalFov": 90,
+            "verticalFov": 90,
+            "range": 1000,
+            "displayLength": "adaptive",
+            "frustumColor": [
+              0.4,
+              0.9,
+              0.9
+            ],
+            "frustumOpacity": 0.12
+          }
+        },
+        {
+          "name": "PIMS anti-ram cup",
+          "class": "instrument",
+          "description": "One of four plasma collectors, facing backward along the direction of flight. The cone is the 45° half-angle from NAIF’s PIMS instrument kernel (version 2), pointed by the spacecraft’s own attitude. It is not an optical field of view.",
+          "visible": false,
+          "center": "Europa Clipper",
+          "trajectoryFrame": {
+            "type": "BodyFixed",
+            "body": "Europa Clipper"
+          },
+          "label": {
+            "color": [
+              0.4,
+              0.9,
+              0.9
+            ]
+          },
+          "trajectory": {
+            "type": "FixedPoint",
+            "position": [
+              0.000205,
+              0.001165,
+              -0.0001
+            ]
+          },
+          "geometry": {
+            "type": "Sensor",
+            "spiceFrame": "EUROPAM_PIMS_ANTI_RAM",
+            "horizontalFov": 90,
+            "verticalFov": 90,
+            "range": 1000,
+            "displayLength": "adaptive",
+            "frustumColor": [
+              0.4,
+              0.9,
+              0.9
+            ],
+            "frustumOpacity": 0.12
+          }
+        },
+        {
+          "name": "PIMS nadir cup",
+          "class": "instrument",
+          "description": "One of four plasma collectors, facing toward Europa at a flyby. The cone is the 45° half-angle from NAIF’s PIMS instrument kernel (version 2), pointed by the spacecraft’s own attitude. It is not an optical field of view.",
+          "visible": false,
+          "center": "Europa Clipper",
+          "trajectoryFrame": {
+            "type": "BodyFixed",
+            "body": "Europa Clipper"
+          },
+          "label": {
+            "color": [
+              0.4,
+              0.9,
+              0.9
+            ]
+          },
+          "trajectory": {
+            "type": "FixedPoint",
+            "position": [
+              0.000205,
+              0.00135,
+              0.000085
+            ]
+          },
+          "geometry": {
+            "type": "Sensor",
+            "spiceFrame": "EUROPAM_PIMS_NADIR",
+            "horizontalFov": 90,
+            "verticalFov": 90,
+            "range": 1000,
+            "displayLength": "adaptive",
+            "frustumColor": [
+              0.4,
+              0.9,
+              0.9
+            ],
+            "frustumOpacity": 0.12
+          }
+        },
+        {
+          "name": "PIMS anti-nadir cup",
+          "class": "instrument",
+          "description": "One of four plasma collectors, facing away from Europa at a flyby. The cone is the 45° half-angle from NAIF’s PIMS instrument kernel (version 2), pointed by the spacecraft’s own attitude. It is not an optical field of view.",
+          "visible": false,
+          "center": "Europa Clipper",
+          "trajectoryFrame": {
+            "type": "BodyFixed",
+            "body": "Europa Clipper"
+          },
+          "label": {
+            "color": [
+              0.4,
+              0.9,
+              0.9
+            ]
+          },
+          "trajectory": {
+            "type": "FixedPoint",
+            "position": [
+              0.000695,
+              -0.00177,
+              0.003865
+            ]
+          },
+          "geometry": {
+            "type": "Sensor",
+            "spiceFrame": "EUROPAM_PIMS_ANTI_NADIR",
+            "horizontalFov": 90,
+            "verticalFov": 90,
+            "range": 1000,
+            "displayLength": "adaptive",
+            "frustumColor": [
+              0.4,
+              0.9,
+              0.9
+            ],
+            "frustumOpacity": 0.12
+          }
+        },
+        {
+          "name": "MASPEX inlet",
+          "class": "instrument",
+          "description": "Mass spectrometer. It collects gas from the whole half of the sky ahead of it, so there is no cone to draw, only the place of its inlet.",
+          "visible": false,
+          "center": "Europa Clipper",
+          "trajectoryFrame": {
+            "type": "BodyFixed",
+            "body": "Europa Clipper"
+          },
+          "label": {
+            "color": [
+              0.6,
+              0.8,
+              1
+            ]
+          },
+          "trajectory": {
+            "type": "FixedPoint",
+            "position": [
+              -0.00085,
+              -0.00052,
+              0.00437
+            ]
+          },
+          "geometry": {
+            "type": "Point"
+          }
+        },
+        {
+          "name": "ECM sensor 1",
+          "class": "instrument",
+          "description": "One of three magnetometer sensors on the 8.5 m boom, the farthest from the spacecraft. It measures the magnetic field around itself, so there is no field of view to draw, only its place.",
+          "visible": false,
+          "center": "Europa Clipper",
+          "trajectoryFrame": {
+            "type": "BodyFixed",
+            "body": "Europa Clipper"
+          },
+          "label": {
+            "color": [
+              0.9,
+              0.6,
+              0.9
+            ]
+          },
+          "trajectory": {
+            "type": "FixedPoint",
+            "position": [
+              0.000245,
+              -0.00877,
+              -0.002945
+            ]
+          },
+          "geometry": {
+            "type": "Point"
+          }
+        },
+        {
+          "name": "ECM sensor 2",
+          "class": "instrument",
+          "description": "One of three magnetometer sensors on the 8.5 m boom. It measures the magnetic field around itself, so there is no field of view to draw, only its place.",
+          "visible": false,
+          "center": "Europa Clipper",
+          "trajectoryFrame": {
+            "type": "BodyFixed",
+            "body": "Europa Clipper"
+          },
+          "label": {
+            "color": [
+              0.9,
+              0.6,
+              0.9
+            ]
+          },
+          "trajectory": {
+            "type": "FixedPoint",
+            "position": [
+              0.000245,
+              -0.00723,
+              -0.00238
+            ]
+          },
+          "geometry": {
+            "type": "Point"
+          }
+        },
+        {
+          "name": "ECM sensor 3",
+          "class": "instrument",
+          "description": "One of three magnetometer sensors on the 8.5 m boom. It measures the magnetic field around itself, so there is no field of view to draw, only its place.",
+          "visible": false,
+          "center": "Europa Clipper",
+          "trajectoryFrame": {
+            "type": "BodyFixed",
+            "body": "Europa Clipper"
+          },
+          "label": {
+            "color": [
+              0.9,
+              0.6,
+              0.9
+            ]
+          },
+          "trajectory": {
+            "type": "FixedPoint",
+            "position": [
+              0.000245,
+              -0.00569,
+              -0.00182
+            ]
+          },
+          "geometry": {
+            "type": "Point"
           }
         },
         {
@@ -1132,7 +1539,96 @@
           },
           "trajectoryPlot": {
             "visible": false
-          }
+          },
+          "items": [
+            {
+              "name": "REASON VHF inner +X",
+              "class": "instrument",
+              "description": "Radar antenna on the +X solar array, which it turns with. The marker is the place where it is mounted. NAIF publishes no beam, only shapes for testing frames, so none is drawn.",
+              "visible": false,
+              "center": "Europa Clipper +X solar array",
+              "trajectoryFrame": {
+                "type": "BodyFixed",
+                "body": "Europa Clipper +X solar array"
+              },
+              "trajectory": {
+                "type": "FixedPoint",
+                "position": [
+                  0.0034,
+                  -0.00206,
+                  0.00002
+                ]
+              },
+              "geometry": {
+                "type": "Point"
+              },
+              "label": {
+                "color": [
+                  0.7,
+                  0.9,
+                  0.5
+                ]
+              }
+            },
+            {
+              "name": "REASON VHF outer +X",
+              "class": "instrument",
+              "description": "Radar antenna on the +X solar array, which it turns with. The marker is the place where it is mounted. NAIF publishes no beam, only shapes for testing frames, so none is drawn.",
+              "visible": false,
+              "center": "Europa Clipper +X solar array",
+              "trajectoryFrame": {
+                "type": "BodyFixed",
+                "body": "Europa Clipper +X solar array"
+              },
+              "trajectory": {
+                "type": "FixedPoint",
+                "position": [
+                  0.00598,
+                  -0.00206,
+                  0.00002
+                ]
+              },
+              "geometry": {
+                "type": "Point"
+              },
+              "label": {
+                "color": [
+                  0.7,
+                  0.9,
+                  0.5
+                ]
+              }
+            },
+            {
+              "name": "REASON HF +X",
+              "class": "instrument",
+              "description": "Radar antenna on the +X solar array, which it turns with. The marker is the place where it is mounted. NAIF publishes no beam, only shapes for testing frames, so none is drawn.",
+              "visible": false,
+              "center": "Europa Clipper +X solar array",
+              "trajectoryFrame": {
+                "type": "BodyFixed",
+                "body": "Europa Clipper +X solar array"
+              },
+              "trajectory": {
+                "type": "FixedPoint",
+                "position": [
+                  0.00884,
+                  -0.0021,
+                  0.00002
+                ]
+              },
+              "geometry": {
+                "type": "Point"
+              },
+              "label": {
+                "color": [
+                  0.7,
+                  0.9,
+                  0.5
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Europa Clipper -X solar array",
@@ -1198,7 +1694,96 @@
           },
           "trajectoryPlot": {
             "visible": false
-          }
+          },
+          "items": [
+            {
+              "name": "REASON VHF inner -X",
+              "class": "instrument",
+              "description": "Radar antenna on the -X solar array, which it turns with. The marker is the place where it is mounted. NAIF publishes no beam, only shapes for testing frames, so none is drawn.",
+              "visible": false,
+              "center": "Europa Clipper -X solar array",
+              "trajectoryFrame": {
+                "type": "BodyFixed",
+                "body": "Europa Clipper -X solar array"
+              },
+              "trajectory": {
+                "type": "FixedPoint",
+                "position": [
+                  -0.0034,
+                  -0.00206,
+                  0.00002
+                ]
+              },
+              "geometry": {
+                "type": "Point"
+              },
+              "label": {
+                "color": [
+                  0.7,
+                  0.9,
+                  0.5
+                ]
+              }
+            },
+            {
+              "name": "REASON VHF outer -X",
+              "class": "instrument",
+              "description": "Radar antenna on the -X solar array, which it turns with. The marker is the place where it is mounted. NAIF publishes no beam, only shapes for testing frames, so none is drawn.",
+              "visible": false,
+              "center": "Europa Clipper -X solar array",
+              "trajectoryFrame": {
+                "type": "BodyFixed",
+                "body": "Europa Clipper -X solar array"
+              },
+              "trajectory": {
+                "type": "FixedPoint",
+                "position": [
+                  -0.00598,
+                  -0.00206,
+                  0.00002
+                ]
+              },
+              "geometry": {
+                "type": "Point"
+              },
+              "label": {
+                "color": [
+                  0.7,
+                  0.9,
+                  0.5
+                ]
+              }
+            },
+            {
+              "name": "REASON HF -X",
+              "class": "instrument",
+              "description": "Radar antenna on the -X solar array, which it turns with. The marker is the place where it is mounted. NAIF publishes no beam, only shapes for testing frames, so none is drawn.",
+              "visible": false,
+              "center": "Europa Clipper -X solar array",
+              "trajectoryFrame": {
+                "type": "BodyFixed",
+                "body": "Europa Clipper -X solar array"
+              },
+              "trajectory": {
+                "type": "FixedPoint",
+                "position": [
+                  -0.00884,
+                  -0.0021,
+                  0.00002
+                ]
+              },
+              "geometry": {
+                "type": "Point"
+              },
+              "label": {
+                "color": [
+                  0.7,
+                  0.9,
+                  0.5
+                ]
+              }
+            }
+          ]
         }
       ],
       "trajectoryOverview": {

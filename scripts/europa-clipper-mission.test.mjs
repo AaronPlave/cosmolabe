@@ -395,18 +395,72 @@ describe('Europa Clipper kernel measurement', () => {
     expect(attitudeOf('Europa Clipper -X solar array', '2029-03-01')).toMatchObject({ available: true, fallbackFrame: 'EUROPAM_SA_BASE' });
   });
 
+  /** Every instrument the catalog lists, arrays' antennas included. */
+  const instruments = JSON.parse(readFileSync(PATHS.catalog, 'utf8')).items.find(i => i.name === 'Europa Clipper').items
+    .flatMap(i => i.class === 'instrument' ? [i] : i.items ?? []);
+  const cones = instruments.filter(i => i.geometry.type === 'Sensor');
+
   it('points an instrument only where SPICE can', async () => {
     const scene = await universe();
-    const pointed = (name, frame, when) => {
-      const sensor = { body: scene.getBody(name), mounting: undefined, mountingError: undefined, spiceFovFrame: frame, spiceInertialFrame: 'J2000' };
-      const p = sensorPointing(scene, sensor, spice.str2et(when), scene.spiceInstance);
+    const working = (when) => cones.filter(({ name, geometry: g }) => {
+      const spiceFovFrame = g.spiceFrame ?? scene.spiceInstance.getfov(g.spiceId, 100).frame;
+      const p = sensorPointing(scene, { body: scene.getBody(name), mounting: undefined, mountingError: undefined, spiceFovFrame, spiceInertialFrame: 'J2000' }, spice.str2et(when), scene.spiceInstance);
       expect(p.from).toBe('spice');
       return !p.unavailable;
+    }).map(i => i.name);
+    // NAC and MISE have moving parts with no published angles, so they never point. The rest do, flown and planned.
+    const fixed = cones.map(i => i.name).filter(n => !['EIS NAC', 'MISE'].includes(n));
+    expect(fixed).toHaveLength(9);
+    for (const when of ['2029-03-01', '2029-12-01', '2030-04-01']) expect(working(when), when).toEqual(fixed);
+    for (const when of ['2030-06-01', PASS]) expect(working(when), when).toEqual([]);
+  });
+
+  it('lists all nine instruments, each looking the way NAIF mounts it', async () => {
+    const families = ['EIS', 'E-THEMIS', 'MISE', 'UVS', 'SUDA', 'PIMS', 'MASPEX', 'ECM', 'REASON'];
+    expect([...new Set(instruments.map(i => i.name.split(' ')[0]))].sort()).toEqual([...families].sort());
+    for (const i of instruments) expect(i.description, i.name).toMatch(/\.$/);
+    const scene = await universe(), s = scene.spiceInstance;
+    // Boresights in the spacecraft frame: +Y faces Europa at a flyby and +Z leads.
+    const look = (name) => {
+      const g = cones.find(i => i.name === name).geometry;
+      const fov = g.spiceId && s.getfov(g.spiceId, 100);
+      const m = s.pxform(g.spiceFrame ?? fov.frame, 'EUROPAM_SPACECRAFT', spice.str2et('2029-03-01')), b = fov ? fov.boresight : [0, 0, 1];
+      return [0, 3, 6].map(r => m[r] * b[0] + m[r + 1] * b[1] + m[r + 2] * b[2]);
     };
-    const instruments = [['EIS NAC', 'EUROPAM_EIS_NAC'], ['EIS WAC', 'EUROPAM_EIS_WAC'], ['MISE', 'EUROPAM_MISE'], ['E-THEMIS', 'EUROPAM_ETHEMIS']];
-    // NAC and MISE have moving parts with no published angles, so they never point.
-    for (const when of ['2029-03-01', '2029-12-01', '2030-04-01']) expect(instruments.map(([n, f]) => pointed(n, f, when)), when).toEqual([false, true, false, true]);
-    for (const when of ['2030-06-01', PASS]) expect(instruments.map(([n, f]) => pointed(n, f, when)), when).toEqual([false, false, false, false]);
+    const tilt = 40 * Math.PI / 180;
+    for (const [name, want] of [['EIS WAC', [0, 1, 0]], ['E-THEMIS', [0, 1, 0]], ['UVS airglow port', [0, 1, 0]], ['UVS solar port', [0, Math.cos(tilt), Math.sin(tilt)]],
+      ['SUDA', [0, 0, 1]], ['PIMS ram cup', [0, 0, 1]], ['PIMS anti-ram cup', [0, 0, -1]], ['PIMS nadir cup', [0, 1, 0]], ['PIMS anti-nadir cup', [0, -1, 0]]]) {
+      const got = look(name);
+      expect(Math.acos(got.reduce((t, v, i) => t + v * want[i], 0)) * 180 / Math.PI, name).toBeLessThan(1);
+    }
+  });
+
+  it('has Europa-UVS as its instrument kernel draws it', async () => {
+    const s = (await universe()).spiceInstance;
+    const across = (id, axis) => {
+      const a = s.getfov(id, 100).bounds.map(b => Math.atan2(b[axis], b[0]) * 180 / Math.PI);
+      return Math.max(...a) - Math.min(...a);
+    };
+    expect(s.getfov(-159300, 100)).toMatchObject({ shape: 'POLYGON', frame: 'EUROPAM_UVS_AP' });
+    expect(s.getfov(-159301, 100)).toMatchObject({ shape: 'POLYGON', frame: 'EUROPAM_UVS_SP' });
+    expect([across(-159300, 2), across(-159300, 1)].map(v => +v.toFixed(1))).toEqual([7.5, 0.2]);
+    expect([across(-159301, 2), across(-159301, 1)].map(v => +v.toFixed(1))).toEqual([1.3, 0.2]);
+  });
+
+  it('carries the radar antennas round with their array', async () => {
+    const scene = await universe(), s = scene.spiceInstance;
+    const turn = (m, v) => [0, 3, 6].map(r => m[r] * v[0] + m[r + 1] * v[1] + m[r + 2] * v[2]);
+    const inBus = (name, et) => {
+      const a = scene.absolutePositionOf(name, et), b = scene.absolutePositionOf('Europa Clipper', et);
+      return turn(s.pxform('ECLIPJ2000', 'EUROPAM_SPACECRAFT', et), a.map((v, i) => (v - b[i]) * 1000));
+    };
+    const antennas = instruments.filter(i => i.name.startsWith('REASON'));
+    expect(antennas).toHaveLength(6);
+    for (const { name, trajectory } of antennas) for (const when of ['2029-03-01', '2029-12-01', '2030-04-01']) {
+      const et = spice.str2et(when), got = inBus(name, et);
+      const mount = turn(s.pxform(`EUROPAM_SA${name.slice(-2)}`, 'EUROPAM_SPACECRAFT', et), trajectory.position.map(v => v * 1000));
+      [mount[0], mount[1], mount[2] + 1.76].forEach((v, i) => expect(got[i], `${name} ${when}`).toBeCloseTo(v, 2));
+    }
   });
 
   it('draws trails that keep the shape of a close approach', () => {

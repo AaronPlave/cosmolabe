@@ -105,6 +105,11 @@ export interface CatalogJson {
    * after `items` so explicit items take precedence (last-wins by name).
    */
   spkImport?: SpkImportSpec[];
+  /**
+   * Cosmolabe-only: the span the timeline opens on as the whole mission, for a
+   * catalog whose spacecraft and activities do not already say it.
+   */
+  missionExtent?: { start: string | number; end: string | number };
   /** Default time to set when loading this catalog (UTC string, e.g. "2004-07-01T02:48:00Z") */
   defaultTime?: string;
   /** Name of a Viewpoint item to apply as the initial camera view when this catalog loads */
@@ -138,6 +143,8 @@ export interface CatalogItem {
   type?: string;
   center?: string;
   attached?: boolean;
+  /** False starts the body out of view until the user shows it. */
+  visible?: boolean;
   class?: string;
   /** A frame name, or Cosmographia's structured form
    *  (`{ "type": "BodyFixed", "body": "Mars" }`). Normalized to a name when
@@ -363,6 +370,8 @@ export type { ViewpointDefinition } from '../viewpoint.js';
 
 export interface LoadedCatalog {
   activities: MissionActivity[];
+  /** The catalog's `missionExtent`, ET seconds. */
+  missionExtent?: [number, number];
   bodies: Body[];
   viewpoints: ViewpointDefinition[];
   name?: string;
@@ -859,6 +868,7 @@ export class CatalogLoader {
 
     const kernels = collectKernelRefs(json);
     return {
+      missionExtent: this.missionExtent(json),
       activities: parseMissionActivities(json.activities === undefined ? [] : json.activities, t => this.parseEpoch(t) ?? NaN),
       bodies,
       viewpoints,
@@ -974,6 +984,7 @@ export class CatalogLoader {
       classification: item.class,
       labelColor: item.label?.color ? this.parseColor(item.label.color) : undefined,
       labelVisible: item.label?.visible,
+      startsHidden: item.visible === false,
       geometryType: geometry?.type as string | undefined,
       geometryData: geometry,
       surfaceTrajectory: item.surfaceTrajectory,
@@ -1032,6 +1043,16 @@ export class CatalogLoader {
       console.warn(`[Cosmolabe] ${item.name}: could not read ${key} ${JSON.stringify(value)}; the body is not bounded there`);
     }
     return et;
+  }
+
+  private missionExtent(json: CatalogJson): [number, number] | undefined {
+    const spec = json.missionExtent;
+    if (spec === undefined) return undefined;
+    const [start, end] = [spec?.start, spec?.end].map((v) => (v == null ? undefined : this.tryParseEpochValue(v)));
+    if (start === undefined || end === undefined || !(end > start)) {
+      throw new Error(`missionExtent needs a start and a later end, got ${JSON.stringify(spec)}`);
+    }
+    return [start, end];
   }
 
   /**

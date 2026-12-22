@@ -318,7 +318,7 @@ function bind(objects = OBJECTS, catalogOnly: string[] = []) {
     viewpoints: [{ name: 'SOI (2004-07-01)' }],
     geographicLayers: { layers: [], loads: [] },
     events: { on: () => () => {} },
-    getTimeRange: () => null,
+    getTimelineExtent: () => undefined,
     getAllBodies: () => all.map((name) => ({ name, classification: undefined, parentName: undefined })),
   } as unknown as Universe;
   bindRenderer(renderer as unknown as UniverseRenderer, universe);

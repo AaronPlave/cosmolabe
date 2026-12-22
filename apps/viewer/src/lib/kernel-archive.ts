@@ -41,8 +41,8 @@ export function residencyArchive(
     for (const k of ofKind) {
       for (const [id, windows] of objectsOf(k) ?? []) {
         const slot = byId.get(id) ?? { entries: [], coverageKnown: true };
-        if (windows?.length) slot.entries.push({ name: k.name, coverage: windows.map(([start, end]) => ({ start, end })) });
-        else slot.coverageKnown = false;
+        if (!windows) slot.coverageKnown = false;
+        else if (windows.length) slot.entries.push({ name: k.name, coverage: windows.map(([start, end]) => ({ start, end })) });
         byId.set(id, slot);
       }
     }
@@ -50,20 +50,25 @@ export function residencyArchive(
     return (id: number): ArchiveIndex | undefined => {
       if (built.has(id)) return built.get(id);
       const slot = byId.get(id);
-      const index = slot?.entries.length ? makeIndex(slot.entries, metadataComplete && slot.coverageKnown, residency) : undefined;
+      const complete = metadataComplete && !!slot?.coverageKnown;
+      // Listed, with exact windows, and none of them: known to have no data.
+      const index = slot && (slot.entries.length || complete) ? makeIndex(slot.entries, complete, residency) : undefined;
       built.set(id, index);
       return index;
     };
   };
-  const merged = (ids: readonly number[] | undefined, coverage: Windows | undefined) => ids && new Map(ids.map((id) => [id, coverage]));
+  // Older manifests list a file's objects and one coverage for all of them.
+  const merged = (ids: readonly number[] | undefined, coverage: Windows | undefined) =>
+    ids && new Map(ids.map((id) => [id, coverage?.length ? coverage : undefined]));
   const exact = (objects: readonly (readonly [number, Windows])[]) => {
     const byObject = new Map<number, Windows>();
     // One body can have several centers or frames in a file.
     for (const [id, windows] of objects) byObject.set(id, [...(byObject.get(id) ?? []), ...windows].sort((a, b) => a[0] - b[0]));
     return byObject;
   };
-  const ck = build('CK', (k) => merged(k.structures, k.coverage) ?? (k.ck && exact(k.ck.map((c) => [c.id, c.windows]))));
-  const spk = build('SPK', (k) => merged(k.bodies, k.coverage) ?? (k.spk && exact(k.spk.map((c) => [c.body, c.windows]))));
+  // Exact windows for each object win over the merged ones wherever a kernel has both.
+  const ck = build('CK', (k) => (k.ck && exact(k.ck.map((c) => [c.id, c.windows]))) ?? merged(k.structures, k.coverage));
+  const spk = build('SPK', (k) => (k.spk && exact(k.spk.map((c) => [c.body, c.windows]))) ?? merged(k.bodies, k.coverage));
   return { ckIndex: ck, spkIndex: spk };
 }
 

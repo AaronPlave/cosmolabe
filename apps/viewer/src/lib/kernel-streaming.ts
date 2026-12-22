@@ -34,7 +34,7 @@
  */
 import type { HeritageSpice } from '@cosmolabe/frames';
 import { fetchWithRetry } from '@cosmolabe/three';
-import { setKernelArchive } from '@cosmolabe/core';
+import { setKernelArchive, type KernelArchiveProvider } from '@cosmolabe/core';
 import { residencyArchive } from './kernel-archive';
 import {
   DEFAULT_RESIDENCY_POLICY,
@@ -163,6 +163,24 @@ export interface BufferRange {
 const BUFFER_RANK: Record<BufferState, number> = { ready: 0, loading: 1, absent: 2, failed: 3 };
 
 /**
+ * What `coverage` leaves open in [start, end]. Gaps too narrow to see at this
+ * scale are left out: the strip draws each at least a pixel wide, so hundreds
+ * of short ones would read as one long gap.
+ */
+export function visibleGaps(coverage: readonly { readonly start: number; readonly end: number }[], start: number, end: number): [number, number][] {
+  const gaps: [number, number][] = [];
+  let at = start;
+  for (const c of coverage) {
+    if (c.end <= start) continue;
+    if (c.start >= end) break;
+    if (c.start > at) gaps.push([at, c.start]);
+    at = Math.max(at, c.end);
+  }
+  if (at < end) gaps.push([at, end]);
+  return gaps.filter(([s, e]) => e - s >= (end - start) / 2000);
+}
+
+/**
  * Partition [start, end] by readiness, given each kernel's state and the
  * epochs at which it is required (its coverage widened by the required pad,
  * and for SPKs by the trail span in force there). An epoch is ready only when
@@ -217,6 +235,7 @@ export async function gunzip(bytes: Uint8Array): Promise<Uint8Array> {
 
 export class KernelStreaming {
   readonly residency: KernelResidency;
+  private readonly archive: KernelArchiveProvider;
   private scene: StreamingScene | null = null;
   private unsubscribe: (() => void)[] = [];
   private commitScheduled = false;
@@ -288,7 +307,8 @@ export class KernelStreaming {
     });
     // Faults read the whole source, not only the pool: data on its way or that
     // failed to load is not reported as a gap (#43).
-    setKernelArchive(spice, residencyArchive(manifest, (name) => this.residency.state(name)));
+    this.archive = residencyArchive(manifest, (name) => this.residency.state(name));
+    setKernelArchive(spice, this.archive);
   }
 
   private spkSpan(et: number): readonly [number, number] {
@@ -723,25 +743,15 @@ export class KernelStreaming {
   }
 
   /**
-   * Spans of [start, end] no attitude kernel covers: no pointing there, loaded or
-   * not. Gaps too narrow to see at this scale are left out: the strip draws each
-   * at least a pixel wide, so hundreds of short ones would read as one long gap.
+   * Spans of [start, end] in which no C-kernel orients CK `structure`, loaded
+   * or not. For that structure alone: another one's pointing (an array's, an
+   * instrument's) says nothing about it. Empty where the manifest cannot tell.
    */
-  attitudeGaps(start: number, end: number): [number, number][] {
-    const cover = this.manifest.kernels
-      .filter((k) => k.kind === 'CK')
-      .flatMap((k) => k.coverage ?? [])
-      .filter(([s, e]) => e > start && s < end)
-      .sort((a, b) => a[0] - b[0]);
-    const gaps: [number, number][] = [];
-    let at = start;
-    for (const [s, e] of cover) {
-      if (s > at) gaps.push([at, Math.min(s, end)]);
-      at = Math.max(at, e);
-      if (at >= end) break;
-    }
-    if (at < end) gaps.push([at, end]);
-    return gaps.filter(([s, e]) => e - s >= (end - start) / 2000);
+  attitudeGaps(structure: number | undefined, start: number, end: number): [number, number][] {
+    if (structure === undefined) return [];
+    const index = this.archive.ckIndex(structure);
+    if (index ? !index.complete : !this.manifest.kernels.every((k) => k.kind !== 'CK' || k.ck || k.structures)) return [];
+    return visibleGaps(index?.coverage ?? [], start, end);
   }
 
   private bufferListeners = new Set<() => void>();

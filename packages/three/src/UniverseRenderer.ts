@@ -1619,7 +1619,9 @@ export class UniverseRenderer {
         }
         clip = clipping.clipperFor(sf.body.name, pointing.from);
       }
-      sf.update(et, this.scaleFactor, targetBody, originRelResolver, spiceRot, clip);
+      const at = originRelResolver(sf.body.name, et), eye = this.camera.position;
+      const cameraKm = Math.hypot(at[0] - eye.x / this.scaleFactor, at[1] - eye.y / this.scaleFactor, at[2] - eye.z / this.scaleFactor);
+      sf.update(et, this.scaleFactor, targetBody, originRelResolver, spiceRot, clip, cameraKm);
     }
 
     if (!clippingReady && this.instrumentView?.active) {
@@ -5210,6 +5212,9 @@ export class UniverseRenderer {
         if (spiceFov) {
           sf.spiceFovFrame = spiceFov.frame;
           sf.spiceFovBoundary = spiceFov.boundary;
+        } else if (typeof body.geometryData?.spiceFrame === 'string') {
+          // No instrument kernel: the catalog gives the angles, SPICE still points it.
+          sf.spiceFovFrame = body.geometryData.spiceFrame;
         }
         // Fetch sensor orientation in the scene's world frame (ECLIPJ2000).
         // `Universe.absolutePositionOf` aligns every body's position into
@@ -5549,6 +5554,9 @@ export class UniverseRenderer {
       if (existing) existing.push(...intervals);
       else this._sensorAcquisitions.set(sensor, intervals);
     }
+
+    // A catalog can start a body hidden; the user's own choice then rules.
+    for (const body of bodies) if (body.startsHidden) this.setBodyVisible(body.name, false);
 
     // Sensor visibility (apply after frustums are built)
     if (this.options.showSensorLabels === false) this.setSensorLabelsVisible(false);
