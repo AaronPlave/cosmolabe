@@ -2,18 +2,19 @@
 import { readFileSync } from 'node:fs';
 import { createHeritageSpice } from '@cosmolabe/frames';
 import { Universe } from '../../packages/core/src/Universe.ts';
+import { eagerStack } from './clipper-streaming.mjs';
 
 const CATALOGS = new URL('../../apps/viewer/test-catalogs/', import.meta.url);
 
-/** `spks` are [file name, bytes] in load order; the catalog's own text kernels come from the repository. */
-export async function catalogUniverse(catalog, spks) {
+/** `binaries` are [file name, bytes] in load order; the mission's text kernels and DE440s come from the repository. */
+export async function catalogUniverse(catalog, binaries) {
   const spice = await createHeritageSpice();
   const furnish = (filename, bytes) => spice.furnish({
     type: 'buffer', filename, data: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
   });
-  for (const name of ['naif0012.tls', 'pck00011.tpc', 'de440s.bsp']) await furnish(name, readFileSync(new URL(`kernels/${name}`, CATALOGS)));
-  for (const k of catalog.spiceKernels.filter(k => typeof k === 'string')) await furnish(k.split('/').at(-1), readFileSync(new URL(k, CATALOGS)));
-  for (const [name, bytes] of spks) await furnish(name, bytes);
+  const { text } = JSON.parse(readFileSync(new URL('../europa-clipper-kernels.json', import.meta.url), 'utf8'));
+  for (const k of eagerStack({ text, trajectories: [], attitude: null })) await furnish(k.name, readFileSync(new URL(k.url, CATALOGS)));
+  for (const [name, bytes] of binaries) await furnish(name, bytes);
   const universe = new Universe(spice);
   universe.loadCatalog(catalog);
   return universe;

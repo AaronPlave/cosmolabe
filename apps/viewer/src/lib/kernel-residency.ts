@@ -77,6 +77,10 @@ export interface ManifestKernel {
   readonly structures?: readonly number[];
   /** SPK bodies the file has segments for (`spkobj`), where the manifest records them. */
   readonly bodies?: readonly number[];
+  /** Each CK structure's own windows, as `build-kernel-manifest.mjs` writes them. */
+  readonly ck?: readonly { readonly id: number; readonly windows: readonly (readonly [number, number])[] }[];
+  /** Each SPK chain's own windows, as `build-kernel-manifest.mjs` writes them. */
+  readonly spk?: readonly { readonly body: number; readonly windows: readonly (readonly [number, number])[] }[];
 }
 
 export interface KernelManifest {

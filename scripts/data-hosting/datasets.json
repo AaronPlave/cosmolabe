@@ -255,39 +255,6 @@
       },
       "build": "2026-12-15-ssd"
     },
-    "kernels/europa-clipper": {
-      "kind": "kernels",
-      "name": "europa-clipper",
-      "localDir": "apps/viewer/test-catalogs/kernels/europa-clipper",
-      "catalogPrefix": "kernels/europa-clipper/",
-      "fetchScripts": [
-        "scripts/fetch-europa-clipper-kernels.sh"
-      ],
-      "attribution": "NASA/JPL NAIF Europa Clipper kernels (https://naif.jpl.nasa.gov/naif/). The two clipper-attitude files are derived; the rest are unmodified.",
-      "derivedKernels": {
-        "clipper-attitude-flown.bc": {
-          "sourceUrls": [
-            "https://naif.jpl.nasa.gov/pub/naif/EUROPACLIPPER/kernels/ck/"
-          ],
-          "scripts": [
-            "scripts/build-europa-clipper-attitude.mjs",
-            "scripts/lib/clipper-attitude.mjs",
-            "scripts/europa-clipper-attitude.json"
-          ]
-        },
-        "clipper-attitude-planned.bc": {
-          "sourceUrls": [
-            "https://naif.jpl.nasa.gov/pub/naif/EUROPACLIPPER/kernels/ck/"
-          ],
-          "scripts": [
-            "scripts/build-europa-clipper-attitude.mjs",
-            "scripts/lib/clipper-attitude.mjs",
-            "scripts/europa-clipper-attitude.json"
-          ]
-        }
-      },
-      "build": "2026-10-02"
-    },
     "kernels/lro": {
       "kind": "kernels",
       "name": "lro",
@@ -645,6 +612,19 @@
         "description": "Experimental Cassini mission replay from 1997 through 2017 with streamed ephemeris and pointing.",
         "group": "Experimental"
       }
+    },
+    "streamed-kernels/europa-clipper": {
+      "kind": "streamed-kernels",
+      "name": "europa-clipper",
+      "catalogPrefix": "streamed-kernels/europa-clipper/",
+      "localDir": "apps/viewer/.naif-publication/europa-clipper",
+      "build": null,
+      "catalogs": [
+        "europa-clipper.json"
+      ],
+      "devManifests": [
+        "europa-clipper.kernels.json"
+      ]
     }
   }
 }

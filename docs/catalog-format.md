@@ -110,10 +110,7 @@ renderer reads it as a fraction of the chord's length, 0.001 by default. It
 affects trail sampling only. A long chord can pass that test and still be several
 kilometers off a close flyby, so `trajectoryPlot.cacheMaxDeviationKm` adds a limit in
 kilometers: a chord is also split where its midpoint is farther than this from the
-path. There is no such limit by default. `trajectoryPlot.cachePoints` (1,000 to 500,000, default 100,000)
-is how many points one arc keeps. Above it the cache drops the points that change
-the line least, which can move a trail several kilometers off a close flyby in an
-arc that spans years. Each point costs about 50 bytes.
+path. There is no such limit by default.
 
 Use separate arc bounds when adjacent source solutions can jump. An outgoing
 arc's last sample should belong to its own source.
@@ -828,7 +825,7 @@ The `apps/viewer/test-catalogs/` directory contains end-to-end catalogs you can 
 | `iss.json` | Earth from Orbit: NOAA-20 VIIRS daily imagery over Blue Marble plus a TLE-driven ISS — no SPICE kernels needed |
 | `lro-moon.json` | LRO at the Moon with high-res Moon textures |
 | `cassini-soi.json` | Cassini at Saturn-Orbit-Insertion with rings, sensor frustums, multiple viewpoints |
-| `europa-clipper.json` | Europa Clipper from launch to the end of the Jupiter tour, with one arc per navigation solution ([guide](europa-clipper.md)) |
+| `europa-clipper.json` | Europa Clipper from launch to the end of the Jupiter tour, with one arc per navigation solution and kernels loaded by time ([guide](europa-clipper.md)) |
 | `iss.json` / `sensor-demo.json` | Sensor / Mesh geometry examples |
 | `solar-system.json` | Inner solar system tour (Builtin trajectories) |
 | `msl-dingo-gap.json` | Surface-level rover scene (experimental) |

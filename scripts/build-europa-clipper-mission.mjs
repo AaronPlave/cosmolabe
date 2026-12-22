@@ -137,7 +137,7 @@ export async function measure({ selection, kernels }) {
   const ephemerides = await compareEphemerides(createSpiceBindings, { lsk: { name: BASE[0], bytes: base(BASE[0]) }, planets: { name: BASE[2], bytes: base(BASE[2]) } }, kernels);
   const steps = ephemerisSteps(spice, ephemerides);
   const utc = (et, digits = 0) => `${spice.et2utc(et, 'ISOC', digits)}Z`;
-  const catalog = applyAudit(readJson(PATHS.catalog), { audit, kernels, text: selection.text, attitude, tour }, utc);
+  const catalog = applyAudit(readJson(PATHS.catalog), { audit, attitude, tour }, utc);
   const report = auditReport(audit, { kernels, selection, tour, ephemerides: ephemerides.map(b => ({ ...b, steps: steps.get(b.id) })) }, utc);
   return { spice, audit, catalog, report, overview: missionOverview(spice, CLIPPER, audit, NOTABLE_STEP_KM) };
 }

@@ -9,9 +9,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { TrajectoryCache } from '../packages/three/src/TrajectoryCache.ts';
-import { kernelsForWindow } from '../apps/viewer/src/lib/geometry-kernels.ts';
-import { furnishOrder, kernelName, workerKernels } from '../apps/viewer/src/lib/kernel-set.ts';
-import { furnishMission, measure, PATHS, readSelection } from './build-europa-clipper-mission.mjs';
+import { measure, PATHS, readSelection } from './build-europa-clipper-mission.mjs';
 import { CLIPPER } from './lib/clipper-audit.mjs';
 import { TOUR_TRAIL } from './lib/clipper-catalog.mjs';
 import { selectTrajectories } from './lib/clipper-navigation.mjs';
@@ -81,23 +79,6 @@ describe.skipIf(!present && !process.env.CI)('Europa Clipper mission kernels', (
     }
   });
 
-  it('gives the viewer and its workers the same answer as the audit', async () => {
-    const refs = catalog.spiceKernels.filter(k => typeof k === 'object' && /\.bsp$/.test(k.url)).map(k => ({ url: k.url }));
-    const bytes = new Map(kernels.map(k => [k.name, k]));
-    const furnished = furnishOrder([], refs, kernelName).map(source => ({ source, name: kernelName(source), coverage: spice.spkCoverage(kernelName(source), CLIPPER).map(([start, end]) => ({ start, end })) }));
-    expect(furnished.map(k => k.name)).toEqual(kernels.map(k => k.name));
-    expect(workerKernels(furnished)).toEqual(furnished);
-    // A search is handed only the files near its window; precedence has to survive that.
-    for (const s of [audit.sources[0], audit.sources.at(-3), audit.sources.at(-1)]) {
-      const window = { start: s.start + 0.4 * (s.end - s.start), end: s.start + 0.5 * (s.end - s.start) };
-      const near = kernelsForWindow(furnished, k => k.coverage, window);
-      const worker = await furnishMission(near.map(k => bytes.get(k.name)));
-      for (const et of [window.start, (window.start + window.end) / 2, window.end]) for (const body of ['-159', '399', '502']) {
-        expect(worker.spkezr(body, et, 'J2000', 'NONE', '10')).toEqual(spice.spkezr(body, et, 'J2000', 'NONE', '10'));
-      }
-    }
-  });
-
   it('places the spacecraft where CSPICE does at launch, handoffs, assists, flybys and the end', () => {
     const handoffs = audit.sources.flatMap(s => [s.start, s.end]);
     expect(worstPositionError(universe, spice, 'Sun', 10, [...handoffs, ...audit.encounters.map(e => e.et)])).toBeLessThan(0.01);
@@ -109,11 +90,15 @@ describe.skipIf(!present && !process.env.CI)('Europa Clipper mission kernels', (
 
   it('draws a tour trail that keeps every flyby', () => {
     const at = et => { const p = spice.spkpos('-159', et, 'J2000', 'NONE', '599').position; return [p.x, p.y, p.z]; };
-    // The settings the catalog gives the renderer, for the arc that holds the tour.
-    const cache = TrajectoryCache.build(at, audit.arrival, audit.end, { maxPoints: TOUR_TRAIL.cachePoints, deviationThreshold: TOUR_TRAIL.cacheToleranceKm, maxDeviationKm: TOUR_TRAIL.cacheMaxDeviationKm, coverageWindows: [{ start: audit.arrival, end: audit.end }] });
-    const errors = Object.fromEntries(audit.encounters.filter(e => e.designation).map(e => [e.designation, Number(trailError(cache, at, e.et - 1800, e.et + Math.min(1800, audit.end - e.et - 1), 20).toFixed(1))]));
-    const worst = Math.max(...Object.values(errors));
-    console.log(`Clipper tour trail: ${cache.count} points, at most ${worst} km from the path at a flyby`);
+    // The settings the catalog gives the renderer, which builds the trail around the clock: 45 days back, 15 ahead and a margin.
+    let points = 0;
+    const errors = Object.fromEntries(audit.encounters.filter(e => e.designation).map(e => {
+      const [start, end] = [Math.max(audit.arrival, e.et - 51 * 86400), Math.min(audit.end, e.et + 21 * 86400)];
+      const cache = TrajectoryCache.build(at, start, end, { maxPoints: 100_000, deviationThreshold: TOUR_TRAIL.cacheToleranceKm, maxDeviationKm: TOUR_TRAIL.cacheMaxDeviationKm, coverageWindows: [{ start, end }] });
+      points = Math.max(points, cache.count);
+      return [e.designation, Number(trailError(cache, at, e.et - 1800, e.et + Math.min(1800, audit.end - e.et - 1), 20).toFixed(1))];
+    }));
+    console.log(`Clipper tour trail: up to ${points} points, at most ${Math.max(...Object.values(errors))} km from the path at a flyby`);
     expect(Object.entries(errors).filter(([, km]) => km >= 10)).toEqual([]);
   }, 120_000);
 });

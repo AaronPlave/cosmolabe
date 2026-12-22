@@ -722,10 +722,14 @@ export class KernelStreaming {
     return bufferRanges(missing, start, end);
   }
 
-  /** Spans of [start, end] no attitude kernel covers: no reconstructed pointing there, loaded or not. */
+  /**
+   * Spans of [start, end] no attitude kernel covers: no pointing there, loaded or
+   * not. Gaps too narrow to see at this scale are left out: the strip draws each
+   * at least a pixel wide, so hundreds of short ones would read as one long gap.
+   */
   attitudeGaps(start: number, end: number): [number, number][] {
     const cover = this.manifest.kernels
-      .filter((k) => k.kind === 'CK' && k.residency === 'temporal')
+      .filter((k) => k.kind === 'CK')
       .flatMap((k) => k.coverage ?? [])
       .filter(([s, e]) => e > start && s < end)
       .sort((a, b) => a[0] - b[0]);
@@ -737,7 +741,7 @@ export class KernelStreaming {
       if (at >= end) break;
     }
     if (at < end) gaps.push([at, end]);
-    return gaps;
+    return gaps.filter(([s, e]) => e - s >= (end - start) / 2000);
   }
 
   private bufferListeners = new Set<() => void>();

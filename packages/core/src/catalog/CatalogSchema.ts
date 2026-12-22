@@ -86,7 +86,7 @@ const ARC_KEYS = keys(
 
 const TRAJECTORY_PLOT_KEYS = keys(
   'duration', 'lead', 'fade', 'color', 'opacity', 'visible', 'sampleCount',
-  'frame', 'sampleInterval', 'cacheToleranceKm', 'cacheMaxDeviationKm', 'cachePoints', 'timelineLabel',
+  'frame', 'sampleInterval', 'cacheToleranceKm', 'cacheMaxDeviationKm', 'timelineLabel',
 );
 
 const LABEL_KEYS = keys('color', 'visible');

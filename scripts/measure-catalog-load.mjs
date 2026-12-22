@@ -10,10 +10,16 @@
  *     npm run build -w apps/viewer
  *   npm run preview -w apps/viewer &                      # or any served viewer
  *   node scripts/measure-catalog-load.mjs test-catalogs/europa-clipper \
- *     [--url http://localhost:4173] [--mobile] [--switch-to 'Solar System'] [--json out.json]
+ *     [--url http://localhost:4173] [--mobile] [--switch-to 'Solar System'] \
+ *     [--search 'Europa Clipper,Europa'] [--json out.json]
  *
  * `--mobile` is a phone-sized window with the processor slowed four times. It
  * shares the desktop's memory, so it says nothing about a phone's memory limit.
+ * With streamed kernels, a scene or a seek counts as done when every kernel it needs
+ * is loaded. The seeks run twice over the same times, so the second pass shows what
+ * is still in memory or in the browser's cache. WebAssembly memory never shrinks, so
+ * its size after the seeks is its peak. `--search` runs a closest-approach search over
+ * a month around the clock, which starts the analysis worker, and measures that too.
  * No pass or fail: compare runs from the same machine and browser.
  */
 import { writeFileSync } from 'node:fs';
@@ -24,7 +30,7 @@ import { viewerBrowserOptions } from './lib/viewer-browser.mjs';
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   url: { type: 'string', default: process.env.CL_VIEWER_URL ?? 'http://localhost:4173' }, mobile: { type: 'boolean', default: false },
-  'switch-to': { type: 'string' }, json: { type: 'string' }, seeks: { type: 'string', default: '40' },
+  'switch-to': { type: 'string' }, json: { type: 'string' }, search: { type: 'string' }, seeks: { type: 'string', default: '40' },
 } });
 if (positionals.length !== 1) { console.error('usage: measure-catalog-load.mjs <catalog path without .json> [options]'); process.exit(2); }
 
@@ -68,6 +74,7 @@ async function load(label, page, catalog) {
   await page.waitForFunction(() => window.renderer, null, { timeout: 600_000 });
   const sceneMs = performance.now() - start;
   await page.evaluate(() => window.renderer.waitForInitialAssets());
+  await page.waitForFunction(() => !window.kernelStreaming || window.kernelStreaming.residency.readiness(window.renderer.timeController.requestedEt).status === 'ready' && !window.renderer.timeController.holding, null, { timeout: 600_000 });
   const readyMs = performance.now() - start;
   await page.waitForTimeout(3000);
   await Promise.all(sizes);
@@ -105,21 +112,39 @@ let page = await newPage();
 const runs = [await load('cold', page, catalog)];
 
 const seeks = await page.evaluate(async count => {
-  const r = window.renderer, clock = r.timeController, body = r.universe.getBody('Europa Clipper') ?? r.universe.getAllBodies().find(b => b.existsFrom !== undefined);
+  const r = window.renderer, streaming = window.kernelStreaming, clock = r.timeController, body = r.universe.getBody('Europa Clipper') ?? r.universe.getAllBodies().find(b => b.existsFrom !== undefined);
   const [from, to] = [body?.existsFrom ?? clock.et - 86400 * 365, body?.existsUntil ?? clock.et + 86400 * 365];
-  const ms = [];
-  for (let i = 0; i < count; i++) {
-    const start = performance.now();
-    clock.setTime(from + (to - from) * ((i * 0.6180339887) % 1));
-    // Two frames: the first runs the update, the second starts after it was presented.
-    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
-    ms.push(performance.now() - start);
-  }
-  ms.sort((a, b) => a - b);
-  const at = q => Number(ms[Math.floor(q * (ms.length - 1))].toFixed(1));
-  return { count, medianMs: at(0.5), p95Ms: at(0.95), worstMs: at(1) };
+  const frame = () => new Promise(done => requestAnimationFrame(done));
+  clock.pause();
+  const pass = async () => {
+    const ms = [];
+    for (let i = 0; i < count; i++) {
+      const start = performance.now(), et = from + (to - from) * ((i * 0.6180339887) % 1);
+      clock.setTime(et);
+      while (streaming && (clock.holding || streaming.residency.readiness(et).status === 'pending')) await frame();
+      // Two frames: the first runs the update, the second starts after it was presented.
+      await frame();
+      await frame();
+      ms.push(performance.now() - start);
+    }
+    ms.sort((a, b) => a - b);
+    const at = q => Number(ms[Math.floor(q * (ms.length - 1))].toFixed(1));
+    return { medianMs: at(0.5), p95Ms: at(0.95), worstMs: at(1) };
+  };
+  return { count, first: await pass(), again: await pass() };
 }, Number(values.seeks));
 runs[0].memoryAfterSeeks = await memory(page);
+let search = null;
+if (values.search) {
+  const [observer, target] = values.search.split(',');
+  search = await page.evaluate(async bodies => {
+    const { et } = window.renderer.timeController, start = performance.now();
+    window.cosmo.upsertEventQuery({ id: 'measure', label: 'measure', enabled: true, visible: false, query: { id: 'measure', kind: 'closest-approach', bodies, window: { start: et - 15 * 86400, end: et + 15 * 86400 }, step: 3600, abcorr: 'NONE' } });
+    const { status } = await window.cosmo.runEventQuery('measure', { timeoutMs: 120_000 });
+    return { status, found: window.cosmo.getEventResultPage('measure').total, seconds: Number(((performance.now() - start) / 1000).toFixed(1)) };
+  }, { observer, target });
+  search.memory = await memory(page);
+}
 await page.close();
 
 page = await newPage();
@@ -137,7 +162,7 @@ if (values['switch-to']) {
   afterSwitch = { to: values['switch-to'], before, after: await memory(page) };
 }
 
-const result = { catalog, mobile: values.mobile, browser: `Chromium ${browser.version()}`, processor: os.cpus()[0]?.model ?? null, server: values.url, date: new Date().toISOString().slice(0, 10), runs, seeks, afterSwitch, errors };
+const result = { catalog, mobile: values.mobile, browser: `Chromium ${browser.version()}`, processor: os.cpus()[0]?.model ?? null, server: values.url, date: new Date().toISOString().slice(0, 10), runs, seeks, search, afterSwitch, errors };
 await browser.close();
 const text = `${JSON.stringify(result, null, 2)}\n`;
 if (values.json) writeFileSync(values.json, text);

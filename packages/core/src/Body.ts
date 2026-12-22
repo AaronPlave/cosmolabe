@@ -22,8 +22,6 @@ export interface TrajectoryPlotConfig {
   cacheToleranceKm?: number;
   /** Largest distance in km between a display-cache chord and the path at its midpoint; no limit by default. */
   cacheMaxDeviationKm?: number;
-  /** Most points the display cache of one arc keeps; 100,000 by default. */
-  cachePoints?: number;
   /** Opt into timeline navigation of sampled composite arcs, using this label. */
   timelineLabel?: string;
   /** Trail duration in seconds */

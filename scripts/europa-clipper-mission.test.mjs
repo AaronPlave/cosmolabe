@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createSpiceBindings } from 'cspice-wasm';
 import { parseMissionActivities } from '../packages/core/src/MissionActivity.ts';
@@ -10,6 +11,7 @@ import { sensorPointing } from '../packages/three/src/SensorFrustum.ts';
 import { fetchScriptWith, PATHS, pinned } from './build-europa-clipper-mission.mjs';
 import { catalogUniverse, trailError, worstPositionError } from './lib/clipper-universe.mjs';
 import { ARRAYS, BUS, CLOCK } from './lib/clipper-attitude.mjs';
+import { eagerStack } from './lib/clipper-streaming.mjs';
 import { auditMission, compareEphemerides, etOfTdb, matchTour, nextAfter } from './lib/clipper-audit.mjs';
 import { applyAudit, auditReport, JUPITER_ARRIVAL, TOUR_TRAIL } from './lib/clipper-catalog.mjs';
 import { cutoffOf, describeSource, effectiveWindows, listingNames, listingRows, parseTrajectoryName, selectTextKernels, selectTrajectories, trajectoryCandidates } from './lib/clipper-navigation.mjs';
@@ -139,7 +141,7 @@ if [ -n "\${status:-}" ]; then printf %s "$code"; else [ "$code" = 200 ]; fi
     const file = (path, value) => { mkdirSync(resolve(root, path, '..'), { recursive: true }); writeFileSync(join(root, path), JSON.stringify(value)); };
     for (const d of [bin, upstream, join(root, 'scripts')]) mkdirSync(d, { recursive: true });
     writeFileSync(join(bin, 'curl'), fakeCurl, { mode: 0o755 });
-    file('scripts/data-hosting/datasets.json', { datasets: { 'kernels/europa-clipper': { name: 'europa-clipper', build: 'B1' } } });
+    file('scripts/data-hosting/datasets.json', { datasets: { 'streamed-kernels/europa-clipper': { build: 'B1' } } });
     file('docs/validation/europa-clipper/attitude.json', { outputs });
     const script = readFileSync(PATHS.fetch, 'utf8'), path = join(root, 'scripts/fetch.sh');
     const run = list => { writeFileSync(path, fetchScriptWith(script, list)); return spawnSync('bash', [path], { env: { ...process.env, DATA_BASE_URL: 'https://data.example.org/', PATH: `${bin}:${process.env.PATH}`, UPSTREAM: upstream }, encoding: 'utf8' }); };
@@ -172,15 +174,15 @@ if [ -n "\${status:-}" ]; then printf %s "$code"; else [ "$code" = 200 ]; fi
     // Not published yet: the positions still arrive, and the message says what is missing.
     const early = run([spk]);
     expect(early.status).toBe(0);
-    expect(early.stderr).toContain(`[missing] ${name} is not in the pinned hosted build: https://data.example.org/kernels/europa-clipper-B1/${name}`);
+    expect(early.stderr).toContain(`[missing] ${name} is not in the pinned hosted build: https://data.example.org/streamed-kernels/europa-clipper/B1/objects/${name}.gz`);
     expect(listed()).toEqual([spk.name]);
     // Another build's file, or an error page, is refused and not kept.
-    for (const wrong of ['DAF/CK  other', '<html>']) {
-      writeFileSync(join(upstream, name), wrong);
+    for (const wrong of [gzipSync('DAF/CK  other'), '<html>']) {
+      writeFileSync(join(upstream, `${name}.gz`), wrong);
       expect(run([spk]).status).not.toBe(0);
       expect(listed()).toEqual([spk.name]);
     }
-    writeFileSync(join(upstream, name), ck);
+    writeFileSync(join(upstream, `${name}.gz`), gzipSync(ck));
     expect(run([spk]).status).toBe(0);
     expect(readFileSync(join(dest, name)).equals(ck)).toBe(true);
     expect(run([spk]).stdout).toContain(`[skip] ${name}`);
@@ -267,7 +269,7 @@ describe('Europa Clipper kernel measurement', () => {
     }
     attitude = { listed: '2026-12-22', limits: { busDegrees: 0.005 }, outputs, coverage: Object.fromEntries(Object.entries(span).map(([k, w]) => [k, Object.fromEntries(['bus', 'array +X', 'array -X'].map(part => [part, { windows: [w] }]))])) };
 
-    catalog = applyAudit(JSON.parse(readFileSync(PATHS.catalog, 'utf8')), { audit, kernels, text, attitude, tour }, utc);
+    catalog = applyAudit(JSON.parse(readFileSync(PATHS.catalog, 'utf8')), { audit, attitude, tour }, utc);
     ephemerides = [{ name: 'Europa', against: kernels[0].name, files: 2, samples: 9, positionKm: 1e-6, velocityKms: 1e-9, worst: kernels[1].name, steps: { count: 0, positionKm: 0 } }];
   });
 
@@ -337,11 +339,22 @@ describe('Europa Clipper kernel measurement', () => {
     expect(records.find(a => a.id === 'clipper:launch').name).toMatch(/^Launch \(positions start at \d\d:\d\d UTC\)$/);
   });
 
-  it('loads kernels in an order that gives each its precedence', () => {
-    const urls = catalog.spiceKernels.map(k => (k.url ?? k).split('/').at(-1));
-    expect(urls.slice(0, text.length)).toEqual(text.map(k => k.name));
-    expect(urls.slice(-5)).toEqual([...kernels.map(k => k.local), 'clipper-attitude-planned.bc', 'clipper-attitude-flown.bc']);
-    expect(new Set(urls).size).toBe(urls.length);
+  it('loads kernels by time, and lists no other way to load them', () => {
+    expect(catalog.kernelStreaming).toMatchObject({ manifest: 'europa-clipper.kernels.json', attitude: { framePrefixes: ['EUROPAM_', 'COSMOLABE_CLIPPER'] } });
+    expect([catalog.spiceKernels, catalog.require]).toEqual([undefined, undefined]);
+    // Attitude is only waited for on bodies the scene has, and the trail windows cover the trails.
+    const names = catalog.items.flatMap(i => [i.name, ...(i.items ?? []).map(x => x.name)]);
+    for (const name of catalog.kernelStreaming.attitude.bodies) expect(names).toContain(name);
+    const [cruise, moons] = catalog.kernelStreaming.trajectoryWindows;
+    expect([cruise.until, cruise.before, moons.before, moons.after]).toEqual([`${JUPITER_ARRIVAL}Z`, '1y', TOUR_TRAIL.duration, TOUR_TRAIL.lead]);
+  });
+
+  it('keeps the precedence of the full stack in its furnish order', () => {
+    const names = eagerStack({ text, trajectories: kernels, attitude }).map(k => k.name);
+    expect(names.slice(0, 3)).toEqual(['naif0012.tls', 'pck00011.tpc', 'de440s.bsp']);
+    expect(names.slice(3, 3 + text.length)).toEqual(text.map(k => k.name));
+    expect(names.slice(-5)).toEqual([...kernels.map(k => k.name), 'clipper-attitude-planned.bc', 'clipper-attitude-flown.bc']);
+    expect(new Set(names).size).toBe(names.length);
   });
 
   it('places the spacecraft where CSPICE does across sources and centers', async () => {
@@ -412,20 +425,20 @@ describe('Europa Clipper kernel measurement', () => {
     expect(worst).toBeLessThan(10);
   });
 
-  it('gives the tour arc enough points that a years-long trail stays on every flyby', () => {
-    // Resonant 21-day orbits about Jupiter with a moon's pull (1.25e-3 km/s²) at each perijove, for the length of the tour.
-    const GM = 1.26686534e8, P = 21.31 * 86400, a = Math.cbrt(GM * (P / (2 * Math.PI)) ** 2), rp = 660_000, e = 1 - rp / a, years = 4.5 * 365.25 * 86400;
+  it('samples the tour trail finely enough to stay on every flyby', () => {
+    // Resonant 21-day orbits about Jupiter with a moon's pull (1.25e-3 km/s²) at each perijove.
+    const GM = 1.26686534e8, P = 21.31 * 86400, a = Math.cbrt(GM * (P / (2 * Math.PI)) ** 2), rp = 660_000, e = 1 - rp / a;
     const at = t => {
       const s = t - P * Math.round(t / P), M = 2 * Math.PI * s / P;
       let E = M + e * Math.sin(M);
       for (let i = 0; i < 20; i++) E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
       return [a * (Math.cos(E) - e), a * Math.sqrt(1 - e * e) * Math.sin(E), 800 / Math.sqrt(1 + (s / 800) ** 2)];
     };
-    const worst = (maxPoints, deviationThreshold) => { const cache = TrajectoryCache.build(at, P / 2, years, { maxPoints, deviationThreshold }); return Math.max(...[1, 20, 40, 70].map(k => trailError(cache, at, k * P - 1800, k * P + 1800, 20))); };
-    const chosen = worst(TOUR_TRAIL.cachePoints, TOUR_TRAIL.cacheToleranceKm);
+    // Baked around the clock, as the viewer does for streamed kernels: the trail, its lead and a margin.
+    const worst = settings => Math.max(...[1, 20, 40, 70].map(k => trailError(TrajectoryCache.build(at, k * P - 51 * 86400, k * P + 21 * 86400, { maxPoints: 100_000, ...settings }), at, k * P - 1800, k * P + 1800, 20)));
+    const chosen = worst({ deviationThreshold: TOUR_TRAIL.cacheToleranceKm, maxDeviationKm: TOUR_TRAIL.cacheMaxDeviationKm });
     expect(chosen).toBeLessThan(5);
-    expect(chosen).toBeLessThan(worst(TOUR_TRAIL.cachePoints)); // default tolerance
-    expect(chosen).toBeLessThan(worst(60_000, TOUR_TRAIL.cacheToleranceKm)); // too few points
+    expect(chosen).toBeLessThan(worst({})); // the default sampling
   });
 
   it('samples the overview within its tolerance', () => {
@@ -458,7 +471,7 @@ describe('Europa Clipper kernel measurement', () => {
     const [{ et }] = audit.encounters, day = 86400;
     const at = (bus, minus = bus) => {
       const planned = { bus: { windows: bus }, 'array +X': { windows: bus }, 'array -X': { windows: minus } };
-      const { activities } = applyAudit(catalog, { audit, kernels, text, attitude: { ...attitude, coverage: { ...attitude.coverage, planned } }, tour }, utc);
+      const { activities } = applyAudit(catalog, { audit, attitude: { ...attitude, coverage: { ...attitude.coverage, planned } }, tour }, utc);
       const lanes = activities.filter(a => a.name === 'Planned pointing');
       return { flyby: activities.find(a => a.kind === 'flyby').provenance.limitations, lanes: lanes.length, lane: lanes[0].provenance.limitations };
     };
@@ -473,7 +486,7 @@ describe('Europa Clipper kernel measurement', () => {
   });
 
   it('is stable when it is applied to its own output', () => {
-    const built = { audit, kernels, text, attitude, tour };
+    const built = { audit, attitude, tour };
     expect(applyAudit(catalog, built, utc)).toEqual(catalog);
     const report = auditReport(audit, { kernels, selection: { source: 'test', listed: null }, tour, ephemerides }, utc);
     expect(report.encounters[0]).toMatchObject({ name: 'Europa flyby E01', status: 'predicted', publishedOffsetSeconds: 20 });
@@ -481,8 +494,7 @@ describe('Europa Clipper kernel measurement', () => {
   });
 
   it('says nothing about pointing when there is none', () => {
-    const bare = applyAudit(catalog, { audit, kernels, text, tour }, utc);
-    expect(bare.spiceKernels.some(k => /attitude/.test(k.url ?? k))).toBe(false);
+    const bare = applyAudit(catalog, { audit, tour }, utc);
     expect(bare.activities.filter(a => a.group === 'Pointing source').map(a => a.name)).toEqual(['No published pointing']);
   });
 

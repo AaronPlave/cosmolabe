@@ -3,140 +3,31 @@
   "version": "2.0",
   "defaultTime": "2031-03-07T02:39:52Z",
   "defaultViewpoint": "First Europa flyby (2031-03-07)",
-  "require": [
-    "base/naif.json"
-  ],
-  "spiceKernels": [
-    "kernels/europa-clipper/clipper_v17.tf",
-    "kernels/europa-clipper/clipper_dyn_v06.tf",
-    "kernels/europa-clipper/europaclipper_00418.tsc",
-    "kernels/europa-clipper/clipper_eis_v07.ti",
-    "kernels/europa-clipper/clipper_ethemis_v07.ti",
-    "kernels/europa-clipper/clipper_mise_v05.ti",
-    "kernels/europa-clipper/clipper_uvs_v09.ti",
-    "kernels/europa-clipper/gm_de440.tpc",
-    "models/clipper-illustrative-frames.tf",
-    {
-      "url": "kernels/europa-clipper/ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
-      "label": "Reference trajectory and Jupiter system",
-      "size": 46451712
+  "kernelStreaming": {
+    "manifest": "europa-clipper.kernels.json",
+    "attitude": {
+      "framePrefixes": [
+        "EUROPAM_",
+        "COSMOLABE_CLIPPER"
+      ],
+      "bodies": [
+        "Europa Clipper",
+        "Europa Clipper +X solar array",
+        "Europa Clipper -X solar array"
+      ]
     },
-    {
-      "url": "kernels/europa-clipper/trj_241014-241103-dco2410142047-postLaunch-OD001-v1.bsp",
-      "label": "Trajectory OD001 (navigation)",
-      "size": 1108992
-    },
-    {
-      "url": "kernels/europa-clipper/trj_241018-250130-dco2411082133-cruise002-final-OD018-v1.bsp",
-      "label": "Trajectory OD018 (navigation)",
-      "size": 4760576
-    },
-    {
-      "url": "kernels/europa-clipper/trj_241123-250315-dco2412031638-cruise003-final-OD020-v1.bsp",
-      "label": "Trajectory OD020 (navigation)",
-      "size": 2330624
-    },
-    {
-      "url": "kernels/europa-clipper/trj_241204-250503-dco2501151244-cruise004-final-OD032-v1.bsp",
-      "label": "Trajectory OD032 (navigation)",
-      "size": 2242560
-    },
-    {
-      "url": "kernels/europa-clipper/trj_250104-250614-dco2502250958-cruise005-final-OD042-v1.bsp",
-      "label": "Trajectory OD042 (navigation)",
-      "size": 2766848
-    },
-    {
-      "url": "kernels/europa-clipper/trj_250215-250726-dco2504160749-cruise006-final-OD055-v1.bsp",
-      "label": "Trajectory OD055 (navigation)",
-      "size": 2649088
-    },
-    {
-      "url": "kernels/europa-clipper/trj_260808-270417-dco2612090712-cruise021-predict-OD100-v1.bsp",
-      "label": "Trajectory OD100 (navigation)",
-      "size": 6035456
-    },
-    {
-      "url": "kernels/europa-clipper/trj_250318-250611-dco2506112124-OVRO-all-tests-reconstruction-OD063-v1.bsp",
-      "label": "Trajectory OD063 (reconstructed)",
-      "size": 2617344
-    },
-    {
-      "url": "kernels/europa-clipper/trj_250515-250626-dco2507090443-cruise006-reconstruct-OD067-v1.bsp",
-      "label": "Trajectory OD067 (reconstructed)",
-      "size": 1447936
-    },
-    {
-      "url": "kernels/europa-clipper/trj_250626-250807-dco2508190634-cruise007-reconstruct-OD071-v1.bsp",
-      "label": "Trajectory OD071 (reconstructed)",
-      "size": 1615872
-    },
-    {
-      "url": "kernels/europa-clipper/trj_250807-250918-dco2509300424-cruise008-reconstruct-OD073-v1.bsp",
-      "label": "Trajectory OD073 (reconstructed)",
-      "size": 1490920
-    },
-    {
-      "url": "kernels/europa-clipper/trj_250918-251030-dco2511110259-cruise009-reconstruct-OD075-v1.bsp",
-      "label": "Trajectory OD075 (reconstructed)",
-      "size": 1505280
-    },
-    {
-      "url": "kernels/europa-clipper/trj_251030-251211-dco2512180748-cruise010-reconstruct-OD077-v1.bsp",
-      "label": "Trajectory OD077 (reconstructed)",
-      "size": 1215464
-    },
-    {
-      "url": "kernels/europa-clipper/trj_251211-260122-dco2602031544-cruise011-reconstruct-OD079-v1.bsp",
-      "label": "Trajectory OD079 (reconstructed)",
-      "size": 1199104
-    },
-    {
-      "url": "kernels/europa-clipper/trj_260122-260305-dco2603192035-cruise012-reconstruct-OD081-v1.bsp",
-      "label": "Trajectory OD081 (reconstructed)",
-      "size": 1336296
-    },
-    {
-      "url": "kernels/europa-clipper/trj_260305-260416-dco2604280459-cruise013-reconstruct-OD083-v1.bsp",
-      "label": "Trajectory OD083 (reconstructed)",
-      "size": 1218536
-    },
-    {
-      "url": "kernels/europa-clipper/trj_260416-260528-dco2606090943-cruise014-reconstruct-OD085-v1.bsp",
-      "label": "Trajectory OD085 (reconstructed)",
-      "size": 1098728
-    },
-    {
-      "url": "kernels/europa-clipper/trj_260528-260709-dco2607211149-cruise015-reconstruct-OD087-v1.bsp",
-      "label": "Trajectory OD087 (reconstructed)",
-      "size": 1491944
-    },
-    {
-      "url": "kernels/europa-clipper/trj_260709-260820-dco2609030539-cruise016-reconstruct-OD091-v1.bsp",
-      "label": "Trajectory OD091 (reconstructed)",
-      "size": 937960
-    },
-    {
-      "url": "kernels/europa-clipper/trj_260820-261001-dco2610150529-cruise017-reconstruct-OD094-v1.bsp",
-      "label": "Trajectory OD094 (reconstructed)",
-      "size": 914408
-    },
-    {
-      "url": "kernels/europa-clipper/trj_261001-261112-dco2611191008-cruise018-reconstruct-OD098-v1.bsp",
-      "label": "Trajectory OD098 (reconstructed)",
-      "size": 1123304
-    },
-    {
-      "url": "kernels/europa-clipper/clipper-attitude-planned.bc",
-      "label": "Planned pointing, reduced",
-      "size": 281600
-    },
-    {
-      "url": "kernels/europa-clipper/clipper-attitude-flown.bc",
-      "label": "Flown pointing, reduced",
-      "size": 8065024
-    }
-  ],
+    "trajectoryWindows": [
+      {
+        "until": "2030-03-01T00:00:00Z",
+        "before": "1y",
+        "after": "1d"
+      },
+      {
+        "before": "45d",
+        "after": "15d"
+      }
+    ]
+  },
   "items": [
     {
       "name": "Leaving Earth (2024-10-15)",
@@ -984,8 +875,7 @@
             "duration": "45d",
             "lead": "15d",
             "cacheToleranceKm": 0.0005,
-            "cacheMaxDeviationKm": 5,
-            "cachePoints": 300000
+            "cacheMaxDeviationKm": 5
           }
         },
         {
@@ -1010,8 +900,7 @@
             "duration": "45d",
             "lead": "15d",
             "cacheToleranceKm": 0.0005,
-            "cacheMaxDeviationKm": 5,
-            "cachePoints": 300000
+            "cacheMaxDeviationKm": 5
           }
         }
       ],

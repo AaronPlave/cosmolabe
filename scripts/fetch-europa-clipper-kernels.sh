@@ -80,9 +80,9 @@ pointing_kernels() {
   node -e '
     const { readFileSync } = require("node:fs"), [root, base] = process.argv.slice(1);
     const read = p => JSON.parse(readFileSync(`${root}/${p}`, "utf8"));
-    const { name, build } = read("scripts/data-hosting/datasets.json").datasets["kernels/europa-clipper"];
+    const { build } = read("scripts/data-hosting/datasets.json").datasets["streamed-kernels/europa-clipper"];
     for (const k of Object.values(read("docs/validation/europa-clipper/attitude.json").outputs))
-      console.log(`${k.name}|${k.sha256}|${base.replace(/\/$/, "")}/kernels/${name}-${build}/${k.name}`);
+      console.log(`${k.name}|${k.sha256}|${build ? `${base.replace(/\/$/, "")}/streamed-kernels/europa-clipper/${build}/objects/${k.name}.gz` : ""}`);
   ' "$(dirname "$0")/.." "${DATA_BASE_URL:-https://data.aaronplave.com}"
 }
 
@@ -95,15 +95,20 @@ while IFS='|' read -r local_name sha256 url; do
     echo "  [skip] $local_name (already exists)"
     continue
   fi
-  echo "  [fetch] $local_name ..."
-  status="$(curl -sSL -w '%{http_code}' "$url" -o "$dest_file.part")" || { rm -f "$dest_file.part"; exit 1; }
+  status=404
+  if [ -n "$url" ]; then
+    echo "  [fetch] $local_name ..."
+    status="$(curl -sSL -w '%{http_code}' "$url" -o "$dest_file.gz")" || { rm -f "$dest_file.gz"; exit 1; }
+  fi
   if [ "$status" = 404 ]; then
     # A pointing build that has not been published yet. Positions still work without it.
-    rm -f "$dest_file.part"
-    echo "  [missing] $local_name is not in the pinned hosted build: $url" >&2
+    rm -f "$dest_file.gz"
+    echo "  [missing] $local_name is not in the pinned hosted build: ${url:-no build is pinned}" >&2
     continue
   fi
-  [ "$status" = 200 ] || { rm -f "$dest_file.part"; echo "$url: HTTP $status" >&2; exit 1; }
+  [ "$status" = 200 ] || { rm -f "$dest_file.gz"; echo "$url: HTTP $status" >&2; exit 1; }
+  gunzip -c "$dest_file.gz" > "$dest_file.part" || { rm -f "$dest_file.gz" "$dest_file.part"; echo "$url is not a gzip file" >&2; exit 1; }
+  rm -f "$dest_file.gz"
   check "$dest_file.part" "$sha256" DAF/CK || { rm -f "$dest_file.part"; exit 1; }
   mv "$dest_file.part" "$dest_file"
 done <<< "$pointing"

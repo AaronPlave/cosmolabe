@@ -1,6 +1,7 @@
 # Coverage-indexed kernel residency (#440)
 
-Status: **experimental, opt-in per catalog.** Catalogs without a
+Status: **opt-in per catalog**, used by Cassini Full Mission and
+[Europa Clipper](europa-clipper.md#loading-by-time). Catalogs without a
 `kernelStreaming` block are loaded exactly as before (`buildSceneSpice`
 furnishes every kernel). Cassini Full Mission covers 1997-10-15 to 2017-09-15
 and streams an immutable, prepared dataset derived from NAIF's PDS archive.
@@ -545,12 +546,12 @@ Suggested order for the integration PR:
    warm load, peak JS and WASM memory in the main thread and the workers,
    commit hitches, and seek latency.
 
-Full-tour Clipper (#410) was not measured: its kernels are not fetched here and
-its full-tour sources are not pinned yet. Its reference trajectory is one ~44 MB
-SPK spanning 2024–2034. Under the span rule that file is `temporal` next to
-de440s, but it covers every epoch of the tour, so it is always required: it
-saves nothing. Clipper's payoff would come from time-windowed reconstructed SPKs
-and attitude CKs, once #410 pins them.
+The full Europa Clipper mission (#410) needed one more step. Its reference
+trajectory is a single 46 MB SPK from 2024 to 2034, so it is required at every
+epoch and streaming it whole saves nothing. `scripts/lib/spk-split.mjs` cuts such a
+file by time with CSPICE's `spksub_c`, which copies the original records, and the
+pieces take the file's place in the furnish order. See
+[Europa Clipper](europa-clipper.md#loading-by-time).
 
 ## Fourth review: trajectory extents and streamed analysis
 

@@ -1,12 +1,13 @@
 /**
- * What the Europa Clipper catalog takes from measured kernels (#410): the kernel
- * list, the spacecraft's window, arcs and overview, its solar arrays, the
+ * What the Europa Clipper catalog takes from measured kernels (#410): the
+ * streaming block, the spacecraft's window, arcs and overview, its solar arrays, the
  * activity records, the timed viewpoints and the opening view. Everything else
  * in the file is written by hand.
  */
 import { union } from './clipper-attitude.mjs';
 import { nextAfter } from './clipper-audit.mjs';
 import { overviewPieces } from './clipper-overview.mjs';
+import { streamingBlock } from './clipper-streaming.mjs';
 
 const SPACECRAFT = 'Europa Clipper';
 const MISSION = 'Europa Clipper';
@@ -21,12 +22,12 @@ const TRAIL = { color: '#66ccff', fade: 0.5, visible: true };
 const CRUISE_TRAIL = { ...TRAIL, duration: '1y' };
 /**
  * A few orbits: long enough to read the path, short enough to see one encounter.
- * One arc holds the whole tour, so it needs finer sampling and more points than the
- * defaults to stay on the path at flybys as low as 25 km. The renderer reads
- * cacheToleranceKm as a fraction of the chord, not as kilometers: that alone kept a
- * 27,000 km chord 13 km off the path at G01, so the limit in kilometers goes with it.
+ * It needs finer sampling than the default to stay on the path at flybys as low as
+ * 25 km. The renderer reads cacheToleranceKm as a fraction of the chord, not as
+ * kilometers: that alone kept a 27,000 km chord 13 km off the path at G01, so the
+ * limit in kilometers goes with it.
  */
-export const TOUR_TRAIL = { ...TRAIL, duration: '45d', lead: '15d', cacheToleranceKm: 0.0005, cacheMaxDeviationKm: 5, cachePoints: 300_000 };
+export const TOUR_TRAIL = { ...TRAIL, duration: '45d', lead: '15d', cacheToleranceKm: 0.0005, cacheMaxDeviationKm: 5 };
 /**
  * No pointing kernel describes the tour. NAIF's frame kernel defines this frame
  * for animation: the instrument side (+Y) faces Europa. Instruments are pointed
@@ -214,29 +215,21 @@ function offset(seconds) {
 
 /**
  * A new catalog object with the measured parts replaced.
- * @param built  `audit`, `kernels` (furnished trajectories in load order), `text`
- *   (clock, frame and instrument kernels), `attitude` (report or null), `tour`
+ * @param built  `audit`, `attitude` (report or null), `tour`
  */
-export function applyAudit(catalog, { audit, kernels, text, attitude = null, tour = null }, utc) {
+export function applyAudit(catalog, { audit, attitude = null, tour = null }, utc) {
   const arrival = audit.arrival;
   const encounters = nameEncounters(audit.encounters);
   const views = viewpoints(encounters, audit.start, arrival, utc);
   const aim = pointing(audit, attitude);
   const illustrativeFrom = Math.max(arrival, aim.end > arrival ? nextAfter(aim.end, 1) : arrival);
   const opening = encounters.find(e => e.body === 'Europa' && e.listed);
-  const label = k => k.kind === 'reference' ? 'Reference trajectory and Jupiter system' : `Trajectory ${k.solution} (${k.kind})`;
-  const generated = k => typeof k === 'object' ? /\/((ref_)?trj_[^/]*\.bsp|clipper-attitude-[a-z]+\.bc)$/.test(k.url) : /\/(clipper_[^/]*\.(tf|ti)|europaclipper_\d+\.tsc)$/.test(k);
+  // The manifest is the only list of kernels.
+  const { spiceKernels: _kernels, require: _base, items: _items, activities: _activities, ...head } = catalog;
   return {
-    ...catalog,
+    ...head,
     ...(opening ? { defaultTime: utc(opening.et), defaultViewpoint: views.at.get(opening.id) } : {}),
-    spiceKernels: [
-      ...text.map(k => `kernels/europa-clipper/${k.name}`),
-      ...catalog.spiceKernels.filter(k => !generated(k)),
-      ...kernels.map(k => ({ url: `kernels/europa-clipper/${k.name}`, label: label(k), size: k.size })),
-      // Flown pointing last, so it wins at the instant where the plan takes over.
-      ...(attitude ? ['planned', 'flown'].map(kind => ({ url: `kernels/europa-clipper/${attitude.outputs[kind].name}`, label: `${kind === 'flown' ? 'Flown' : 'Planned'} pointing, reduced`, size: attitude.outputs[kind].bytes })) : []),
-    ],
-    activities: activities({ audit, encounters, at: views.at, aim, attitude, tour, utc }),
+    kernelStreaming: streamingBlock(JUPITER_ARRIVAL),
     items: [
       ...views.out,
       ...catalog.items.filter(i => !(i.type === 'Viewpoint' && i.time)).map(i => i.name !== SPACECRAFT ? i : {
@@ -245,6 +238,7 @@ export function applyAudit(catalog, { audit, kernels, text, attitude = null, tou
         items: [...i.items.filter(x => !x.attached), ...['+', '-'].map(side => solarArray(side, audit, illustrativeFrom))],
       }),
     ],
+    activities: activities({ audit, encounters, at: views.at, aim, attitude, tour, utc }),
   };
 }
 

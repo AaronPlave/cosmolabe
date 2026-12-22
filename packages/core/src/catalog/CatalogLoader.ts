@@ -123,7 +123,6 @@ export interface TrajectoryPlotSpec {
   sampleInterval?: string;
   cacheToleranceKm?: number;
   cacheMaxDeviationKm?: number;
-  cachePoints?: number;
   timelineLabel?: string;
   duration?: string;
   lead?: string;
@@ -1813,10 +1812,6 @@ export class CatalogLoader {
       const limit = spec.cacheMaxDeviationKm;
       if (!(limit > 0) || !Number.isFinite(limit)) throw new Error('trajectoryPlot.cacheMaxDeviationKm must be finite and positive');
       config.cacheMaxDeviationKm = limit;
-    }
-    if (spec.cachePoints != null) {
-      if (!Number.isInteger(spec.cachePoints) || spec.cachePoints < 1000 || spec.cachePoints > 500_000) throw new Error('trajectoryPlot.cachePoints must be a whole number from 1000 to 500000');
-      config.cachePoints = spec.cachePoints;
     }
     if (spec.duration != null) config.duration = parseValueWithUnit(spec.duration, 0);
     if (spec.lead != null) config.lead = parseValueWithUnit(spec.lead, 0);

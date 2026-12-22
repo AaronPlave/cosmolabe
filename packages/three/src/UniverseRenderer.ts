@@ -6075,7 +6075,7 @@ export class UniverseRenderer {
               })).filter(({ start, end }) => end > start));
             }
             const cache = coverageWindows.length === 0 ? null : TrajectoryCache.build(cacheResolver, trajStart, trajEnd, {
-              maxPoints: plotCfg.cachePoints ?? 100_000,
+              maxPoints: 100_000,
               alignCoarseGrid: samples !== null,
               deviationThreshold: plotCfg.cacheToleranceKm,
               maxDeviationKm: plotCfg.cacheMaxDeviationKm,
