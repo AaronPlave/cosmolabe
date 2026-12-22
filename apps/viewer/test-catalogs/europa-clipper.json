@@ -15,8 +15,9 @@
     "kernels/europa-clipper/clipper_ethemis_v06.ti",
     "kernels/europa-clipper/clipper_mise_v05.ti",
     "kernels/europa-clipper/clipper_uvs_v07.ti",
+    "models/clipper-illustrative-frames.tf",
     {
-      "url": "kernels/europa-clipper/ref_trj_scpse.bsp",
+      "url": "kernels/europa-clipper/ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
       "label": "Reference trajectory and Jupiter system",
       "size": 46451712
     },
@@ -228,7 +229,7 @@
       "name": "Track Clipper",
       "type": "Viewpoint",
       "center": "Europa Clipper",
-      "distance": 0.01,
+      "distance": 0.06,
       "latitude": 20,
       "longitude": 0
     },
@@ -500,7 +501,7 @@
       "class": "spacecraft",
       "naifId": -159,
       "center": "Sun",
-      "description": "Position comes from NAIF navigation solutions where one exists and from the reference trajectory otherwise; Body Info names the file in force. No attitude kernel is loaded. During the cruise the spacecraft is a position marker. In the Jupiter tour the model is turned to face Europa as an illustration, so instrument cones do not show planned or actual observations.",
+      "description": "Position comes from NAIF navigation solutions where one exists and from the planned reference trajectory otherwise. Pointing comes from NAIF's flown and planned pointing files, reduced for display; the timeline shows which applies. No pointing is published for the Jupiter tour, so there the model faces Europa as an illustration and the instrument views are off. EIS NAC and MISE have moving parts whose angles NAIF does not publish, so their views stay off throughout.",
       "trajectoryFrame": "J2000",
       "startTime": 782197783.0723654,
       "endTime": 1094143573.0131,
@@ -977,8 +978,7 @@
       },
       "geometry": {
         "type": "Mesh",
-        "source": "models/clipper_spacecraft.glb",
-        "size": 0.01,
+        "source": "models/clipper-bus.gltf",
         "requireAttitude": true
       },
       "label": {
@@ -1285,7 +1285,7 @@
       "start": 955343541.881,
       "end": 955343541.881,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1310,7 +1310,7 @@
       "start": 972871772.179,
       "end": 972871772.179,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1332,7 +1332,7 @@
       "start": 978436160.915,
       "end": 978436160.915,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1354,7 +1354,7 @@
       "start": 981526647.695,
       "end": 981526647.695,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1376,7 +1376,7 @@
       "start": 983889661.004,
       "end": 983889661.004,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1401,7 +1401,7 @@
       "start": 985658652.613,
       "end": 985658652.613,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1423,7 +1423,7 @@
       "start": 987106571.143,
       "end": 987106571.143,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1445,7 +1445,7 @@
       "start": 988648984.182,
       "end": 988648984.182,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1467,7 +1467,7 @@
       "start": 990925423.255,
       "end": 990925423.255,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1489,7 +1489,7 @@
       "start": 992765124.995,
       "end": 992765124.995,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1511,7 +1511,7 @@
       "start": 994605310.696,
       "end": 994605310.696,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1533,7 +1533,7 @@
       "start": 996446629.344,
       "end": 996446629.344,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1555,7 +1555,7 @@
       "start": 998287959.309,
       "end": 998287959.309,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1577,7 +1577,7 @@
       "start": 1000129259.843,
       "end": 1000129259.843,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1599,7 +1599,7 @@
       "start": 1001970660.568,
       "end": 1001970660.568,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1621,7 +1621,7 @@
       "start": 1003830456.805,
       "end": 1003830456.805,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1646,7 +1646,7 @@
       "start": 1005671955.4,
       "end": 1005671955.4,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1668,7 +1668,7 @@
       "start": 1007513940.968,
       "end": 1007513940.968,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1690,7 +1690,7 @@
       "start": 1011502068.26,
       "end": 1011502068.26,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1712,7 +1712,7 @@
       "start": 1013344200.58,
       "end": 1013344200.58,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1734,7 +1734,7 @@
       "start": 1015185448.206,
       "end": 1015185448.206,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1756,7 +1756,7 @@
       "start": 1017028849.87,
       "end": 1017028849.87,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1778,7 +1778,7 @@
       "start": 1018565420.095,
       "end": 1018565420.095,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1800,7 +1800,7 @@
       "start": 1019822523.866,
       "end": 1019822523.866,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1822,7 +1822,7 @@
       "start": 1021340605.76,
       "end": 1021340605.76,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1844,7 +1844,7 @@
       "start": 1022596930.81,
       "end": 1022596930.81,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1866,7 +1866,7 @@
       "start": 1024114103.75,
       "end": 1024114103.75,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1888,7 +1888,7 @@
       "start": 1025369851.925,
       "end": 1025369851.925,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1910,7 +1910,7 @@
       "start": 1026888120.187,
       "end": 1026888120.187,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1932,7 +1932,7 @@
       "start": 1028146570.853,
       "end": 1028146570.853,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1954,7 +1954,7 @@
       "start": 1029681939.777,
       "end": 1029681939.777,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1976,7 +1976,7 @@
       "start": 1030908509.591,
       "end": 1030908509.591,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -1998,7 +1998,7 @@
       "start": 1033357957.161,
       "end": 1033357957.161,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2023,7 +2023,7 @@
       "start": 1035846806.383,
       "end": 1035846806.383,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2045,7 +2045,7 @@
       "start": 1036656360.416,
       "end": 1036656360.416,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2067,7 +2067,7 @@
       "start": 1038097684.236,
       "end": 1038097684.236,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2089,7 +2089,7 @@
       "start": 1040333045.863,
       "end": 1040333045.863,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2111,7 +2111,7 @@
       "start": 1042160383.714,
       "end": 1042160383.714,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2133,7 +2133,7 @@
       "start": 1047331836.629,
       "end": 1047331836.629,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2155,7 +2155,7 @@
       "start": 1049473599.642,
       "end": 1049473599.642,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2177,7 +2177,7 @@
       "start": 1051639140.664,
       "end": 1051639140.664,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2199,7 +2199,7 @@
       "start": 1053080658.552,
       "end": 1053080658.552,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2221,7 +2221,7 @@
       "start": 1054094698.239,
       "end": 1054094698.239,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2243,7 +2243,7 @@
       "start": 1055651142.116,
       "end": 1055651142.116,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2265,7 +2265,7 @@
       "start": 1056841214.079,
       "end": 1056841214.079,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2287,7 +2287,7 @@
       "start": 1058399478.575,
       "end": 1058399478.575,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2309,7 +2309,7 @@
       "start": 1059590135.505,
       "end": 1059590135.505,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2331,7 +2331,7 @@
       "start": 1060817772.784,
       "end": 1060817772.784,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2353,7 +2353,7 @@
       "start": 1062045124.497,
       "end": 1062045124.497,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2375,7 +2375,7 @@
       "start": 1063272426.644,
       "end": 1063272426.644,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2397,7 +2397,7 @@
       "start": 1064499706.002,
       "end": 1064499706.002,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2419,7 +2419,7 @@
       "start": 1065726959.102,
       "end": 1065726959.102,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2441,7 +2441,7 @@
       "start": 1066954202.391,
       "end": 1066954202.391,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2463,7 +2463,7 @@
       "start": 1068181170.424,
       "end": 1068181170.424,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2485,7 +2485,7 @@
       "start": 1069403995.456,
       "end": 1069403995.456,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2507,7 +2507,7 @@
       "start": 1071516818.172,
       "end": 1071516818.172,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2529,7 +2529,7 @@
       "start": 1073664984.344,
       "end": 1073664984.344,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2551,7 +2551,7 @@
       "start": 1074890704.299,
       "end": 1074890704.299,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2573,7 +2573,7 @@
       "start": 1076117208.911,
       "end": 1076117208.911,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2595,7 +2595,7 @@
       "start": 1078264887.029,
       "end": 1078264887.029,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2617,7 +2617,7 @@
       "start": 1080412345.701,
       "end": 1080412345.701,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2639,7 +2639,7 @@
       "start": 1081638816.051,
       "end": 1081638816.051,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2661,7 +2661,7 @@
       "start": 1082866028.902,
       "end": 1082866028.902,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2683,7 +2683,7 @@
       "start": 1084092386.488,
       "end": 1084092386.488,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2705,7 +2705,7 @@
       "start": 1085319600.055,
       "end": 1085319600.055,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2727,7 +2727,7 @@
       "start": 1086546967.459,
       "end": 1086546967.459,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2749,7 +2749,7 @@
       "start": 1087774374.074,
       "end": 1087774374.074,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2771,7 +2771,7 @@
       "start": 1089001806.77,
       "end": 1089001806.77,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -2793,7 +2793,7 @@
       "start": 1090251125.875,
       "end": 1090251125.875,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "scripts/europa-clipper-kernels.json",
         "authority": "estimated",
         "timing": "estimated",
@@ -3365,7 +3365,7 @@
       "start": 861192069.1856183,
       "end": 1094143573.0131,
       "provenance": {
-        "source": "ref_trj_scpse.bsp",
+        "source": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
         "version": "reference",
         "authority": "estimated",
         "timing": "exact",

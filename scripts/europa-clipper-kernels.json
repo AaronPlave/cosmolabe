@@ -1,6 +1,43 @@
 {
   "source": "https://naif.jpl.nasa.gov/pub/naif/EUROPACLIPPER/kernels/spk/",
   "listed": "2026-12-22",
+  "text": [
+    {
+      "name": "clipper_v16.tf",
+      "directory": "fk",
+      "sha256": "da36732b42acaca2644d4fea9db1d9358c9da4082cdfaf9be95dddec6a3dc94a"
+    },
+    {
+      "name": "clipper_dyn_v06.tf",
+      "directory": "fk",
+      "sha256": "8e29ed18827ae4b11826b0fbafeb6b79de85c1913c12dc726a0c2734c5b36f4a"
+    },
+    {
+      "name": "europaclipper_00227.tsc",
+      "directory": "sclk",
+      "sha256": "586879eb41deaeba8a484f997278bc166bd544a2dfc697e9f120e726378c2a76"
+    },
+    {
+      "name": "clipper_eis_v06.ti",
+      "directory": "ik",
+      "sha256": "a2d7c5528f46f5bd5bc04f6f948763605f6ae14ba2a3aac13bc4afdc59fedd06"
+    },
+    {
+      "name": "clipper_ethemis_v06.ti",
+      "directory": "ik",
+      "sha256": "3d79b5ce9e9fe8831d9f27a1b5b62c6934802a1622846e47d9dd22b7db766951"
+    },
+    {
+      "name": "clipper_mise_v05.ti",
+      "directory": "ik",
+      "sha256": "23b9bb44fd63f27c3dd4913f37dee0d161ec1f37bd635f3e78f26e0f0c8ce409"
+    },
+    {
+      "name": "clipper_uvs_v07.ti",
+      "directory": "ik",
+      "sha256": "4bc4116eadefa7be78c2666428c24f5ae1808127388cd47920e321b2355fe6bd"
+    }
+  ],
   "trajectories": [
     {
       "name": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",

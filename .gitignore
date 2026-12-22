@@ -31,7 +31,8 @@ apps/viewer/test-catalogs/kernels/codes_300ast_20100725.bsp
 apps/viewer/test-catalogs/kernels/mar099s.bsp
 apps/viewer/test-catalogs/kernels/jup348.bsp
 apps/viewer/test-catalogs/kernels/sat459.bsp
-apps/viewer/test-catalogs/kernels/europa-clipper/ref_trj_scpse.bsp
+apps/viewer/test-catalogs/kernels/europa-clipper/*.bsp
+apps/viewer/test-catalogs/kernels/europa-clipper/*.bc
 apps/viewer/test-catalogs/kernels/msl/mar099s.bsp
 apps/viewer/test-catalogs/kernels/psyche/
 apps/viewer/test-catalogs/kernels/voyager/

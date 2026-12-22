@@ -374,7 +374,7 @@ describe('upstream resolution from the real fetch scripts', () => {
     for (const path of [
       'kernels/cassini/040629AP_SCPSE_04179_04185.bsp',
       'kernels/cassini/04183_04185ra.bc',
-      'kernels/europa-clipper/ref_trj_scpse.bsp',
+      'kernels/europa-clipper/ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp',
       'kernels/msl/mar099s.bsp',
       'kernels/msl/msl_ls_ops120808_iau2000_v1.bsp',
       'kernels/msl/msl_surf_rover_loc_0000_2003_v1.bsp',

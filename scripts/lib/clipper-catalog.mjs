@@ -1,7 +1,8 @@
 /**
- * What the Europa Clipper catalog takes from the kernel measurement (#410): the
- * trajectory kernels, the spacecraft's window and arcs, the activity records and
- * the timed viewpoints. Everything else in the file is written by hand.
+ * What the Europa Clipper catalog takes from measured kernels (#410): the kernel
+ * list, the spacecraft's window, arcs and overview, its solar arrays, the
+ * activity records, the timed viewpoints and the opening view. Everything else
+ * in the file is written by hand.
  */
 import { nextAfter } from './clipper-audit.mjs';
 
@@ -9,41 +10,86 @@ const SPACECRAFT = 'Europa Clipper';
 const MISSION = 'Europa Clipper';
 /** The trail switches from heliocentric to Jupiter-relative here, six weeks before orbit insertion. */
 export const JUPITER_ARRIVAL = '2030-03-01T00:00:00';
+/** Position steps above this are listed on the timeline in their own right. */
+const NOTABLE_STEP_KM = 1000;
 
-const TRAIL = { color: '#66ccff', fade: 0.5, duration: '1y', visible: true };
-/** No attitude kernel describes the tour. The mesh faces Europa so the instrument cones have something to show. */
-const ILLUSTRATIVE = { type: 'Nadir', target: '-159', center: '502' };
+const TRAIL = { color: '#66ccff', fade: 0.5, visible: true };
+const CRUISE_TRAIL = { ...TRAIL, duration: '1y' };
+/** A few orbits: long enough to read the path, short enough to see one encounter. */
+const TOUR_TRAIL = { ...TRAIL, duration: '45d', lead: '15d' };
+/**
+ * No pointing kernel describes the tour. NAIF's frame kernel defines this frame
+ * for animation: the instrument side (+Y) faces Europa. Instruments are pointed
+ * by SPICE and stay hidden, because this is not the spacecraft's attitude.
+ */
+const ILLUSTRATIVE = { type: 'Spice', bodyFrame: 'EUROPAM_CG_E_POLE_NADIR', inertialFrame: 'J2000' };
+const OVERVIEW = {
+  label: 'Whole mission path, sampled from the kernels for display',
+  frame: 'J2000',
+  segments: [
+    { center: 'Sun', trajectory: { type: 'InterpolatedStates', source: 'data/europa-clipper-overview/cruise.xyzv' }, fadeNear: 20_000 },
+    { center: 'Jupiter', trajectory: { type: 'InterpolatedStates', source: 'data/europa-clipper-overview/tour.xyzv' }, fadeNear: 2_000, showBeyond: 3_000_000 },
+  ],
+  color: [0.4, 0.8, 1], opacity: 0.3,
+};
 
 const NASA = 'https://science.nasa.gov/mission/europa-clipper/';
 const round = (x, digits) => Number(x.toFixed(digits));
-const phase = (id, name, start, end, extra) => ({
-  version: 1, id: `clipper:${id}`, name, kind: start === end ? 'other' : 'phase', vehicle: SPACECRAFT, mission: MISSION,
-  temporality: start === end ? 'instant' : 'interval', timeSystem: 'UTC', start, end, ...extra,
-});
+const km = x => Math.round(x).toLocaleString('en-US');
 
-/** The arcs around one source piece, split where the center changes. */
-function arcsFor(source, arrival) {
-  const arc = (start, end, tour) => ({
-    description: `${source.label}${tour ? ' · attitude is illustrative, facing Europa' : ''}`,
-    center: tour ? 'Jupiter' : 'Sun', startTime: start, endTime: end,
-    trajectory: { type: 'Spice', target: '-159', center: tour ? 'JUPITER' : 'SUN' },
-    ...(tour ? { rotationModel: ILLUSTRATIVE } : {}),
-    trajectoryPlot: TRAIL,
-  });
-  if (source.end < arrival) return [arc(source.start, source.end, false)];
-  if (source.start >= arrival) return [arc(source.start, source.end, true)];
-  return [arc(source.start, nextAfter(arrival, -1), false), arc(arrival, source.end, true)];
-}
-
-/** Encounters numbered per body, in time order. */
+/** Names and IDs: mission designations where the published tour has the encounter. */
 export function nameEncounters(encounters) {
   const count = new Map();
   return encounters.map(e => {
+    if (e.designation) return { ...e, listed: true, id: `clipper:${e.designation.toLowerCase()}`, name: `${e.body} flyby ${e.designation}` };
+    if (e.body === 'Mars' || e.body === 'Earth') return { ...e, listed: true, id: `clipper:${e.body.toLowerCase()}-assist`, name: `${e.body} gravity assist` };
     const n = (count.get(e.body) ?? 0) + 1;
     count.set(e.body, n);
-    const assist = e.body === 'Mars' || e.body === 'Earth';
-    return { ...e, id: `clipper:${e.body.toLowerCase()}-${n}`, name: assist ? `${e.body} gravity assist` : `${e.body} flyby ${n}` };
+    return { ...e, listed: false, id: `clipper:${e.body.toLowerCase()}-approach-${n}`, name: `${e.body} distant approach ${n}` };
   });
+}
+
+/** Where pointing comes from, in time order. `attitude` is the attitude report, or null before one is built. */
+function pointing(audit, attitude) {
+  const spans = kind => attitude?.coverage[kind].bus.spans ?? [];
+  const flown = spans('flown'), planned = spans('planned');
+  const clip = list => list.map(([a, b]) => [Math.max(a, audit.start), Math.min(b, audit.end)]).filter(([a, b]) => b > a);
+  return { flown: clip(flown), planned: clip(planned), end: Math.min(audit.end, Math.max(-Infinity, ...flown.map(s => s[1]), ...planned.map(s => s[1]))) };
+}
+
+/** The arcs around one source piece, split where the center or the attitude model changes. */
+function arcsFor(source, arrival, illustrativeFrom) {
+  const cuts = [arrival, illustrativeFrom].filter(t => t > source.start && t <= source.end).sort((a, b) => a - b);
+  const starts = [source.start, ...new Set(cuts)];
+  return starts.map((start, i) => {
+    const tour = start >= arrival, illustrative = start >= illustrativeFrom;
+    const step = i === 0 && source.stepKm >= NOTABLE_STEP_KM ? ` · starts ${km(source.stepKm)} km from ${source.stepFrom}` : '';
+    return {
+      description: `${source.label}${step}${illustrative ? ' · attitude is illustrative, facing Europa' : ''}`,
+      center: tour ? 'Jupiter' : 'Sun', startTime: start, endTime: i + 1 < starts.length ? nextAfter(starts[i + 1], -1) : source.end,
+      trajectory: { type: 'Spice', target: '-159', center: tour ? 'JUPITER' : 'SUN' },
+      ...(illustrative ? { rotationModel: ILLUSTRATIVE } : {}),
+      trajectoryPlot: tour ? TOUR_TRAIL : CRUISE_TRAIL,
+    };
+  });
+}
+
+function solarArray(side, audit, illustrativeFrom) {
+  const frame = `EUROPAM_SA${side}X`;
+  const trajectory = { type: 'FixedPoint', position: [0, 0, 0.00176] };
+  const arc = (startTime, endTime, rotationModel) => ({ startTime, endTime, trajectoryFrame: { type: 'BodyFixed', body: SPACECRAFT }, trajectory, rotationModel });
+  return {
+    name: `Europa Clipper ${side}X solar array`, class: 'spacecraft', attached: true,
+    description: 'Turns with NAIF array pointing where it exists, and sits in the frame kernel’s zero position through gaps in it. In the Jupiter tour the array angle is illustrative.',
+    trajectoryFrame: { type: 'BodyFixed', body: SPACECRAFT },
+    arcs: [
+      arc(audit.start, nextAfter(illustrativeFrom, -1), { type: 'Spice', bodyFrame: frame, inertialFrame: 'J2000', fallbackFrame: 'EUROPAM_SA_BASE' }),
+      arc(illustrativeFrom, audit.end, { type: 'Spice', bodyFrame: 'COSMOLABE_CLIPPER_ARRAYS', inertialFrame: 'J2000' }),
+    ],
+    geometry: { type: 'Mesh', source: `models/clipper-array-${side === '+' ? 'plus' : 'minus'}-x.gltf`, requireAttitude: true },
+    label: { visible: false },
+    trajectoryPlot: { visible: false },
+  };
 }
 
 function viewpoints(encounters, start, arrival, utc) {
@@ -59,76 +105,121 @@ function viewpoints(encounters, start, arrival, utc) {
   for (const body of ['Mars', 'Earth']) visit(encounters.find(e => e.body === body), `${body} gravity assist`, 40_000);
   add('Cruise to Jupiter', 'Sun', 1_800_000_000, 60, 0, arrival - 600 * 86400);
   add('Jupiter arrival', 'Jupiter', 4_000_000, 25, -30, arrival + 41 * 86400);
-  const europa = encounters.filter(e => e.body === 'Europa');
+  const listed = body => encounters.filter(e => e.body === body && e.listed);
+  const europa = listed('Europa');
   visit(europa[0], 'First Europa flyby', 8_000);
-  if (europa.length) visit(europa.reduce((a, b) => b.altitudeKm < a.altitudeKm ? b : a), 'Closest Europa flyby', 8_000);
-  for (const body of ['Ganymede', 'Callisto']) visit(encounters.find(e => e.body === body), `First ${body} flyby`, 12_000);
+  if (europa.length) {
+    visit(europa.reduce((a, b) => b.altitudeKm < a.altitudeKm ? b : a), 'Closest Europa flyby', 8_000);
+    add('Tour overview', 'Jupiter', 9_000_000, 60, 0, europa[Math.floor(europa.length / 2)].et);
+  }
+  for (const body of ['Ganymede', 'Callisto']) visit(listed(body)[0], `First ${body} flyby`, 12_000);
   return { out: out.sort((a, b) => a.time.localeCompare(b.time)), at };
 }
 
-function activities(audit, encounters, at, utc) {
+const record = (id, name, kind, start, end, extra) => ({
+  version: 1, id: `clipper:${id}`, name, kind, vehicle: SPACECRAFT, mission: MISSION,
+  temporality: start === end ? 'instant' : 'interval', timeSystem: typeof start === 'number' ? 'ET' : 'UTC', start, end, ...extra,
+});
+
+function activities({ audit, encounters, at, aim, attitude, tour, utc }) {
   const authored = limitations => ({ source: NASA, version: '2026-12', authority: 'authored', timing: 'estimated', limitations });
-  const start = utc(nextAfter(audit.start, 1), 3), end = utc(nextAfter(audit.end, -1), 0);
-  const jupiter = '2030-04-11T00:00:00Z';
+  const flown = s => s.status === 'reconstructed' || s.status === 'navigation';
+  const phase = (id, name, start, end, extra) => record(id, name, start === end ? 'other' : 'phase', start, end, { group: 'Mission phases', ...extra });
+  const orbit = audit.insertion;
+  const first = utc(nextAfter(audit.start, 1), 0).slice(11, 16);
+  const aimAt = et => aim.flown.some(([a, b]) => et >= a && et <= b) ? 'Pointing comes from flown data.'
+    : aim.planned.some(([a, b]) => et >= a && et <= b) ? 'Pointing is planned, not flown.' : 'No pointing is published for this time.';
   return [
-    phase('launch', 'Launch', '2024-10-14T16:06:00Z', '2024-10-14T16:06:00Z', { body: 'Earth', group: 'Mission phases',
-      provenance: authored('Reported liftoff. The first position in the trajectory kernels is later, after separation.') }),
-    phase('cruise', 'Interplanetary cruise', start, jupiter, { body: 'Sun', group: 'Mission phases', showInSummary: false,
-      provenance: authored('From the first kernel state to the planned arrival date.') }),
-    phase('insertion', 'Jupiter orbit insertion (planned)', jupiter, jupiter, { body: 'Jupiter', group: 'Mission phases',
+    phase('launch', `Launch (positions start at ${first} UTC)`, '2024-10-14T16:06:00Z', '2024-10-14T16:06:00Z', { body: 'Earth',
+      provenance: authored(`Reported liftoff. NAIF’s first position is at ${first} UTC, after separation, so there is no spacecraft to show at this moment.`) }),
+    phase('first-position', 'First published position', audit.start, audit.start, { body: 'Earth', showInSummary: false,
+      provenance: { source: audit.sources[0].file, version: audit.sources[0].solution ?? 'reference', authority: 'estimated', timing: 'exact', limitations: 'The start of the first trajectory file. Not a mission event.' } }),
+    phase('cruise', 'Interplanetary cruise', audit.start, orbit, { body: 'Sun', showInSummary: false,
+      provenance: authored('From the first published position to the planned arrival date.') }),
+    phase('insertion', 'Jupiter orbit insertion (planned)', orbit, orbit, { body: 'Jupiter',
       provenance: { ...authored('Planned arrival date, published to the day. Not the burn time.'), uncertaintySeconds: 86400 } }),
-    phase('tour', 'Jupiter tour (planned)', jupiter, end, { body: 'Jupiter', group: 'Mission phases', showInSummary: false,
-      provenance: authored('From the planned arrival date to the end of the reference trajectory. The tour has not been flown.') }),
-    ...encounters.map(e => {
-      const flown = e.status === 'reconstructed' || e.status === 'navigation';
-      return {
-        version: 1, id: e.id, name: flown ? e.name : `${e.name} (planned)`, kind: 'flyby', vehicle: SPACECRAFT, body: e.body, target: e.body,
-        mission: MISSION, group: 'Encounters', temporality: 'instant', timeSystem: 'ET', start: round(e.et, 3), end: round(e.et, 3),
-        provenance: {
-          source: e.file, version: 'scripts/europa-clipper-kernels.json', authority: flown ? 'observed' : 'estimated', timing: flown ? 'exact' : 'estimated',
-          limitations: `Closest approach computed from this kernel, without light time: ${round(e.altitudeKm, e.altitudeKm < 100 ? 1 : 0)} km above the reference spheroid ` +
-            `at ${round(e.speedKms, 1)} km/s. ${flown ? '' : 'Planned trajectory, not flown. '}Flybys are counted from the trajectory; the numbers are not mission designations.`,
-          ...(flown ? { uncertaintySeconds: 1 } : {}),
-        },
-        ...(at.has(e.id) ? { references: { viewpoint: at.get(e.id) } } : {}),
-      };
-    }),
-    ...audit.sources.map((s, i) => ({
-      version: 1, id: `clipper:source:${i + 1}`, name: s.label.replace(/^NAIF /, ''), kind: 'other', vehicle: SPACECRAFT, body: 'Sun', mission: MISSION,
-      group: 'Trajectory source', showInSummary: false, temporality: 'interval', timeSystem: 'ET', start: s.start, end: s.end,
+    phase('tour', 'Jupiter tour (planned)', orbit, audit.end, { body: 'Jupiter', showInSummary: false,
+      provenance: authored('From the planned arrival date to the last position in the reference trajectory. The tour has not been flown.') }),
+    ...encounters.filter(e => e.listed).map(e => record(e.id.replace('clipper:', ''), flown(e) ? e.name : `${e.name} (planned)`, 'flyby', round(e.et, 3), round(e.et, 3), {
+      body: e.body, target: e.body, group: 'Encounters',
       provenance: {
-        source: s.file, version: s.solution ?? 'reference', authority: s.status === 'reconstructed' || s.status === 'navigation' ? 'observed' : 'estimated', timing: 'exact',
-        limitations: 'Which NAIF file supplies the position over this span. It does not describe attitude or observations.',
+        source: e.file, version: 'scripts/europa-clipper-kernels.json', authority: 'estimated', timing: 'estimated',
+        limitations: `${flown(e) ? '' : 'Planned trajectory, not flown. '}Computed closest approach, without light time: ${round(e.altitudeKm, e.altitudeKm < 100 ? 1 : 0)} km above the reference spheroid ` +
+          `at ${round(e.speedKms, 1)} km/s. The kernel gives no navigation uncertainty. ` +
+          (e.designation ? `The published tour design has ${e.designation} ${offset(e.publishedOffsetSeconds)}. ` : '') + aimAt(e.et),
       },
+      ...(at.has(e.id) ? { references: { viewpoint: at.get(e.id) } } : {}),
     })),
+    ...(audit.finish ? [phase('impact', 'Ganymede impact and end of the design (planned)', audit.end, audit.end, { body: 'Ganymede', target: 'Ganymede',
+      provenance: { source: tour.url, version: tour.table, authority: 'authored', timing: 'estimated',
+        limitations: `Planned disposal, not flown. The kernel ends ${round(audit.finish.altitudeKm, 1)} km above Ganymede’s reference spheroid.` } })] : []),
+    ...audit.sources.flatMap((s, i) => [
+      ...(s.stepKm >= NOTABLE_STEP_KM ? [record(`step:${i + 1}`, `Trajectory source change: position steps ${km(s.stepKm)} km`, 'other', s.start, s.start, {
+        body: 'Sun', group: 'Trajectory source',
+        provenance: { source: s.file, version: s.solution ?? 'reference', authority: 'estimated', timing: 'exact',
+          limitations: `${s.stepFrom} ends here and the next file does not start from the same state. The spacecraft does not move; the two solutions differ.` } })] : []),
+      record(`source:${i + 1}`, s.label.replace(/^NAIF /, ''), 'other', s.start, s.end, {
+        body: 'Sun', group: 'Trajectory source', showInSummary: false,
+        provenance: { source: s.file, version: s.solution ?? 'reference', authority: 'estimated', timing: 'exact',
+          limitations: 'Which NAIF file supplies the position over this span.' } }),
+    ]),
+    ...[['flown', 'Flown pointing'], ['planned', 'Planned pointing']].flatMap(([kind, name]) => aim[kind].map(([a, b], i) => record(`pointing:${kind}:${i + 1}`, name, 'other', a, b, {
+      body: 'Sun', group: 'Pointing source', showInSummary: false,
+      provenance: { source: attitude.outputs[kind].name, version: attitude.listed, authority: 'estimated', timing: 'exact',
+        limitations: `Spacecraft and solar array pointing, reduced from NAIF’s files to within ${attitude.limits.busDegrees}° for the spacecraft.` } }))),
+    ...(aim.end < audit.end ? [record('pointing:none', 'No published pointing', 'other', Math.max(aim.end, audit.start), audit.end, {
+      body: 'Sun', group: 'Pointing source', showInSummary: false,
+      provenance: { source: 'https://naif.jpl.nasa.gov/pub/naif/EUROPACLIPPER/kernels/ck/', version: attitude?.listed ?? audit.listed, authority: 'estimated', timing: 'exact',
+        limitations: 'In the Jupiter tour the model faces Europa as an illustration, and instrument views are off.' } })] : []),
   ];
 }
 
-/** A new catalog object with the measured parts replaced. `kernels` are the furnished trajectories in load order. */
-export function applyAudit(catalog, audit, kernels, utc) {
+function offset(seconds) {
+  const s = Math.abs(seconds);
+  if (s < 1) return 'within a second of this time';
+  return `${s < 120 ? `${round(s, 1)} seconds` : `${round(s / 60, 1)} minutes`} ${seconds > 0 ? 'earlier' : 'later'}`;
+}
+
+/**
+ * A new catalog object with the measured parts replaced.
+ * @param built  `audit`, `kernels` (furnished trajectories in load order), `text`
+ *   (clock, frame and instrument kernels), `attitude` (report or null), `tour`
+ */
+export function applyAudit(catalog, { audit, kernels, text, attitude = null, tour = null }, utc) {
   const arrival = audit.arrival;
   const encounters = nameEncounters(audit.encounters);
   const views = viewpoints(encounters, audit.start, arrival, utc);
+  const aim = pointing(audit, attitude);
+  const illustrativeFrom = Math.max(arrival, aim.end > arrival ? nextAfter(aim.end, 1) : arrival);
+  const opening = encounters.find(e => e.body === 'Europa' && e.listed);
   const label = k => k.kind === 'reference' ? 'Reference trajectory and Jupiter system' : `Trajectory ${k.solution} (${k.kind})`;
-  const isTrajectory = k => typeof k === 'object' && /\/(ref_)?trj_[^/]*\.bsp$/.test(k.url);
+  const generated = k => typeof k === 'object' ? /\/((ref_)?trj_[^/]*\.bsp|clipper-attitude-[a-z]+\.bc)$/.test(k.url) : /\/(clipper_[^/]*\.(tf|ti)|europaclipper_\d+\.tsc)$/.test(k);
   return {
     ...catalog,
+    ...(opening ? { defaultTime: utc(opening.et), defaultViewpoint: views.at.get(opening.id) } : {}),
     spiceKernels: [
-      ...catalog.spiceKernels.filter(k => !isTrajectory(k)),
-      ...kernels.map(k => ({ url: `kernels/europa-clipper/${k.local}`, label: label(k), size: k.size })),
+      ...text.map(k => `kernels/europa-clipper/${k.name}`),
+      ...catalog.spiceKernels.filter(k => !generated(k)),
+      ...kernels.map(k => ({ url: `kernels/europa-clipper/${k.name}`, label: label(k), size: k.size })),
+      // Flown pointing last, so it wins at the instant where the plan takes over.
+      ...(attitude ? ['planned', 'flown'].map(kind => ({ url: `kernels/europa-clipper/${attitude.outputs[kind].name}`, label: `${kind === 'flown' ? 'Flown' : 'Planned'} pointing, reduced`, size: attitude.outputs[kind].bytes })) : []),
     ],
-    activities: activities(audit, encounters, views.at, utc),
+    activities: activities({ audit, encounters, at: views.at, aim, attitude, tour, utc }),
     items: [
       ...views.out,
       ...catalog.items.filter(i => !(i.type === 'Viewpoint' && i.time)).map(i => i.name !== SPACECRAFT ? i : {
-        ...i, startTime: audit.start, endTime: audit.end, arcs: audit.sources.flatMap(s => arcsFor(s, arrival)),
+        ...i, startTime: audit.start, endTime: audit.end, arcs: audit.sources.flatMap(s => arcsFor(s, arrival, illustrativeFrom)),
+        trajectoryOverview: OVERVIEW,
+        items: [...i.items.filter(x => !x.attached), ...['+', '-'].map(side => solarArray(side, audit, illustrativeFrom))],
       }),
     ],
   };
 }
 
 /** The compact record of a measurement that goes in docs/validation. */
-export function auditReport(audit, kernels, selection, utc) {
+export function auditReport(audit, { kernels, selection, tour, ephemerides }, utc) {
+  const encounters = nameEncounters(audit.encounters);
+  const count = body => encounters.filter(e => e.body === body && e.designation).length;
   return {
     source: selection.source,
     listed: selection.listed,
@@ -139,8 +230,18 @@ export function auditReport(audit, kernels, selection, utc) {
       at: utc(h.et, 3), from: h.from, to: h.to,
       ...(h.gapSeconds ? { gapSeconds: round(h.gapSeconds, 3) } : { positionKm: round(h.positionKm, 3), velocityMetersPerSecond: round(h.velocityKms * 1000, 4) }),
     })),
-    encounters: nameEncounters(audit.encounters).map(e => ({
+    ephemerides: ephemerides.map(b => ({
+      body: b.name, against: b.against, files: b.files, samples: b.samples, maxPositionKm: Number(b.positionKm.toPrecision(3)), maxVelocityKmPerSecond: Number(b.velocityKms.toPrecision(3)),
+      worstFile: b.worst, sourceChanges: b.steps.count, maxStepKm: Number(b.steps.positionKm.toPrecision(3)),
+    })),
+    publishedTour: tour ? {
+      source: tour.url, table: tour.table, matched: { Europa: count('Europa'), Ganymede: count('Ganymede'), Callisto: count('Callisto') }, missing: audit.unmatchedFlybys,
+      primeMissionEuropaFlybys: tour.primeMissionEuropaFlybys,
+      ...(audit.finish ? { impactOffsetSeconds: round(audit.finish.publishedOffsetSeconds, 3), altitudeAtEndKm: round(audit.finish.altitudeKm, 2) } : {}),
+    } : null,
+    encounters: encounters.map(e => ({
       name: e.name, at: utc(e.et, 1), altitudeKm: round(e.altitudeKm, 1), speedKms: round(e.speedKms, 2), status: e.status,
+      ...(e.designation ? { publishedOffsetSeconds: round(e.publishedOffsetSeconds, 2) } : {}), ...(e.listed ? {} : { inCatalog: false }),
     })),
   };
 }

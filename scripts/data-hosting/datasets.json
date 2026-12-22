@@ -263,6 +263,29 @@
       "fetchScripts": [
         "scripts/fetch-europa-clipper-kernels.sh"
       ],
+      "attribution": "NASA/JPL NAIF Europa Clipper kernels (https://naif.jpl.nasa.gov/naif/). The two clipper-attitude files are derived; the rest are unmodified.",
+      "derivedKernels": {
+        "clipper-attitude-flown.bc": {
+          "sourceUrls": [
+            "https://naif.jpl.nasa.gov/pub/naif/EUROPACLIPPER/kernels/ck/"
+          ],
+          "scripts": [
+            "scripts/build-europa-clipper-attitude.mjs",
+            "scripts/lib/clipper-attitude.mjs",
+            "scripts/europa-clipper-attitude.json"
+          ]
+        },
+        "clipper-attitude-planned.bc": {
+          "sourceUrls": [
+            "https://naif.jpl.nasa.gov/pub/naif/EUROPACLIPPER/kernels/ck/"
+          ],
+          "scripts": [
+            "scripts/build-europa-clipper-attitude.mjs",
+            "scripts/lib/clipper-attitude.mjs",
+            "scripts/europa-clipper-attitude.json"
+          ]
+        }
+      },
       "build": "2026-10-02"
     },
     "kernels/lro": {

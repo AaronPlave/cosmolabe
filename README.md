@@ -63,7 +63,7 @@ See [asset prerequisites](docs/viewer-overview.md#local-setup-and-assets) and
 
 | Example | Explore |
 | --- | --- |
-| [Europa Clipper](docs/europa-clipper.md) | Launch, gravity assists, cruise and the planned Jupiter tour, with instrument FOVs at Europa |
+| [Europa Clipper](docs/europa-clipper.md) | Launch, gravity assists, cruise and the planned Jupiter tour, with flown pointing and every published flyby |
 | Cassini at Saturn | Saturn orbit insertion and 299 archived camera exposures |
 | [OSIRIS-REx at Bennu](docs/osiris-rex.md) | Bennu mapping, Nightingale sampling and the Earth-return capsule |
 | LRO at the Moon | Lunar orbit, terrain and imagery |

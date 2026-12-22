@@ -76,32 +76,74 @@ export function effectiveWindows(windows) {
   return out;
 }
 
+/** Every file that could describe the flown or planned path, lowest precedence first. */
+export function trajectoryCandidates(names) {
+  return names.map(parseTrajectoryName).filter(k => k && !k.alternative).sort(byPrecedence);
+}
+
+/** The window a name claims, to the day, for when the file itself has not been measured. */
+const claimedWindow = k => [[Date.parse(k.begin), Date.parse(k.end)]];
+
 /**
  * The smallest set of files that gives every epoch its best available solution,
- * in load order. Coverage here is only what the names claim; the build measures
- * the files themselves and fails if they disagree in a way that matters.
+ * in load order.
+ *
+ * `coverageOf(name)` returns the spacecraft's measured windows in that file. The
+ * build always passes it: names are rounded to the day and have been wrong, and
+ * a hole in the nominal winner has to be filled by the next best solution, not
+ * silently by the reference. Without it the claimed windows stand in.
  */
-export function selectTrajectories(names) {
-  const parsed = names.map(parseTrajectoryName).filter(k => k && !k.alternative);
-  const reference = parsed.filter(k => k.kind === 'reference')
-    .sort((a, b) => Date.parse(b.end) - Date.parse(a.end) || b.name.localeCompare(a.name))[0];
+export function selectTrajectories(names, coverageOf) {
+  const windowsOf = k => {
+    if (!coverageOf) return claimedWindow(k);
+    const windows = coverageOf(k.name);
+    if (!windows) throw new Error(`${k.name}: coverage was not measured`);
+    return windows;
+  };
+  const candidates = trajectoryCandidates(names).filter(k => windowsOf(k).length);
+  const last = k => Math.max(...windowsOf(k).map(w => w[1]));
+  const reference = candidates.filter(k => k.kind === 'reference').sort((a, b) => last(b) - last(a) || b.name.localeCompare(a.name))[0];
   if (!reference) throw new Error('no reference trajectory in the listing');
+  // One delivery per solution. NAIF has posted one solution under two date
+  // ranges; when the files cover the same time, keep the more modest name.
   const solutions = new Map();
-  // One delivery per solution. NAIF has re-posted a solution under a corrected
-  // date range, so the shorter claim wins: it never promises missing coverage.
-  for (const k of parsed.filter(x => x.kind !== 'reference')) {
+  for (const k of candidates.filter(x => x.kind !== 'reference')) {
     const key = `${k.solution}|${k.product}|${k.begin}`;
     const held = solutions.get(key);
-    if (!held || k.version > held.version || (k.version === held.version && k.end < held.end)) solutions.set(key, k);
+    const gain = held && (k.version - held.version || (coverageOf ? last(k) - last(held) : 0) || Date.parse(held.end) - Date.parse(k.end));
+    if (!held || gain > 0) solutions.set(key, k);
   }
   const ordered = [reference, ...solutions.values()].sort(byPrecedence);
-  const used = new Set(effectiveWindows(ordered.map(k => ({ start: Date.parse(k.begin), end: Date.parse(k.end) }))).map(w => w.source));
+  const windows = ordered.flatMap((k, i) => windowsOf(k).map(([start, end]) => ({ start, end, file: i })));
+  const used = new Set(effectiveWindows(windows).map(w => windows[w.source].file));
   return ordered.filter((_, i) => used.has(i));
 }
 
 /** File names in an Apache directory listing. */
 export function listingNames(html) {
   return [...new Set([...html.matchAll(/href="([^"/?]+\.bsp)"/g)].map(m => decodeURIComponent(m[1])))].sort();
+}
+
+/** File names with NAIF's posting date (`YYYY-MM-DD HH:MM`) in an Apache directory listing. */
+export function listingRows(html) {
+  return [...html.matchAll(/href="([^"/?]+\.[a-z]+)"[^\n]*?(\d{4}-\d\d-\d\d \d\d:\d\d)/g)].map(m => ({ name: decodeURIComponent(m[1]), date: m[2] }));
+}
+
+/** The clock, frame and instrument kernels the catalog loads, by NAIF directory. The highest number is the current one. */
+const TEXT_KERNELS = [
+  ['fk', /^clipper_v(\d+)\.tf$/], ['fk', /^clipper_dyn_v(\d+)\.tf$/], ['sclk', /^europaclipper_(\d+)\.tsc$/],
+  ['ik', /^clipper_eis_v(\d+)\.ti$/], ['ik', /^clipper_ethemis_v(\d+)\.ti$/], ['ik', /^clipper_mise_v(\d+)\.ti$/], ['ik', /^clipper_uvs_v(\d+)\.ti$/],
+];
+export const TEXT_DIRECTORIES = [...new Set(TEXT_KERNELS.map(([d]) => d))];
+
+/** @param listings  names per directory, as `{ fk: [...], sclk: [...], ik: [...] }` */
+export function selectTextKernels(listings) {
+  return TEXT_KERNELS.map(([directory, pattern]) => {
+    const number = name => Number(pattern.exec(name)?.[1] ?? NaN);
+    const name = listings[directory].filter(n => pattern.test(n)).sort((a, b) => number(b) - number(a))[0];
+    if (!name) throw new Error(`no ${pattern} in NAIF's ${directory} listing`);
+    return { name, directory };
+  });
 }
 
 /** The epoch where a navigation solution stops being a fit and becomes a prediction; null for the others. */

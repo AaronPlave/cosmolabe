@@ -6,6 +6,8 @@
 import { cutoffOf, describeSource, effectiveWindows } from './clipper-navigation.mjs';
 
 export const CLIPPER = -159;
+/** Planned orbit insertion, published to the day. */
+const JUPITER_ORBIT = '2030-04-11T00:00:00';
 const DAY = 86400;
 /** No two objects in this mission separate faster than this (km/s), Earth and a retrograde-relative cruise included. */
 const MAX_CLOSING_SPEED = 80;
@@ -40,12 +42,12 @@ const stateOf = (spice, target, et, observer) => {
 };
 
 /** Position and velocity steps where one file hands over to another, and any gap between them. */
-export function handoffs(spice, pieces, body = CLIPPER) {
+export function handoffs(spice, pieces, body = CLIPPER, observer = 10) {
   return pieces.slice(1).map((next, i) => {
     const prev = pieces[i];
     if (next.start > prev.end) return { from: prev.file, to: next.file, et: prev.end, gapSeconds: next.start - prev.end };
     const h = 1e-3;
-    const a = stateOf(spice, body, prev.end - h, 10), b = stateOf(spice, body, next.start + h, 10);
+    const a = stateOf(spice, body, prev.end - h, observer), b = stateOf(spice, body, next.start + h, observer);
     const d = [0, 1, 2].map(k => b[k] - a[k] - (a[k + 3] + b[k + 3]) * h);
     return {
       from: prev.file, to: next.file, et: next.start,
@@ -98,25 +100,101 @@ export function approachGeometry(spice, target, et, body = CLIPPER) {
 }
 
 /**
- * Bodies whose encounters the catalog lists. `within` is the largest center
- * distance that counts. Mars uses its system barycenter, which DE440s carries:
+ * Bodies whose approaches are measured. `within` is the largest center distance
+ * searched, wide enough for every published flyby. Mars uses its system barycenter, which DE440s carries:
  * Phobos and Deimos move it less than a metre from the planet's center.
  */
 export const ENCOUNTER_BODIES = [
   { name: 'Mars', id: 4, surface: 499, within: 50_000 },
   { name: 'Earth', id: 399, surface: 399, within: 100_000 },
-  { name: 'Io', id: 501, surface: 501, within: 20_000 },
-  { name: 'Europa', id: 502, surface: 502, within: 10_000 },
-  { name: 'Ganymede', id: 503, surface: 503, within: 10_000 },
-  { name: 'Callisto', id: 504, surface: 504, within: 10_000 },
+  { name: 'Io', id: 501, surface: 501, within: 50_000 },
+  { name: 'Europa', id: 502, surface: 502, within: 50_000 },
+  { name: 'Ganymede', id: 503, surface: 503, within: 50_000 },
+  { name: 'Callisto', id: 504, surface: 504, within: 50_000 },
 ];
+
+/** ET of a TDB calendar string: ET is TDB seconds past J2000, with no leap seconds. */
+export const etOfTdb = tdb => (Date.parse(`${tdb}Z`) - Date.UTC(2000, 0, 1, 12)) / 1000;
+
+const TOUR_BODIES = { E: 'Europa', G: 'Ganymede', C: 'Callisto' };
+
+/**
+ * Give each computed approach the designation of the published flyby it matches,
+ * and list the published flybys nothing matches. The published tour is an earlier
+ * version of the same design, so a match allows `tolerance` seconds.
+ */
+export function matchTour(encounters, tour, tolerance = 1800) {
+  const out = encounters.map(e => ({ ...e }));
+  const missing = [];
+  for (const [id, tdb] of Object.entries(tour.encounters)) {
+    const et = etOfTdb(tdb);
+    const near = out.filter(e => e.body === TOUR_BODIES[id[0]] && Math.abs(e.et - et) <= tolerance);
+    if (near.length !== 1 || near[0].designation) { missing.push(id); continue; }
+    near[0].designation = id;
+    near[0].publishedOffsetSeconds = near[0].et - et;
+  }
+  return { encounters: out, missing };
+}
+
+/**
+ * The planets and moons each trajectory file carries, against an independent
+ * source: DE440s for the planets and the Moon, the reference trajectory for the
+ * Jupiter system. Each file is loaded on its own, so this compares the files and
+ * not the order they are stacked in.
+ */
+export async function compareEphemerides(createSpice, base, kernels, samplesPerFile = 9) {
+  const [alone, planets, jupiter] = await Promise.all([createSpice(), createSpice(), createSpice()]);
+  for (const s of [alone, planets, jupiter]) s.furnsh(base.lsk.name, base.lsk.bytes);
+  planets.furnsh(base.planets.name, base.planets.bytes);
+  const reference = kernels.find(k => k.kind === 'reference');
+  jupiter.furnsh(reference.local, reference.bytes);
+  const bodies = [
+    { name: 'Earth', id: 399, center: 10, truth: planets, against: base.planets.name },
+    { name: 'Moon', id: 301, center: 399, truth: planets, against: base.planets.name },
+    { name: 'Mars', id: 4, center: 10, truth: planets, against: base.planets.name },
+    { name: 'Jupiter barycenter', id: 5, center: 10, truth: planets, against: base.planets.name },
+    ...[['Jupiter', 599], ['Io', 501], ['Europa', 502], ['Ganymede', 503], ['Callisto', 504]]
+      .map(([name, id]) => ({ name, id, center: 5, truth: jupiter, against: reference.local })),
+  ].map(b => ({ ...b, files: 0, samples: 0, positionKm: 0, velocityKms: 0, worst: null }));
+  for (const k of kernels) {
+    alone.furnsh(k.local, k.bytes);
+    for (const b of bodies) {
+      if (b.truth === jupiter && k === reference) continue;
+      const windows = alone.spkCoverage(k.local, b.id);
+      if (!windows.length) continue;
+      const covered = b.truth.spkCoverage(b.against, b.id);
+      let used = 0;
+      for (const [start, end] of windows) for (let i = 0; i < samplesPerFile; i++) {
+        const et = start + (end - start) * (0.001 + 0.998 * i / (samplesPerFile - 1));
+        if (!covered.some(w => et > w[0] && et < w[1])) continue;
+        const a = stateOf(alone, b.id, et, b.center), t = stateOf(b.truth, b.id, et, b.center);
+        const position = norm(a[0] - t[0], a[1] - t[1], a[2] - t[2]), velocity = norm(a[3] - t[3], a[4] - t[4], a[5] - t[5]);
+        if (position >= b.positionKm) { b.positionKm = position; b.worst = k.local; }
+        b.velocityKms = Math.max(b.velocityKms, velocity);
+        used++;
+      }
+      if (used) { b.files++; b.samples += used; }
+    }
+    alone.unload(k.local);
+  }
+  return bodies.map(({ truth: _truth, ...b }) => b);
+}
+
+/** Largest step of each planet and moon where the furnished stack changes the file that supplies it. */
+export function ephemerisSteps(spice, bodies) {
+  return new Map(bodies.map(b => {
+    const steps = handoffs(spice, trajectoryPieces(spice, b.id), b.id, b.center).filter(h => !h.gapSeconds);
+    return [b.id, { count: steps.length, positionKm: Math.max(0, ...steps.map(h => h.positionKm)) }];
+  }));
+}
 
 /**
  * @param spice  bindings with the leap seconds, PCK, planetary and Clipper kernels furnished in catalog order
+ * @param tour  published flyby list to name the approaches from
  * @param arrival  UTC where the catalog switches from heliocentric to Jupiter-relative arcs
  * @param kernels  the selected trajectories (name, kind, dataCutoff…), keyed by furnished file name
  */
-export function auditMission(spice, kernels, { bodies = ENCOUNTER_BODIES, body = CLIPPER, arrival } = {}) {
+export function auditMission(spice, kernels, { bodies = ENCOUNTER_BODIES, body = CLIPPER, arrival, tour } = {}) {
   const pieces = trajectoryPieces(spice, body);
   if (!pieces.length) throw new Error(`no loaded SPK covers ${body}`);
   const steps = handoffs(spice, pieces, body);
@@ -131,7 +209,13 @@ export function auditMission(spice, kernels, { bodies = ENCOUNTER_BODIES, body =
     const end = after && after.start === p.end && after.rank > p.rank ? nextAfter(p.end, -1) : p.end;
     const cutoffMs = cutoffOf(kernel);
     const cutoff = cutoffMs === null ? null : spice.str2et(new Date(cutoffMs).toISOString().slice(0, 19));
-    const push = (a, b, predicted) => sources.push({ file: p.file, solution: kernel.solution ?? null, start: a, end: b, ...describeSource(kernel, predicted) });
+    const from = i ? kernels.get(before.file) : null;
+    // How far the position moves on entering this file: a change of solution, not motion.
+    let step = i ? { stepKm: steps[i - 1].positionKm ?? null, stepFrom: from.solution ?? 'the reference trajectory' } : {};
+    const push = (a, b, predicted) => {
+      sources.push({ file: p.file, solution: kernel.solution ?? null, start: a, end: b, ...describeSource(kernel, predicted), ...step });
+      step = {};
+    };
     if (cutoff !== null && cutoff > start && cutoff < end) { push(start, cutoff, false); push(nextAfter(cutoff, 1), end, true); }
     else push(start, end, cutoff !== null && start >= cutoff);
   }
@@ -150,8 +234,14 @@ export function auditMission(spice, kernels, { bodies = ENCOUNTER_BODIES, body =
     }
   }
   encounters.sort((a, b) => a.et - b.et);
+  const matched = tour ? matchTour(encounters, tour) : { encounters, missing: [] };
+  const end = pieces.at(-1).end, impact = tour && etOfTdb(tour.impact.tdb);
+  // The published design ends at an impact. Keep it only if the kernel ends there too.
+  const finish = impact && Math.abs(end - impact) < 60
+    ? { publishedOffsetSeconds: end - impact, ...approachGeometry(spice, bodies.find(b => b.name === tour.impact.body), nextAfter(end, -1), body) } : null;
   return {
-    arrival: spice.str2et(arrival),
-    start: pieces[0].start, end: pieces.at(-1).end, days: (pieces.at(-1).end - pieces[0].start) / DAY, pieces, handoffs: steps, sources, encounters,
+    arrival: spice.str2et(arrival), insertion: spice.str2et(JUPITER_ORBIT), finish,
+    start: pieces[0].start, end, days: (end - pieces[0].start) / DAY, pieces, handoffs: steps, sources,
+    encounters: matched.encounters, unmatchedFlybys: matched.missing,
   };
 }
