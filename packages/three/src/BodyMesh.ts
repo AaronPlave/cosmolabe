@@ -12,7 +12,7 @@ import { DDSLoader } from 'three/examples/jsm/loaders/DDSLoader.js';
 import { parseCmod, type CmodTextureResolver } from './CmodLoader.js';
 import type { AssetLoadTracker } from './AssetLoadTracker.js';
 import type { SolarShadowDebugMode, SolarShadowFrame, SolarShadowQuality, SolarShadowStatus } from './SolarShadowClipmap.js';
-import { TerrainManager, type TerrainConfig, type TerrainDebugMode, type TerrainPerformanceMetrics } from './TerrainManager.js';
+import { TerrainManager, type TerrainConfig, type TerrainDebugMode, type TerrainPerformanceMetrics, type TerrainView } from './TerrainManager.js';
 import { geodeticToBodyFixed, type BodyFixedCartesian, type BodyFixedPosition, type TerrainDatum, type TerrainSample, type TerrainSampler, type TerrainSamplerDiagnostics } from './TerrainSampler.js';
 import type { CubeCoverage } from './surface/CubeSphereGrids.js';
 import { normalizedRay, type PhysicalSurfaceMetadata, type SurfaceIntersection, type SurfaceQueryOptions, type SurfaceRay } from './surface/PhysicalSurface.js';
@@ -2065,9 +2065,11 @@ export class BodyMesh extends THREE.Object3D {
    *
    * @param camera Scene camera
    * @param renderer WebGL renderer
-   * @param screenPixels How many pixels the body subtends on screen
+   * @param screenPixels How many pixels the body subtends in the largest view that sees it
+   * @param views Additional views (an instrument view) that select their own terrain and imagery detail
    */
-  updateTerrain(camera: THREE.Camera, renderer: THREE.WebGLRenderer, screenPixels: number, labelObstacles: readonly ScreenRect[] | null = []): void {
+  updateTerrain(camera: THREE.Camera, renderer: THREE.WebGLRenderer, screenPixels: number, labelObstacles: readonly ScreenRect[] | null = [],
+    views: readonly TerrainView[] = []): void {
     const tm = this.terrainManager;
     if (!tm) return;
 
@@ -2110,7 +2112,7 @@ export class BodyMesh extends THREE.Object3D {
     tm.group.updateMatrixWorld(true);
     // Update tile LOD — pass body center position so the coverage camera
     // can ensure tiles load even when the main camera faces away.
-    tm.update(camera, renderer, this.position, labelObstacles);
+    tm.update(camera, renderer, this.position, labelObstacles, views);
 
     if (screenPixels < tm.showAtPixels) {
       // Pre-load zone: tiles fetch while the sphere stays visible.

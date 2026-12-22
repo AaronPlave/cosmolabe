@@ -92,6 +92,7 @@ import { CameraController } from './controls/CameraController.js';
 import { CameraModeName } from './controls/CameraModes.js';
 import type { InstrumentMode } from './controls/modes/InstrumentMode.js';
 import { TimeController } from './controls/TimeController.js';
+import { shadowOwner, surfaceScreenPixels } from './surfaceViews.js';
 import { applyNamedViewpoint, type ApplyViewpointOptions } from './controls/applyNamedViewpoint.js';
 import { cameraViewpointFromDefinition } from './controls/catalogViewpoint.js';
 import type { TerrainDebugMode } from './TerrainManager.js';
@@ -1772,9 +1773,14 @@ export class UniverseRenderer {
         if (bm.hasTerrain) {
           // Time-indexed imagery follows the simulation's UTC day (#214).
           if (bm.followsImageryTime) bm.updateImageryTime(etToDate(et).getTime());
-          bm.updateTerrain(this.camera, this.renderer, screenPx, null);
+          // An instrument view that sees the body drives its own terrain and
+          // imagery detail and keeps the streamed surface shown, whatever the
+          // main camera does (the DSK path's multi-view demand, generalized).
+          const views = this.surfaceViewsOf(bm, dskViews);
+          const viewPx = Math.max(screenPx, ...views.map(view => view.screenPx));
+          bm.updateTerrain(this.camera, this.renderer, viewPx, null, views);
           bm.observeSurfaceView(this.camera, this.renderer, et);
-          if (bm.hasSolarShadow) this.updateTerrainSolarShadow(bm);
+          if (bm.hasSolarShadow) this.updateTerrainSolarShadow(bm, views);
         }
         if (bm.hasSurfaceTiles) bm.updateSurfaceTiles(this.camera, this.renderer, screenPx);
       }
@@ -4457,13 +4463,41 @@ export class UniverseRenderer {
   private readonly _shadowQuat = new THREE.Quaternion();
 
   /** #205: refresh a body's terrain-shadow clipmap around what the camera is looking at. */
-  private updateTerrainSolarShadow(bm: BodyMesh): void {
+  /** Additional views (an active instrument view) whose frustum contains `bm`, with the pixels it subtends there. */
+  private surfaceViewsOf(bm: BodyMesh, views: readonly import('./DskVisualTiles.js').DskView[]): (import('./DskVisualTiles.js').DskView & { screenPx: number })[] {
+    const out: (import('./DskVisualTiles.js').DskView & { screenPx: number })[] = [];
+    if (!bm.visible) return out;
+    const radius = bm.displayRadius * this.scaleFactor;
+    for (const view of views) {
+      if (view.camera === this.camera) continue;
+      this.surfaceFrustum.setFromProjectionMatrix(this.dskViewProjection.multiplyMatrices(view.camera.projectionMatrix, view.camera.matrixWorldInverse));
+      this.dskBounds.center.copy(bm.position);
+      this.dskBounds.radius = radius;
+      if (!this.surfaceFrustum.intersectsSphere(this.dskBounds)) continue;
+      out.push({ ...view, screenPx: surfaceScreenPixels(view, bm.position, radius) });
+    }
+    return out;
+  }
+  private readonly surfaceFrustum = new THREE.Frustum();
+  /** Per body, the view whose finest surface footprint drives its one shadow clipmap (hysteresis). */
+  private readonly terrainShadowViews = new WeakMap<BodyMesh, THREE.Camera>();
+
+  /**
+   * One bounded shadow working set per body, centred for the view with the
+   * finest surface footprint (an instrument view usually wins over a distant
+   * main camera), with hysteresis so it does not flip between near-equal views.
+   */
+  private updateTerrainSolarShadow(bm: BodyMesh, views: readonly import('./DskVisualTiles.js').DskView[] = []): void {
     const sun = this.bodyMeshes.get('Sun');
     if (!sun || sun === bm) return;
     this.camera.updateMatrixWorld();
+    const chosen = shadowOwner([{ camera: this.camera, height: this.renderer.domElement.height }, ...views],
+      bm.position, bm.displayRadius * this.scaleFactor, this.terrainShadowViews.get(bm));
+    this.terrainShadowViews.set(bm, chosen.camera);
     bm.updateSolarShadow({
-      camera: this.camera, bodyPosition: bm.position, bodyToScene: bm.bodyToWorldQuaternion(this._shadowQuat),
-      sunPosition: sun.position, scaleFactor: this.scaleFactor, focus: this.terrainShadowFocus(bm),
+      camera: chosen.camera, bodyPosition: bm.position, bodyToScene: bm.bodyToWorldQuaternion(this._shadowQuat),
+      sunPosition: sun.position, scaleFactor: this.scaleFactor,
+      focus: chosen.camera === this.camera ? this.terrainShadowFocus(bm) : this.terrainShadowFocus(bm, chosen.camera, null),
     });
   }
 
@@ -4473,18 +4507,18 @@ export class UniverseRenderer {
    * ~75° keeps its target at the centre, and a grazing view or a far target cannot pull the fine levels away from the
    * terrain in front of the camera (a ground point's level texel stays within ~5/128 of its distance from the camera).
    */
-  private terrainShadowFocus(bm: BodyMesh): THREE.Vector3 {
-    const centre = bm.position, cam = this.camera.position, R = bm.displayRadius * this.scaleFactor;
+  private terrainShadowFocus(bm: BodyMesh, camera: THREE.Camera = this.camera,
+    orbitTarget: THREE.Vector3 | null = this.cameraController.controls.target): THREE.Vector3 {
+    const centre = bm.position, cam = camera.position, R = bm.displayRadius * this.scaleFactor;
     const up = cam.clone().sub(centre);
     const altitude = up.length() - R;
     up.normalize();
     const nadir = centre.clone().addScaledVector(up, R);
     if (!(altitude > 0)) return nadir;
-    const target = this.cameraController.controls.target;
-    const targetR = target.distanceTo(centre);
-    let look: THREE.Vector3 | null = targetR > 0.8 * R && targetR < 1.2 * R ? target.clone() : null;
+    const targetR = orbitTarget?.distanceTo(centre) ?? 0;
+    let look: THREE.Vector3 | null = orbitTarget && targetR > 0.8 * R && targetR < 1.2 * R ? orbitTarget.clone() : null;
     if (!look) {
-      const ray = new THREE.Ray(cam.clone(), this.camera.getWorldDirection(new THREE.Vector3()));
+      const ray = new THREE.Ray(cam.clone(), camera.getWorldDirection(new THREE.Vector3()));
       look = ray.intersectSphere(new THREE.Sphere(centre, R), new THREE.Vector3());
     }
     if (!look) return nadir;

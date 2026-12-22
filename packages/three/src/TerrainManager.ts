@@ -858,6 +858,12 @@ export interface SurfaceAppearanceStatus {
   message: string;
 }
 
+/** Another view that draws a streamed surface: its camera and rendered image height in device pixels. */
+export interface TerrainView {
+  readonly camera: THREE.PerspectiveCamera;
+  readonly height: number;
+}
+
 export class TerrainManager {
   private readonly contourLabels = new TerrainContourLabels();
   private surfaceStyle: SurfaceAppearance | null;
@@ -1209,6 +1215,12 @@ export class TerrainManager {
    *  The scene camera's near/far can have extreme ratios (1e-12/1e6) that
    *  produce degenerate frustum planes in the tiles renderer's SAT test. */
   private terrainCam: THREE.PerspectiveCamera | null = null;
+  /**
+   * Traversal cameras for additional views of this surface (an instrument
+   * view), so they select their own tile and imagery detail from the same
+   * bounded caches as the main view instead of inheriting its LOD.
+   */
+  private viewCams: THREE.PerspectiveCamera[] = [];
   /** The main camera's frustum and position in tile space, set each update. */
   private mainView: { frustum: THREE.Frustum; eye: THREE.Vector3 } | null = null;
 
@@ -1740,7 +1752,13 @@ export class TerrainManager {
    */
   viewUpdateSucceeded = false;
 
-  update(camera: THREE.Camera, renderer: THREE.WebGLRenderer, bodyWorldPos?: THREE.Vector3, labelObstacles: readonly ScreenRect[] | null = []): void {
+  /**
+   * @param views Additional views that draw this surface (e.g. an instrument
+   *   view: its camera and rendered height in device pixels). Each drives tile
+   *   and imagery selection like the main camera does, sharing the same caches.
+   */
+  update(camera: THREE.Camera, renderer: THREE.WebGLRenderer, bodyWorldPos?: THREE.Vector3, labelObstacles: readonly ScreenRect[] | null = [],
+    views: readonly TerrainView[] = []): void {
     this.viewUpdateSucceeded = false;
     if (this.disposed) return;
     if (this.frameAvailability.kind === 'unavailable') { this.group.visible = false; return; }
@@ -1880,6 +1898,8 @@ export class TerrainManager {
       }
     }
 
+    this.setViewCameras(views, bodyWorldPos);
+
     if (!this._pluginReady) return;
     const updateStart = performance.now();
     // The renderer and TilesFadePlugin see every scene as they left it.
@@ -1900,7 +1920,8 @@ export class TerrainManager {
       const pixelAngle = 2 * Math.tan(THREE.MathUtils.degToRad(mainCam.fov) / 2) / Math.max(1, renderer.getDrawingBufferSize(_bufferSize).y);
       const useImagery = this.debugMode === 'none' || !!IMAGERY_DEBUG[this.debugMode];
       try {
-        this.cubeImagery.update(mainCam, this.tiles.group.matrixWorld, pixelAngle, renderer, useImagery);
+        this.cubeImagery.update(mainCam, this.tiles.group.matrixWorld, pixelAngle, renderer, useImagery, 1,
+          this.viewCams.map((viewCam, i) => ({ camera: viewCam, pixelAngleRad: 2 * Math.tan(THREE.MathUtils.degToRad(viewCam.fov) / 2) / Math.max(1, views[i]!.height) })));
       } catch (err) {
         // Imagery must never stop terrain streaming or the frame loop.
         this.warnOnce('cube-imagery-update', 'Terrain: cube imagery update failed', err);
@@ -1909,6 +1930,29 @@ export class TerrainManager {
     }
     this.viewUpdateSucceeded = true;
     if (labelObstacles) this.updateContourLabels(camera, renderer, labelObstacles);
+  }
+
+  /** One traversal camera per additional view, with terrain-safe clip planes; cameras for views now gone are removed. */
+  private setViewCameras(views: readonly TerrainView[], bodyWorldPos?: THREE.Vector3): void {
+    while (this.viewCams.length > views.length) this.tiles.deleteCamera(this.viewCams.pop()!);
+    const sf = this.group.scale.x || 1e-6;
+    const bodyRadiusSU = this.bodyRadiusKm * sf;
+    views.forEach((view, i) => {
+      const cam = this.viewCams[i] ??= new THREE.PerspectiveCamera();
+      const distance = bodyWorldPos ? view.camera.position.distanceTo(bodyWorldPos) : 0;
+      // The same clip planes as the main terrain camera: a usable ratio for the tiles' frustum tests.
+      const surface = Math.abs(distance - bodyRadiusSU) < bodyRadiusSU * 0.01;
+      cam.near = surface ? Math.max(1e-10, 0.001 * sf) : Math.max(1e-8, distance * 0.001);
+      cam.far = surface ? Math.max(50 * sf, 1e-4) : Math.max(distance * 100, 1e-2);
+      cam.fov = view.camera.fov;
+      cam.aspect = view.camera.aspect;
+      cam.updateProjectionMatrix();
+      cam.position.copy(view.camera.position);
+      cam.quaternion.copy(view.camera.quaternion);
+      cam.updateMatrixWorld();
+      this.tiles.setCamera(cam);
+      this.tiles.setResolution(cam, Math.max(1, view.height * cam.aspect), Math.max(1, view.height));
+    });
   }
 
   /** Layout against the final camera after streaming and any clearance correction. */
@@ -3409,6 +3453,7 @@ export class TerrainManager {
       this.tiles.deleteCamera(this.nadirCam);
       this.nadirCam = null;
     }
+    for (const cam of this.viewCams.splice(0)) this.tiles.deleteCamera(cam);
     this.normalMap?.dispose();
     this.tiles.dispose();
     this.residentModels.clear();
