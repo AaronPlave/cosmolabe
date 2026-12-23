@@ -12,7 +12,7 @@
  * near a boundary.
  */
 import {
-  BODY_FIXED, CompositeTrajectory, WaypointTrajectory, bodyFixedToGeodetic, etToDate, isSupportedGeodeticDatum, relativeMotion,
+  BODY_FIXED, CompositeTrajectory, WaypointTrajectory, bodyFixedToGeodetic, continuousState, etToDate, isSupportedGeodeticDatum, relativeMotion,
   type BodyFixedCartesian, type MissionActivity, type TerrainDatum, type Universe, type VelocitySource,
 } from '@cosmolabe/core';
 import { conicElements, gravitationalParameter } from '@cosmolabe/three';
@@ -22,8 +22,8 @@ import { formatSpeed } from './profile-sampling';
 export type InspectorContext = 'surface' | 'orbit' | 'flyby' | 'deep-space' | 'natural' | 'general';
 /**
  * What a surface asset is doing. `flight`, `driving` and `landed` need
- * evidence (an activity, or a flight that ended with the vehicle still);
- * `moving` and `stationary` are what its motion alone shows.
+ * evidence (an activity, or a stated landing); `moving` and `stationary` are
+ * what its motion alone shows.
  */
 export type SurfaceState = 'flight' | 'driving' | 'landed' | 'moving' | 'stationary' | 'unknown';
 export type ReadoutStatus = 'ok' | 'approximate' | 'unavailable' | 'pending';
@@ -51,6 +51,14 @@ export interface ClearanceFact {
   readonly status: 'current' | 'held' | 'pending' | 'uncovered' | 'unavailable';
   /** Validated mesh deviation or sample uncertainty, km. */
   readonly uncertaintyKm?: number | null;
+  /**
+   * How the height is measured: `radial` along the line to the body's centre
+   * (a shape model, or terrain on a spherical datum), `datum-normal` along
+   * the reference ellipsoid's normal at the subject's latitude and longitude.
+   */
+  readonly convention?: 'radial' | 'datum-normal';
+  /** Why there is no value, in a few words. */
+  readonly reason?: string;
 }
 
 export interface Conic {
@@ -81,13 +89,18 @@ export interface InspectorFacts {
     readonly equatorialRadiusKm?: number | null;
     /** The reference figure used for heights. */
     readonly datumLabel?: string;
+    /** `parent`: the trajectory's own centre. `inferred`: chosen by the heuristic in {@link referenceBodyFor}. */
+    readonly basis?: ReferenceBasis;
+    /** Kept from an earlier epoch because the positions to decide it are missing now. */
+    readonly held?: boolean;
   };
   /** The trajectory's own centre, when it differs from the reference body. */
   readonly parentName?: string;
   /** Catalog says this is a surface asset: what kind, if its activities say. */
   readonly surfaceAsset: null | 'ground' | 'flyer' | 'unknown';
   readonly surfaceState?: SurfaceState;
-  /** The activity that established `surfaceState`, if any. */
+  /** How `surfaceState` was established, and what it rests on. */
+  readonly stateBasis?: SurfaceStateBasis;
   readonly stateEvidence?: string;
   /** The selected object's position (and its placement chain) can be evaluated now. */
   readonly positionAvailable: boolean;
@@ -185,33 +198,67 @@ export function windowMotion(samples: readonly (BodyFixedCartesian | null)[], st
 }
 
 /**
- * What a surface asset is doing, from its own activities first and its
- * motion second. An activity with exact or estimated timing asserts flight
- * or driving; a landing, or the end of a flight with the vehicle still after
- * it, asserts landed. Bounded activities only say which kind of motion it is
- * when motion is seen. Without evidence: moving, stationary or unknown, never
- * a guessed landed or hovering. Clearance plays no part: it is uncertain and
- * camera- and LOD-dependent.
+ * How a surface state was established. `activity`: stated by the vehicle's
+ * own activity records (an interval with exact or estimated timing, a
+ * landing, a completed outcome). `inferred`: motion seen in the trajectory,
+ * with its kind taken from a bounded activity or the vehicle type. `motion`:
+ * only what the trajectory shows (moving or stationary). `none`: no state.
  */
-export function surfaceState(activities: readonly MissionActivity[], et: number, motion: 'moving' | 'still' | 'unknown', asset: 'ground' | 'flyer' | 'unknown'): { state: SurfaceState; evidence?: string } {
+export type SurfaceStateBasis = 'activity' | 'inferred' | 'motion' | 'none';
+
+export interface SurfaceStateResult {
+  readonly state: SurfaceState;
+  readonly basis: SurfaceStateBasis;
+  /** One plain sentence on what the state rests on, for the source details. */
+  readonly evidence: string;
+}
+
+const failed = (a: MissionActivity) => a.outcome?.status === 'failed';
+const timed = (a: MissionActivity) => a.provenance.timing !== 'bounded';
+
+/**
+ * What a surface asset is doing at `et`, from its own activities first and
+ * its motion second (#349). An enabled, not failed motion interval with
+ * exact or estimated timing states flight or driving. Landed needs a stated
+ * landing: a landing activity, or a flight, hop or descent recorded as
+ * completed, with no motion interval begun since. A flight that merely ended,
+ * or failed, followed by stillness is stationary, not landed. Bounded
+ * activities only say which kind of motion it is when motion is seen.
+ * Without a position nothing is asserted. Clearance and the camera play no
+ * part.
+ */
+export function surfaceState(activities: readonly MissionActivity[], et: number, motion: 'moving' | 'still' | 'unknown', asset: 'ground' | 'flyer' | 'unknown', positionAvailable = true): SurfaceStateResult {
   const own = activities.filter(a => a.enabled !== false);
-  const containing = own.filter(a => a.temporality === 'interval' && MOTION_KINDS.has(a.kind) && a.start <= et && et <= a.end);
-  const asserted = containing.find(a => a.provenance.timing !== 'bounded');
-  if (asserted) return { state: asserted.kind === 'drive' ? 'driving' : 'flight', evidence: asserted.name };
-  if (motion === 'unknown') return { state: 'unknown' };
+  const containing = own.filter(a => a.temporality === 'interval' && MOTION_KINDS.has(a.kind) && a.start <= et && et <= a.end && !failed(a));
+  const asserted = containing.find(timed);
+  if (!positionAvailable) {
+    return { state: 'unknown', basis: 'none', evidence: asserted
+      ? `No position now, so “${asserted.name}” is not shown as under way.` : 'No position now.' };
+  }
+  if (asserted) return { state: asserted.kind === 'drive' ? 'driving' : 'flight', basis: 'activity',
+    evidence: `During “${asserted.name}” (${asserted.provenance.timing} timing).` };
+  if (motion === 'unknown') return { state: 'unknown', basis: 'none', evidence: 'Motion could not be sampled around this time.' };
   if (motion === 'moving') {
     const hint = containing[0]?.kind ?? (asset === 'ground' ? 'drive' : asset === 'flyer' ? 'flight' : undefined);
-    return { state: hint === 'drive' ? 'driving' : hint && FLIGHT_KINDS.has(hint) ? 'flight' : 'moving', evidence: containing[0]?.name };
+    const state: SurfaceState = hint === 'drive' ? 'driving' : hint && FLIGHT_KINDS.has(hint) ? 'flight' : 'moving';
+    if (state === 'moving') return { state, basis: 'motion', evidence: 'Moving in the trajectory; no activity says how.' };
+    return { state, basis: 'inferred', evidence: containing[0]
+      ? `Moving in the trajectory, within “${containing[0].name}” (bounded timing).`
+      : `Moving in the trajectory; ${state === 'driving' ? 'driving' : 'flight'} assumed from the vehicle's activities.` };
   }
-  // Still: landed only with evidence that it came down and has not left since.
-  const ended = own.filter(a => (a.kind === 'landing' && a.start <= et)
-    || (a.temporality === 'interval' && FLIGHT_KINDS.has(a.kind) && a.provenance.timing !== 'bounded' && a.end <= et));
-  // The latest evidence; an explicit landing wins a tie with the flight it ends.
-  const last = ended.reduce<MissionActivity | undefined>((best, a) => (!best || landedAt(a) > landedAt(best)
+  // Still: landed only on a stated landing that no later motion has undone.
+  const landings = own.filter(a => !failed(a) && timed(a) && (
+    (a.kind === 'landing' && a.start <= et)
+    || (a.temporality === 'interval' && FLIGHT_KINDS.has(a.kind) && a.outcome?.status === 'completed' && a.end <= et)));
+  const last = landings.reduce<MissionActivity | undefined>((best, a) => (!best || landedAt(a) > landedAt(best)
     || (landedAt(a) === landedAt(best) && a.kind === 'landing') ? a : best), undefined);
   if (last && !own.some(a => a.temporality === 'interval' && MOTION_KINDS.has(a.kind) && a.start > landedAt(last) && a.start <= et))
-    return { state: 'landed', evidence: last.name };
-  return { state: 'stationary' };
+    return { state: 'landed', basis: 'activity', evidence: last.kind === 'landing' ? `Landed at “${last.name}”; still since.` : `“${last.name}” is recorded as completed; still since.` };
+  const ended = own.filter(a => a.temporality === 'interval' && FLIGHT_KINDS.has(a.kind) && a.end <= et)
+    .reduce<MissionActivity | undefined>((best, a) => (!best || a.end > best.end ? a : best), undefined);
+  return { state: 'stationary', basis: 'motion', evidence: ended
+    ? `Still in the trajectory since “${ended.name}”${failed(ended) ? ', which is recorded as failed' : ''}; no landing is recorded.`
+    : 'Still in the trajectory; no landing is recorded.' };
 }
 const landedAt = (a: MissionActivity) => (a.kind === 'landing' ? a.start : a.end);
 
@@ -348,8 +395,12 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
 
   const clearance = (): Readout => {
     const c = facts.clearance;
-    const what = c.surface === 'shape' ? `${refName}'s shape model` : `the loaded ${refName ?? ''} terrain`.replace('  ', ' ');
-    const help = `Height above ${what} straight below, measured along the line to ${refName ?? 'the body'}'s center. Not the closest distance to the surface.`;
+    const body = refName ?? 'the body';
+    const help = c.surface === 'shape'
+      ? `Height above ${body}'s shape model, measured radially: to the outermost surface straight below, along the line to ${body}'s center. Not the closest distance to the surface.`
+      : c.convention === 'radial'
+        ? `Height above the loaded ${body} terrain at this latitude and longitude, both measured radially from ${body}'s center. Not the closest distance to the surface.`
+        : `Height above the loaded ${body} terrain at this latitude and longitude, both measured along the reference ellipsoid's normal. Not the closest distance to the surface.`;
     const label = c.surface === 'shape' ? 'Shape clearance' : 'Terrain clearance';
     const base = { height: true as const };
     if (!live) return readout('clearance', label, null, help, { ...base, qualifier: noPosition });
@@ -358,11 +409,13 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
       return readout('clearance', label, formatKm(c.valueKm), help, { ...base,
         status: c.status === 'held' ? 'approximate' : 'ok',
         qualifier: c.status === 'held' ? 'Last nearby reading' : bound });
-    if (c.status === 'pending') return readout('clearance', label, null, help, { ...base, status: 'pending', qualifier: c.surface === 'shape' ? 'Querying shape model' : 'Sampling terrain' });
-    if (c.status === 'uncovered') return readout('clearance', label, null, help, { ...base, qualifier: 'No surface data here' });
-    return readout('clearance', label, null, help, { ...base, qualifier: c.surface === 'none' ? 'No surface model loaded' : 'Unavailable' });
+    if (c.status === 'pending') return readout('clearance', label, null, help, { ...base, status: 'pending', qualifier: c.reason ?? (c.surface === 'shape' ? 'Querying shape model' : 'Sampling terrain') });
+    if (c.status === 'uncovered') return readout('clearance', label, null, help, { ...base, qualifier: c.reason ?? 'No surface data here' });
+    return readout('clearance', label, null, help, { ...base, qualifier: c.surface === 'none' ? 'No surface model loaded' : c.reason ?? 'Unavailable' });
   };
-  const hasClearance = facts.clearance.surface !== 'none' && (facts.clearance.valueKm != null || facts.clearance.status === 'pending');
+  // A body with a surface model keeps its clearance row, with the reason when
+  // there is no value, so the metric shown never silently changes.
+  const hasClearance = facts.clearance.surface !== 'none';
   const groundSpeed = () => readout('ground-speed', 'Ground speed', s?.groundSpeedKmS != null ? formatSpeedReadout(s.groundSpeedKmS) : null,
     `Horizontal speed over the rotating ${refName ?? 'surface'}, measured in its body-fixed frame. Not inertial speed.`,
     { qualifier: noPosition ?? estimated(s?.velocitySource) ?? (s && s.groundSpeedKmS == null ? 'No velocity at this time' : undefined) });
@@ -382,8 +435,8 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
     `Speed relative to ${refName}'s center in a non-rotating (inertial) frame.`,
     { qualifier: noPosition ?? estimated(rel?.velocitySource) ?? (rel && rel.speedKmS == null ? 'No velocity at this time' : undefined) });
   const spe = () => readout('spe', 'Sun–probe–Earth angle', live && facts.speAngleDeg != null ? `${facts.speAngleDeg.toFixed(1)}°` : null,
-    'Angle at the spacecraft between the Sun and Earth. Small angles mean solar interference with communications.',
-    { qualifier: facts.speAngleDeg != null && facts.speAngleDeg < 5 ? 'Near solar conjunction' : noPosition });
+    'Angle at the spacecraft between the Sun and Earth. It describes the geometry at the spacecraft, not conjunction as seen from Earth.',
+    { qualifier: noPosition });
   const sunDistance = () => readout('heliocentric-distance', 'Sun distance', live && facts.heliocentric ? formatKm(facts.heliocentric.rangeKm) : null,
     "Distance to the Sun's center.", { qualifier: noPosition });
   const sunSpeed = () => readout('heliocentric-speed', 'Speed relative to the Sun', live && facts.heliocentric?.speedKmS != null ? formatSpeedReadout(facts.heliocentric.speedKmS) : null,
@@ -466,7 +519,8 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
   ];
 
   const utc = facts.utc ?? ((et: number) => `${etToDate(et).toISOString().slice(0, 19).replace('T', ' ')} UTC`);
-  const elementsNote = !conic || !refName ? null
+  const elementsNote = !refName ? null
+    : !conic ? (rel?.velocitySource === 'one-sided' ? 'Orbital elements are not computed here: the velocity is only estimated from one side of a break in the data.' : null)
     : `Osculating at ${utc(conic.et)}, about ${refName}'s center, in ${conic.frame}.` + (
       context === 'surface' ? ' Instantaneous two-body values; they do not describe a surface vehicle\'s motion, so no period is shown.'
         : context === 'general' ? ' This path does not stay clear of the surface.' : '');
@@ -475,7 +529,7 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
 }
 
 /** Universe-derived facts, before terrain, camera and comm geometry are added. */
-export type MotionFacts = Omit<InspectorFacts, 'clearance' | 'surfaceState' | 'stateEvidence' | 'speAngleDeg' | 'camera'> & {
+export type MotionFacts = Omit<InspectorFacts, 'clearance' | 'surfaceState' | 'stateBasis' | 'stateEvidence' | 'speAngleDeg' | 'camera'> & {
   /** Body-fixed positions at now −5 s, now and now +5 s, for a surface asset. */
   readonly windowSamples: readonly (BodyFixedCartesian | null)[] | null;
   /** The reference body's body-fixed frame and the object's position in it. */
@@ -491,21 +545,37 @@ export function gmOf(u: Universe, name: string): number | null {
   return body?.mu ?? (body?.mass ? G * body.mass : null) ?? gravitationalParameter(name);
 }
 
+export type ReferenceBasis = 'parent' | 'inferred';
+export interface ReferenceChoice { readonly name: string; readonly basis: ReferenceBasis; readonly held?: boolean }
+/** A probe just past a Hill-sphere boundary keeps its inferred reference within this margin. */
+const HILL_BAND = 0.02;
+
 /**
  * The body to measure `name` against at `et`: its active parent, unless it
- * is inside the gravitational (Hill) sphere of a natural body that one of its
- * own activities names. That is how OSIRIS-REx, on a heliocentric
- * trajectory, is measured against Bennu at TAG and in orbit, but against the
- * Sun in cruise. No distance thresholds and no mission names.
+ * is inside the Hill sphere (a two-body estimate) of a natural body named by
+ * one of its own enabled activities. That is how OSIRIS-REx, on a
+ * heliocentric trajectory, is measured against Bennu at TAG and in orbit,
+ * but against the Sun in cruise. The choice is a heuristic for a sensible
+ * frame of reference, not a proof of gravitational dominance, and it is
+ * marked `inferred`.
+ *
+ * `previous` is the choice last shown for the same object. While the
+ * positions needed to decide are missing (data pending, a gap), it is kept
+ * and marked `held`, so the coordinate system does not change as kernels
+ * arrive; near the boundary it is kept within a small margin.
  */
-export function referenceBodyFor(u: Universe, name: string, et: number): string | undefined {
+export function referenceBodyFor(u: Universe, name: string, et: number, previous?: ReferenceChoice): ReferenceChoice | undefined {
   const body = u.getBody(name);
   const parent = body?.activeParentAt(et);
-  if (!body) return parent;
-  const named = new Set(u.activities.list({ vehicle: name }).map(a => a.body).filter(b => b && b !== parent && b !== name));
+  const fallback = parent ? { name: parent, basis: 'parent' as const } : undefined;
+  if (!body) return fallback;
+  const named = new Set(u.activities.list({ vehicle: name }).filter(a => a.enabled !== false)
+    .map(a => a.body).filter((b): b is string => !!b && b !== parent && b !== name));
+  if (!named.size) return fallback;
+  const hold = previous ? { ...previous, held: true } : fallback;
   const at = (n: string) => u.absolutePositionOf(n, et);
   const p = at(name);
-  if (!p.every(Number.isFinite)) return parent;
+  if (!p.every(Number.isFinite)) return hold;
   let best: { name: string; distance: number } | undefined;
   for (const candidate of named) {
     const c = u.getBody(candidate);
@@ -514,12 +584,17 @@ export function referenceBodyFor(u: Universe, name: string, et: number): string 
     const mu = gmOf(u, candidate), muPrimary = primary ? gmOf(u, primary) : null;
     if (!mu || !muPrimary || !primary) continue;
     const q = at(candidate), r = at(primary);
-    if (!q.every(Number.isFinite) || !r.every(Number.isFinite)) continue;
+    if (!q.every(Number.isFinite) || !r.every(Number.isFinite)) {
+      // Cannot decide this candidate now: keep it if it was the reference shown.
+      if (previous?.basis === 'inferred' && previous.name === candidate) return { ...previous, held: true };
+      continue;
+    }
     const hill = Math.hypot(q[0] - r[0], q[1] - r[1], q[2] - r[2]) * Math.cbrt(mu / (3 * muPrimary));
+    const limit = previous?.basis === 'inferred' && previous.name === candidate ? hill * (1 + HILL_BAND) : hill;
     const d = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
-    if (d < hill && (!best || d < best.distance)) best = { name: candidate, distance: d };
+    if (d < limit && (!best || d < best.distance)) best = { name: candidate, distance: d };
   }
-  return best?.name ?? parent;
+  return best ? { name: best.name, basis: 'inferred' } : fallback;
 }
 
 /**
@@ -533,12 +608,16 @@ export function inspectorMotionFacts(u: Universe, name: string, et: number, opts
   positionAvailable: boolean;
   /** The reference body's terrain datum and body-fixed frame, as its mesh has them. */
   referenceSurface?: (reference: string) => { datum?: TerrainDatum; frame?: string } | undefined;
+  /** The reference last shown for this object, kept while it cannot be decided. */
+  previousReference?: ReferenceChoice;
 }): MotionFacts | null {
   const body = u.getBody(name);
   if (!body) return null;
   const { positionAvailable } = opts;
   const parentName = body.activeParentAt(et);
-  const refName = positionAvailable ? referenceBodyFor(u, name, et) : parentName;
+  const choice = positionAvailable ? referenceBodyFor(u, name, et, opts.previousReference)
+    : opts.previousReference ? { ...opts.previousReference, held: true } : parentName ? { name: parentName, basis: 'parent' as const } : undefined;
+  const refName = choice?.name;
   const refBody = refName ? u.getBody(refName) : undefined;
   const frames = u.frames, frame = body.frameAt(et);
   const activities = u.activities.list({ vehicle: name });
@@ -562,7 +641,9 @@ export function inspectorMotionFacts(u: Universe, name: string, et: number, opts
     if (inertial) {
       relative = { rangeKm: norm(inertial.position), speedKmS: inertial.velocity ? norm(inertial.velocity) : null, velocitySource: inertial.velocitySource };
       const mu = gmOf(u, refName);
-      const c = mu && inertial.velocity ? conicElements(inertial.position, inertial.velocity, mu, refName) : null;
+      // Elements only from a velocity that is the source's own or a difference
+      // within continuous data: never from a one-sided estimate at a seam.
+      const c = mu && inertial.velocity && inertial.velocitySource !== 'one-sided' ? conicElements(inertial.position, inertial.velocity, mu, refName) : null;
       conic = c ? { a: c.a, ecc: c.ecc, inc: c.inc, periapsisKm: c.periapsis, apoapsisKm: c.apoapsis, periodS: c.period, frame: inertialFrame, et } : null;
     }
   }
@@ -581,10 +662,11 @@ export function inspectorMotionFacts(u: Universe, name: string, et: number, opts
 
   let windowSamples: (BodyFixedCartesian | null)[] | null = null;
   if (positionAvailable && surfaceAsset && refName && bodyFixed) {
-    // Motion across ±5 s, within the current arc only: a jump between arcs is not motion.
-    const arc = (t: number) => body.trajectory instanceof CompositeTrajectory ? body.trajectory.arcAt(t) : undefined;
+    // Motion across ±5 s, only within data that continues this sample (same
+    // arc, coverage interval and product, for the object and its reference):
+    // a seam between arcs or products is not motion.
     windowSamples = [et - 5, et, et + 5].map(t => {
-      if (arc(t) !== arc(et)) return null;
+      if (!continuousState(u, [name, refName], et, t)) return null;
       const p = u.stateIn(name, t, { frame: bodyFixed!.frame, center: refName }).position;
       return p ? { xKm: p[0], yKm: p[1], zKm: p[2] } : null;
     });
@@ -606,6 +688,7 @@ export function inspectorMotionFacts(u: Universe, name: string, et: number, opts
     reference: refBody && refName ? {
       name: refName, classification: refBody.classification, meanRadiusKm,
       equatorialRadiusKm: reference?.equatorialRadiusKm ?? null, datumLabel: reference?.label,
+      basis: choice?.basis, held: choice?.held,
     } : undefined,
     parentName: parentName !== refName ? parentName : undefined,
     surface, relative, conic, heliocentric, earthRangeKm, windowSamples, bodyFixed, activities,

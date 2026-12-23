@@ -216,7 +216,7 @@ export type {
 // search is expressed in, the SPICE GF boundary it runs against, and the
 // timeline/3D integration selecting an event drives. See docs/event-model.md.
 export * from './geometry/events/index.js';
-export { relativeMotion, differentiate, type RelativeMotion, type VelocitySource } from './geometry/relative-motion.js';
+export { relativeMotion, differentiate, continuousState, type RelativeMotion, type VelocitySource } from './geometry/relative-motion.js';
 
 // Observations (#28, Phase 2) — one model for Cosmographia observations,
 // sensor `active` windows and planetary-archive products, plus the sensor

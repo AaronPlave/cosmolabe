@@ -40,9 +40,12 @@ type MotionUniverse = Pick<Universe, 'stateIn' | 'getBody' | 'frameOf' | 'frames
  * The trajectory's own velocity is used whenever the centre is the body's
  * active parent: it is rotated into `frame`, adding Ṙ·r where that frame
  * turns relative to the trajectory's frame. Otherwise positions are
- * differenced over ±`stepSeconds`, but never across an arc boundary or a
- * coverage gap; with only one usable neighbour the result is marked
- * `one-sided`. Null only when there is no position at `et`.
+ * differenced over ±`stepSeconds`, but only with neighbours that
+ * {@link continuousState continue} the sample at `et`: never across an arc
+ * boundary, a coverage gap or a change of supplying product, for the body or
+ * the centre. With only one usable neighbour the result is marked
+ * `one-sided`; with none, velocity is null and position stays. Null only
+ * when there is no position at `et`.
  */
 export function relativeMotion(
   universe: MotionUniverse,
@@ -60,13 +63,40 @@ export function relativeMotion(
   const stated = stateVelocity(universe, bodyName, et, opts.frame, opts.center, h);
   if (stated) return { ...base, velocity: stated, velocitySource: 'state' };
 
-  // Differences only between samples of the same arc and coverage interval.
-  const body = universe.getBody(bodyName);
-  const arc = (t: number) => body?.trajectory instanceof CompositeTrajectory ? body.trajectory.arcAt(t) : undefined;
-  const sameSource = (t: number) => arc(t) === arc(et) && universe.stateAvailability(bodyName, t).position.available;
-  const motion = differentiate((t) => (t === et ? position : sameSource(t) ? at(t) : null), et, h);
+  // Differences only between samples that continue this one: same arc,
+  // same coverage interval, same supplying product, for the body and its centre.
+  const motion = differentiate((t) => (t === et ? position : continuousState(universe, [bodyName, opts.center], et, t) ? at(t) : null), et, h);
   if (!motion) return { ...base, velocity: null, velocitySource: null };
   return { ...base, velocity: motion.velocity, velocitySource: motion.oneSided ? 'one-sided' : 'central' };
+}
+
+type ContinuityUniverse = Pick<Universe, 'getBody' | 'stateAvailability'>;
+
+/**
+ * Whether the states of `bodies` at `t` continue those at `et` without a
+ * break, so that a difference between the two measures motion and not a
+ * seam: for each body that exists, both epochs are available, in the same
+ * arc of a composite trajectory, under the same active parent, inside one
+ * stated coverage interval, and from the same supplying product (source id,
+ * classification and authority, so a reconstructed-to-predicted transition
+ * is a break). Names that are not bodies (a frame origin) are skipped.
+ */
+export function continuousState(universe: ContinuityUniverse, bodies: readonly string[], et: number, t: number): boolean {
+  if (t === et) return true;
+  const lo = Math.min(et, t), hi = Math.max(et, t);
+  for (const name of new Set(bodies)) {
+    const body = universe.getBody(name);
+    if (!body) continue;
+    if (body.trajectory instanceof CompositeTrajectory && body.trajectory.arcAt(et) !== body.trajectory.arcAt(t)) return false;
+    if (body.activeParentAt(et) !== body.activeParentAt(t)) return false;
+    const a = universe.stateAvailability(name, et).position, b = universe.stateAvailability(name, t).position;
+    if (!a.available || !b.available) return false;
+    if (a.sourceId !== b.sourceId || a.classification !== b.classification || a.authority !== b.authority
+      || a.provenance?.id !== b.provenance?.id || a.provenance?.version !== b.provenance?.version) return false;
+    const coverage = a.coverage ?? b.coverage;
+    if (coverage?.length && !coverage.some(c => c.start <= lo && hi <= c.end)) return false;
+  }
+  return true;
 }
 
 /**

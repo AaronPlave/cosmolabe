@@ -4,10 +4,10 @@ import { ShapeClearance } from './surface-clearance';
 
 const metadata = { bodyId: 'Bennu', frame: 'IAU_BENNU', source: { id: 'bennu_v20.bds', version: 'v20', kind: 'triangle-mesh' as const }, shape: { kind: 'mesh' as const }, coverage: 'complete-product' as const };
 /** A spherical "shape" of radius R: the outermost plate along any direction is at R. */
-function bennu(opts: { resident: boolean; R?: number; streamed?: boolean }) {
+function bennu(opts: { resident: boolean; R?: number; streamed?: boolean; answer?: 'hit' | 'miss' | 'error'; revision?: number }) {
   const R = opts.R ?? 0.25;
   const unit = (d: readonly number[]) => { const l = Math.hypot(d[0], d[1], d[2]); return [d[0] / l, d[1] / l, d[2] / l]; };
-  let resolve!: () => void;
+  const revision = { value: opts.revision ?? 1 };
   const requests: { direction: readonly number[]; settle: () => void }[] = [];
   const mesh = {
     body: { name: 'Bennu', geometryType: 'Dsk' },
@@ -19,43 +19,98 @@ function bennu(opts: { resident: boolean; R?: number; streamed?: boolean }) {
         accuracy: { meshDeviationBoundKm: 0.0016 }, detail: 'sufficient' };
     },
     hasCanonicalDskQuery: opts.streamed ?? true,
-    requestDskRadialSurface: (d: readonly number[]) => new Promise((done) => {
+    get dskCanonicalSource() { return (opts.streamed ?? true) ? { id: 'canonical-bennu', version: 'v20', revision: revision.value, deviationKm: 0.008 } : null; },
+    requestDskRadialSurface: (d: readonly number[]) => new Promise((done, fail) => {
       const u = unit(d);
-      requests.push({ direction: d, settle: () => done({ kind: 'hits', hits: [{ kind: 'hit', position: { xKm: u[0] * R, yKm: u[1] * R, zKm: u[2] * R } }], metadata, meshDeviationBoundKm: 0.008 }) });
-      resolve = () => requests.at(-1)!.settle();
+      requests.push({ direction: d, settle: () => opts.answer === 'error' ? fail(new Error('fetch failed'))
+        : done(opts.answer === 'miss' ? { kind: 'miss', metadata }
+          : { kind: 'hits', hits: [{ kind: 'hit', position: { xKm: u[0] * R, yKm: u[1] * R, zKm: u[2] * R } }], metadata, meshDeviationBoundKm: 0.008 }) });
     }),
   } as unknown as BodyMesh;
-  return { mesh, requests, settle: () => resolve() };
+  return { mesh, requests, revision };
 }
 
 describe('ShapeClearance', () => {
-  it('answers from resident source plates synchronously, along the radial line', () => {
-    const { mesh } = bennu({ resident: true });
+  it('answers from resident source plates only when the shape has no canonical product', () => {
+    const { mesh } = bennu({ resident: true, streamed: false });
     expect(new ShapeClearance(() => {}).read(mesh, [0.26, 0, 0], 'OSIRIS-REx')).toMatchObject({
-      surface: 'shape', status: 'current', uncertaintyKm: 0.0016, sourceId: 'bennu_v20.bds' });
+      surface: 'shape', status: 'current', uncertaintyKm: 0.0016, sourceId: 'bennu_v20.bds', convention: 'radial' });
     expect(new ShapeClearance(() => {}).read(mesh, [0.26, 0, 0], 'OSIRIS-REx').valueKm).toBeCloseTo(0.01, 9);
   });
 
-  it('queries the streamed canonical product when the shape is not resident, then holds it during small moves', async () => {
-    const { mesh, requests, settle } = bennu({ resident: false });
+  it('measures the canonical product whatever is resident, so the camera cannot change the source', async () => {
+    // Resident plates (a close camera) and none (a far one) give the same, canonical, answer.
+    for (const resident of [true, false]) {
+      const { mesh, requests } = bennu({ resident });
+      const onSettle = vi.fn();
+      const shape = new ShapeClearance(onSettle);
+      expect(shape.read(mesh, [0.3, 0, 0], 'OSIRIS-REx', 0)).toMatchObject({ status: 'pending', valueKm: null });
+      requests[0].settle();
+      await vi.waitFor(() => expect(onSettle).toHaveBeenCalled());
+      expect(shape.read(mesh, [0.3, 0, 0], 'OSIRIS-REx', 10)).toMatchObject({ status: 'current', uncertaintyKm: 0.008, sourceId: 'canonical-bennu', sourceVersion: 'v20' });
+    }
+  });
+
+  it('holds a nearby reading during small moves, and asks again after a jump', async () => {
+    const { mesh, requests } = bennu({ resident: false });
     const onSettle = vi.fn();
     const shape = new ShapeClearance(onSettle);
-    expect(shape.read(mesh, [0.3, 0, 0], 'OSIRIS-REx', 0)).toMatchObject({ status: 'pending', valueKm: null });
-    expect(requests).toHaveLength(1);
-    settle();
+    shape.read(mesh, [0.3, 0, 0], 'OSIRIS-REx', 0);
+    requests[0].settle();
     await vi.waitFor(() => expect(onSettle).toHaveBeenCalled());
     const now = shape.read(mesh, [0.3, 0, 0], 'OSIRIS-REx', 10);
-    expect(now).toMatchObject({ status: 'current', uncertaintyKm: 0.008 });
     expect(now.valueKm).toBeCloseTo(0.05, 9);
-    // A small move before a refresh: the nearby reading is held, flagged as such.
     expect(shape.read(mesh, [0.3, 0.0001, 0], 'OSIRIS-REx', 20).status).toBe('held');
     // A large jump (a seek) is pending again, never a stale value.
     expect(shape.read(mesh, [0, 0.3, 0], 'OSIRIS-REx', 30)).toMatchObject({ status: 'pending', valueKm: null });
     expect(requests).toHaveLength(2);
   });
 
+  it('asks once at a paused epoch, and keeps a miss as uncovered without asking again', async () => {
+    const { mesh, requests } = bennu({ resident: false, answer: 'miss' });
+    const onSettle = vi.fn();
+    const shape = new ShapeClearance(onSettle);
+    shape.read(mesh, [0.3, 0, 0], 'OSIRIS-REx', 0);
+    requests[0].settle();
+    await vi.waitFor(() => expect(onSettle).toHaveBeenCalled());
+    for (let t = 10; t < 60_000; t += 16) expect(shape.read(mesh, [0.3, 0, 0], 'OSIRIS-REx', t).status).toBe('uncovered');
+    expect(requests).toHaveLength(1);
+  });
+
+  it('retries a failing query a bounded number of times, then stays unavailable with its reason', async () => {
+    const { mesh, requests } = bennu({ resident: false, answer: 'error' });
+    const shape = new ShapeClearance(() => {});
+    vi.useFakeTimers({ toFake: ['performance'] });
+    try {
+      for (let i = 0; i < 40; i++) {
+        shape.read(mesh, [0.3, 0, 0], 'OSIRIS-REx');
+        requests.at(-1)?.settle();
+        await Promise.resolve(); await Promise.resolve();
+        vi.advanceTimersByTime(10_000);
+      }
+    } finally { vi.useRealTimers(); }
+    expect(requests).toHaveLength(3);
+    expect(shape.read(mesh, [0.3, 0, 0], 'OSIRIS-REx')).toMatchObject({ status: 'unavailable', valueKm: null, reason: 'Shape model query failed' });
+  });
+
+  it('starts afresh for another product revision or mesh, and never reuses their answers', async () => {
+    const first = bennu({ resident: false });
+    const onSettle = vi.fn();
+    const shape = new ShapeClearance(onSettle);
+    shape.read(first.mesh, [0.3, 0, 0], 'OSIRIS-REx', 0);
+    first.requests[0].settle();
+    await vi.waitFor(() => expect(onSettle).toHaveBeenCalled());
+    expect(shape.read(first.mesh, [0.3, 0, 0], 'OSIRIS-REx', 10).status).toBe('current');
+    // Same body name, same subject, a different mesh with another product: no reuse.
+    const second = bennu({ resident: false, R: 0.2, revision: 2 });
+    expect(shape.read(second.mesh, [0.3, 0, 0], 'OSIRIS-REx', 20)).toMatchObject({ status: 'pending', valueKm: null });
+    // The same mesh with its product replaced: no reuse either.
+    first.revision.value = 7;
+    expect(shape.read(first.mesh, [0.3, 0, 0], 'OSIRIS-REx', 30)).toMatchObject({ status: 'pending', valueKm: null });
+  });
+
   it('is unavailable without any physical query, never a mean-radius stand-in', () => {
     const { mesh } = bennu({ resident: false, streamed: false });
-    expect(new ShapeClearance(() => {}).read(mesh, [0.3, 0, 0], 'OSIRIS-REx')).toMatchObject({ status: 'unavailable', valueKm: null });
+    expect(new ShapeClearance(() => {}).read(mesh, [0.3, 0, 0], 'OSIRIS-REx')).toMatchObject({ status: 'unavailable', valueKm: null, reason: 'Shape model not loaded' });
   });
 });

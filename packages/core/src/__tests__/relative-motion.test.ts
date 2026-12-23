@@ -6,7 +6,8 @@ import { InterpolatedStatesTrajectory } from '../trajectories/InterpolatedStates
 import { UniformRotation } from '../rotations/UniformRotation.js';
 import { CompositeTrajectory } from '../trajectories/CompositeTrajectory.js';
 import type { CartesianState, Trajectory } from '../trajectories/Trajectory.js';
-import { differentiate, relativeMotion } from '../geometry/relative-motion.js';
+import { continuousState, differentiate, relativeMotion } from '../geometry/relative-motion.js';
+import type { StateAvailability } from '../availability.js';
 
 const R = 3000;
 const PERIOD = 36_000; // s
@@ -82,6 +83,60 @@ describe('relativeMotion', () => {
     const m = relativeMotion(u, 'SC', 0.5, { frame: 'ECLIPJ2000', center: 'Sun' })!;
     expect(m.velocitySource).toBe('one-sided');
     expect(Math.hypot(...m.velocity!)).toBeLessThan(1e-9);
+  });
+
+  /** A position-only source (no stated velocity), so velocity must be differenced; `avail` says what supplies each epoch. */
+  function sampled(position: (et: number) => number, avail: (et: number) => StateAvailability) {
+    const u = new Universe();
+    u.addBody(new Body({ name: 'Earth', trajectory: new FixedPointTrajectory([0, 0, 0]) }));
+    u.addBody(new Body({ name: 'Moon', trajectory: new FixedPointTrajectory([0, 0, 0]) }));
+    const trajectory: Trajectory = {
+      stateAt: (et) => avail(et).available ? { position: [position(et), 0, 0], velocity: [NaN, NaN, NaN] } : { position: [NaN, NaN, NaN], velocity: [NaN, NaN, NaN] },
+      availabilityAt: avail,
+    };
+    u.addBody(new Body({ name: 'SC', parentName: 'Earth', trajectory }));
+    // Measured about the Moon, not the parent, so the stated-velocity path does not apply.
+    return (et: number) => relativeMotion(u, 'SC', et, { frame: 'ECLIPJ2000', center: 'Moon' });
+  }
+
+  it('never differences across a gap between two coverage intervals', () => {
+    const coverage = [{ start: 0, end: 100 }, { start: 100.5, end: 200 }];
+    // The second interval starts 1000 km further on: the seam is not motion.
+    const motion = sampled((et) => 7000 + et + (et > 100 ? 1000 : 0), (et) => ({ available: coverage.some(c => c.start <= et && et <= c.end), coverage, sourceId: 'spk' }));
+    const edge = motion(100)!;
+    expect(edge.velocitySource).toBe('one-sided');
+    expect(edge.velocity![0]).toBeCloseTo(1, 9);
+    expect(motion(50)!.velocitySource).toBe('central');
+  });
+
+  it('never differences across a reconstructed-to-predicted product transition', () => {
+    const motion = sampled((et) => 7000 + et + (et >= 100 ? 50 : 0), (et) => et < 100
+      ? { available: true, sourceId: 'recon.bsp', classification: 'reconstructed' }
+      : { available: true, sourceId: 'pred.bsp', classification: 'planned' });
+    const m = motion(99.5)!;
+    expect(m.velocitySource).toBe('one-sided');
+    expect(m.velocity![0]).toBeCloseTo(1, 9);
+  });
+
+  it('leaves velocity unknown, and keeps position, when no neighbour continues the sample', () => {
+    // A streamed source with only this epoch loaded: neighbours are pending, not gaps in the data.
+    const motion = sampled((et) => 7000 + et, (et) => et === 10 ? { available: true, sourceId: 'stream' } : { available: false, reason: 'pending', sourceId: 'stream' });
+    const m = motion(10)!;
+    expect(m.position[0]).toBe(7010);
+    expect(m.velocity).toBeNull();
+    expect(m.velocitySource).toBeNull();
+  });
+});
+
+describe('continuousState', () => {
+  it('requires the same product and coverage interval for every listed body, and skips non-bodies', () => {
+    const u = new Universe();
+    const coverage = [{ start: 0, end: 10 }, { start: 20, end: 30 }];
+    u.addBody(new Body({ name: 'A', trajectory: new InterpolatedStatesTrajectory(
+      Array.from({ length: 31 }, (_, i) => ({ et: i, position: [i, 0, 0] as [number, number, number], velocity: [1, 0, 0] as [number, number, number] })), { coverage }) }));
+    expect(continuousState(u, ['A', 'not-a-body'], 5, 6)).toBe(true);
+    expect(continuousState(u, ['A'], 9, 21)).toBe(false);
+    expect(continuousState(u, ['A'], 9, 11)).toBe(false);
   });
 });
 

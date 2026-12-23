@@ -47,7 +47,14 @@ Expanded lanes keep each vehicle’s lanes together. A record’s `group` names 
 
 ## Operational state in the Selected Body inspector
 
-For a surface asset, the Selected Body inspector says whether it is flying, driving or landed from the vehicle's own activities. An interval of kind `flight`, `hop` or `descent` with exact or estimated timing means flying while it lasts, and `drive` means driving. A `landing` instant, or the end of such a flight with the vehicle not moving afterwards, means landed until the next motion activity starts. Bounded windows assert nothing: they only name the kind of motion when the trajectory shows the vehicle moving. Without activities the inspector says only moving or stationary, from the body-fixed motion over ten seconds. Terrain clearance, camera distance and level of detail never decide it.
+For a surface asset, the Selected Body inspector says whether it is flying, driving or landed from the vehicle's own activities, and its Reference, source & quality section says what that rests on.
+
+- **Flying or driving:** an enabled interval of kind `flight`, `hop` or `descent` (flying) or `drive` (driving), with exact or estimated timing and no `failed` outcome, while it lasts. Without a position at that time nothing is asserted.
+- **Landed:** a `landing` with exact or estimated timing and no `failed` outcome, or a flight, hop or descent whose `outcome` is `completed`, until the next motion activity starts. A flight that merely ended, or failed, followed by stillness is shown as stationary, with that reason, because it does not establish a landing. Ingenuity's flight records carry no landings or outcomes, so it reads as stationary between flights.
+- **Inferred:** a bounded window, or the vehicle's type, only names the kind of motion when the trajectory shows it moving, and is marked inferred.
+- **Motion only:** without such records the inspector says moving or stationary, from the body-fixed motion over ten seconds within continuous data.
+
+Terrain clearance, camera distance and level of detail never decide it. Replacing or removing a host's activities updates the inspector at a paused time.
 
 ## Built-in source audit
 

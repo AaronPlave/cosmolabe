@@ -65,27 +65,55 @@ describe('windowMotion and surfaceState', () => {
     expect(windowMotion([at(0), null, at(0)])).toBe('unknown');
   });
 
-  it('asserts flight, driving and landed only from activities', () => {
+  it('asserts flight, driving and landed only from activities, and says so', () => {
     const hop = activity({ name: 'Rim hop' });
     const landing = activity({ name: 'Touchdown', kind: 'landing', temporality: 'instant', start: 200, end: 200 });
-    expect(surfaceState([hop, landing], 150, 'still', 'flyer')).toEqual({ state: 'flight', evidence: 'Rim hop' });
+    expect(surfaceState([hop, landing], 150, 'still', 'flyer')).toMatchObject({ state: 'flight', basis: 'activity' });
     // Parked after the landing, whatever the terrain or camera says.
-    expect(surfaceState([hop, landing], 5000, 'still', 'flyer')).toEqual({ state: 'landed', evidence: 'Touchdown' });
-    // The end of a timed flight with the vehicle still is a landing too.
-    expect(surfaceState([hop], 5000, 'still', 'flyer')).toEqual({ state: 'landed', evidence: 'Rim hop' });
+    const parked = surfaceState([hop, landing], 5000, 'still', 'flyer');
+    expect(parked).toMatchObject({ state: 'landed', basis: 'activity' });
+    expect(parked.evidence).toContain('Touchdown');
     // A later flight that has started means it is no longer parked from the earlier one.
     expect(surfaceState([hop, landing, activity({ name: 'Second hop', start: 6000, end: 7000 })], 6500, 'still', 'flyer').state).toBe('flight');
     // No evidence: stationary, never a guessed landed or hovering.
-    expect(surfaceState([], 5000, 'still', 'flyer')).toEqual({ state: 'stationary' });
-    expect(surfaceState([], 5000, 'unknown', 'flyer')).toEqual({ state: 'unknown' });
+    expect(surfaceState([], 5000, 'still', 'flyer')).toMatchObject({ state: 'stationary', basis: 'motion' });
+    expect(surfaceState([], 5000, 'unknown', 'flyer')).toMatchObject({ state: 'unknown', basis: 'none' });
+  });
+
+  it('does not take a flight that merely ended, or failed, as a landing', () => {
+    const hop = activity({ name: 'Rim hop' });
+    // Finished and still is not a landing on its own.
+    const ended = surfaceState([hop], 5000, 'still', 'flyer');
+    expect(ended).toMatchObject({ state: 'stationary', basis: 'motion' });
+    expect(ended.evidence).toContain('no landing is recorded');
+    // A flight recorded as completed is a stated landing.
+    expect(surfaceState([{ ...hop, outcome: { status: 'completed' } }], 5000, 'still', 'flyer')).toMatchObject({ state: 'landed', basis: 'activity' });
+    // A failed flight states nothing, during it or after it; a failed landing is no landing.
+    const failedHop = { ...hop, outcome: { status: 'failed' as const } };
+    expect(surfaceState([failedHop], 150, 'still', 'flyer')).toMatchObject({ state: 'stationary' });
+    expect(surfaceState([failedHop], 150, 'moving', 'flyer')).toMatchObject({ state: 'flight', basis: 'inferred' });
+    expect(surfaceState([failedHop], 5000, 'still', 'flyer').evidence).toContain('recorded as failed');
+    const failedLanding = activity({ name: 'Touchdown', kind: 'landing', temporality: 'instant', start: 200, end: 200, outcome: { status: 'failed' } });
+    expect(surfaceState([hop, failedLanding], 5000, 'still', 'flyer').state).toBe('stationary');
+    // A bounded landing time does not state when it landed.
+    expect(surfaceState([hop, bounded(activity({ name: 'Touchdown', kind: 'landing', temporality: 'instant', start: 200, end: 200 }))], 5000, 'still', 'flyer').state).toBe('stationary');
+    // Disabled activities say nothing.
+    expect(surfaceState([{ ...hop, enabled: false }], 150, 'still', 'flyer').state).toBe('stationary');
+  });
+
+  it('asserts nothing without a position, even inside a timed activity', () => {
+    const hop = activity({ name: 'Rim hop' });
+    const r = surfaceState([hop], 150, 'unknown', 'flyer', false);
+    expect(r).toMatchObject({ state: 'unknown', basis: 'none' });
+    expect(r.evidence).toContain('Rim hop');
   });
 
   it('lets bounded activity windows name the kind of motion, not assert it', () => {
     const drive = bounded(activity({ name: 'Sol 536 drive', kind: 'drive', vehicle: 'Curiosity', start: 0, end: 1000 }));
-    expect(surfaceState([drive], 500, 'moving', 'ground')).toEqual({ state: 'driving', evidence: 'Sol 536 drive' });
-    expect(surfaceState([drive], 500, 'still', 'ground')).toEqual({ state: 'stationary' });
-    expect(surfaceState([], 500, 'moving', 'ground').state).toBe('driving');
-    expect(surfaceState([], 500, 'moving', 'unknown').state).toBe('moving');
+    expect(surfaceState([drive], 500, 'moving', 'ground')).toMatchObject({ state: 'driving', basis: 'inferred' });
+    expect(surfaceState([drive], 500, 'still', 'ground')).toMatchObject({ state: 'stationary' });
+    expect(surfaceState([], 500, 'moving', 'ground')).toMatchObject({ state: 'driving', basis: 'inferred' });
+    expect(surfaceState([], 500, 'moving', 'unknown')).toMatchObject({ state: 'moving', basis: 'motion' });
   });
 });
 
@@ -169,6 +197,22 @@ describe('buildInspector', () => {
     expect(clearance({ surface: 'terrain', valueKm: null, status: 'uncovered' })).toMatchObject({ value: null, qualifier: 'No surface data here' });
     expect(clearance({ surface: 'none', valueKm: null, status: 'unavailable' })).toMatchObject({ value: null, qualifier: 'No surface model loaded' });
     expect(clearance({ surface: 'shape', valueKm: 0.0042, status: 'current', uncertaintyKm: 0.0016 })).toMatchObject({ label: 'Shape clearance', value: '4.2 m', qualifier: '±1.6 m' });
+    expect(clearance({ surface: 'shape', valueKm: null, status: 'unavailable', reason: 'Shape model query failed' })).toMatchObject({ value: null, qualifier: 'Shape model query failed' });
+  });
+
+  it('names each clearance convention: radial for a shape model, the datum normal for tiled terrain', () => {
+    const help = (c: InspectorFacts['clearance']) => buildInspector(facts({ clearance: c })).primary[0].help;
+    expect(help({ surface: 'shape', valueKm: 0.004, status: 'current', convention: 'radial' })).toMatch(/shape model, measured radially/);
+    expect(help({ surface: 'terrain', valueKm: 0.2, status: 'current', convention: 'datum-normal' })).toMatch(/along the reference ellipsoid's normal/);
+    expect(help({ surface: 'terrain', valueKm: 0.2, status: 'current', convention: 'radial' })).toMatch(/measured radially from Moon's center/);
+  });
+
+  it('keeps the clearance row, with its reason, when a supported surface cannot be measured', () => {
+    // Near a small body without a clear orbit, a failed query still shows shape clearance first, not a different metric.
+    const m = buildInspector(facts({ name: 'OSIRIS-REx', surfaceAsset: null, surfaceState: undefined, reference: { name: 'Bennu', classification: 'asteroid', meanRadiusKm: 0.245, equatorialRadiusKm: null },
+      conic: conic({ ecc: 0.5, periapsisKm: 0.01 }), clearance: { surface: 'shape', valueKm: null, status: 'unavailable', reason: 'Shape model query failed' },
+      relative: { rangeKm: 0.2236, speedKmS: 1e-4, velocitySource: 'state' } }));
+    expect(m.primary[0]).toMatchObject({ id: 'clearance', value: null, qualifier: 'Shape model query failed' });
   });
 
   it('leads a landed asset with its location and elevation, and reads stopped speeds as 0 m/s', () => {
@@ -223,6 +267,8 @@ describe('buildInspector', () => {
     expect(ids(m.primary)).toEqual(['heliocentric-distance', 'heliocentric-speed']);
     expect(value(m.primary, 'heliocentric-distance')).toBe('2.072 AU');
     expect(ids(m.motion)).toEqual(['earth-distance', 'spe']);
+    // A small Sun–probe–Earth angle alone is not called a solar conjunction.
+    expect(m.motion[1]).toMatchObject({ value: '3.0°', qualifier: undefined });
   });
 
   it('describes a natural body with physical and orbital facts, without spacecraft labels', () => {
@@ -251,6 +297,14 @@ describe('buildInspector', () => {
     expect(m.elements).toEqual([]);
   });
 
+  it('computes no orbital elements from a velocity estimated at a break in the data', () => {
+    const m = buildInspector(facts({ surfaceAsset: null, surfaceState: undefined, conic: null, relative: { rangeKm: 7000, speedKmS: 7.5, velocitySource: 'one-sided' },
+      reference: { name: 'Earth', meanRadiusKm: 6371, equatorialRadiusKm: 6378 } }), 'orbit');
+    expect(m.primary[1]).toMatchObject({ id: 'relative-speed', value: '7.50 km/s', qualifier: 'Estimated from one side of a data gap' });
+    expect(m.elements.some(r => r.id === 'eccentricity')).toBe(false);
+    expect(m.elementsNote).toMatch(/not computed here/);
+  });
+
   it('marks a one-sided velocity as estimated', () => {
     const m = buildInspector(facts({ surface: { ...facts().surface!, velocitySource: 'one-sided' } }));
     expect(m.primary[1].qualifier).toBe('Estimated from one side of a data gap');
@@ -260,19 +314,41 @@ describe('buildInspector', () => {
 describe('referenceBodyFor', () => {
   // A small body with an asteroid's mass on a heliocentric orbit, and a probe
   // whose trajectory is stated about the Sun but which visits it.
-  function scene(probeOffsetKm: number) {
+  function scene(probeOffsetKm: number, opts: { enabled?: boolean; probeMissing?: boolean } = {}) {
     const u = new Universe();
     u.addBody(new Body({ name: 'Sun', classification: 'star', trajectory: new FixedPointTrajectory([0, 0, 0]), mu: 1.32712440041e11 }));
     u.addBody(new Body({ name: 'Rock', classification: 'asteroid', parentName: 'Sun', trajectory: new FixedPointTrajectory([1.5e8, 0, 0]), mass: 7.3e10, radii: [0.25, 0.25, 0.25] }));
-    u.addBody(new Body({ name: 'Probe', classification: 'spacecraft', parentName: 'Sun', trajectory: new FixedPointTrajectory([1.5e8 + probeOffsetKm, 0, 0]) }));
+    u.addBody(new Body({ name: 'Probe', classification: 'spacecraft', parentName: 'Sun',
+      trajectory: opts.probeMissing ? new FixedPointTrajectory([NaN, NaN, NaN]) : new FixedPointTrajectory([1.5e8 + probeOffsetKm, 0, 0]) }));
     u.activities.replace('test', [{ version: 1, id: 'tag', name: 'TAG', kind: 'descent', vehicle: 'Probe', body: 'Rock', temporality: 'instant', start: 0, end: 0,
+      ...(opts.enabled === false ? { enabled: false } : {}),
       provenance: { source: 't', version: '1', authority: 'observed', limitations: 'Test record.', timing: 'exact' } }]);
     return u;
   }
-  it('measures a heliocentric probe from the small body whose gravity sphere it is inside', () => {
-    expect(referenceBodyFor(scene(1), 'Probe', 0)).toBe('Rock');
+  it('measures a heliocentric probe from the small body whose Hill sphere it is inside, marked inferred', () => {
+    expect(referenceBodyFor(scene(1), 'Probe', 0)).toEqual({ name: 'Rock', basis: 'inferred' });
     // Far outside its Hill sphere (tens of km for such a body), the Sun again.
-    expect(referenceBodyFor(scene(5000), 'Probe', 0)).toBe('Sun');
+    expect(referenceBodyFor(scene(5000), 'Probe', 0)).toEqual({ name: 'Sun', basis: 'parent' });
+  });
+
+  it('keeps the reference shown while the positions to decide it are missing', () => {
+    const shown = { name: 'Rock', basis: 'inferred' as const };
+    expect(referenceBodyFor(scene(1, { probeMissing: true }), 'Probe', 0, shown)).toEqual({ ...shown, held: true });
+    // With nothing shown yet, the trajectory's own centre.
+    expect(referenceBodyFor(scene(1, { probeMissing: true }), 'Probe', 0)).toEqual({ name: 'Sun', basis: 'parent' });
+  });
+
+  it('ignores disabled activities', () => {
+    expect(referenceBodyFor(scene(1, { enabled: false }), 'Probe', 0)).toEqual({ name: 'Sun', basis: 'parent' });
+  });
+
+  it('keeps an inferred reference just past the Hill-sphere boundary', () => {
+    // Rock's Hill sphere here: 1.5e8 km × cbrt(G·7.3e10 / (3·GM☉)) ≈ 31.5 km.
+    const hill = 1.5e8 * Math.cbrt(6.6743e-20 * 7.3e10 / (3 * 1.32712440041e11));
+    const justOutside = hill * 1.01;
+    expect(referenceBodyFor(scene(justOutside), 'Probe', 0)?.name).toBe('Sun');
+    expect(referenceBodyFor(scene(justOutside), 'Probe', 0, { name: 'Rock', basis: 'inferred' })?.name).toBe('Rock');
+    expect(referenceBodyFor(scene(hill * 1.05), 'Probe', 0, { name: 'Rock', basis: 'inferred' })?.name).toBe('Sun');
   });
 });
 

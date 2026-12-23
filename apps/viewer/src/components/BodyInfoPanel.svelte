@@ -5,7 +5,7 @@
   import { ReadoutTerrain, type InfoRow } from '@cosmolabe/three';
   import { CompositeTrajectory, type StateAvailability } from '@cosmolabe/core';
   import { formatKm } from '../lib/event-query';
-  import { buildInspector, classificationLabel, inspectorMotionFacts, surfaceState, windowMotion, type InspectorContext, type Readout } from '../lib/body-inspector';
+  import { buildInspector, classificationLabel, inspectorMotionFacts, surfaceState, windowMotion, type InspectorContext, type Readout, type ReferenceChoice } from '../lib/body-inspector';
   import { ShapeClearance, terrainClearance, type ClearanceReading } from '../lib/surface-clearance';
   import CollapsibleSection from './shell/CollapsibleSection.svelte';
   import { ChevronRight, CircleAlert, Loader2, TriangleAlert } from 'lucide-svelte';
@@ -252,18 +252,29 @@
    * the osculating conic and heliocentric geometry, all from `Universe.stateIn`
    * so they agree with host reads, measurements and the Event Finder.
    */
+  // The reference last shown for the selected object: kept while the
+  // positions needed to decide it are missing, so readouts do not switch
+  // coordinate systems as data arrives.
+  let shownReference: { name: string; reference: ReferenceChoice } | undefined;
   const motionFacts = $derived.by(() => {
     void vs.missionStateRevision;
     void vs.kernelRevision;
+    void vs.kernelBufferRevision;
+    // Host activity replacement or removal at a paused time re-reads the state.
+    void vs.activities;
     const et = vs.et, name = vs.selectedBodyName, u = getUniverse(), r = getRenderer();
     if (!name || !u || !r) return null;
-    return inspectorMotionFacts(u, name, et, {
+    const facts = inspectorMotionFacts(u, name, et, {
       positionAvailable: !!selectedStateAvailability?.position.available,
       referenceSurface: (reference) => {
         const mesh = r.getBodyMesh(reference);
         return mesh ? { datum: mesh.terrainDatum ?? undefined, frame: mesh.bodyFixedFrame } : undefined;
       },
+      previousReference: shownReference?.name === name ? shownReference.reference : undefined,
     });
+    const ref = facts?.reference;
+    if (ref?.basis) shownReference = { name, reference: { name: ref.name, basis: ref.basis } };
+    return facts;
   });
 
   // Clearance to the reference body's physical surface, from the same
@@ -291,7 +302,7 @@
   const operational = $derived.by(() => {
     const f = motionFacts;
     if (!f?.surfaceAsset) return null;
-    return surfaceState(f.activities, vs.et, f.windowSamples ? windowMotion(f.windowSamples) : 'unknown', f.surfaceAsset);
+    return surfaceState(f.activities, vs.et, f.windowSamples ? windowMotion(f.windowSamples) : 'unknown', f.surfaceAsset, f.positionAvailable);
   });
 
   // The context last shown for this object: the latch that stops layout flips.
@@ -303,6 +314,7 @@
       ...f,
       clearance,
       surfaceState: operational?.state,
+      stateBasis: operational?.basis,
       stateEvidence: operational?.evidence,
       speAngleDeg: speAngle,
       camera: { rangeKm: distance, height: altitude ? { valueKm: altitude.value, sampled: altitude.sampled } : null },
@@ -330,6 +342,17 @@
       .filter(Boolean).join(' · ') || null;
     return { value: a.available ? [kind, product].filter(Boolean).join(' · ') : 'Unavailable now', detail };
   }
+  /** The coverage interval holding now, or the nearest ones around a gap, in UTC. */
+  const positionCoverage = $derived.by(() => {
+    const a = selectedStateAvailability?.position, et = vs.et;
+    const intervals = a?.coverage;
+    if (!intervals?.length) return null;
+    const span = (c: { start: number; end: number }) => `${etToUtcString(c.start)} to ${etToUtcString(c.end)}`;
+    const here = intervals.find(c => c.start <= et && et <= c.end);
+    if (here) return intervals.length > 1 ? `${span(here)} (1 of ${intervals.length} intervals)` : span(here);
+    const before = intervals.filter(c => c.end < et).at(-1), after = intervals.find(c => c.start > et);
+    return [before ? `ends ${etToUtcString(before.end)}` : null, after ? `resumes ${etToUtcString(after.start)}` : null].filter(Boolean).join(' · ') || null;
+  });
   /** A product id for people: the file or product name, the full id on demand. */
   function shortId(id: string): string {
     const name = id.split(/[?#]/)[0]!.split('/').pop()!;
@@ -538,13 +561,30 @@
           {#if motionFacts?.frame}
             <div class="ui-data-row"><span class="ui-label">Trajectory frame</span><span class="ui-readout text-right [overflow-wrap:anywhere]">{motionFacts.frame}</span></div>
           {/if}
-          {#if motionFacts?.reference && motionFacts.parentName}
-            <p class="ui-helper">Measured from {motionFacts.reference.name}, whose gravity dominates here; the trajectory itself is stated about {motionFacts.parentName}.</p>
+          {#if motionFacts?.reference}
+            {@const ref = motionFacts.reference}
+            <div class="ui-data-row" data-source="reference"><span class="ui-label">Measured from</span>
+              <span class="readout-value"><span class="ui-readout">{ref.name}</span>
+                <span class="readout-qualifier">{ref.basis === 'inferred' ? 'Inferred' : 'Trajectory center'}{ref.held ? ' · kept while data is missing' : ''}</span></span></div>
+            {#if ref.basis === 'inferred' && motionFacts.parentName}
+              <p class="ui-helper">Inside {ref.name}'s Hill sphere, a two-body estimate, and named by this vehicle's activities. The trajectory itself is stated about {motionFacts.parentName}.</p>
+            {/if}
+          {/if}
+          {#if operational}
+            <div class="ui-data-row" data-source="operational-state"><span class="ui-label">Surface state</span>
+              <span class="readout-value"><span class="ui-readout">{operational.basis === 'activity' ? 'From activity records' : operational.basis === 'inferred' ? 'Inferred' : operational.basis === 'motion' ? 'From motion only' : 'Unknown'}</span>
+                <span class="readout-qualifier">{operational.evidence}</span></span></div>
+          {/if}
+          {#if positionCoverage}
+            <div class="ui-data-row" data-source="coverage"><span class="ui-label">Position coverage</span>
+              <span class="readout-value"><span class="ui-readout">{positionCoverage}</span></span></div>
           {/if}
           {#if clearance.sourceId}
             <div class="ui-data-row" data-source="surface"><span class="ui-label">{clearance.surface === 'shape' ? 'Shape model' : 'Terrain'} for clearance</span>
               <span class="readout-value"><span class="ui-readout" title={[clearance.sourceId, clearance.sourceVersion].filter(Boolean).join(' · ')}>{shortId(clearance.sourceId)}</span>
-                {#if clearance.uncertaintyKm != null}<span class="readout-qualifier">within ±{formatKm(clearance.uncertaintyKm)}</span>{/if}</span></div>
+                <span class="readout-qualifier">{[clearance.sourceVersion && clearance.sourceVersion !== clearance.sourceId ? `version ${shortId(clearance.sourceVersion)}` : null,
+                  clearance.convention === 'radial' ? 'radial' : 'along the datum normal',
+                  clearance.uncertaintyKm != null ? `within ±${formatKm(clearance.uncertaintyKm)}` : null].filter(Boolean).join(' · ')}</span></span></div>
           {/if}
           {#if surfaceProvenance}
             <div class="ui-data-row"><span class="ui-label">Supplied positions</span><span class="ui-readout text-right [overflow-wrap:anywhere]">{surfaceProvenance.provenance.frame} · km{surfaceProvenance.provenance.purpose === 'synthetic-demo' ? ' · synthetic demo' : ''}</span></div>
