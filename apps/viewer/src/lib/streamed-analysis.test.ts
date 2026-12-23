@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { EtInterval, GeometryFinderProvider } from '@cosmolabe/core';
+import { EventSearch, builtinEventKinds, type EtInterval, type GeometryFinderProvider } from '@cosmolabe/core';
 import type { GeometrySearch } from '@cosmolabe/three';
 import { KERNEL_MANIFEST_SCHEMA, parseKernelManifest, type ManifestKernel } from './kernel-residency';
 import { ChunkedSearchUnsupported, StreamedAnalysisPlan, chunkedProvider, clipIntervals, mergeIntervals, type StreamedScope } from './streamed-analysis';
@@ -71,7 +71,7 @@ describe('interval helpers', () => {
  * A fake worker: distance is a function of time; a search answers only inside
  * the coverage its scope would have furnished (as a real working set would).
  */
-function fakeSearch(distance: (t: number) => number, scopes: StreamedScope[]) {
+function fakeSearch(distance: (t: number) => number, scopes: StreamedScope[], separation: (t: number) => number = () => 1) {
   return (scope: StreamedScope): GeometrySearch => {
     scopes.push(scope);
     const inScope = (cn: EtInterval[]) => {
@@ -109,6 +109,53 @@ function fakeSearch(distance: (t: number) => number, scopes: StreamedScope[]) {
         return sample(cn, step, (t) => distance(t) < refval);
       },
       range: (_t: string, _a: string, _o: string, et: number) => distance(et),
+      // Separation (rad) as a function of time, searched the way GFSEP does:
+      // relations by sampling, extrema by comparing neighbouring samples.
+      gfsep: (_t1: string, _s1: string, _f1: string, _t2: string, _s2: string, _f2: string, _a: string, _o: string,
+        relate: string, refval: number, _adj: number, step: number, cn: EtInterval[]) => {
+        inScope(cn);
+        // Samples on a grid fixed in time, plus the window's ends, so a chunk
+        // and the whole window see the same samples where they overlap.
+        const grid = (w: EtInterval) => {
+          const ts = [w.start];
+          for (let t = Math.floor(w.start / step) * step + step; t < w.end; t += step) ts.push(t);
+          ts.push(w.end);
+          return ts;
+        };
+        if (relate === '<' || relate === '>') {
+          const holds = (t: number) => (relate === '<' ? separation(t) < refval : separation(t) > refval);
+          const out: EtInterval[] = [];
+          for (const w of cn) {
+            let open: number | null = null;
+            for (const t of grid(w)) {
+              if (holds(t)) open ??= t;
+              else if (open !== null) { out.push({ start: open, end: t }); open = null; }
+            }
+            if (open !== null) out.push({ start: open, end: w.end });
+          }
+          return out;
+        }
+        const sign = relate.endsWith('MIN') ? 1 : -1;
+        const found: EtInterval[] = [];
+        for (const w of cn) {
+          for (let t = Math.floor(w.start / step) * step + step; t < w.end; t += step) {
+            if (sign * separation(t) < sign * separation(t - step) && sign * separation(t) <= sign * separation(t + step)) found.push({ start: t, end: t });
+          }
+        }
+        if (!relate.startsWith('ABS')) return found;
+        // GF's absolute extremum is over the whole confinement, its ends included.
+        let best: number | null = null;
+        for (const w of cn) {
+          for (const t of grid(w)) {
+            if (best === null || sign * separation(t) < sign * separation(best)) best = t;
+          }
+        }
+        return best === null ? [] : [{ start: best, end: best }];
+      },
+      angle: (m: { quantity: string }, et: number) => {
+        if (m.quantity !== 'separation') throw new Error('this fake measures separation only');
+        return separation(et);
+      },
     } as unknown as GeometryFinderProvider;
     return {
       provider,
@@ -150,7 +197,70 @@ describe('chunkedProvider', () => {
     const [abs] = await run.provider.gfdist('A', 'NONE', 'B', 'ABSMIN', 0, 0, 900, [window]);
     expect(abs.start).toBeLessThan(seam + 5 * DAY);
     await expect(run.provider.gfdist('A', 'NONE', 'B', 'ABSMIN', 0, 100, 900, [window])).rejects.toBeInstanceOf(ChunkedSearchUnsupported);
-    await expect(run.provider.gfsep('A', 'POINT', '', 'B', 'POINT', '', 'NONE', 'C', 'ABSMAX', 0, 0, 900, [window])).rejects.toBeInstanceOf(ChunkedSearchUnsupported);
+    await expect(run.provider.gfsep('A', 'POINT', '', 'B', 'POINT', '', 'NONE', 'C', 'ABSMAX', 0, 100, 900, [window])).rejects.toBeInstanceOf(ChunkedSearchUnsupported);
+  });
+
+  describe('angular separation across working sets', () => {
+    // A slow oscillation, a dip below 10° that straddles the seam (deepest just
+    // after it), and the window's smallest separation in a later chunk.
+    const deepest = 612.5 * DAY;
+    const separation = (t: number) => {
+      const slow = (40 + 20 * Math.sin(t / (11 * DAY))) * (Math.PI / 180);
+      const dip = (2 + Math.abs(t - (seam + DAY)) / DAY) * (Math.PI / 180);
+      const late = (1 + Math.abs(t - deepest) / DAY) * (Math.PI / 180);
+      return Math.min(slow, dip, late);
+    };
+    const query = (params: Record<string, unknown>) => ({
+      id: 'sep', kind: 'angular-separation', bodies: { observer: 'C', target: 'A', secondary: 'B' },
+      window, step: 3600, abcorr: 'NONE', params,
+    });
+    const eager = () => new EventSearch({ registry: builtinEventKinds(), provider: fakeSearch(distance, [], separation)({ key: 'all', window } as unknown as StreamedScope).provider });
+    const streamed = (scopes: StreamedScope[] = []) => {
+      const run = chunkedProvider(plan, fakeSearch(distance, scopes, separation), window);
+      return { run, search: new EventSearch({ registry: builtinEventKinds(), provider: run.provider }) };
+    };
+
+    it('finds the global smallest separation by comparing the measured angle across chunks', async () => {
+      const scopes: StreamedScope[] = [];
+      const { run, search } = streamed(scopes);
+      const result = await search.run(query({ relation: 'ABSMIN' }));
+      if (!result.ok) throw new Error(result.fault.message);
+      expect(run.chunks).toBeGreaterThan(1);
+      expect(new Set(scopes.map((s) => s.key)).size).toBeGreaterThan(1);
+      expect(result.events).toHaveLength(1);
+      expect(Math.abs((result.events[0] as { et: number }).et - deepest)).toBeLessThan(3600);
+      const direct = await eager().run(query({ relation: 'ABSMIN' }));
+      expect(result.events).toEqual(direct.ok ? direct.events : null);
+    });
+
+    it('annotates a window that crosses a seam with its true minimum, as the eager search does', async () => {
+      const { search } = streamed();
+      const result = await search.run(query({ relation: '<', angleDeg: 10 }));
+      if (!result.ok) throw new Error(result.fault.message);
+      const across = result.events.filter((e) => e.temporality === 'interval' && e.start < seam && e.end > seam);
+      expect(across).toHaveLength(1);
+      const min = across[0].metrics!.find((m) => m.key === 'minSeparation')!;
+      expect(min.value).toBeCloseTo(2, 1);
+      const direct = await eager().run(query({ relation: '<', angleDeg: 10 }));
+      if (!direct.ok) throw new Error(direct.fault.message);
+      // Same windows; the same minimum up to this fake's sampling grid, which
+      // real GF refines away.
+      const spans = (events: typeof result.events) => events.map((e) => (e.temporality === 'interval' ? [e.start, e.end] : e.et));
+      expect(spans(result.events)).toEqual(spans(direct.events));
+      result.events.forEach((e, i) => {
+        const a = e.metrics!.find((m) => m.key === 'minSeparation')!.value;
+        const b = direct.events[i].metrics!.find((m) => m.key === 'minSeparation')!.value;
+        expect(Math.abs(a - b)).toBeLessThan(0.05);
+      });
+    });
+
+    it('keeps a confined global extremum inside the confinement, not at a chunk pad beyond it', async () => {
+      const { run } = streamed();
+      const confined = { start: seam - 3 * DAY, end: seam + 0.5 * DAY };
+      const [abs] = await run.provider.gfsep('A', 'POINT', 'J2000', 'B', 'POINT', 'J2000', 'NONE', 'C', 'ABSMIN', 0, 0, 3600, [confined]);
+      expect(abs.start).toBeGreaterThanOrEqual(confined.start);
+      expect(abs.start).toBeLessThanOrEqual(confined.end);
+    });
   });
 
   it('refuses an attitude-dependent search before opening a position-only scope', async () => {

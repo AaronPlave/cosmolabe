@@ -279,6 +279,30 @@ describe('draft and configured searches', () => {
     expect(isSelectedEvent(result)).toBe(true);
   });
 
+  it('seeks a window\'s extreme-angle readout to the measured extremum, not the window\'s middle', async () => {
+    const { seekToMetric, isSelectedEvent } = await import('../event-finder.svelte');
+    const { createConfiguredEventQuery, setEventResults } = await import('../analysis.svelte');
+    const q = createConfiguredEventQuery({ kind: 'angular-separation', bodies: { observer: 'Sun', target: 'Earth', secondary: 'Cassini' } }, 'S');
+    const max = { key: 'maxSeparation', label: 'Max separation', value: 179.503, unit: 'deg', et: 1_300 };
+    const result = {
+      id: 'w0', queryId: q.id, kind: 'angular-separation', temporality: 'interval' as const,
+      start: 1_000, end: 3_000, bodies: { observer: 'Sun', target: 'Earth', secondary: 'Cassini' }, label: 's',
+      metrics: [{ key: 'threshold', label: 'Threshold', value: 179, unit: 'deg' }, max],
+    };
+    setEventResults(q.id, [result]);
+
+    // The seek goes to the measured extremum (1,300), not the middle (2,000),
+    // through the ordinary selection path.
+    expect(seekToMetric(result, max)).toBe(1_300);
+    expect(isSelectedEvent(result)).toBe(true);
+    // The readout is the window's extremum, a property of the result, not a
+    // sample at the playhead: seeking leaves it as it was.
+    expect(result.metrics[1]).toEqual(max);
+
+    // A metric with no instant of its own does not seek.
+    expect(seekToMetric(result, result.metrics[0])).toBe(false);
+  });
+
   it('hiding a search from the timeline keeps its selected event; disabling it clears it', async () => {
     const {
       selectEvent, selectedEventOf, setConfiguredQueryVisible, setConfiguredQueryEnabled,

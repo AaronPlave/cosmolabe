@@ -328,7 +328,7 @@ export class AdaptiveGraticule {
     const contains = (steps: THREE.Vector2) => inPattern(anchor, steps.x, steps.y);
     return (contains(current) ? this.transition : 0) + (contains(previous) ? 1 - this.transition : 0);
   }
-  update(camera: THREE.PerspectiveCamera, viewport: { width: number; height: number }, manager: LabelManager | null, occluders: readonly BodyMesh[] = [this.bm]): void {
+  update(camera: THREE.PerspectiveCamera, viewport: { width: number; height: number; pixelRatio?: number }, manager: LabelManager | null, occluders: readonly BodyMesh[] = [this.bm]): void {
     const now = performance.now();
     if (this.physicalRevision !== this.bm.terrainRevision) {
       this.physicalRevision = this.bm.terrainRevision; this.invalidateSurface(); this.lastPlan = -Infinity;
@@ -342,7 +342,9 @@ export class AdaptiveGraticule {
     };
     const dt = Math.max(0, Math.min(0.1, (now - this.lastFrame) / 1000));
     this.lastFrame = now;
-    this.uniforms.uGridPixelRatio.value = Math.max(1, globalThis.devicePixelRatio ?? 1);
+    // Line widths are in drawing-buffer pixels, so the ratio is the buffer's,
+    // which a device budget can hold below the screen's own (#88).
+    this.uniforms.uGridPixelRatio.value = Math.max(1, viewport.pixelRatio ?? globalThis.devicePixelRatio ?? 1);
     this.transition = Math.min(1, this.transition + dt / 0.18);
     this.bm.bodyToWorldQuaternion(this.rotation);
     this.toWorld.compose(this.bm.position, this.rotation, this.v.setScalar(this.bm.scaleFactor));

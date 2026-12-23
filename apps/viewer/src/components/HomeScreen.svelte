@@ -22,6 +22,7 @@
   import { browseLabel, featuredEntries } from '../lib/catalog-nav';
   import type { CatalogEntry } from '../lib/catalog-sources';
   import { ChevronRight } from 'lucide-svelte';
+  import { previousStartupRecord, startupReportText, summarizeStartup } from '../lib/startup-diagnostics';
 
   interface Props {
     /** The renderer's backdrop scene is drawn and can show through (lib/hero.ts). */
@@ -34,6 +35,27 @@
   let { backdrop = false, onSelect, onDrop, onFiles }: Props = $props();
 
   let dragging = $state(false);
+
+  // Opt-in (`?diagnostics=startup`, #88): after a phone's browser reloads the
+  // page mid-load, say how far the last load got, and offer the full report to
+  // copy — the one way to report it from the phone without Web Inspector.
+  const lastLoad = previousStartupRecord();
+  const lastLoadReport = lastLoad ? startupReportText(lastLoad) : '';
+  let reportCopied = $state<'idle' | 'copied' | 'select'>('idle');
+  let reportText = $state<HTMLTextAreaElement | null>(null);
+
+  async function copyLastLoadReport() {
+    try {
+      await navigator.clipboard.writeText(lastLoadReport);
+      reportCopied = 'copied';
+    } catch {
+      // No clipboard access (an insecure origin, an old browser): select the
+      // text so the system's own copy works.
+      reportCopied = 'select';
+      reportText?.focus();
+      reportText?.select();
+    }
+  }
 
   const featured = $derived(featuredEntries(catalogs.sources));
   const browse = $derived(browseLabel(catalogs.sources));
@@ -121,6 +143,19 @@
       {/each}
     {/if}
 
+    {#if lastLoad}
+      <section class="diagnostics" aria-label="Last load diagnostics">
+        <p class:load-error={!lastLoad.settled}>{summarizeStartup(lastLoad)}</p>
+        <div class="diagnostics-actions">
+          <button class="action link" onclick={copyLastLoadReport}>Copy load report</button>
+          {#if reportCopied === 'copied'}<span class="hint">Copied.</span>{/if}
+        </div>
+        {#if reportCopied === 'select'}
+          <textarea bind:this={reportText} readonly rows="8">{lastLoadReport}</textarea>
+        {/if}
+      </section>
+    {/if}
+
     <footer class="foot">
       <span>Or drop a catalog folder or kernel files anywhere.</span>
       <span class="links">
@@ -132,6 +167,26 @@
 </div>
 
 <style>
+  .diagnostics {
+    margin-top: 1rem;
+    font-size: 0.8125rem;
+  }
+  .diagnostics p {
+    margin: 0 0 0.375rem;
+  }
+  .diagnostics-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .diagnostics textarea {
+    width: 100%;
+    margin-top: 0.5rem;
+    font: inherit;
+    font-family: ui-monospace, monospace;
+    font-size: 0.75rem;
+  }
+
   /* Opaque until the backdrop scene has drawn, then a scrim over it: dark
      behind the copy, clear over the planet on the right. */
   .home {

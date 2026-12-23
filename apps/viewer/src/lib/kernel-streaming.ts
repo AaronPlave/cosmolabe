@@ -34,8 +34,8 @@
  */
 import type { HeritageSpice } from '@cosmolabe/frames';
 import { fetchWithRetry } from '@cosmolabe/three';
-import { ckKernelWanted, FrameDependencies, manifestCkRefs, parseTextKernelData } from './frame-dependencies';
-import { setKernelArchive } from '@cosmolabe/core';
+import { FrameDependencies, manifestCkRefs, parseTextKernelData } from './frame-dependencies';
+import { setKernelArchive, type KernelArchiveProvider } from '@cosmolabe/core';
 import { residencyArchive } from './kernel-archive';
 import {
   DEFAULT_RESIDENCY_POLICY,
@@ -166,6 +166,16 @@ export async function fetchManifest(url: string, signal?: AbortSignal): Promise<
 
 const MB = 1024 * 1024;
 
+/**
+ * Decoded kernels kept after they leave the pool, so that going back and forth
+ * between two times does not download, unpack and verify them again. One jump
+ * needs about 10 MB of Europa Clipper's.
+ */
+const RECENT_BYTES = 32 * MB;
+
+/** How long the files that only extend the trail are waited for, to be furnished together (ms). */
+const OPTIONAL_WAIT = 400;
+
 /** What the timeline shows for a span of time: can it be shown at once? */
 export type BufferState = 'ready' | 'loading' | 'absent' | 'failed';
 
@@ -176,6 +186,24 @@ export interface BufferRange {
 }
 
 const BUFFER_RANK: Record<BufferState, number> = { ready: 0, loading: 1, absent: 2, failed: 3 };
+
+/**
+ * What `coverage` leaves open in [start, end]. Gaps too narrow to see at this
+ * scale are left out: the strip draws each at least a pixel wide, so hundreds
+ * of short ones would read as one long gap.
+ */
+export function visibleGaps(coverage: readonly { readonly start: number; readonly end: number }[], start: number, end: number): [number, number][] {
+  const gaps: [number, number][] = [];
+  let at = start;
+  for (const c of coverage) {
+    if (c.end <= start) continue;
+    if (c.start >= end) break;
+    if (c.start > at) gaps.push([at, c.start]);
+    at = Math.max(at, c.end);
+  }
+  if (at < end) gaps.push([at, end]);
+  return gaps.filter(([s, e]) => e - s >= (end - start) / 2000);
+}
 
 /**
  * Partition [start, end] by readiness, given each kernel's state and the
@@ -232,6 +260,7 @@ export async function gunzip(bytes: Uint8Array): Promise<Uint8Array> {
 
 export class KernelStreaming {
   readonly residency: KernelResidency;
+  private readonly archive: KernelArchiveProvider;
   private scene: StreamingScene | null = null;
   private unsubscribe: (() => void)[] = [];
   private commitScheduled = false;
@@ -256,12 +285,16 @@ export class KernelStreaming {
 
   private readonly kindOf: Map<string, string>;
   /** Wall time spent in commits, for the console summary. */
-  readonly stats = { commits: 0, worstCommitMs: 0, worstRebuildMs: 0, fetchedBytes: 0, transferredBytes: 0, fetches: 0, trailRebakes: 0, resets: 0, furnishes: 0, unloads: 0 };
+  readonly stats = { commits: 0, worstCommitMs: 0, worstRebuildMs: 0, fetchedBytes: 0, transferredBytes: 0, fetches: 0, reused: 0, trailRebakes: 0, resets: 0, furnishes: 0, unloads: 0 };
 
   /** Bounded diagnostic history, in ms, for controlled browser measurements. */
-  readonly timings = { commit: [] as number[], rebuild: [] as number[], furnish: [] as number[], unload: [] as number[] };
+  readonly timings = { commit: [] as number[], rebuild: [] as number[], furnish: [] as number[], unload: [] as number[], download: [] as number[], unpack: [] as number[] };
+
+  /** Everything recorded so far, summed: `furnish` and `unload` are part of `commit`; `download` and `unpack` overlap one another. */
+  readonly totalMs = { commit: 0, rebuild: 0, furnish: 0, unload: 0, download: 0, unpack: 0 };
 
   private record(kind: keyof KernelStreaming['timings'], ms: number): void {
+    this.totalMs[kind] += ms;
     const history = this.timings[kind];
     if (history.length >= 512) history.shift();
     history.push(ms);
@@ -312,7 +345,8 @@ export class KernelStreaming {
     });
     // Faults read the whole source, not only the pool: data on its way or that
     // failed to load is not reported as a gap (#43).
-    setKernelArchive(spice, residencyArchive(manifest, (name) => this.residency.state(name)));
+    this.archive = residencyArchive(manifest, (name) => this.residency.state(name));
+    setKernelArchive(spice, this.archive);
   }
 
   // ── Attitude consumers (#457) ──
@@ -485,7 +519,14 @@ export class KernelStreaming {
 
   private async fetchKernel(k: ManifestKernel, signal: AbortSignal): Promise<Uint8Array> {
     signal.throwIfAborted();
+    const recent = this.recent.get(k.name);
+    if (recent) {
+      this.remember(k.name, recent);
+      this.stats.reused++;
+      return recent;
+    }
     const url = new URL(k.url, this.config.manifestUrl).href;
+    const asked = performance.now();
     // Progress is reported in decoded bytes (what the badge and the budget
     // count), scaled from the bytes on the wire when the file is gzipped.
     const wireScale = k.transferBytes && k.bytes && url.endsWith('.gz') ? k.bytes / k.transferBytes : 1;
@@ -502,6 +543,8 @@ export class KernelStreaming {
       },
     });
     if (!res.ok) throw new Error(`${k.name}: HTTP ${res.status}`);
+    const arrived = performance.now();
+    this.record('download', arrived - asked);
     // A prepared kernel is gzipped on its own and served as raw bytes. If a
     // server or proxy already undid that (Content-Encoding), the magic number
     // is gone and the bytes are used as they are: never decoded twice.
@@ -515,10 +558,27 @@ export class KernelStreaming {
       const hex = Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
       if (hex !== k.sha256) throw new Error(`${k.name}: sha256 ${hex.slice(0, 12)}… does not match the manifest`);
     }
+    this.record('unpack', performance.now() - arrived);
     this.stats.fetches++;
     this.stats.fetchedBytes += bytes.byteLength;
     this.stats.transferredBytes += wire.byteLength;
+    if (k.residency === 'temporal') this.remember(k.name, bytes);
     return bytes;
+  }
+
+  /** Verified bytes of the kernels fetched last, oldest first. */
+  private readonly recent = new Map<string, Uint8Array>();
+
+  private remember(name: string, bytes: Uint8Array): void {
+    this.recent.delete(name);
+    this.recent.set(name, bytes);
+    let total = 0;
+    for (const b of this.recent.values()) total += b.byteLength;
+    for (const [oldest, b] of this.recent) {
+      if (total <= RECENT_BYTES) break;
+      this.recent.delete(oldest);
+      total -= b.byteLength;
+    }
   }
 
   private async readKernelWire(res: Response, name: string, wireScale: number): Promise<Uint8Array<ArrayBuffer>> {
@@ -761,6 +821,42 @@ export class KernelStreaming {
     }
   }
 
+  private optionalSince: number | null = null;
+  private optionalTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /**
+   * The epoch is already shown and only files that extend the trail (or are
+   * fetched ahead) are still arriving. Every commit re-reads coverage and bakes
+   * the trail again, so take those files together: when the last one is here,
+   * or after a moment. Pointing that has all arrived is never held back.
+   */
+  private awaitOptional(et: number): boolean {
+    const { current } = this.residency;
+    const arriving = !!this.scene && !this.replay && current.wanted.some((n) => this.residency.state(n) === 'pending');
+    const attitude = arriving ? this.residency.readiness(et) : null;
+    const pointingHere = attitude?.status === 'pending' && attitude.missing.every((n) => this.residency.state(n) === 'staged');
+    const now = performance.now();
+    if (arriving && !pointingHere) {
+      this.optionalSince ??= now;
+      const left = this.optionalSince + OPTIONAL_WAIT - now;
+      if (left > 0) {
+        this.optionalTimer ??= setTimeout(() => {
+          this.optionalTimer = null;
+          this.scheduleCommit();
+        }, left);
+        return true;
+      }
+    }
+    this.clearOptionalWait();
+    return false;
+  }
+
+  private clearOptionalWait(): void {
+    this.optionalSince = null;
+    if (this.optionalTimer) clearTimeout(this.optionalTimer);
+    this.optionalTimer = null;
+  }
+
   /** Commit if safe; returns whether the SPK set changed. */
   private commitNow(): boolean {
     // Commit only revisions that make the requested epoch ready (or keep it
@@ -788,6 +884,7 @@ export class KernelStreaming {
     const r = this.residency.readiness(et, { positions: !replay });
     if (r.status === 'failed') return false;
     if (r.status === 'pending' && r.missing.some((n) => this.residency.state(n) !== 'staged')) return false;
+    if (r.status === 'ready' && this.awaitOptional(et)) return false;
     const before = new Set(this.residency.loaded);
     const resets = this.residency.resets;
     const t0 = performance.now();
@@ -847,29 +944,16 @@ export class KernelStreaming {
     return bufferRanges(missing, start, end);
   }
 
-  /** Spans of [start, end] no attitude kernel covers: no reconstructed pointing there, loaded or not. */
-  attitudeGaps(start: number, end: number): [number, number][] {
-    const structures = this.attitudeGapStructures();
-    const cover = this.manifest.kernels
-      .filter((k) => k.kind === 'CK' && k.residency === 'temporal' && ckKernelWanted(k, structures))
-      .flatMap((k) => k.coverage ?? [])
-      .filter(([s, e]) => e > start && s < end)
-      .sort((a, b) => a[0] - b[0]);
-    const gaps: [number, number][] = [];
-    let at = start;
-    for (const [s, e] of cover) {
-      if (s > at) gaps.push([at, Math.min(s, end)]);
-      at = Math.max(at, e);
-      if (at >= end) break;
-    }
-    if (at < end) gaps.push([at, end]);
-    return gaps;
-  }
-
-  /** The structures the configured attitude bodies' frames need: gaps are about those, not every articulation. */
-  private attitudeGapStructures(): ReadonlySet<number> | null {
-    const frames = this.config.attitude?.frames ?? [];
-    return frames.length ? this.structuresFor(frames) : null;
+  /**
+   * Spans of [start, end] in which no C-kernel orients CK `structure`, loaded
+   * or not. For that structure alone: another one's pointing (an array's, an
+   * instrument's) says nothing about it. Empty where the manifest cannot tell.
+   */
+  attitudeGaps(structure: number | undefined, start: number, end: number): [number, number][] {
+    if (structure === undefined) return [];
+    const index = this.archive.ckIndex(structure);
+    if (index ? !index.complete : !this.manifest.kernels.every((k) => k.kind !== 'CK' || k.ck || k.structures)) return [];
+    return visibleGaps(index?.coverage ?? [], start, end);
   }
 
   private bufferListeners = new Set<() => void>();
@@ -973,6 +1057,8 @@ export class KernelStreaming {
     clearTimeout(this.demandTimer);
     if (this.planTimer) clearTimeout(this.planTimer);
     this.planTimer = null;
+    this.clearOptionalWait();
+    this.recent.clear();
     if (this.bufferNotify) clearTimeout(this.bufferNotify);
     this.bufferListeners.clear();
     for (const u of this.unsubscribe) u();

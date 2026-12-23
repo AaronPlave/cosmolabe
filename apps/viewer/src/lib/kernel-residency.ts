@@ -283,12 +283,28 @@ export function planResidency(
  * does not reorder the rest. A new kernel is appended if it sorts after
  * everything still loaded; otherwise everything loaded after its position is
  * unloaded and furnished again behind it. Unloads are listed last-loaded first.
+ *
+ * Order only matters among kernels that can answer the same question. Give
+ * `groupOf` to keep it within each group: SPICE searches SPKs, CKs and the
+ * text pool apart, so a new SPK need not displace the CKs furnished after it.
  */
 export function reconcileOps(
   loaded: readonly string[],
   target: readonly string[],
   orderOf: (name: string) => number,
+  groupOf?: (name: string) => string,
 ): { unload: string[]; furnish: string[] } {
+  if (groupOf) {
+    const groups = new Set([...loaded, ...target].map(groupOf));
+    const parts = [...groups].map((g) => {
+      const own = (names: readonly string[]) => names.filter((n) => groupOf(n) === g);
+      return reconcileOps(own(loaded), own(target), orderOf);
+    });
+    return {
+      unload: parts.flatMap((p) => p.unload).sort((a, b) => orderOf(b) - orderOf(a)),
+      furnish: parts.flatMap((p) => p.furnish).sort((a, b) => orderOf(a) - orderOf(b)),
+    };
+  }
   const want = new Set(target);
   const have = new Set(loaded);
   const kept = loaded.filter((n) => want.has(n));
@@ -380,6 +396,12 @@ export class KernelResidency {
 
   private orderOf = (name: string): number => this.byName.get(name)!.order;
 
+  /** Kernels whose furnish order decides which one answers: see {@link reconcileOps}. */
+  private groupOf = (name: string): string => {
+    const { kind } = this.byName.get(name)!;
+    return kind === 'SPK' || kind === 'CK' || kind === 'DSK' ? kind : 'pool';
+  };
+
   /** Bumped whenever the loaded list changes, so callers can memoise against it. */
   get revision(): number {
     return this.rev;
@@ -388,7 +410,7 @@ export class KernelResidency {
   /** Times a commit hit an unexpected pool error and the pool was reset. */
   resets = 0;
 
-  /** Furnish order of the instance right now. Always a subsequence of canonical order. */
+  /** What the instance holds, in canonical order. It was furnished in that order within each kind. */
   get loaded(): readonly string[] {
     return this.loadedList;
   }
@@ -499,7 +521,7 @@ export class KernelResidency {
     const next = preserveResident.length
       ? [...new Set([...wanted, ...preserveResident.filter(n => loaded.has(n))])].sort((a, b) => this.orderOf(a) - this.orderOf(b))
       : wanted;
-    const ops = reconcileOps(this.loadedList, next, this.orderOf);
+    const ops = reconcileOps(this.loadedList, next, this.orderOf, this.groupOf);
     // Displaced resident kernels: take their bytes back from the pool before
     // anything is unloaded, rather than fetching them again.
     if (this.opts.pool.bytesOf) {

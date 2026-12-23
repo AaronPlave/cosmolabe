@@ -46,6 +46,7 @@ Drop this file into the viewer (or pass it to `CatalogLoader.load()`) and you ge
 | `name` | Display name for the scene |
 | `version` | Optional schema version string |
 | `defaultTime` | ISO-8601 timestamp the scene opens at |
+| `missionExtent` | Optional `{ "start", "end" }`: the span the timeline shows as **Full mission**. Without it, that is every `spacecraft`’s existence window (or coverage) together with every activity. A scene with neither shows the span of its data. Times outside it stay reachable |
 | `defaultViewpoint` | Name of a `Viewpoint` item to start the camera on |
 | `items` | Array of bodies, viewpoints, and visualizers |
 
@@ -105,9 +106,15 @@ without one uses the item's `rotationModel`.
 
 An arc's optional `description` identifies the active source in Body Info.
 `trajectoryPlot.cacheToleranceKm` gives the adaptive display cache's chord
-deviation threshold, currently used for composite trails. It affects trail
-sampling only. Use separate arc bounds when adjacent source solutions can
-jump. An outgoing arc's last sample should belong to its own source.
+deviation threshold, currently used for composite trails. Despite its name, the
+renderer reads it as a fraction of the chord's length, 0.001 by default. It
+affects trail sampling only. A long chord can pass that test and still be several
+kilometers off a close flyby, so `trajectoryPlot.cacheMaxDeviationKm` adds a limit in
+kilometers: a chord is also split where its midpoint is farther than this from the
+path. There is no such limit by default.
+
+Use separate arc bounds when adjacent source solutions can jump. An outgoing
+arc's last sample should belong to its own source.
 
 A lander that rides its mothership until separation is the case this is for:
 
@@ -227,10 +234,10 @@ What gets drawn at the body's position. Picked by `geometry.type`:
 
 | Type | What it draws | Key fields |
 |---|---|---|
-| `Globe` | Textured sphere; optionally with streamed imagery and terrain | `radius`, `baseMap`, `normalMap`, `atmosphere`, `imagery`, `terrain` |
+| `Globe` | Textured sphere; optionally with streamed imagery and terrain | `radius`, `baseMap`, `normalMap`, `textureVariants` ([lower-resolution maps for constrained devices](device-budget.md#globe-map-variants)), `atmosphere`, `imagery`, `terrain` |
 | `Mesh` | A 3D model (GLTF/GLB, OBJ, CMOD, 3DS) | `source`, `size`, `meshRotation` |
 | `Dsk` | A SPICE DSK plate model in body-fixed km | `source` (or Cosmographia's `kernel`), `color`, `baseMap`, `deferLoad`, `radius`, `refinement`, `surfaceMethod`; `"DSK"` is accepted for the type |
-| `Sensor` | Instrument FOV cone, terminated at the first solid body surface each boundary ray hits | `target`, `shape` (`circular` / `elliptical` / `rectangular`), `horizontalFov`, `verticalFov`, `range` (maximum visualization range; defaults to the target-center distance), `frustumColor`, `frustumOpacity` |
+| `Sensor` | Instrument FOV cone, terminated at the first solid body surface each boundary ray hits | `target`, `shape` (`circular` / `elliptical` / `rectangular`), `horizontalFov`, `verticalFov`, `range` (maximum visualization range; defaults to the target-center distance), `displayLength`, `frustumColor`, `frustumOpacity` |
 | `Rings` | Planetary rings | `innerRadius`, `outerRadius`, `texture` |
 | `Axes` | Reference frame axes (no renderer yet) | `length` |
 | `KeplerianSwarm` | Many bodies sharing a parent (no renderer yet) | `bodies: []` |
@@ -240,7 +247,17 @@ What gets drawn at the body's position. Picked by `geometry.type`:
 
 Any geometry also takes `emissive: true` (self-lit, e.g. the Sun), `castShadow: true`, and `surfaceLock` (keep a surface body on the terrain: `true`, `"aboveTerrain"` or `{ "mode": "aboveTerrain" }`).
 
-`Axes`, `KeplerianSwarm` and `ParticleSystem` load for Cosmographia compatibility, but nothing draws them yet: the body gets the default placeholder, and their fields are not checked. Sensor fields sit directly on the geometry, not in a nested `sensor` object. `Mesh` also takes `scale` (for `size`), `meshOffset` and `bumpMapType`; `Sensor` takes `spiceId` and `orientation`; a Globe's `displacementMap` takes `displacementScale` and `displacementBias`, and `bumpMap` takes `bumpScale`.
+`Axes`, `KeplerianSwarm` and `ParticleSystem` load for Cosmographia compatibility, but nothing draws them yet: the body gets the default placeholder, and their fields are not checked. Sensor fields sit directly on the geometry, not in a nested `sensor` object. `Mesh` also takes `scale` (for `size`), `meshOffset` and `bumpMapType`; `Sensor` takes `spiceId`, `spiceFrame` and `orientation`; a Globe's `displacementMap` takes `displacementScale` and `displacementBias`, and `bumpMap` takes `bumpScale`.
+
+### How far a sensor's cone is drawn
+
+A sensor's `range` says how far its field of view is traced. `displayLength` says only how much of the cone is drawn, and changes neither the field of view, its coverage nor the outline on the ground:
+
+- `"adaptive"`: half the distance from the camera to the sensor, so the cone never fills a close-up of the spacecraft and still reaches the ground from farther out. Use it for a spacecraft with several wide instruments.
+- a length, as km or `"50 m"`: never longer than that.
+- left out: to the surface it sees. A field of view that meets no surface has no end to show, so it is drawn as with `"adaptive"`.
+
+A sensor is pointed by the frame of its instrument kernel (`spiceId`). Where that kernel is not loaded, give the frame's name as `spiceFrame`, with the angles in `horizontalFov` and `verticalFov` around the frame's +Z axis.
 
 ### Model formats
 
@@ -263,7 +280,7 @@ its own geometry type, [`Dsk`](#dsk).
 
 ### Asset paths
 
-Relative paths in `Mesh.source`, `Dsk.source`, `Dsk.baseMap`, a Globe's `baseMap`, `normalMap`, `displacementMap`, `bumpMap` and tile `template`/`topLayer`, `terrain.url`, `imagery[].url`, `terrain.imagery[].url`, `surfaceTiles[].url` and `Rings.texture` resolve against **the catalog file that contains them**. This matches how `require` and `spiceKernels` already resolve. A catalog at `…/scenes/main.json` that says `"source": "../models/spacecraft.glb"` loads `…/models/spacecraft.glb`, wherever the viewer itself is hosted. Absolute URLs and root-relative paths (`/tiles/`) are used as written.
+Relative paths in `Mesh.source`, `Dsk.source`, `Dsk.baseMap`, a Globe's `baseMap`, `normalMap`, `displacementMap`, `bumpMap`, `textureVariants` sources and tile `template`/`topLayer`, `terrain.url`, `imagery[].url`, `terrain.imagery[].url`, `surfaceTiles[].url` and `Rings.texture` resolve against **the catalog file that contains them**. This matches how `require` and `spiceKernels` already resolve. A catalog at `…/scenes/main.json` that says `"source": "../models/spacecraft.glb"` loads `…/models/spacecraft.glb`, wherever the viewer itself is hosted. Absolute URLs and root-relative paths (`/tiles/`) are used as written.
 
 #### Fixed mission-site meshes (`Globe.surfaceTiles`)
 
@@ -819,7 +836,7 @@ The `apps/viewer/test-catalogs/` directory contains end-to-end catalogs you can 
 | `iss.json` | Earth from Orbit: NOAA-20 VIIRS daily imagery over Blue Marble plus a TLE-driven ISS — no SPICE kernels needed |
 | `lro-moon.json` | LRO at the Moon with high-res Moon textures |
 | `cassini-soi.json` | Cassini at Saturn-Orbit-Insertion with rings, sensor frustums, multiple viewpoints |
-| `europa-clipper.json` | Multi-body Jupiter system + Galilean moons |
+| `europa-clipper.json` | Europa Clipper from launch to the end of the Jupiter tour, with one arc per navigation solution and kernels loaded by time ([guide](europa-clipper.md)) |
 | `iss.json` / `sensor-demo.json` | Sensor / Mesh geometry examples |
 | `solar-system.json` | Inner solar system tour (Builtin trajectories) |
 | `msl-dingo-gap.json` | Surface-level rover scene (experimental) |

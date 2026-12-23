@@ -11,6 +11,10 @@ import { castRenderedSurfaces, type SurfaceRayHit } from './RenderedSurfaceQuery
 export { surfaceNormalWorld } from './RenderedSurfaceQuery.js';
 import { ModelSurfaceDepth } from './ModelSurfaceDepth.js';
 import { TrajectoryPlotFrame } from './TrajectoryPlotFrame.js';
+import { applySurfaceBudget, budgetedPixelRatio, dskTileResources, resolveDeviceBudget, type DeviceBudget, type DeviceBudgetOption } from './DeviceBudget.js';
+import { LoadLimiter, type GlobeTextureTier } from './GlobeTextureResidency.js';
+import { chooseGlobeMapSource, declaredVariants, type GlobeMapRole } from './GlobeTextureSources.js';
+import type { GlobeMapSource, GlobeTextureLoadOptions, GlobeTierLoader } from './BodyMesh.js';
 import {
   CompositeTrajectory,
   SpiceTrajectory,
@@ -69,7 +73,7 @@ import { TrajectoryLine, type PositionResolver, type TrajectoryLineOptions } fro
 import { TrajectoryOverviewPath } from './TrajectoryOverviewPath.js';
 import type { LeadPolicy, LeadRequest } from './TrajectoryLead.js';
 import { TrajectoryCache } from './TrajectoryCache.js';
-import type { SpiceCacheWorker, CacheBuildRequest } from './SpiceCacheWorker.js';
+import type { CacheBuildRequest } from './SpiceCacheWorker.js';
 import { SensorFrustum, sensorPointing, type SensorClipSummary, type SensorFovClipper } from './SensorFrustum.js';
 import type { FovBoundaryShape } from './surface/FovClipper.js';
 import { SensorFovClipping } from './SensorFovClipping.js';
@@ -164,6 +168,11 @@ export type PhysicalPickSummary =
       dskAccuracy?: { representationErrorKm: number | null; sourceUncertaintyKm: number | null } }
   | { kind: 'miss' | 'unavailable'; reason?: string };
 
+/** Builds trajectory caches off the main thread (`SpiceCacheWorker`, `TrajectoryCacheWorker`). */
+export interface TrajectoryCacheBuilder {
+  buildCache(request: CacheBuildRequest): Promise<TrajectoryCache>;
+}
+
 export interface UniverseRendererOptions {
   /** km → scene units. Default 1e-6 (1 km = 0.000001 scene units) for solar system scale */
   scaleFactor?: number;
@@ -207,8 +216,17 @@ export interface UniverseRendererOptions {
   textureResolver?: (source: string) => string | undefined;
   /** Optional Web Worker for async trajectory cache builds.
    *  When provided, spacecraft caches are built off the main thread and
-   *  hot-swapped onto trajectory lines when ready. */
-  cacheWorker?: SpiceCacheWorker;
+   *  hot-swapped onto trajectory lines when ready. A `SpiceCacheWorker`, or a
+   *  `TrajectoryCacheWorker` that starts one only when a cache is asked for. */
+  cacheWorker?: TrajectoryCacheBuilder;
+  /**
+   * What the device may spend on render resolution and memory (#88): pixel
+   * ratio and drawing-buffer caps, MSAA, bloom resolution, on-demand globe
+   * maps, and ceilings on terrain and imagery caches. `'auto'` (default)
+   * detects a phone or low-memory device and leaves a desktop unlimited; a
+   * tier name forces one; an object overrides individual limits.
+   */
+  deviceBudget?: DeviceBudgetOption;
   /**
    * Bake trajectory caches only around the current time: from a trail's length
    * plus this many seconds behind it, to this many seconds ahead. Off by
@@ -461,7 +479,13 @@ export class UniverseRenderer {
   private _lastOriginAbsPos: [number, number, number] = [0, 0, 0];
   private readonly plugins: RendererPlugin[] = [];
   private readonly options: UniverseRendererOptions;
-  private readonly cacheWorker?: SpiceCacheWorker;
+  private readonly cacheWorker?: TrajectoryCacheBuilder;
+  /** The device's render and memory budget, resolved once at construction (#88). */
+  readonly deviceBudget: DeviceBudget;
+  /** Shared by every on-demand globe map, so their decodes run one at a time. */
+  private readonly globeTextureLimiter: LoadLimiter;
+  private readonly globeTextureBounds = new THREE.Sphere();
+  private readonly globeTextureViewProjection = new THREE.Matrix4();
   private cacheGeneration = 0;
   private readonly trajectoryCacheBuilders = new Map<TrajectoryLine, (useWorker: boolean, initial: boolean) => void>();
   private readonly offKernelPoolChanged: () => void;
@@ -704,6 +728,9 @@ export class UniverseRenderer {
     this.scaleFactor = options.scaleFactor ?? 1e-6;
     this.minBodyPixels = options.minBodyPixels ?? 4;
     this.cacheWorker = options.cacheWorker;
+    this.deviceBudget = resolveDeviceBudget(options.deviceBudget);
+    this.globeTextureLimiter = new LoadLimiter(this.deviceBudget.maxConcurrentGlobeTextureLoads);
+    const antialias = (options.antialias ?? true) && this.deviceBudget.antialias;
     this.setSolarExposurePolicy(options.solarExposure ?? DEFAULT_SOLAR_EXPOSURE_POLICY);
 
     // Renderer
@@ -712,13 +739,13 @@ export class UniverseRenderer {
     // The viewer's backdrop or a previous scene may have used this canvas's
     // context. Three creates default 3D textures before resetting unpack state;
     // flags left by a 2D upload make that initialization invalid in WebGL2.
-    const context = canvas.getContext('webgl2', { alpha: false, antialias: options.antialias ?? true });
+    const context = canvas.getContext('webgl2', { alpha: false, antialias });
     context?.pixelStorei(context.UNPACK_FLIP_Y_WEBGL, 0);
     context?.pixelStorei(context.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       context: context ?? undefined,
-      antialias: options.antialias ?? true,
+      antialias,
       logarithmicDepthBuffer: true,
     });
     // Document the existing default explicitly: physical display shaders own
@@ -726,7 +753,7 @@ export class UniverseRenderer {
     // Sun/atmosphere/AP. This is not yet a scene-wide HDR compositing pipeline.
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.NoToneMapping;
-    this.renderer.setPixelRatio(window.devicePixelRatio);
+    this.renderer.setPixelRatio(this.budgetedPixelRatio());
     this.renderer.setSize(canvas.clientWidth, canvas.clientHeight);
     // The backing store follows the canvas's device-pixel box (see
     // _syncBackingStore), which only a ResizeObserver reports.
@@ -887,7 +914,7 @@ export class UniverseRenderer {
       this.bloomEffect = new BloomEffect(
         this.renderer, this.scene, this.camera,
         canvas.clientWidth, canvas.clientHeight,
-        options.bloom,
+        this.bloomConfigFor(options.bloom),
       );
     }
 
@@ -1623,7 +1650,9 @@ export class UniverseRenderer {
         }
         clip = clipping.clipperFor(sf.body.name, pointing.from);
       }
-      sf.update(et, this.scaleFactor, targetBody, originRelResolver, spiceRot, clip);
+      const at = originRelResolver(sf.body.name, et), eye = this.camera.position;
+      const cameraKm = Math.hypot(at[0] - eye.x / this.scaleFactor, at[1] - eye.y / this.scaleFactor, at[2] - eye.z / this.scaleFactor);
+      sf.update(et, this.scaleFactor, targetBody, originRelResolver, spiceRot, clip, cameraKm);
     }
 
     if (!clippingReady && this.instrumentView?.active) {
@@ -1732,6 +1761,10 @@ export class UniverseRenderer {
     if (instrument && instrument.pointing !== 'unavailable' && instrument.pointing !== 'none') {
       dskViews.push({ camera: instrument.camera, height: instrument.imageHeight * this.renderer.getPixelRatio() });
     }
+    // Every view that draws this frame — the main camera and an active
+    // instrument camera, in its picture-in-picture or full-screen viewport —
+    // is demand on on-demand globe maps (#88).
+    this.updateGlobeTextureResidency(dskViews);
     let dskFrustaReady = false;
     let dskCameraMoved = false;
     let dormantDsk: { body: BodyMesh; since: number } | null = null;
@@ -1892,7 +1925,10 @@ export class UniverseRenderer {
     ];
     this.syncBodyGrids();
     this.labelManager?.beginContextAnnotations(contourLabelObstacles);
-    const gridViewport = { width: this.renderer.domElement.clientWidth, height: this.renderer.domElement.clientHeight };
+    const gridViewport = {
+      width: this.renderer.domElement.clientWidth, height: this.renderer.domElement.clientHeight,
+      pixelRatio: this.renderer.getPixelRatio(),
+    };
     for (const bm of bodyMeshArr) bm.updateGrid(this.camera, gridViewport, this.labelManager, bodyMeshArr);
     contourLabelObstacles.push(...(this.labelManager?.getContextAnnotationRects() ?? []));
     this.placeNames.update(this.camera, this.bodyMeshes, this.scaleFactor,
@@ -2347,8 +2383,36 @@ export class UniverseRenderer {
   }
 
   /**
+   * The ratio the drawing buffer renders at: the browser's current
+   * devicePixelRatio, held to the device budget's ratio and buffer-area caps
+   * for the canvas's current CSS size (#88). On a desktop, the device's own.
+   *
+   * Read on every backing-store sync rather than once, so a resize, a rotation
+   * or a monitor move is held to the same budget as the first frame was.
+   */
+  private budgetedPixelRatio(): number {
+    const canvas = this.renderer?.domElement;
+    const dpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio;
+    return budgetedPixelRatio(dpr, canvas?.clientWidth ?? 0, canvas?.clientHeight ?? 0, this.deviceBudget);
+  }
+
+  /**
+   * On-demand globe map loads running or queued (#88). Zero on a desktop,
+   * whose maps load with the scene's initial assets.
+   */
+  get pendingGlobeMapLoads(): number {
+    return this.globeTextureLimiter.active + this.globeTextureLimiter.waiting;
+  }
+
+  /** A bloom config with the device's resolution scale, unless the caller set one. */
+  private bloomConfigFor(config: BloomConfig | undefined): BloomConfig {
+    return { resolutionScale: this.deviceBudget.bloomResolutionScale, ...config };
+  }
+
+  /**
    * Keep the WebGL backing store at exactly the canvas's device-pixel size, at
-   * the browser's current devicePixelRatio. Run every frame and on resize, so a
+   * the browser's current devicePixelRatio (held to the device budget, see
+   * `budgetedPixelRatio`). Run every frame and on resize, so a
    * monitor move, zoom or display-scaling change is never missed.
    *
    * Three sizes the buffer `floor(cssSize × dpr)`. At a fractional DPR that is
@@ -2360,8 +2424,8 @@ export class UniverseRenderer {
    */
   private _syncBackingStore(): void {
     if (typeof window === 'undefined') return;
-    const dpr = window.devicePixelRatio;
-    if (Number.isFinite(dpr) && dpr > 0 && dpr !== this.renderer.getPixelRatio()) this.renderer.setPixelRatio(dpr);
+    const dpr = this.budgetedPixelRatio();
+    if (dpr !== this.renderer.getPixelRatio()) this.renderer.setPixelRatio(dpr);
     const pr = this.renderer.getPixelRatio();
     const canvas = this.renderer.domElement;
     const observed = this._devicePixelBox;
@@ -2424,7 +2488,7 @@ export class UniverseRenderer {
       this.bloomEffect = new BloomEffect(
         this.renderer, this.scene, this.camera,
         canvas.clientWidth, canvas.clientHeight,
-        config,
+        this.bloomConfigFor(config),
       );
       return;
     }
@@ -5347,6 +5411,9 @@ export class UniverseRenderer {
         if (spiceFov) {
           sf.spiceFovFrame = spiceFov.frame;
           sf.spiceFovBoundary = spiceFov.boundary;
+        } else if (typeof body.geometryData?.spiceFrame === 'string') {
+          // No instrument kernel: the catalog gives the angles, SPICE still points it.
+          sf.spiceFovFrame = body.geometryData.spiceFrame;
         }
         // Fetch sensor orientation in the scene's world frame (ECLIPJ2000).
         // `Universe.absolutePositionOf` aligns every body's position into
@@ -5449,6 +5516,7 @@ export class UniverseRenderer {
       // Attach before any load below: the mesh registers its own models and
       // textures with the tracker as it starts them.
       bm.assets = this.assets;
+      bm.onGlobeMapActivity = activity => this.events.emit('resource:activity', activity);
       bm.setSurfaceLightingMode(this._lightingMode);
       bm.setImageryLightingMode(this._imageryLightingMode);
       bm.setSolarShadowMode(this._terrainShadowMode);
@@ -5504,7 +5572,7 @@ export class UniverseRenderer {
           const basemaps = body.geometryData.surfaceBasemaps as SurfaceBasemapOptions | undefined;
           if (textureUrl) bm.configureDskBaseMap(textureUrl, body.geometryData.baseMapDetails as DskBaseMapDetails | undefined,
             refinement ? undefined : basemaps);
-          if (refinement) bm.configureDskRefinement(refinement, basemaps);
+          if (refinement) bm.configureDskRefinement({ ...refinement, resources: dskTileResources(this.deviceBudget) }, basemaps);
           if (body.geometryData.deferLoad === true && body.radii) {
             bm.deferDsk(url, source, provider);
             const proxy = body.geometryData.visualProxy;
@@ -5535,36 +5603,58 @@ export class UniverseRenderer {
         ));
       }
 
-      // Load textures for Globe geometry (baseMap, normalMap, displacementMap)
+      // Load textures for Globe geometry (baseMap, normalMap, displacementMap).
+      // On a constrained device each map is the catalog's declared variant that
+      // fits the device, or the original measured before it is decoded, and
+      // loads when something draws the body big enough to show it (#88): see
+      // `chooseGlobeMapSource` and `deferGlobeTextures`.
       if (body.geometryType === 'Globe' && body.geometryData) {
         const resolver = this.options.textureResolver ?? this.options.modelResolver;
         const geo = body.geometryData;
         if (resolver) {
-          const normalMapUrl = typeof geo.normalMap === 'string' ? resolver(geo.normalMap as string) : undefined;
-          const dispMapUrl = typeof geo.displacementMap === 'string' ? resolver(geo.displacementMap as string) : undefined;
+          const maxTexels = this.deviceBudget.maxGlobeTextureTexels;
+          const choose = (role: GlobeMapRole): GlobeMapSource | undefined => {
+            const primary = geo[role];
+            if (typeof primary !== 'string') return undefined;
+            const choice = chooseGlobeMapSource(primary, declaredVariants(geo, role), maxTexels, resolver);
+            if (!choice) return undefined;
+            if (choice.variant) console.log(`[Cosmolabe] ${body.name} ${role}: using the ${choice.width}×${choice.height} variant for this device`);
+            return { url: choice.url, width: choice.width, height: choice.height };
+          };
+          const normalMap = choose('normalMap');
+          const displacementMap = choose('displacementMap');
           const dispScale = typeof geo.displacementScale === 'number' ? geo.displacementScale as number : undefined;
           const dispBias = typeof geo.displacementBias === 'number' ? geo.displacementBias as number : undefined;
-          const bumpMapUrl = typeof geo.bumpMap === 'string' ? resolver(geo.bumpMap as string) : undefined;
+          const bumpMap = choose('bumpMap');
           const bumpScaleVal = typeof geo.bumpScale === 'number' ? geo.bumpScale as number : undefined;
+          const hasDetail = !!(normalMap || displacementMap || bumpMap);
+          const tileUrls = geo.baseMap && typeof geo.baseMap === 'object'
+            ? this.resolveTileUrls(geo.baseMap as Record<string, unknown>, resolver)
+            : null;
+          const baseMap = choose('baseMap');
+          type TierLoad = (options: GlobeTextureLoadOptions) => Promise<void>;
+          const loaders: Partial<Record<GlobeTextureTier, TierLoad>> = {};
+          if (tileUrls) loaders.base = options => bm.loadTiledBaseMap(tileUrls, this.renderer, options);
+          else if (baseMap) loaders.base = options => bm.loadGlobeTextures(baseMap, undefined, undefined, undefined, undefined, undefined, undefined, this.renderer, options);
+          if (hasDetail) loaders.detail = options => bm.loadGlobeTextures(undefined, normalMap, displacementMap, dispScale, dispBias, bumpMap, bumpScaleVal, this.renderer, options);
 
-          if (typeof geo.baseMap === 'string') {
-            // Simple string path
-            const baseMapUrl = resolver(geo.baseMap as string);
-            if (baseMapUrl || normalMapUrl || dispMapUrl || bumpMapUrl) {
-              this.assets.hold(bm.loadGlobeTextures(baseMapUrl, normalMapUrl, dispMapUrl, dispScale, dispBias, bumpMapUrl, bumpScaleVal, this.renderer));
+          if (this.deviceBudget.globeTexturesOnDemand) {
+            const deferred: Partial<Record<GlobeTextureTier, GlobeTierLoader>> = {};
+            for (const tier of ['base', 'detail'] as const) {
+              const load = loaders[tier];
+              if (load) deferred[tier] = ({ signal, stillWanted }) => load({ track: false, signal, stillWanted, maxTexels, rethrow: true });
             }
-          } else if (geo.baseMap && typeof geo.baseMap === 'object') {
+            bm.deferGlobeTextures(deferred, this.globeTextureLimiter);
+          } else if (typeof geo.baseMap === 'string') {
+            // Simple string path: one call, so base and relief load in the order they always have.
+            if (baseMap || hasDetail) {
+              this.assets.hold(bm.loadGlobeTextures(baseMap, normalMap, displacementMap, dispScale, dispBias, bumpMap, bumpScaleVal, this.renderer, { maxTexels }));
+            }
+          } else {
             // Tiled texture (NameTemplate or MultiWMS) — load level-0 tiles
-            const tileUrls = this.resolveTileUrls(geo.baseMap as Record<string, unknown>, resolver);
-            if (tileUrls) {
-              this.assets.hold(bm.loadTiledBaseMap(tileUrls, this.renderer));
-            }
+            if (loaders.base) this.assets.hold(loaders.base({ maxTexels }));
             // Also load normalMap / displacementMap / bumpMap if present
-            if (normalMapUrl || dispMapUrl || bumpMapUrl) {
-              this.assets.hold(bm.loadGlobeTextures(undefined, normalMapUrl, dispMapUrl, dispScale, dispBias, bumpMapUrl, bumpScaleVal, this.renderer));
-            }
-          } else if (normalMapUrl || dispMapUrl || bumpMapUrl) {
-            this.assets.hold(bm.loadGlobeTextures(undefined, normalMapUrl, dispMapUrl, dispScale, dispBias, bumpMapUrl, bumpScaleVal, this.renderer));
+            if (loaders.detail) this.assets.hold(loaders.detail({ maxTexels }));
           }
         }
       }
@@ -5579,11 +5669,15 @@ export class UniverseRenderer {
         // Use the displacement map as a normal map source for terrain tiles.
         // Terrain tiles only have vertex normals from the mesh geometry — per-pixel
         // normals from the heightmap smooth shadow boundaries at the terminator.
-        if (!terrainCfg.normalMapUrl && body.geometryData?.displacementMap) {
+        if (!terrainCfg.normalMapUrl && typeof body.geometryData?.displacementMap === 'string') {
           const resolver = this.options.textureResolver ?? this.options.modelResolver;
-          const resolved = resolver?.(body.geometryData.displacementMap as string);
-          if (resolved) terrainCfg.normalMapUrl = resolved;
+          // The device's variant, and on a constrained device only one whose
+          // size is declared: terrain tiles decode it without a size check.
+          const maxTexels = this.deviceBudget.maxGlobeTextureTexels;
+          const choice = chooseGlobeMapSource(body.geometryData.displacementMap, declaredVariants(body.geometryData, 'displacementMap'), maxTexels, resolver);
+          if (choice && (!Number.isFinite(maxTexels) || choice.variant)) terrainCfg.normalMapUrl = choice.url;
         }
+        applySurfaceBudget(terrainCfg, this.deviceBudget);
         bm.initTerrain(terrainCfg, this.renderer);
         console.log(`[Cosmolabe] Initialized terrain for ${body.name}: ${terrainCfg.type} ${terrainCfg.url ?? (terrainCfg.cesiumIonAssetId != null ? `ion:${terrainCfg.cesiumIonAssetId}` : `${bm.imageryLayers.length} imagery layer(s)`)}`);
       }
@@ -5686,6 +5780,9 @@ export class UniverseRenderer {
       if (existing) existing.push(...intervals);
       else this._sensorAcquisitions.set(sensor, intervals);
     }
+
+    // A catalog can start a body hidden; the user's own choice then rules.
+    for (const body of bodies) if (body.startsHidden) this.setBodyVisible(body.name, false);
 
     // Sensor visibility (apply after frustums are built)
     if (this.options.showSensorLabels === false) this.setSensorLabelsVisible(false);
@@ -6215,6 +6312,7 @@ export class UniverseRenderer {
               maxPoints: 100_000,
               alignCoarseGrid: samples !== null,
               deviationThreshold: plotCfg.cacheToleranceKm,
+              maxDeviationKm: plotCfg.cacheMaxDeviationKm,
               ...(plotCfg.sampleInterval ? { coarseInterval: plotCfg.sampleInterval, minInterval: Math.min(30, plotCfg.sampleInterval / 4) } : {}),
               coverageWindows,
             });
@@ -6594,6 +6692,46 @@ export class UniverseRenderer {
    * Resolve level-0 tile URLs from a NameTemplate or MultiWMS baseMap spec.
    * Level 0 = 2 columns × 1 row (two equirectangular half-globe tiles).
    */
+  /**
+   * Tell each on-demand globe (#88) whether any view that draws this frame can
+   * see it, and how large it is there, so its maps load as it comes close and
+   * are freed as it recedes. A view is the main camera or an instrument camera
+   * (picture-in-picture or full screen); its `height` is in drawing-buffer
+   * pixels, converted to CSS pixels to match the residency thresholds. The
+   * globe's maps count as drawn while the sphere or a runtime-imagery
+   * reference surface sampling them is visible (`BodyMesh.globeMapsDrawn`).
+   */
+  private updateGlobeTextureResidency(views: readonly { camera: THREE.Camera; height: number }[]): void {
+    if (!this.deviceBudget.globeTexturesOnDemand) return;
+    const pixelRatio = this.renderer.getPixelRatio() || 1;
+    const frusta = views.map(({ camera }) => {
+      camera.updateMatrixWorld();
+      return new THREE.Frustum().setFromProjectionMatrix(
+        this.globeTextureViewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+      );
+    });
+    const now = performance.now();
+    for (const bm of this.bodyMeshes.values()) {
+      if (!bm.hasDeferredGlobeTextures) continue;
+      const radius = bm.displayRadius * this.scaleFactor;
+      this.globeTextureBounds.center.copy(bm.position);
+      this.globeTextureBounds.radius = radius;
+      let inView = false;
+      let projected = 0;
+      if (bm.present && bm.visible && bm.globeMapsDrawn) {
+        views.forEach(({ camera, height }, i) => {
+          if (!frusta[i].intersectsSphere(this.globeTextureBounds)) return;
+          inView = true;
+          const dist = bm.position.distanceTo(camera.position);
+          const scale = (camera as THREE.PerspectiveCamera).projectionMatrix.elements[5];
+          const px = dist > radius ? radius * (height / pixelRatio) * scale / (2 * dist) : Infinity;
+          projected = Math.max(projected, px);
+        });
+      }
+      bm.updateGlobeTextureResidency(inView, projected, now);
+    }
+  }
+
   private resolveTileUrls(
     spec: Record<string, unknown>,
     resolver: (source: string) => string | undefined,

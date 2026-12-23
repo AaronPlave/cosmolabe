@@ -97,6 +97,20 @@ export interface FovBoundary {
   bounds: [number, number, number][];
 }
 
+export interface BoresightAxes { readonly right: readonly number[]; readonly up: readonly number[]; readonly boresight: readonly number[] }
+const INSTRUMENT_AXES: BoresightAxes = { right: [1, 0, 0], up: [0, 1, 0], boresight: [0, 0, 1] };
+
+/** Camera axes around an instrument kernel's boresight: up is the instrument's +Y, or +X where it looks along Y. */
+export function boresightAxes(bs: readonly number[]): BoresightAxes {
+  const n = Math.hypot(bs[0], bs[1], bs[2]);
+  const b = [bs[0] / n, bs[1] / n, bs[2] / n];
+  const ref = Math.abs(b[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+  const r = [ref[1] * b[2] - ref[2] * b[1], ref[2] * b[0] - ref[0] * b[2], ref[0] * b[1] - ref[1] * b[0]];
+  const l = Math.hypot(r[0], r[1], r[2]);
+  const right = r.map((x) => x / l);
+  return { right, up: [b[1] * right[2] - b[2] * right[1], b[2] * right[0] - b[0] * right[2], b[0] * right[1] - b[1] * right[0]], boresight: b };
+}
+
 /**
  * Renders the view from an instrument's perspective: a camera at the
  * instrument position, oriented along its boresight, presented in a surface
@@ -124,6 +138,8 @@ export class InstrumentView {
   private instrAspect = 1;
   /** Angular offset (in radians) of the FOV centroid from the boresight [h, v]. */
   private fovCenterOffset: [number, number] = [0, 0];
+  /** Image right, image up and boresight in the instrument frame. +X, +Y and +Z unless the instrument kernel says otherwise. */
+  private axes: BoresightAxes = INSTRUMENT_AXES;
 
   constructor(
     private readonly canvasParent: HTMLElement,
@@ -260,6 +276,7 @@ export class InstrumentView {
     this._active = sensor != null;
     this.outline = null;
     this.fovCenterOffset = [0, 0];
+    this.axes = fovBoundary ? boresightAxes(fovBoundary.boresight) : INSTRUMENT_AXES;
     this._pointing = 'none';
     this._fovKnown = false;
     this.camera.clearViewOffset();
@@ -364,20 +381,7 @@ export class InstrumentView {
       return { hFov: padded, vFov: padded, centerOffset: [0, 0] };
     }
 
-    const refUp = Math.abs(bsN[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
-    const right = [
-      refUp[1] * bsN[2] - refUp[2] * bsN[1],
-      refUp[2] * bsN[0] - refUp[0] * bsN[2],
-      refUp[0] * bsN[1] - refUp[1] * bsN[0],
-    ];
-    const rLen = Math.sqrt(right[0] ** 2 + right[1] ** 2 + right[2] ** 2);
-    right[0] /= rLen; right[1] /= rLen; right[2] /= rLen;
-    const up = [
-      bsN[1] * right[2] - bsN[2] * right[1],
-      bsN[2] * right[0] - bsN[0] * right[2],
-      bsN[0] * right[1] - bsN[1] * right[0],
-    ];
-
+    const { right, up } = boresightAxes(fov.boresight);
     let minH = Infinity, maxH = -Infinity, minV = Infinity, maxV = -Infinity;
     for (const b of fov.bounds) {
       const along = b[0] * bsN[0] + b[1] * bsN[1] + b[2] * bsN[2];
@@ -410,27 +414,10 @@ export class InstrumentView {
     const tanH = Math.tan((hFovDeg / 2) * Math.PI / 180);
     const tanV = Math.tan((vFovDeg / 2) * Math.PI / 180);
 
-    // Build camera-convention orthonormal frame around boresight.
-    // Must match THREE.js camera axes: right=+X, up=+Y when looking along boresight.
-    // right = worldUp × boresight (not boresight × worldUp, which gives the opposite sign)
-    const bs = fov.boresight;
-    const bsLen = Math.sqrt(bs[0] ** 2 + bs[1] ** 2 + bs[2] ** 2);
-    const bsN = [bs[0] / bsLen, bs[1] / bsLen, bs[2] / bsLen];
-    const refUp = Math.abs(bsN[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
-    // right = refUp × bsN
-    const right = [
-      refUp[1] * bsN[2] - refUp[2] * bsN[1],
-      refUp[2] * bsN[0] - refUp[0] * bsN[2],
-      refUp[0] * bsN[1] - refUp[1] * bsN[0],
-    ];
-    const rLen = Math.sqrt(right[0] ** 2 + right[1] ** 2 + right[2] ** 2);
-    right[0] /= rLen; right[1] /= rLen; right[2] /= rLen;
-    // up = bsN × right
-    const up = [
-      bsN[1] * right[2] - bsN[2] * right[1],
-      bsN[2] * right[0] - bsN[0] * right[2],
-      bsN[0] * right[1] - bsN[1] * right[0],
-    ];
+    // The camera looks along the boresight with `up` up, so its image right is
+    // boresight × up, the opposite of the instrument's own `right`. An outline
+    // that is not symmetric comes out mirrored without this.
+    const { right, up, boresight: bsN } = boresightAxes(fov.boresight);
 
     if (fov.shape === 'CIRCLE' && fov.bounds.length >= 1) {
       const b = fov.bounds[0];
@@ -452,7 +439,7 @@ export class InstrumentView {
       const vComp = v[0] * up[0] + v[1] * up[1] + v[2] * up[2];
       const ndcX = (hComp / along - tanCH) / tanH;
       const ndcY = (vComp / along - tanCV) / tanV;
-      return [(ndcX + 1) / 2, (1 - ndcY) / 2];
+      return [(1 - ndcX) / 2, (1 - ndcY) / 2];
     });
     return { kind: 'polygon', points };
   }
@@ -482,26 +469,27 @@ export class InstrumentView {
 
     if (spiceRotation && spiceRotation.length === 9) {
       // SPICE pxform returns instrument→inertial rotation matrix (row-major).
-      // Columns of R give instrument axes in the inertial frame:
-      //   col0 = inst +X (right), col1 = inst +Y (up), col2 = inst +Z (boresight)
+      // Most instruments look along +Z, but the kernel's boresight decides
+      // (Europa-UVS looks along +X). A catalog mounting is always stated for +Z.
       const r = spiceRotation;
-      const boresight = new THREE.Vector3(r[2], r[5], r[8]).normalize();
+      const { right, up, boresight: look } = rotationSource === 'attitude' ? INSTRUMENT_AXES : this.axes;
+      const inWorld = (v: readonly number[]) => new THREE.Vector3(
+        r[0] * v[0] + r[1] * v[1] + r[2] * v[2], r[3] * v[0] + r[4] * v[1] + r[5] * v[2], r[6] * v[0] + r[7] * v[1] + r[8] * v[2]);
+      const boresight = inWorld(look).normalize();
+      const instUp = inWorld(up);
 
       // Offset the look direction to the FOV centroid for asymmetric boundaries.
       // fovCenterOffset is [hAngle, vAngle] in radians relative to boresight.
       const [cH, cV] = this.fovCenterOffset;
       if (cH !== 0 || cV !== 0) {
-        const instRight = new THREE.Vector3(r[0], r[3], r[6]);
-        const instUp = new THREE.Vector3(r[1], r[4], r[7]);
-        boresight.addScaledVector(instRight, Math.tan(cH));
+        boresight.addScaledVector(inWorld(right), Math.tan(cH));
         boresight.addScaledVector(instUp, Math.tan(cV));
         boresight.normalize();
       }
 
       _lookTarget.copy(this.camera.position).addScaledVector(boresight, 0.001);
       this._pointing = rotationSource;
-      // Up = instrument +Y in J2000 = 2nd column of R
-      this.camera.up.set(r[1], r[4], r[7]).normalize();
+      this.camera.up.copy(instUp).normalize();
       this.camera.lookAt(_lookTarget);
     } else if (targetBody) {
       // Fallback: point toward the target body

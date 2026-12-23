@@ -1,4 +1,4 @@
-import { StateUnavailableError, type ViewpointDefinition } from '@cosmolabe/core';
+import { SpiceRotation, StateUnavailableError, type Body, type ViewpointDefinition } from '@cosmolabe/core';
 import type { HeritageSpice } from '@cosmolabe/frames';
 import type { KernelStreamingConfig } from './kernel-streaming';
 
@@ -8,6 +8,20 @@ function needsFrame(attitude: Attitude, frame: string | undefined): boolean {
   const name = frame?.trim().toUpperCase();
   return !!attitude && !!name &&
     (attitude.frames.includes(name) || attitude.framePrefixes.some((prefix) => name.startsWith(prefix)));
+}
+
+/**
+ * The craft whose pointing the timeline marks: the first body the catalog's
+ * `kernelStreaming.attitude.bodies` names. Its articulated parts come after it.
+ */
+export function pointedCraft(bodies: readonly Body[], attitude: Attitude): Body | undefined {
+  const name = attitude?.bodies[0];
+  return name === undefined ? undefined : bodies.find((b) => b.name.toUpperCase() === name);
+}
+
+/** The CK structure behind a body's own attitude, when its frame's definition settles it. */
+export function pointingStructure(body: Pick<Body, 'rotation'> | undefined): number | undefined {
+  return body?.rotation instanceof SpiceRotation ? body.rotation.ckId : undefined;
 }
 
 /**
