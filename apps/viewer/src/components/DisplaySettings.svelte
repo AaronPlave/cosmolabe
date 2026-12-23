@@ -73,7 +73,7 @@
     const lines = [];
     if (names('texture-units')) lines.push(`Terrain shadows are off on ${names('texture-units')}: this device has no texture units left for them there.`);
     if (names('texture-size')) lines.push(`Terrain shadows are off on ${names('texture-size')}: their height maps are larger than this device's textures.`);
-    if (names('base-over-budget')) lines.push(`${names('base-over-budget')} terrain needs more texture units than this device has, so its shadows and imagery layers are off.`);
+    if (names('base-over-budget')) lines.push(`${names('base-over-budget')} terrain needs more texture units than this device has, so the body keeps its static map.`);
     return lines.join(' ');
   });
   const shadowStatusText = $derived.by(() => {
@@ -109,7 +109,8 @@
       case 'out-of-range': return original
         ? 'Terrain shadows are out of range. Using the reference-sphere horizon.'
         : 'Terrain shadows are out of range.';
-      default: return 'Starts when the camera is near the surface.';
+      // Every shadow asked for was turned down (#428): the limit line says why, so no promise that they start.
+      default: return shadow.limited.length ? '' : 'Starts when the camera is near the surface.';
     }
   });
 </script>

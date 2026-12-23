@@ -25,20 +25,31 @@ const terrain = (maxTextures: number, solarShadows: boolean | object = true, max
 type Internals = {
   customizeTileMaterial(scene: THREE.Object3D, tile: unknown): void;
   reconcileTextureBudget(): void;
-  tiles: { forEachLoadedModel(cb: (scene: THREE.Object3D) => void): void };
+  residentModels: Set<THREE.Object3D>;
+  tileVariantsDirty: boolean;
 };
 
-/** A loaded tile, customized as a streamed tile is, and reported by the tiles renderer as loaded. */
+/** A loaded tile, made resident and customized as a streamed tile is ('load-model'). */
 function loadTile(tm: TerrainManager, material: THREE.Material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() })) {
   const scene = new THREE.Group();
   const mesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
   scene.add(mesh);
   const internals = tm as unknown as Internals;
+  internals.residentModels.add(scene);
   internals.customizeTileMaterial(scene, {});
-  const loaded = (internals as { loadedScenes?: THREE.Object3D[] }).loadedScenes ??= [];
-  loaded.push(scene);
-  internals.tiles.forEachLoadedModel = (cb) => loaded.forEach(cb);
   return mesh.material as THREE.Material;
+}
+
+/** The tile holding `material` is disposed ('dispose-model'), and the next frame reconciles. */
+function disposeTile(tm: TerrainManager, material: THREE.Material) {
+  const internals = tm as unknown as Internals;
+  for (const scene of internals.residentModels) {
+    let holds = false;
+    scene.traverse((c) => { if ((c as THREE.Mesh).material === material) holds = true; });
+    if (holds) internals.residentModels.delete(scene);
+  }
+  internals.tileVariantsDirty = true;
+  internals.reconcileTextureBudget();
 }
 
 /** What a material would compile: its program key, and whether the shadow chunk is in its fragment shader. */
@@ -101,17 +112,77 @@ describe('TerrainManager texture budget (#428)', () => {
     expect(compile(material).shadow).toBe(true);
   });
 
-  it('never compiles shadows into a tile variant with more samplers than budgeted, and budgets with it from then on', () => {
+  it('budgets a richer tile variant when it loads, before it compiles, and gives the units back when it goes', () => {
     const tm = terrain(3 + SOLAR_SHADOW_SAMPLERS);
     expect(tm.solarShadowLimit).toBeNull();
+    const plain = loadTile(tm);
     const t = () => new THREE.Texture();
     // A tile whose material brings its own normal and roughness maps: two more units than the estimate.
     const rich = loadTile(tm, new THREE.MeshStandardMaterial({ map: t(), normalMap: t(), roughnessMap: t() }));
-    expect(compile(rich)).toMatchObject({ shadow: false });
     expect(tm.baseTextureUnits).toBe(5);
+    expect(tm.solarShadowLimit).toBe('texture-units'); // already, with no frame in between
+    expect(compile(rich)).toMatchObject({ shadow: false });
+    expect(compile(plain).shadow).toBe(false); // plain tiles follow, so every tile draws the same
+    disposeTile(tm, rich);
+    expect(tm.baseTextureUnits).toBe(3);
+    expect(tm.solarShadowLimit).toBeNull();
+    expect(compile(plain).shadow).toBe(true);
+  });
+
+  it('counts a richer variant while shadows are off, so overlays make room for it', () => {
+    const tm = terrain(8, false);
+    expect(tm.overlayCapacity).toBe(5);
+    const t = () => new THREE.Texture();
+    const rich = loadTile(tm, new THREE.MeshStandardMaterial({ map: t(), normalMap: t(), roughnessMap: t() }));
+    expect(tm.overlayCapacity).toBe(3);
+    disposeTile(tm, rich);
+    expect(tm.overlayCapacity).toBe(5);
+  });
+
+  it('compiles aerial perspective added after a tile loaded into that tile, beside shadows that still fit', () => {
+    const tm = terrain(16);
+    const material = loadTile(tm);
+    const before = compile(material);
+    expect(before.shadow).toBe(true);
+    const version = material.version;
+    tm.enableAerialPerspective(atmosphere());
+    expect(material.version).toBeGreaterThan(version);
+    const lib = THREE.ShaderLib.standard;
+    const shader = { uniforms: THREE.UniformsUtils.clone(lib.uniforms), vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader };
+    material.onBeforeCompile(shader as never, undefined as never);
+    expect(Object.keys(shader.uniforms)).toContain('uAtmAtlas');
+    expect(shader.fragmentShader).toContain('solarShadowVisibility');
+    expect(material.customProgramCacheKey()).not.toBe(before.key);
+  });
+
+  it('recompiles loaded tiles when a ring map is set on the same uniforms, and when it is cleared', () => {
+    const tm = terrain(16);
+    const ap = atmosphere();
+    tm.enableAerialPerspective(ap);
+    const material = loadTile(tm);
+    const plainKey = compile(material).key;
+    expect(tm.baseTextureUnits).toBe(4);
+    let version = material.version;
+    ap.uRingMap.value = new THREE.Texture();
+    (tm as unknown as Internals).reconcileTextureBudget(); // once a frame
+    expect(material.version).toBeGreaterThan(version);
+    expect(tm.baseTextureUnits).toBe(5);
+    const ringKey = compile(material).key;
+    expect(ringKey).not.toBe(plainKey);
+    version = material.version;
+    ap.uRingMap.value = null;
     (tm as unknown as Internals).reconcileTextureBudget();
-    expect(tm.solarShadowLimit).toBe('texture-units');
-    expect(compile(loadTile(tm)).shadow).toBe(false); // plain tiles follow, so every tile draws the same
+    expect(material.version).toBeGreaterThan(version);
+    expect([tm.baseTextureUnits, compile(material).key]).toEqual([4, plainKey]);
+  });
+
+  it('recompiles loaded tiles for new uniforms under the same program key', () => {
+    const tm = terrain(16);
+    tm.enableAerialPerspective(atmosphere());
+    const material = loadTile(tm);
+    const version = material.version;
+    tm.enableAerialPerspective(atmosphere());
+    expect(material.version).toBeGreaterThan(version);
   });
 
   it('turns shadows on later, from the viewer, only when they fit', () => {
@@ -126,10 +197,12 @@ describe('TerrainManager texture budget (#428)', () => {
     expect([roomy.solarShadowMode, roomy.solarShadowLimit]).toEqual(['medium', null]);
   });
 
-  it('reports a base program over the device and gives overlays no room', () => {
+  it('reports a base program over the device, gives overlays no room and keeps the static map', () => {
     const tm = terrain(2);
     expect(tm.solarShadowLimit).toBe('base-over-budget');
     expect(tm.overlayCapacity).toBe(0);
+    expect(tm.hasStreamFailed()).toBe(true);
+    expect(terrain(16).hasStreamFailed()).toBe(false);
   });
 
   it('leaves shadows off, and says why, when their level atlas is larger than the device\'s textures', () => {
