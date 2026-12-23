@@ -5,20 +5,19 @@
 // same worker code on the repository's real Cassini kernels in CI.
 //
 // Drives the local Vite viewer (real analysis worker, real manifest working
-// sets) through the control API over a window around a real gap in Cassini's
-// SPK coverage, widened until its working set exceeds the 400 MB analysis
-// budget (so it crosses at least one seam), with playback parked 400 days
-// away. Horizon crossings, closest approaches and Exactly-distance instants
-// are compared, missing and spurious alike, with an independent SPICE instance
-// in Node that furnishes every kernel the window needs from the viewer's own
-// server and is searched by dense sampling and bisection. Also checks the gap
-// is reported and never spanned, cancels and restarts a search, checks
-// playback stayed parked, and that the site elevation profile samples in the
-// worker (direct reads report unsupported).
+// sets) through the control API, with playback parked 400 days away.
+// Horizon crossings, closest approaches and Exactly-distance instants are
+// compared, missing and spurious alike, with an independent SPICE instance in
+// Node that furnishes the kernels the window needs from the same manifest and
+// is searched by dense sampling and bisection. Also checks gaps (a real one is
+// reported and never spanned; complete coverage reports none), cancels and
+// restarts a search, checks playback stayed parked, and that the site
+// elevation profile settles in the worker (direct reads report unsupported).
 //
-// The tested window is bounded and reported: one real gap in Cassini's SPK
-// coverage after Saturn orbit insertion, widened only until it crosses one
-// working-set seam. It is a representative check, not a whole-mission one.
+// The tested window is bounded and reported: 40 days around one real gap in
+// Cassini's SPK coverage after Saturn orbit insertion, or around Titan flyby
+// T3 when the manifest has none. It is a representative check, not a
+// whole-mission one.
 //
 // The kernel manifest is the one the viewer itself serves for the catalog:
 // the pinned hosted build under the dev server's default DEV_DATA_MODE=auto
@@ -67,24 +66,30 @@ const merged = [];
 for (const [s, e] of spans) { const last = merged.at(-1); if (last && s <= last[1] + 1) last[1] = Math.max(last[1], e); else merged.push([s, e]); }
 const tourStart = 157_000_000; // 2004 Jul: Saturn orbit insertion onward
 const gapAt = merged.findIndex((m, i) => i > 0 && merged[i - 1][1] > tourStart && m[0] - merged[i - 1][1] > 600);
-if (gapAt < 0) throw new Error('No gap in Cassini SPK coverage after SOI; choose a window by hand.');
-const gap = { start: merged[gapAt - 1][1], end: merged[gapAt][0] };
-// Widen the window until its working set exceeds the viewer's 400 MB analysis
-// budget, so the plan has to split it: at least one working-set seam.
+// The reconstructed mission SPKs may cover the whole tour without a break.
+// Then the window is centred on Titan flyby T3 (2005 Feb 15) instead, and the
+// checks are that no gap is reported or drawn where coverage is complete; real
+// gap handling is checked on real kernels in the in-process integration test.
+const gap = gapAt < 0 ? null : { start: merged[gapAt - 1][1], end: merged[gapAt][0] };
+const centre = gap ?? { start: 161_697_600, end: 161_697_600 };
+// A bounded 40-day window. These quantities need no CK, and the prepared
+// mission SPKs are small, so even a window of years fits one 400 MB working
+// set: no seam is forced here, and the report says how many working sets the
+// window needs. Seams are crossed on real kernels in the in-process test.
 const BUDGET = 400 * 2 ** 20;
 const temporalBytes = (w) => manifest.kernels.filter((k) => k.residency === 'temporal' && (k.kind !== 'CK')
   && (k.coverage ?? []).some(([s, e]) => e >= w.start && s <= w.end)).reduce((n, k) => n + (k.bytes ?? 0), 0);
-let pad = 20 * DAY;
-let window = { start: gap.start - pad, end: gap.end + pad };
-while (temporalBytes(window) <= BUDGET && pad < 400 * DAY) { pad += 10 * DAY; window = { start: gap.start - pad, end: gap.end + pad }; }
-if (temporalBytes(window) <= BUDGET) throw new Error('Could not find a window around the gap that crosses a working-set seam.');
-report.window = { ...window, gap, temporalMB: Math.round(temporalBytes(window) / 2 ** 20) };
+const pad = 20 * DAY;
+const window = { start: centre.start - pad, end: centre.end + pad };
+report.window = { ...window, days: +((window.end - window.start) / DAY).toFixed(1), gap, spkGapInWindow: !!gap,
+  temporalMB: Math.round(temporalBytes(window) / 2 ** 20), workingSets: temporalBytes(window) <= BUDGET ? 1 : 'more than 1' };
 
 // ---- The reference: every kernel the window needs, furnished in Node. ----
 step = 'furnishing the reference';
 const spice = await createHeritageSpice();
-const needed = manifest.kernels.filter((k) => k.residency !== 'temporal'
-  || (k.coverage ?? []).some(([s, e]) => e >= window.start - DAY && s <= window.end + DAY));
+// Positions and Titan's body-fixed frame need no CK, so none are fetched.
+const needed = manifest.kernels.filter((k) => k.kind !== 'CK' && (k.residency !== 'temporal'
+  || (k.coverage ?? []).some(([s, e]) => e >= window.start - DAY && s <= window.end + DAY)));
 let referenceBytes = 0;
 const referenceT0 = performance.now();
 for (const k of needed) {
@@ -216,14 +221,15 @@ try {
     const want = expected[kind];
     const missing = want.filter((t) => !got.some((g) => Math.abs(g - t) <= 1));
     const spurious = got.filter((g) => !want.some((t) => Math.abs(g - t) <= 1));
-    const spansGap = r.events.some((e) => e.temporality === 'interval' && e.start < gap.start && e.end > gap.end);
-    const gapReported = (r.searched?.gaps ?? []).some((g) => g.window && g.window.start <= gap.start + 600 && g.window.end >= gap.end - 600);
+    const reported = r.searched?.gaps ?? [];
+    const spansGap = !!gap && r.events.some((e) => e.temporality === 'interval' && e.start < gap.start && e.end > gap.end);
+    const gapReported = gap ? reported.some((g) => g.window && g.window.start <= gap.start + 600 && g.window.end >= gap.end - 600) : reported.length === 0;
     check(`${kind}: the same events as independently furnished SPICE`, r.search.status === 'complete' && want.length > 0 && !missing.length && !spurious.length,
       { status: r.search.status, error: r.search.error ?? null, expected: want.length, got: got.length, missing, spurious, heapDeltaMB: r.heapDeltaMB, residency: r.residency });
     check(`${kind}: cold and warm timings`, r.search.status === 'complete' && warm.search.status === 'complete'
       && JSON.stringify(eventTimes(warm.events, kind)) === JSON.stringify(got),
       { coldS: +r.elapsedS.toFixed(1), warmS: +warm.elapsedS.toFixed(1), warmStatus: warm.search.status });
-    check(`${kind}: the real coverage gap stays a reported gap`, !spansGap && gapReported, { searched: r.searched });
+    check(gap ? `${kind}: the real coverage gap stays a reported gap` : `${kind}: no gap reported where coverage is complete`, !spansGap && gapReported, { searched: r.searched });
   }
   check('playback stayed parked during the searches', Math.abs((await playhead()) - parked) < 1, { playhead: await playhead() });
 
@@ -262,9 +268,10 @@ try {
   }, { w: window, site });
   const t = profile.info.timeline;
   // A break at the real gap, with drawn samples on both sides of it.
-  const atGap = (t.gaps ?? []).filter((g) => g.start <= gap.start + 600 && g.end >= gap.end - 600);
+  const atGap = gap ? (t.gaps ?? []).filter((g) => g.start <= gap.start + 600 && g.end >= gap.end - 600) : [];
   check('site elevation profile settles within 300 s', profile.settled, { seconds: +profile.seconds.toFixed(1), pending: t.pending });
-  check('site elevation profile breaks at the real gap, with samples either side', profile.settled && atGap.length > 0
+  check(gap ? 'site elevation profile breaks at the real gap, with samples either side' : 'site elevation profile draws without a gap where coverage is complete',
+    profile.settled && (gap ? atGap.length > 0 : (t.gaps ?? []).length === 0 && t.missing === 0)
     && profile.direct.status === 'unsupported' && profile.direct.unsupported?.reason === 'streamed-catalog'
     && Math.abs((await playhead()) - parked) < 1, { gap, gaps: t.gaps, samples: t.samples, missing: t.missing, window: profile.timeline, direct: profile.direct.status });
 } catch (e) {
