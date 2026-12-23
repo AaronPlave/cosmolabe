@@ -132,7 +132,11 @@ export async function buildManifest(catalogPath, { root, ...options } = {}) {
 }
 
 /** The manifest of an explicit kernel list: file URLs in furnish order, written relative to `base`. */
-export async function indexKernels(urls, { base, catalog, baseline = [], measure = false }) {
+/**
+ * `ckRefs`: record each CK structure's segment reference frames (`ck[].refs`), which the viewer's
+ * frame-dependency planning reads. Off only for a committed manifest built before they existed.
+ */
+export async function indexKernels(urls, { base, catalog, baseline = [], measure = false, ckRefs = true }) {
   const spice = await createSpiceBindings();
   const entries = [];
   const texts = new Map();
@@ -196,11 +200,11 @@ export async function indexKernels(urls, { base, catalog, baseline = [], measure
         const clocks = new Set();
         // Each structure's segment reference frames: what its frame depends on (frame-dependencies.ts).
         const refs = new Map();
-        for (const seg of readDaf(e._bytes).segments) refs.set(seg.ic[0], new Set([...(refs.get(seg.ic[0]) ?? []), seg.ic[1]]));
+        if (ckRefs) for (const seg of readDaf(e._bytes).segments) refs.set(seg.ic[0], new Set([...(refs.get(seg.ic[0]) ?? []), seg.ic[1]]));
         e.ck = ids.map((id) => {
           const clock = ckClock.get(id) ?? Math.trunc(id / 1000);
           clocks.add(clock);
-          return { id, clock, refs: [...(refs.get(id) ?? [])].sort((a, b) => a - b), windows: spice.ckCoverage(e.name, id, { level: 'INTERVAL', timeSystem: 'TDB' }) };
+          return { id, clock, ...(ckRefs && { refs: [...(refs.get(id) ?? [])].sort((a, b) => a - b) }), windows: spice.ckCoverage(e.name, id, { level: 'INTERVAL', timeSystem: 'TDB' }) };
         });
         e.coverage = mergeWindows(e.ck.flatMap((c) => c.windows));
         // The ET coverage is only as valid as the clock it was converted through.
