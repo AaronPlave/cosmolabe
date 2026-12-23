@@ -187,7 +187,7 @@ describe('bounded closest-approach composition', () => {
     host.upsertEventQuery = d => { queries.set(d.id, d); return true; };
     host.getEventQueryInfo = (id: string = '') => ({ status: 'available', definition: queries.get(id ?? '') ?? null, coverage: host.getEventSearchOptions!().coverage, provenance: null, error: null });
     host.upsertProfile = d => { profiles.set(d.id, d); return true; };
-    host.getProfile = id => ({ scene: 1, status: 'available', definition: profiles.get(id) ?? null, resolved: null, timeline: { present: true, traceVisible: true, samples: 3, missing: 0, window }, limitations: [] });
+    host.getProfile = id => ({ scene: 1, status: 'available', definition: profiles.get(id) ?? null, resolved: null, timeline: { present: true, traceVisible: true, samples: 3, missing: 0, pending: 0, gaps: [], window }, limitations: [] });
     host.runEventQuery = async query => ({ scene: 1, query, status: 'failed', progress: null, error: { code: 'search-failed', message: 'SPICE(UNKNOWNFRAME)' }, selected: null });
     host.sampleProfileData = () => samples;
     queries.set('authored', { id: 'authored', label: 'My analysis', enabled: true, visible: true, query: { id: 'authored', kind: 'closest-approach', bodies: { observer: 'Cassini', target: 'Titan' }, window, step: 10, abcorr: 'NONE', params: {} } });

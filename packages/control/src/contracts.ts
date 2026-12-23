@@ -37,7 +37,13 @@ export interface ScriptProfileInfo {
   status: 'available' | 'partial' | 'unavailable' | 'missing-profile' | 'scene-reloaded';
   definition: ScriptProfileDefinition | null;
   resolved: ContinuousProfileConfiguration | null;
-  timeline: { present: boolean; traceVisible: boolean; window: { start: number; end: number }; samples: number; missing: number };
+  /**
+   * The native timeline row as last drawn. `missing` counts every null sample,
+   * including those still being computed (`pending`). `gaps` are runs of
+   * settled missing samples with a drawn sample on each side, by those two
+   * samples' epochs: where the trace breaks, not certified coverage intervals.
+   */
+  timeline: { present: boolean; traceVisible: boolean; window: { start: number; end: number }; samples: number; missing: number; pending: number; gaps: { start: number; end: number }[] };
   limitations: string[];
 }
 /** Exact evaluations of the existing display quantity; never interpolated. */

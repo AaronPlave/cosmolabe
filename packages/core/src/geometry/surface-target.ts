@@ -382,6 +382,13 @@ export type FrameMatrices = (frame: string, ets: readonly number[]) => Promise<(
 /** How far apart epochs are when testing whether a frame turns with its body. */
 const TURN_CHECK_S = 3600;
 const TURN_TOLERANCE = 1e-6;
+/**
+ * Epochs, evenly spaced over the window, at which an alternate site frame is
+ * compared with the body's frame. Dense enough to meet a frame covered for a
+ * small part of the window (about 1/64 of it); a frame met at none of them is
+ * refused as unknown, never passed.
+ */
+export const SITE_FRAME_CHECK_EPOCHS = 65;
 
 /**
  * Whether a site's frame turns with its body over a window (#471 review): the
@@ -398,7 +405,7 @@ const TURN_TOLERANCE = 1e-6;
  */
 export async function checkSiteFrameTurnsWithBody(
   matrices: FrameMatrices, bodyName: string, siteFrame: string | undefined, bodyFrame: string,
-  window: { start: number; end: number }, epochs = 5,
+  window: { start: number; end: number }, epochs = SITE_FRAME_CHECK_EPOCHS,
   /** The frame definitions alone establish a fixed rotation from the site frame to the body frame (a TK chain). */
   structurallyFixed = false,
 ): Promise<{ ok: true; checked: number } | { ok: false; reason: string }> {
@@ -418,7 +425,7 @@ export function siteFrameProblem(universe: Universe, site: SurfacePointEndpoint,
   const bodyFrame = universe.frames.bodyFixedFrameFor(body);
   const siteFrame = site.point.frame;
   if (!siteFrame || normalizeFrameKey(siteFrame) === normalizeFrameKey(bodyFrame)) return undefined;
-  const ets = turnCheckEpochs(window, 5);
+  const ets = turnCheckEpochs(window, SITE_FRAME_CHECK_EPOCHS);
   const m = universeFrameMatrices(universe, body) as (frame: string, ets: readonly number[]) => (readonly number[] | null)[];
   const r = turnVerdict(m(siteFrame, ets), m(bodyFrame, ets), body, siteFrame, bodyFrame);
   return r.ok ? undefined : r.reason;
@@ -442,25 +449,28 @@ function turnVerdict(site: readonly (readonly number[] | null)[], body: readonly
     return r;
   };
   let checked = 0;
+  let first: number[] | null = null;
   const siteSeen = site.some(ok), bodySeen = body.some(ok);
+  const mismatch = (a: number[], b: number[]) => Math.max(...a.map((v, i) => Math.abs(v - b[i]))) > TURN_TOLERANCE;
+  const turns = { ok: false as const, reason: `The site's frame ${siteFrame} does not turn with ${bodyName}'s ${bodyFrame}, so the site cannot be placed on ${bodyName}. Use ${bodyFrame} or a frame fixed on ${bodyName}.` };
   for (let k = 0; 3 * k < site.length; k++) {
     const now = relative(3 * k);
     const later = relative(3 * k + 1) ?? relative(3 * k + 2);
     if (!now || !later) continue;
     checked++;
-    const drift = Math.max(...now.map((v, i) => Math.abs(v - later[i])));
-    if (drift > TURN_TOLERANCE) {
-      return { ok: false, reason: `The site's frame ${siteFrame} does not turn with ${bodyName}'s ${bodyFrame}, so the site cannot be placed on ${bodyName}. Use ${bodyFrame} or a frame fixed on ${bodyName}.` };
-    }
+    // Fixed an hour apart, and the same fixed rotation wherever it was measured.
+    if (mismatch(now, later) || (first && mismatch(now, first))) return turns;
+    first ??= now;
   }
-  // Nothing compared. If the site frame could not be oriented anywhere, every
-  // epoch is a genuine gap and the search reports it so. If it could, but never
-  // together with the body's frame, the site's relation to the body is unknown:
-  // refuse rather than let an unrelated frame through unchecked.
-  if (checked === 0 && siteSeen) {
-    return { ok: false, reason: bodySeen
-      ? `The site's frame ${siteFrame} could not be compared with ${bodyName}'s ${bodyFrame} at any checked epoch in this window, so whether it belongs to ${bodyName} is unknown.`
-      : `The site's frame ${siteFrame} cannot be checked against ${bodyName}'s ${bodyFrame}: ${bodyFrame} cannot be oriented anywhere in this window.` };
+  // Nothing compared: an alternate frame's relation to the body is unknown,
+  // whatever the reason, so it is refused. Only the body's own frame and a
+  // frame fixed to it by definition are accepted without a measurement.
+  if (checked === 0) {
+    return { ok: false, reason: !siteSeen
+      ? `The site's frame ${siteFrame} has no orientation at any of the ${Math.ceil(site.length / 3)} epochs checked in this window, so whether it belongs to ${bodyName} cannot be established. Use ${bodyFrame}, or a window where ${siteFrame} is covered.`
+      : bodySeen
+        ? `The site's frame ${siteFrame} could not be compared with ${bodyName}'s ${bodyFrame} at any checked epoch in this window, so whether it belongs to ${bodyName} is unknown.`
+        : `The site's frame ${siteFrame} cannot be checked against ${bodyName}'s ${bodyFrame}: ${bodyFrame} cannot be oriented anywhere in this window.` };
   }
   return { ok: true, checked };
 }

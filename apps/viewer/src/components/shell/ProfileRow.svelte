@@ -15,7 +15,8 @@
    * value and controls in a header line over a full-width plot.
    */
   import { siteAnalysisUnsupported } from '../../lib/site-analysis-support';
-  import { streamedSiteElevation, streamedSiteFrameProblem } from '../../lib/streamed-site-analysis';
+  import { siteFrameIsBodyFrame, streamedSiteElevation, streamedSiteFrameProblem } from '../../lib/streamed-site-analysis';
+  import { SiteFrameGate, SITE_FRAME_VALID, identityOf } from '../../lib/site-frame-gate';
   import { observeProfileRow, profileSignature, profileControl } from '../../lib/profile-control';
   import { siteFrameProblem, type ConfiguredContinuousProfile, type ContinuousProfileConfiguration } from '@cosmolabe/core';
   import { vs, getRenderer } from '../../lib/viewer-state.svelte';
@@ -129,7 +130,8 @@
     void vs.streamedProfileRevision;
     const sampler = getStreamedProfileSampler();
     if (!sampler || !streamedBodies || !shown || !spec || !(axisWidth > 0)) return null;
-    if (spec.site && (!siteStreamed || 'unavailable' in siteStreamed || siteFrameStreamed)) return null;
+    // Nothing plots, cached samples included, until the site's frame has passed its check for this view.
+    if (spec.site && (!siteStreamed || 'unavailable' in siteStreamed || siteFrameStatus.state !== 'valid')) return null;
     const limit = item.profile.window;
     const start = Math.max(vs.scrubMin, limit?.start ?? -Infinity);
     const end = Math.min(vs.scrubMax, limit?.end ?? Infinity);
@@ -147,21 +149,30 @@
     if (!spec?.site || !item.profile.site || !universe || vs.kernelBuffer) return undefined;
     return siteFrameProblem(universe, item.profile.site, { start: vs.scrubMin, end: vs.scrubMax });
   });
-  let siteFrameStreamed = $state<string | undefined>(undefined);
-  const siteFrameKey = $derived(spec?.site && item.profile.site && vs.kernelBuffer && siteStreamed && !('unavailable' in siteStreamed)
-    ? JSON.stringify([item.profile.site, Math.round(vs.scrubMin), Math.round(vs.scrubMax)]) : null);
+  // A streamed site's frame check, keyed to the scene, the site and the view's
+  // window. Pending means not yet checked, never valid (#471 review).
+  let siteFrameRevision = $state(0);
+  const siteFrameGate = new SiteFrameGate(() => siteFrameRevision++);
+  onDestroy(() => siteFrameGate.dispose());
+  const siteFrameKey = $derived.by(() => {
+    if (!(spec?.site && item.profile.site && vs.kernelBuffer && siteStreamed && !('unavailable' in siteStreamed))) return null;
+    const streamed = getStreamedAnalysis();
+    return JSON.stringify([identityOf(vs.kernelBuffer), identityOf(streamed?.plan), vs.sceneLoaded, item.profile.site, Math.round(vs.scrubMin), Math.round(vs.scrubMax)]);
+  });
   $effect(() => {
     const key = siteFrameKey;
-    siteFrameStreamed = undefined;
     const streamed = getStreamedAnalysis();
     const universe = getRenderer()?.getContext().universe;
-    if (!key || !streamed || !universe || !item.profile.site) return;
-    let live = true;
-    void streamedSiteFrameProblem(universe, item.profile.site, streamed.plan, (scope) => streamed.profiles.search({ scope }),
-      { start: vs.scrubMin, end: vs.scrubMax }, (name) => streamedSpiceName(universe.getBody(name)))
-      .then((problem) => { if (live) siteFrameStreamed = problem; });
-    return () => { live = false; };
+    const site = item.profile.site;
+    if (!key || !streamed || !universe || !site) { siteFrameGate.request(null, null); return; }
+    const window = { start: vs.scrubMin, end: vs.scrubMax };
+    siteFrameGate.request(key, (signal) => streamedSiteFrameProblem(universe, site, streamed.plan, (scope) => streamed.profiles.search({ scope }),
+      window, (name) => streamedSpiceName(universe.getBody(name)), undefined, signal),
+      siteFrameIsBodyFrame(universe, site) ? SITE_FRAME_VALID : undefined);
   });
+  const siteFrameStatus = $derived.by(() => { void siteFrameRevision; return siteFrameGate.statusFor(siteFrameKey); });
+  const siteFrameStreamed = $derived(siteFrameStatus.state === 'unavailable' ? siteFrameStatus.reason : undefined);
+  const siteFrameChecking = $derived(!!siteFrameKey && siteFrameStatus.state === 'pending');
   const siteContext = $derived.by(() => {
     void vs.sceneLoaded;
     const universe = getRenderer()?.getContext().universe;
@@ -190,9 +201,32 @@
   const yOf = (value: number) => PAD + valueY(value, series!, IH);
   const path = $derived(series ? profilePath(series, W, IH, streamedSeries && series === streamedSeries ? timelineFraction : undefined) : '');
   const hasData = $derived(!!series && series.values.some((v) => v != null));
+  // What the control API reports of this row: still-computing samples apart
+  // from settled gaps, and each gap by the drawn samples either side of it.
+  const observed = $derived.by(() => {
+    const inWin = (t: number) => !item.profile.window || t >= item.profile.window.start && t <= item.profile.window.end;
+    const pendingOf = (i: number) => !!(streamedSeries && series === streamedSeries && streamedSeries.pending[i]);
+    let missing = 0, pending = 0;
+    const gaps: { start: number; end: number }[] = [];
+    let before: number | null = null, inGap = false;
+    series?.values.forEach((v, i) => {
+      const t = series!.ets[i];
+      if (!inWin(t)) return;
+      if (v === null) {
+        missing++;
+        if (pendingOf(i)) { pending++; inGap = false; before = null; return; }
+        if (before !== null) inGap = true;
+        return;
+      }
+      if (inGap && before !== null) gaps.push({ start: before, end: t });
+      inGap = false;
+      before = t;
+    });
+    return { missing, pending, gaps };
+  });
   $effect(() => observeProfileRow(item.id, {
     signature: profileSignature(item.id), samples: series?.values.length ?? 0,
-    missing: series?.values.filter((v, i) => v === null && (!item.profile.window || series!.ets[i] >= item.profile.window.start && series!.ets[i] <= item.profile.window.end)).length ?? 0,
+    missing: observed.missing, pending: observed.pending, gaps: observed.gaps,
     traceVisible: shown && hasData && axisWidth > 0 && path.includes('L'),
   }));
   const grid = $derived(tall && series && hasData ? gridValues(series) : []);
@@ -370,8 +404,10 @@
         <span class="plot-note tl-secondary">Choose a From and To body</span>
       {:else if siteUnavailable}
         <span class="plot-note tl-secondary" title={siteUnavailable}>Site elevation is unavailable here</span>
+      {:else if siteFrameChecking}
+        <span class="plot-note tl-secondary">Checking the site's frame…</span>
       {:else if streamedSeries?.unavailable}
-        <span class="plot-note tl-secondary" title={streamedSeries.unavailable}>Part of this view is too large to sample here</span>
+        <span class="plot-note tl-secondary" title={streamedSeries.unavailable}>{streamedSeries.unavailableKind === 'frame' ? 'Site elevation is unavailable here' : 'Part of this view is too large to sample here'}</span>
       {:else if streamedSeries?.failed}
         <button class="plot-note tl-secondary" onclick={() => getStreamedProfileSampler()?.retry()}>SPICE sample load failed. Retry</button>
       {:else if vs.kernelBuffer && !streamedBodies}

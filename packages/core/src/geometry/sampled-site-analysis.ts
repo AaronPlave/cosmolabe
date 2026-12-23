@@ -159,7 +159,7 @@ export function sampledSiteAnalysis(universe: Universe, source: SiteSampleSource
     checkSiteFrame: async (site, window, structurallyFixed) => {
       const body = site.point.bodyName;
       if (!universe.getBody(body)) return undefined;
-      const r = await checkSiteFrameTurnsWithBody(sampledFrameMatrices(universe, body, source), body, site.point.frame, universe.frames.bodyFixedFrameFor(body), window, 5, structurallyFixed);
+      const r = await checkSiteFrameTurnsWithBody(sampledFrameMatrices(universe, body, source), body, site.point.frame, universe.frames.bodyFixedFrameFor(body), window, undefined, structurallyFixed);
       return r.ok ? undefined : r.reason;
     },
   };

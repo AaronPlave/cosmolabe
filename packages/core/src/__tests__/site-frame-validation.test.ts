@@ -55,13 +55,35 @@ describe('site frame validation', () => {
     expect(good.ok && good.events.length).toBeGreaterThan(0);
   });
 
-  it('never counts a coverage gap against the site', async () => {
+  it('keeps a measured frame valid through its gaps, and refuses a frame measured nowhere', async () => {
     const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1];
-    // The site frame cannot be oriented anywhere but the window's first epoch pair.
+    // Oriented only at the window's first epoch pair: measured there, so its other epochs are genuine gaps.
     const gappy = (frame: string, ets: readonly number[]) => ets.map((et, i) => frame === 'IAU_ROCK' || i < 2 ? identity : null);
     expect(await checkSiteFrameTurnsWithBody(gappy, 'Rock', 'ROCK_TOPO', 'IAU_ROCK', window)).toEqual({ ok: true, checked: 1 });
+    // Never oriented at a checked epoch: its relation to the body is unknown, so it is refused.
     const none = (frame: string, ets: readonly number[]) => ets.map(() => frame === 'IAU_ROCK' ? identity : null);
-    expect(await checkSiteFrameTurnsWithBody(none, 'Rock', 'ROCK_TOPO', 'IAU_ROCK', window)).toEqual({ ok: true, checked: 0 });
+    expect(await checkSiteFrameTurnsWithBody(none, 'Rock', 'ROCK_TOPO', 'IAU_ROCK', window)).toMatchObject({ ok: false, reason: expect.stringMatching(/cannot be established/) });
+    // The body's own frame and a frame fixed to it by definition need no measurement.
+    expect(await checkSiteFrameTurnsWithBody(none, 'Rock', 'IAU_ROCK', 'IAU_ROCK', window)).toEqual({ ok: true, checked: 0 });
+    expect(await checkSiteFrameTurnsWithBody(none, 'Rock', 'ROCK_TOPO', 'IAU_ROCK', window, undefined, true)).toEqual({ ok: true, checked: 0 });
+  });
+
+  it('meets a CK frame covered only between the old sparse anchors, and refuses it when unrelated', async () => {
+    const D = 86_400, long = { start: 0, end: 100 * D };
+    const spin = (period: number) => (et: number) => { const a = 2 * Math.PI * et / period, c = Math.cos(a), s = Math.sin(a); return [c, s, 0, -s, c, 0, 0, 0, 1]; };
+    // Covered days 10–12 only: none of 0, 25, 50, 75 or 100 days.
+    const covered = (et: number) => et >= 10 * D && et <= 12 * D;
+    const unrelated = (frame: string, ets: readonly number[]) => ets.map(et => frame === 'IAU_ROCK' ? spin(D)(et) : covered(et) ? spin(3 * D)(et) : null);
+    expect(await checkSiteFrameTurnsWithBody(unrelated, 'Rock', 'OTHER_CK', 'IAU_ROCK', long)).toMatchObject({ ok: false, reason: expect.stringMatching(/does not turn with/) });
+    // The same coverage on a frame that does turn with the body: measured, so valid, and its gaps stay gaps.
+    const fixed = (frame: string, ets: readonly number[]) => ets.map(et => frame === 'IAU_ROCK' || covered(et) ? spin(D)(et) : null);
+    expect(await checkSiteFrameTurnsWithBody(fixed, 'Rock', 'ROCK_CK', 'IAU_ROCK', long)).toMatchObject({ ok: true });
+  });
+
+  it('refuses a frame whose fixed offset changes from one stretch of the window to another', async () => {
+    const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1], quarter = [0, -1, 0, 1, 0, 0, 0, 0, 1];
+    const jumps = (frame: string, ets: readonly number[]) => ets.map(et => frame === 'IAU_ROCK' ? identity : et < window.end / 2 ? identity : quarter);
+    expect(await checkSiteFrameTurnsWithBody(jumps, 'Rock', 'ROCK_TOPO', 'IAU_ROCK', window)).toMatchObject({ ok: false });
   });
 
   it('refuses as unknown a site frame it can orient when the body frame never resolves, unless structure fixes them', async () => {

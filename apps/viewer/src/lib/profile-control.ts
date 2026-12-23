@@ -16,7 +16,7 @@ const limitations = [
   'This profile API does not assess physical-surface model availability. Unsupported clearance or null terrain metadata does not prove a scene lacks an irregular mesh or DSK surface model. State the unsupported profile quantity, not an unverified absence of surface data.',
   'The timeline samples its visible window at pixel-dependent density, clipped to the optional profile window. Frame/aberration/step overrides are not supported: positions use the existing absolute-position display path.',
 ];
-interface TimelineObservation { signature: string; samples: number; missing: number; traceVisible: boolean }
+interface TimelineObservation { signature: string; samples: number; missing: number; pending?: number; gaps?: { start: number; end: number }[]; traceVisible: boolean }
 const rows = new Map<string, TimelineObservation>();
 export function profileSignature(id: string): string {
   const item = configuredItem(id);
@@ -37,7 +37,7 @@ function definition(id: string): ScriptProfileDefinition | null {
 }
 export function getProfile(id: string, opts?: { scene?: number }): ScriptProfileInfo {
   const scene = getSceneUniverse() ? sceneId() : null;
-  const timeline = { present: false, traceVisible: false, window: { start: vs.scrubMin, end: vs.scrubMax }, samples: 0, missing: 0 };
+  const timeline: ScriptProfileInfo['timeline'] = { present: false, traceVisible: false, window: { start: vs.scrubMin, end: vs.scrubMax }, samples: 0, missing: 0, pending: 0, gaps: [] };
   const empty = { scene, definition: null, resolved: null, timeline, limitations: [...limitations] };
   if (scene === null || opts?.scene !== undefined && opts.scene !== scene) return { ...empty, status: 'scene-reloaded' };
   const item = configuredItem(id), def = definition(id);
@@ -66,6 +66,8 @@ export function getProfile(id: string, opts?: { scene?: number }): ScriptProfile
     timeline.traceVisible = observed.traceVisible;
     timeline.samples = observed.samples;
     timeline.missing = observed.missing;
+    timeline.pending = observed.pending ?? 0;
+    timeline.gaps = observed.gaps?.map((g) => ({ ...g })) ?? [];
   }
   const notes = [...limitations];
   if (!supported) notes.push('Unsupported quantity or missing/distinct scene participants.');
@@ -75,7 +77,8 @@ export function getProfile(id: string, opts?: { scene?: number }): ScriptProfile
   if (vs.kernelBuffer) notes.push('Direct profile queries are unavailable for streamed catalogs. The timeline reads samples from a separate SPICE worker over the mission kernel manifest.');
   if (spec?.site && item.profile.site && !siteStreamed) notes.push('Site elevation: geometric target-center elevation above the site\'s reference tangent plane (Point Probe convention), not visibility.');
   if (!vs.kernelBuffer && intersects && !valid) notes.push('No available position samples in the bounded display probes of the visible timeline/profile window.');
-  if (timeline.missing) notes.push(`${timeline.missing} native timeline samples are missing; the trace contains gaps.`);
+  if (timeline.pending) notes.push(`${timeline.pending} native timeline samples are still being computed.`);
+  if (timeline.missing > timeline.pending) notes.push(`${timeline.missing - timeline.pending} native timeline samples are missing; the trace contains gaps.`);
   if (values.length > valid) notes.push(`${values.length - valid} of ${values.length} bounded display probes are missing; probes do not certify continuous coverage.`);
   if (!timeline.present) notes.push('No current native timeline row observation; configured state alone does not prove timeline presence.');
   return { scene, definition: def, resolved, timeline,

@@ -108,9 +108,15 @@ const MAX_CACHED_PAIRS = 16;
 export interface StreamedSeries extends ProfileSeries {
   /** Per instant: still being computed. Null values that are not pending are unavailable. */
   pending: boolean[];
+  /** A load actually failed for some sample in view: worth a retry. */
   failed: boolean;
-  /** Why part of the view cannot be sampled at all (not a load failure to retry). */
+  /**
+   * Why part of the view cannot be sampled at all, which no retry changes:
+   * re-evaluated for every view, so a narrower window that fits is sampled.
+   */
   unavailable?: string;
+  /** What `unavailable` is: a working set over the analysis budget, or a site frame whose attitude cannot be furnished. */
+  unavailableKind?: 'budget' | 'frame';
   /** Fraction of the view's grid computed. */
   progress: number;
   /** The grid spacing, seconds: what a reader should know about how fine the trace is. */
@@ -265,6 +271,10 @@ export class StreamedProfileSampler {
     // partitioned, so each rotation working set is budgeted as furnished.
     let attitude: AttitudeScope | null = false;
     let unavailable: string | undefined;
+    let unavailableKind: 'budget' | 'frame' | undefined;
+    // Epochs refused for this view only (over budget, or no attitude): not
+    // failures, so they poison no store and are re-evaluated next view.
+    const refused = new Set<number>();
     const pendingAttitude = site?.rotationFrame ? site.attitude : undefined;
     if (pendingAttitude instanceof Promise) {
       const known = this.attitudes.get(pendingAttitude);
@@ -275,26 +285,30 @@ export class StreamedProfileSampler {
           this.revision++;
           this.onChange?.();
         });
-      } else if (typeof known === 'object' && 'unsupported' in known) { attitude = null; unavailable = known.unsupported; }
+      } else if (typeof known === 'object' && 'unsupported' in known) { attitude = null; unavailable = known.unsupported; unavailableKind = 'frame'; }
       else attitude = known;
     } else if (pendingAttitude) attitude = pendingAttitude;
     const enq = (key: string, target: string, observer: string, ets: number[], rotationFrame?: string, scoped: AttitudeScope = false) => {
-      const over = this.enqueue(owner, view, key, target, observer, ets, this.plan.chunks(window, scoped), scoped, rotationFrame);
-      if (over) unavailable ??= over;
+      const over = this.enqueue(owner, view, key, target, observer, ets, this.plan.chunks(window, scoped), scoped, rotationFrame, refused);
+      if (over && !unavailable) { unavailable = over; unavailableKind = 'budget'; }
     };
     const missingRel = grid.filter((t) => !rel.states.has(t) && !rel.hasFailed(t));
     enq(relKey, bodies.target, bodies.observer, missingRel);
     if (sun && attitude !== null) enq(sunKey!, bodies.illuminator || 'SUN', bodies.target, grid.filter((t) => !sun.states.has(t) && !sun.hasFailed(t)), site?.rotationFrame ?? undefined, attitude);
+    if (unavailableKind === 'frame' && sun) for (const t of [...grid, ...ets]) if (!sun.states.has(t)) refused.add(t);
     if (quantity === 'range' && missingRel.length === 0 && !failed) this.queueRefinement(enq, bodies, rel, grid, step);
     this.pump();
+    // A refused epoch is settled for this view: absent, not still computing.
+    for (let i = 0; i < ets.length; i++) if (refused.has(ets[i])) pending[i] = false;
+    const sampleable = grid.filter((t) => !refused.has(t)).length;
 
     return {
       ets,
       values,
       pending,
       failed,
-      ...(unavailable ? { unavailable } : {}),
-      progress: grid.length ? done / grid.length : 1,
+      ...(unavailable ? { unavailable, unavailableKind } : {}),
+      progress: sampleable ? Math.min(1, done / sampleable) : 1,
       step,
       ...plotBounds(values, quantity === 'range-rate'),
     };
@@ -321,10 +335,10 @@ export class StreamedProfileSampler {
   /**
    * Queue `ets` by working-set chunk, each with exactly the scope it is
    * budgeted for. A chunk whose own working set exceeds the budget (one kernel
-   * larger than it) is not furnished: its epochs are marked failed, and the
-   * reason is returned.
+   * larger than it) is not furnished: its epochs go in `refused` for this view
+   * only, never into a store's failures, and the reason is returned.
    */
-  private enqueue(owner: string, view: number, key: string, target: string, observer: string, ets: number[], chunks: { start: number; end: number }[], attitude: AttitudeScope = false, rotationFrame?: string): string | undefined {
+  private enqueue(owner: string, view: number, key: string, target: string, observer: string, ets: number[], chunks: { start: number; end: number }[], attitude: AttitudeScope = false, rotationFrame?: string, refused?: Set<number>): string | undefined {
     if (ets.length === 0) return undefined;
     let over: string | undefined;
     for (const [index, chunk] of chunks.entries()) {
@@ -333,8 +347,7 @@ export class StreamedProfileSampler {
       if (!inChunk.length) continue;
       const why = overBudget(this.plan, chunk, attitude);
       if (why) {
-        const store = this.store(key);
-        for (const t of inChunk) store.failed.add(t);
+        for (const t of inChunk) refused?.add(t);
         over ??= why;
         continue;
       }

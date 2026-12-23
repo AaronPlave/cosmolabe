@@ -198,14 +198,36 @@ export function streamedSiteElevation(universe: Universe, site: SurfacePointEndp
  * the manifest like the profile itself; undefined when it can, or when no
  * epoch could be compared (a coverage gap is not a reason).
  */
+/**
+ * Whether the site's own frame is its body's frame, which needs no check
+ * (#471 review): a profile can then plot at once.
+ */
+export function siteFrameIsBodyFrame(universe: Universe, site: SurfacePointEndpoint): boolean {
+  if (!site.point.frame) return true;
+  const frames = siteSpiceFrames(universe, site);
+  return !!frames.site && !!frames.body && frames.site.toUpperCase() === frames.body.toUpperCase();
+}
+
 export async function streamedSiteFrameProblem(
   universe: Universe, site: SurfacePointEndpoint, plan: StreamedAnalysisPlan,
   search: (scope: StreamedScope) => GeometrySearch, window: KernelWindow, spiceName: (body: string) => string | null,
   fetchText: (url: string) => Promise<string> = fetchKernelText,
+  signal?: AbortSignal,
 ): Promise<string | undefined> {
-  const run = streamedSiteSource(plan, search, window, spiceName, siteAnalysisAttitude(plan, universe, site, fetchText));
   try {
-    return await sampledSiteAnalysis(universe, run.source).checkSiteFrame?.(site, window, await siteFrameStructurallyFixed(plan, universe, site, fetchText));
+    // A frame fixed to the body by its definitions needs no sampling.
+    if (siteFrameIsBodyFrame(universe, site)) return undefined;
+    const fixed = await siteFrameStructurallyFixed(plan, universe, site, fetchText);
+    if (fixed) return undefined;
+    if (signal?.aborted) return undefined;
+    const run = streamedSiteSource(plan, search, window, spiceName, siteAnalysisAttitude(plan, universe, site, fetchText));
+    const stop = () => run.cancel();
+    signal?.addEventListener('abort', stop, { once: true });
+    try {
+      return await sampledSiteAnalysis(universe, run.source).checkSiteFrame?.(site, window, false);
+    } finally {
+      signal?.removeEventListener('abort', stop);
+    }
   } catch (e) {
     // A check that could not run proves nothing: say so rather than pass the site.
     return `Whether the site's frame belongs to ${site.point.bodyName} could not be checked: ${e instanceof Error ? e.message : String(e)}`;

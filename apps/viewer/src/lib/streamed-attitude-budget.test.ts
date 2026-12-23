@@ -15,9 +15,9 @@ const DAY = 86_400;
 const MB = 2 ** 20;
 
 /** Ten 10-day SPKs of 20 MB and ten overlapping 30-day CKs of 60 MB for structure -82000. */
-function plan(budgetMB: number, bigCk = false) {
+function plan(budgetMB: number, bigCk = false, bigSpk = false) {
   const kernels: ManifestKernel[] = [{ order: 0, name: 'naif.tls', url: 'naif.tls', kind: 'LSK', residency: 'baseline', bytes: 1 }];
-  for (let i = 0; i < 10; i++) kernels.push({ order: kernels.length, name: `s${i}.bsp`, url: `s${i}.bsp`, kind: 'SPK', residency: 'temporal', bytes: 20 * MB, coverage: [[i * 10 * DAY, (i + 1) * 10 * DAY]] });
+  for (let i = 0; i < 10; i++) kernels.push({ order: kernels.length, name: `s${i}.bsp`, url: `s${i}.bsp`, kind: 'SPK', residency: 'temporal', bytes: (bigSpk && i === 4 ? 900 : 20) * MB, coverage: [[i * 10 * DAY, (i + 1) * 10 * DAY]] });
   for (let i = 0; i < 10; i++) kernels.push({ order: kernels.length, name: `a${i}.bc`, url: `a${i}.bc`, kind: 'CK', residency: 'temporal', bytes: (bigCk && i === 4 ? 900 : 60) * MB, coverage: [[i * 10 * DAY, i * 10 * DAY + 30 * DAY]], structures: [-82000] });
   return new StreamedAnalysisPlan(parseKernelManifest({ schema: KERNEL_MANIFEST_SCHEMA, catalog: 'c.json', kernels }), 'http://x/m.json', { budgetBytes: budgetMB * MB, pad: 0 });
 }
@@ -81,5 +81,53 @@ describe('attitude-scoped working sets', () => {
     let s = sampler.series('row', 'site-elevation', { observer: 'TITAN', target: 'CASSINI' }, window, 400, site);
     for (let i = 0; i < 200 && s.progress < 1 && !s.unavailable; i++) { await new Promise((r) => setTimeout(r, 0)); s = sampler.series('row', 'site-elevation', { observer: 'TITAN', target: 'CASSINI' }, window, 400, site); }
     expect(s.unavailable).toMatch(/analysis budget/);
+  });
+
+  const settle = async (read: () => ReturnType<StreamedProfileSampler['series']>) => {
+    let s = read();
+    for (let i = 0; i < 200 && s.progress < 1; i++) { await new Promise((r) => setTimeout(r, 0)); s = read(); }
+    return s;
+  };
+
+  it('keeps a budget refusal stable across renders, poisons no shared store, and samples a narrower window that fits', async () => {
+    const p = plan(300, true);
+    const sampler = new StreamedProfileSampler(p, recorder([]) as never);
+    const site = { rotationFrame: 'SC_TOPO', attitude: Promise.resolve(attitude), value: () => 1 };
+    const read = (owner: string, w: { start: number; end: number }) => sampler.series(owner, 'site-elevation', { observer: 'TITAN', target: 'CASSINI' }, w, 400, site);
+    const wide = await settle(() => read('row', window));
+    expect(wide.progress).toBe(1);
+    for (let i = 0; i < 3; i++) {
+      const again = read('row', window);
+      expect(again.unavailable).toMatch(/analysis budget/);
+      expect(again.unavailableKind).toBe('budget');
+      expect(again.failed).toBe(false);
+    }
+    // The refused stretch is absent, not still computing; the rest is sampled.
+    const inBig = wide.ets.map((t, i) => [t, i] as const).filter(([t]) => t > 42 * DAY && t < 68 * DAY);
+    expect(inBig.length).toBeGreaterThan(0);
+    for (const [, i] of inBig) { expect(wide.values[i]).toBeNull(); expect(wide.pending[i]).toBe(false); }
+    expect(wide.values.some((v) => v !== null)).toBe(true);
+    // Zoomed to a stretch the big CK does not reach: it fits, so it samples.
+    const narrow = await settle(() => read('row', { start: 0, end: 25 * DAY }));
+    expect(narrow.unavailable).toBeUndefined();
+    expect(narrow.failed).toBe(false);
+    expect(narrow.values.every((v) => v !== null)).toBe(true);
+    // Another row on the same stores is not treated as failed.
+    const other = await settle(() => read('other', { start: 0, end: 25 * DAY }));
+    expect(other.failed).toBe(false);
+    expect(other.values.every((v) => v !== null)).toBe(true);
+  });
+
+  it('does the same for an ordinary streamed range profile whose SPK is over budget', async () => {
+    const p = plan(300, false, true);
+    const sampler = new StreamedProfileSampler(p, recorder([]) as never);
+    const read = (w: { start: number; end: number }) => sampler.series('row', 'range', { observer: 'TITAN', target: 'CASSINI' }, w, 400);
+    const wide = await settle(() => read(window));
+    expect(wide.unavailable).toMatch(/analysis budget/);
+    expect(read(window).unavailable).toMatch(/analysis budget/);
+    expect(read(window).failed).toBe(false);
+    const narrow = await settle(() => read({ start: 0, end: 35 * DAY }));
+    expect(narrow.unavailable).toBeUndefined();
+    expect(narrow.values.every((v) => v !== null)).toBe(true);
   });
 });
