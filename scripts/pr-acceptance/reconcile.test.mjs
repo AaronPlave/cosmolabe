@@ -458,6 +458,21 @@ describe('the files the gate depends on', () => {
     assert.deepEqual([...policy.ci.expected].sort(byName), filtered.sort(byName));
   });
 
+  test('the agent instructions lead to the contract, and queue labels decide nothing', () => {
+    const anchors = (path) => [...repoFile(path).matchAll(/^#+ (.+)$/gm)]
+      .map(([, title]) => title.toLowerCase().replace(/[^a-z0-9 -]/g, '').replaceAll(' ', '-'));
+    const guide = 'docs/development-workflow.md';
+    for (const from of ['AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md', 'docs/ci-tiers.md', guide]) {
+      const links = [...repoFile(from).matchAll(/\]\(([\w./-]*)#([\w-]+)\)/g)];
+      for (const [link, file, anchor] of links) {
+        const target = file.replace(/^(?=development-workflow)/, 'docs/') || from;
+        if ([guide, 'AGENTS.md'].includes(target)) assert.ok(anchors(target).includes(anchor), `${from}: ${link}`);
+      }
+      assert.match(repoFile(from), /development-workflow\.md|^# Development workflow/m, from);
+    }
+    for (const label of ['up next', 'review: draft-first']) assert.ok(!(label in policy.blockingLabels));
+  });
+
   test('the templates have the sections and fields the gate reads, and do not pass unfilled', () => {
     const template = repoFile('.github/PULL_REQUEST_TEMPLATE.md');
     const parsed = parsePullRequest(template);

@@ -27,6 +27,21 @@ if it closes an assessed issue. Changes to CI, agent instructions, this page or
 the check itself, or to the root `package.json`, always need the maintainer's own
 verdict.
 
+## Start work
+
+Every implementation session does this before editing, also when it resumes an
+existing draft:
+
+1. **Read what is current:** the implementation issue, its approved baseline, and
+   the PR's latest comments if there is one. Notes from an earlier session may be
+   out of date.
+2. **Check that it is free to start:** open blockers, and active PRs that own or
+   overlap the same code. Stop and say so if someone else has it.
+3. **Plan the evidence for every criterion:** automated tests, captures from the
+   real viewer, numerical references, before and after measurements, and what only a
+   person or a real device can show.
+4. **Update the queue:** see [Keep the queue current](#keep-the-queue-current).
+
 ## Assess significant work
 
 Use the [Significant work](../.github/ISSUE_TEMPLATE/significant-work.md)
@@ -37,10 +52,10 @@ and will be reused, open PRs that overlap, the supported scenarios, and a finish
 line.
 
 - **Criteria** are the top-level list items under Acceptance, in order: A1, A2 and
-  so on. Text around the list is part of the agreement too.
-  Write the IDs yourself if you prefer (`A1: …`). Add `(post-merge)` to one that
-  can only be confirmed after deployment, and `(may be n/a: <when>)` to one that
-  may turn out not to apply.
+  so on. Text around the list is part of the agreement too. Write the IDs yourself
+  if you prefer (`A1: …`). Add `(post-merge)` to one that can only be confirmed
+  after deployment, and `(may be n/a: <when>)` to one that may turn out not to
+  apply.
 - **Assessment** has one line per dimension. Say what applies and the material
   risk or tradeoff, or `N/A` and why. One honest line beats a paragraph.
 - **Direction approval** is `Required` for consequential UX or architecture. A
@@ -77,7 +92,8 @@ Every agreed criterion is met, with evidence that fits its risk:
   apply, as are the modes already supported (eager and streamed, standalone and
   embedded, constrained devices);
 - lasting regression tests and public docs, including limitations, are updated;
-- visual changes come with before and after captures or a short clip;
+- visual changes come with before and after captures, interaction changes with a
+  short recording, and performance changes with comparable measurements;
 - published datasets are checked against pinned, production-equivalent assets,
   with rollback known. Keep what was shown before merge apart from what is
   confirmed after it.
@@ -104,7 +120,7 @@ Evidence types are not interchangeable:
 | Analytic | Agreement with a closed form or proof | That the model fits the real world |
 | Reference implementation | Agreement with trusted software. Always state `Shared inputs: …` | Anything about an error in those inputs |
 | Regression | The code agrees with itself, or with an earlier version | That either is right |
-| Demonstration | A person saw the scenario work | Numerical accuracy |
+| Demonstration | The scenario worked in the capture, recording or session shown | Numerical accuracy. A still does not show that an interaction works, and a desktop run does not show a device |
 | Inspection | Someone read the document or code | Behavior |
 
 See a complete [issue](examples/acceptance/issue.md),
@@ -130,6 +146,23 @@ Use `Closes #N` only when all the agreed work is complete. Use `Refs #N` when a
 criterion is deferred or waits for deployment, and close the issue with a link to
 the evidence later. A parent closes when its children are complete or explicitly
 deferred.
+
+## Hand off to the maintainer
+
+Finish all the agreed work and its evidence first. The maintainer should be able to
+review from the PR alone, without running the viewer to find out whether it works.
+Then end the PR's **Notes for reviewers** with a short handoff:
+
+- what changed, in a sentence or two;
+- which criteria are proven, and which still need a person or a device;
+- the decisions left;
+- the exact, minimal steps to test, with the catalog and what to expect.
+
+The steps match the reviewer's `Human test` line. Keep the PR a draft while
+direction, correctness, evidence or a required human or device check is
+outstanding, and mark it ready once only the maintainer's final look is left. A
+handoff waives nothing: a check that needs a real device stays `pending` until
+someone has done it.
 
 ## Review a PR
 
@@ -177,6 +210,27 @@ part is one approval of the issue before the work, then testing and merging.
 Under the #112 pilot, the reviewer puts its `ai-loop:review` marker on the first
 line and this form below it. That marker alone does not satisfy the check. The
 `review:direction` and `needs:human` labels block; no label ever approves.
+
+## Keep the queue current
+
+Two issue labels help choose what comes next. They carry no authority: no label
+approves, blocks, assigns or accepts anything, and the check ignores both.
+
+| Label | Meaning |
+| --- | --- |
+| `up next` | Chosen by the maintainer, and ready to start or prepare |
+| `review: draft-first` | Consequential visual, product or architecture acceptance is still needed, so show a draft early |
+
+- When a PR for an issue exists, drafts included, remove `up next` from the issue.
+  Keep it only if separate remaining work is explicitly ready and unclaimed.
+- Put it back only when abandoned work is genuinely ready again.
+- Now and then, compare the queue with open and merged PRs, blockers and remaining
+  acceptance. Propose additions and removals with a reason each, and leave the
+  priorities to the maintainer.
+- Never close an issue or treat it as accepted because of a label or a merge.
+
+`review: draft-first` is a note on an issue. `review:direction`, from #112, is a
+label on a PR, and that one does hold the check.
 
 ## Who counts as whom
 

@@ -36,8 +36,11 @@
 
 ## Screenshots / clips
 
-<!-- Visual changes: before and after captures or a short clip. Otherwise say that nothing visible changes. -->
+<!-- Visual changes: before and after captures. Interactions: a short recording.
+     Otherwise say that nothing visible changes. -->
 
 ## Notes for reviewers
 
-<!-- Known limits, overlapping PRs, and anything that needs particular attention. -->
+<!-- Known limits, overlapping PRs, and anything that needs particular attention.
+     End with the maintainer handoff: what changed, what is proven and what still needs a
+     person or a device, decisions left, and the exact minimal steps to test. -->

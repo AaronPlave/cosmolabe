@@ -4,4 +4,4 @@ Before creating or editing GitHub issues, read [AGENTS.md](AGENTS.md), especiall
 
 Keep implementation boundaries aligned with the individual issue; organizing an issue under an initiative does not require splitting its PR.
 
-Before starting, reviewing or finishing any PR, follow [docs/development-workflow.md](docs/development-workflow.md): choose the lightweight or significant route, account for every agreed criterion, and leave approvals and merging to the maintainer.
+**Mandatory before any implementation work, also when you resume a draft:** do the steps under **Before you edit** in [AGENTS.md](AGENTS.md#before-you-edit). Before you ask for review, do those under **Before you ask for review**. [docs/development-workflow.md](docs/development-workflow.md) has the details. Approvals and merging are the maintainer's.

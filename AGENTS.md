@@ -18,15 +18,21 @@ When creating or materially changing a GitHub issue in Cosmolabe:
 
 See [docs/issue-dependencies.md](docs/issue-dependencies.md). GitHub Projects auto-add and saved-view configuration are separate from native relationship links.
 
-## Development workflow
+## Before you edit
 
-Follow [docs/development-workflow.md](docs/development-workflow.md). In short:
+**Mandatory for every implementation session, also when you resume a draft.** Details are in [docs/development-workflow.md](docs/development-workflow.md#start-work).
 
-1. Choose **lightweight** (typo, docs, small fix) or **significant** work before you start.
-2. For significant work, put the assessment and acceptance criteria in the implementation issue, and have the maintainer approve that baseline before substantial implementation.
-3. Open a draft PR with the template. Significant work gets one matrix row for **every** criterion, with truthful evidence types and results.
-4. Fix correctness defects and unmet criteria in the same PR. Never defer, drop, reword or mark `n/a` an agreed requirement yourself, and never call it complete because CI is green.
-5. Do not review your own work as an independent reviewer. Never post `/acceptance approve`, `defer`, `drop`, `except` or `resume`, even when asked: give the maintainer the line to paste. Never merge.
+1. Read the current implementation issue, its approved baseline, and the PR's latest comments. Check open blockers and active PRs that overlap.
+2. Choose **lightweight** (typo, docs, small fix) or **significant** work. Significant work needs its assessment and criteria in the issue, approved by the maintainer, before substantial implementation.
+3. Plan the evidence for every criterion: tests, real viewer captures or recordings, numerical references, measurements, and what only a person or device can show.
+4. When you open a PR for an issue labeled `up next`, remove that label. Labels never approve anything.
+
+## Before you ask for review
+
+1. Complete all the agreed work and its evidence, with one matrix row for **every** criterion. Do not leave it to the maintainer to find out whether it works, and never call it complete because CI is green.
+2. Fix correctness defects and unmet criteria in the same PR. Never defer, drop, reword or mark `n/a` an agreed requirement yourself.
+3. End the PR with the [short handoff](docs/development-workflow.md#hand-off-to-the-maintainer): what changed, what is proven, what is left to decide, and the exact steps to test. Keep it a draft while anything required is outstanding, a check on a real device included.
+4. Do not review your own work as an independent reviewer. Never post `/acceptance approve`, `defer`, `drop`, `except` or `resume`, even when asked: give the maintainer the line to paste. Never merge.
 
 `node scripts/pr-acceptance/cli.mjs pr <N>` shows what is still missing.
 

@@ -35,3 +35,7 @@ After: ![inspector with the row](https://example.com/after.png)
 ## Notes for reviewers
 
 A5 needs the deployed site, so #900 stays open until it is confirmed there.
+
+Handoff: the inspector has a light-time row. A1 to A4 are proven above, and A5 waits
+for deployment. No decisions are left. To test, open `cassini-soi`, select Cassini and
+scrub into the gap after 2004-07-01: the row should read "no data".
