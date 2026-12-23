@@ -161,7 +161,7 @@ try {
 
   const run = (id, kind, params, searchStep) => page.evaluate(async ({ id, kind, params, step, w, site }) => {
     const c = window.cosmo;
-    c.upsertEventQuery({ id, label: id, enabled: true, visible: true, query: { id, kind, bodies: { target: 'Cassini' }, window: w, step, params: { ...params, site } } });
+    c.upsertEventQuery({ id, label: id, enabled: true, visible: true, query: { id, kind, bodies: { target: 'Cassini' }, window: w, abcorr: 'NONE', step, params: { ...params, site } } });
     const heap0 = performance.memory?.usedJSHeapSize ?? null;
     const t0 = performance.now();
     const search = await window.__siteCheck.run(id);
@@ -237,7 +237,7 @@ try {
   step = 'cancel and restart';
   const restart = await page.evaluate(async ({ w, site }) => {
     const c = window.cosmo, id = 'check-restart';
-    c.upsertEventQuery({ id, label: id, enabled: true, visible: true, query: { id, kind: 'site-closest-approach', bodies: { target: 'Cassini' }, window: w, step: 300, params: { site } } });
+    c.upsertEventQuery({ id, label: id, enabled: true, visible: true, query: { id, kind: 'site-closest-approach', bodies: { target: 'Cassini' }, window: w, abcorr: 'NONE', step: 300, params: { site } } });
     const abort = new AbortController();
     const first = window.__siteCheck.run(id, abort.signal);
     await new Promise((r) => setTimeout(r, 1500));
