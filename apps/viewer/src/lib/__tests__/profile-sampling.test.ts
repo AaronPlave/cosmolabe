@@ -30,9 +30,9 @@ const bodies = { observer: 'Probe', target: 'Rock' };
 const spec = (id: string) => profileQuantity(id)!;
 
 describe('profile quantities', () => {
-  it('starts from the four quantities the ruler had, under shared-model ids, each with a unit', () => {
-    expect(PROFILE_QUANTITIES.map((q) => q.id)).toEqual(['range', 'relative-speed', 'range-rate', 'phase-angle']);
-    expect(PROFILE_QUANTITIES.map((q) => q.unit)).toEqual(['km', 'km/s', 'km/s', '°']);
+  it('starts from the four quantities the ruler had, plus site elevation (#217), under shared-model ids, each with a unit', () => {
+    expect(PROFILE_QUANTITIES.map((q) => q.id)).toEqual(['range', 'relative-speed', 'range-rate', 'phase-angle', 'site-elevation']);
+    expect(PROFILE_QUANTITIES.map((q) => q.unit)).toEqual(['km', 'km/s', 'km/s', '°', '°']);
   });
 
   it('computes range, speed, range rate and phase angle from positions alone', () => {
