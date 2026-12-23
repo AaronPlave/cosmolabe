@@ -1,0 +1,561 @@
+{
+ "asset": {
+  "generator": "Khronos glTF Blender I/O v1.5.17",
+  "version": "2.0",
+  "extras": {
+   "source": "clipper_spacecraft.glb",
+   "script": "scripts/build-europa-clipper-model.mjs"
+  }
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    5
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "mesh": 0,
+   "name": "reason",
+   "rotation": [
+    0.7071068286895752,
+    0,
+    0,
+    0.7071067094802856
+   ],
+   "scale": [
+    0.009999999776482582,
+    0.009999999776482582,
+    0.009999999776482582
+   ]
+  },
+  {
+   "mesh": 1,
+   "name": "solar_cells_chassis",
+   "rotation": [
+    0.7071068286895752,
+    0,
+    0,
+    0.7071067094802856
+   ],
+   "scale": [
+    0.009999999776482582,
+    0.009999999776482582,
+    0.009999999776482582
+   ]
+  },
+  {
+   "mesh": 2,
+   "name": "solar_cells",
+   "rotation": [
+    0.7071068286895752,
+    0,
+    0,
+    0.7071067094802856
+   ],
+   "scale": [
+    0.009999999776482582,
+    0.009999999776482582,
+    0.009999999776482582
+   ],
+   "translation": [
+    0,
+    0,
+    0.04737678915262222
+   ]
+  },
+  {
+   "name": "panel",
+   "children": [
+    1,
+    2
+   ],
+   "translation": [
+    0,
+    0,
+    -1.76
+   ]
+  },
+  {
+   "name": "REASON antennas",
+   "children": [
+    0
+   ],
+   "rotation": [
+    1,
+    0,
+    0,
+    0
+   ],
+   "translation": [
+    0,
+    0,
+    1.76
+   ]
+  },
+  {
+   "name": "Solar array +X",
+   "children": [
+    3,
+    4
+   ],
+   "scale": [
+    0.001,
+    0.001,
+    0.001
+   ]
+  }
+ ],
+ "meshes": [
+  {
+   "name": "reason",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 13,
+     "material": 0
+    },
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 14,
+     "material": 0
+    }
+   ]
+  },
+  {
+   "name": "solar_cells_chassis",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 3,
+      "NORMAL": 4,
+      "TEXCOORD_0": 5
+     },
+     "indices": 9,
+     "material": 1
+    },
+    {
+     "attributes": {
+      "POSITION": 3,
+      "NORMAL": 4,
+      "TEXCOORD_0": 5
+     },
+     "indices": 10,
+     "material": 1
+    },
+    {
+     "attributes": {
+      "POSITION": 3,
+      "NORMAL": 4,
+      "TEXCOORD_0": 5
+     },
+     "indices": 11,
+     "material": 1
+    }
+   ]
+  },
+  {
+   "name": "solar_cells",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 6,
+      "NORMAL": 7,
+      "TEXCOORD_0": 8
+     },
+     "indices": 12,
+     "material": 2
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "doubleSided": true,
+   "name": "clipper_reason",
+   "normalTexture": {
+    "index": 0
+   },
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 1
+    },
+    "metallicRoughnessTexture": {
+     "index": 2
+    }
+   }
+  },
+  {
+   "doubleSided": true,
+   "name": "clipper_solar_cells_chassis",
+   "normalTexture": {
+    "index": 3
+   },
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 4
+    },
+    "metallicRoughnessTexture": {
+     "index": 5
+    }
+   }
+  },
+  {
+   "doubleSided": true,
+   "name": "clipper_solar_cells",
+   "normalTexture": {
+    "index": 6
+   },
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 7
+    },
+    "metallicRoughnessTexture": {
+     "index": 8
+    }
+   }
+  }
+ ],
+ "textures": [
+  {
+   "sampler": 0,
+   "source": 0
+  },
+  {
+   "sampler": 0,
+   "source": 1
+  },
+  {
+   "sampler": 0,
+   "source": 2
+  },
+  {
+   "sampler": 0,
+   "source": 3
+  },
+  {
+   "sampler": 0,
+   "source": 4
+  },
+  {
+   "sampler": 0,
+   "source": 5
+  },
+  {
+   "sampler": 0,
+   "source": 6
+  },
+  {
+   "sampler": 0,
+   "source": 7
+  },
+  {
+   "sampler": 0,
+   "source": 8
+  }
+ ],
+ "images": [
+  {
+   "bufferView": 4,
+   "mimeType": "image/png",
+   "name": "clipper_reason_normal"
+  },
+  {
+   "bufferView": 5,
+   "mimeType": "image/jpeg",
+   "name": "clipper_reason_baseColor"
+  },
+  {
+   "bufferView": 6,
+   "mimeType": "image/png",
+   "name": "reason_clipper_reason_Metalness-reason_clipper_reason_Roughness"
+  },
+  {
+   "bufferView": 11,
+   "mimeType": "image/png",
+   "name": "clipper_solar_cells_chassis_normal"
+  },
+  {
+   "bufferView": 12,
+   "mimeType": "image/jpeg",
+   "name": "clipper_solar_cells_chassis_baseColor"
+  },
+  {
+   "bufferView": 13,
+   "mimeType": "image/png",
+   "name": "solar_cells_chassis_clipper_solar_cells_chassis_Metalness-solar_cells_chassis_clipper_solar_cells_chassis_Roughness"
+  },
+  {
+   "bufferView": 18,
+   "mimeType": "image/png",
+   "name": "clipper_solar_cells_normal"
+  },
+  {
+   "bufferView": 19,
+   "mimeType": "image/png",
+   "name": "clipper_solar_cells_albedo"
+  },
+  {
+   "bufferView": 20,
+   "mimeType": "image/png",
+   "name": "clipper_solar_cells_metalness-clipper_solar_cells_roughness"
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 18443,
+   "max": [
+    896.5065307617188,
+    1073.9696044921875,
+    -202.77496337890625
+   ],
+   "min": [
+    -896.5719604492188,
+    -726.319580078125,
+    -224.2138671875
+   ],
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 18443,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 18443,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 7,
+   "componentType": 5126,
+   "count": 117793,
+   "max": [
+    1525.02001953125,
+    189.1826934814453,
+    207.98501586914062
+   ],
+   "min": [
+    -1525.02001953125,
+    162.83689880371094,
+    -205.01498413085938
+   ],
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 8,
+   "componentType": 5126,
+   "count": 117793,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 9,
+   "componentType": 5126,
+   "count": 117793,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 14,
+   "componentType": 5126,
+   "count": 3200,
+   "max": [
+    1523.5,
+    171.6199951171875,
+    204.74830627441406
+   ],
+   "min": [
+    -1523.5,
+    171.6199951171875,
+    -201.751708984375
+   ],
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 15,
+   "componentType": 5126,
+   "count": 3200,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 16,
+   "componentType": 5126,
+   "count": 3200,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 10,
+   "componentType": 5125,
+   "count": 2154,
+   "type": "SCALAR",
+   "byteOffset": 8616
+  },
+  {
+   "bufferView": 10,
+   "componentType": 5125,
+   "count": 240,
+   "type": "SCALAR",
+   "byteOffset": 18192
+  },
+  {
+   "bufferView": 10,
+   "componentType": 5125,
+   "count": 89850,
+   "type": "SCALAR",
+   "byteOffset": 378552
+  },
+  {
+   "bufferView": 17,
+   "componentType": 5123,
+   "count": 2400,
+   "type": "SCALAR",
+   "byteOffset": 4800
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5123,
+   "count": 5991,
+   "type": "SCALAR",
+   "byteOffset": 11982
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5123,
+   "count": 9108,
+   "type": "SCALAR",
+   "byteOffset": 42180
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteLength": 221316,
+   "byteOffset": 28871176
+  },
+  {
+   "buffer": 0,
+   "byteLength": 221316,
+   "byteOffset": 29092492
+  },
+  {
+   "buffer": 0,
+   "byteLength": 147544,
+   "byteOffset": 29313808
+  },
+  {
+   "buffer": 0,
+   "byteLength": 60396,
+   "byteOffset": 29461352
+  },
+  {
+   "buffer": 0,
+   "byteLength": 164791,
+   "byteOffset": 29521748
+  },
+  {
+   "buffer": 0,
+   "byteLength": 16421,
+   "byteOffset": 29686540
+  },
+  {
+   "buffer": 0,
+   "byteLength": 62656,
+   "byteOffset": 29702964
+  },
+  {
+   "buffer": 0,
+   "byteLength": 1413516,
+   "byteOffset": 29765620
+  },
+  {
+   "buffer": 0,
+   "byteLength": 1413516,
+   "byteOffset": 31179136
+  },
+  {
+   "buffer": 0,
+   "byteLength": 942344,
+   "byteOffset": 32592652
+  },
+  {
+   "buffer": 0,
+   "byteLength": 737952,
+   "byteOffset": 33534996
+  },
+  {
+   "buffer": 0,
+   "byteLength": 364111,
+   "byteOffset": 34272948
+  },
+  {
+   "buffer": 0,
+   "byteLength": 15833,
+   "byteOffset": 34637060
+  },
+  {
+   "buffer": 0,
+   "byteLength": 171816,
+   "byteOffset": 34652896
+  },
+  {
+   "buffer": 0,
+   "byteLength": 38400,
+   "byteOffset": 34824712
+  },
+  {
+   "buffer": 0,
+   "byteLength": 38400,
+   "byteOffset": 34863112
+  },
+  {
+   "buffer": 0,
+   "byteLength": 25600,
+   "byteOffset": 34901512
+  },
+  {
+   "buffer": 0,
+   "byteLength": 9600,
+   "byteOffset": 34927112
+  },
+  {
+   "buffer": 0,
+   "byteLength": 22992,
+   "byteOffset": 34936712
+  },
+  {
+   "buffer": 0,
+   "byteLength": 19836,
+   "byteOffset": 34959704
+  },
+  {
+   "buffer": 0,
+   "byteLength": 2994,
+   "byteOffset": 34979540
+  }
+ ],
+ "samplers": [
+  {
+   "magFilter": 9729,
+   "minFilter": 9987
+  }
+ ],
+ "buffers": [
+  {
+   "uri": "clipper_spacecraft.glb",
+   "byteLength": 35706144
+  }
+ ]
+}

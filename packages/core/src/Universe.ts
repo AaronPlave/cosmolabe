@@ -7,6 +7,7 @@ import type { SpiceInstance } from './spice-injection.js';
 import { invalidateSpiceCoverage, invalidateSpiceFrames } from './trajectories/SpiceTrajectory.js';
 import type { CartesianState } from './trajectories/Trajectory.js';
 import { Body } from './Body.js';
+import { timelineExtent, type TimelineExtent } from './timeline-extent.js';
 import { CatalogLoader } from './catalog/CatalogLoader.js';
 import type { CatalogJson, CatalogLoaderOptions, ViewpointDefinition, TrajectoryFactory, RotationFactory } from './catalog/CatalogLoader.js';
 import type { CosmolabePlugin } from './plugins/Plugin.js';
@@ -42,6 +43,7 @@ export interface UniverseOptions {
 export class Universe {
   readonly activities = new MissionActivityStore();
   readonly geographicLayers = new GeographicLayerStore();
+  private readonly missionExtents = new Map<string, readonly [number, number]>();
   private readonly rasterCatalogs = new Map<string, SurfaceRasterDefinition[]>();
   get surfaceRasters(): readonly SurfaceRasterDefinition[] { return [...this.rasterCatalogs.values()].flat(); }
   private geographicCatalogOwners = new WeakMap<CatalogJson, string>();
@@ -127,6 +129,8 @@ export class Universe {
       this.geographicCatalogOwners.set(json, geographicOwner);
     }
     this.activities.replace(geographicOwner, result.activities, json.activities !== undefined);
+    if (result.missionExtent) this.missionExtents.set(geographicOwner, result.missionExtent);
+    else this.missionExtents.delete(geographicOwner);
     const definitions = Array.isArray(json.surfaceRasters) ? json.surfaceRasters : [];
     const rasters = definitions.flatMap(definition => {
       if (!definition || typeof definition.id !== 'string' || typeof definition.source !== 'string' ||
@@ -275,9 +279,18 @@ export class Universe {
     if (index >= 0) this.plugins.splice(index, 1);
   }
 
+  /**
+   * The span to offer as the whole timeline: the mission's, where the scene has
+   * one, not everything a kernel happens to cover. See {@link TimelineExtent}.
+   */
+  getTimelineExtent(): TimelineExtent | undefined {
+    return timelineExtent(this.bodies.values(), this.activities.list(), [...this.missionExtents.values()], this.getTimeRange(), this.spice);
+  }
+
   /** Compute the time range covered by all loaded body trajectories.
    *  Returns [minEt, maxEt] or undefined if no bodies have finite time bounds.
-   *  Prefers narrow mission-specific ranges over broad planetary ephemeris coverage. */
+   *  Prefers narrow mission-specific ranges over broad planetary ephemeris coverage.
+   *  This is about data; a timeline wants {@link getTimelineExtent}. */
   getTimeRange(): [number, number] | undefined {
     // Collect per-body time spans
     const spans: [number, number][] = [];
@@ -598,6 +611,7 @@ export class Universe {
     this.bodies.clear();
     this.geographicLayers.clear();
     this.rasterCatalogs.clear();
+    this.missionExtents.clear();
     this.geographicCatalogOwners = new WeakMap();
     this.nextGeographicCatalogOwner = 0;
     this._viewpoints = [];

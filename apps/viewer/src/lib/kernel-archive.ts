@@ -16,9 +16,11 @@ type Entry = { readonly name: string; readonly coverage: readonly CoverageInterv
  * Cassini manifest, may hold any body) and every kernel carrying it has known
  * coverage; only then can core call an uncovered epoch a source gap.
  *
- * The manifest's coverage is per file, merged over everything in it, so it
- * can only over-state one object's windows: an epoch a file covers but has not
- * loaded is reported pending until it is, and then SPICE decides.
+ * A manifest that lists only which objects a file has gives them all the file's
+ * merged coverage, which can only over-state one object's windows: an epoch a
+ * file covers but has not loaded is reported pending until it is, and then SPICE
+ * decides. One with windows per object (`ck`, `spk`) is exact for each: a gap in
+ * one solar array's pointing is not hidden by the other's.
  *
  * Indexes are built once per object; a query on the rendering path looks at
  * the few windows around the epoch and allocates nothing.
@@ -31,15 +33,16 @@ export function residencyArchive(
     const s = state(name);
     return s === 'staged' ? 'pending' : s;
   };
-  const build = (kind: 'CK' | 'SPK', idsOf: (k: KernelManifest['kernels'][number]) => readonly number[] | undefined) => {
+  type Windows = readonly (readonly [number, number])[];
+  const build = (kind: 'CK' | 'SPK', objectsOf: (k: KernelManifest['kernels'][number]) => ReadonlyMap<number, Windows | undefined> | undefined) => {
     const ofKind = manifest.kernels.filter((k) => k.kind === kind);
-    const metadataComplete = ofKind.every((k) => idsOf(k) !== undefined);
+    const metadataComplete = ofKind.every((k) => objectsOf(k) !== undefined);
     const byId = new Map<number, { entries: Entry[]; coverageKnown: boolean }>();
     for (const k of ofKind) {
-      for (const id of idsOf(k) ?? []) {
+      for (const [id, windows] of objectsOf(k) ?? []) {
         const slot = byId.get(id) ?? { entries: [], coverageKnown: true };
-        if (k.coverage?.length) slot.entries.push({ name: k.name, coverage: k.coverage.map(([start, end]) => ({ start, end })) });
-        else slot.coverageKnown = false;
+        if (!windows) slot.coverageKnown = false;
+        else if (windows.length) slot.entries.push({ name: k.name, coverage: windows.map(([start, end]) => ({ start, end })) });
         byId.set(id, slot);
       }
     }
@@ -47,13 +50,25 @@ export function residencyArchive(
     return (id: number): ArchiveIndex | undefined => {
       if (built.has(id)) return built.get(id);
       const slot = byId.get(id);
-      const index = slot?.entries.length ? makeIndex(slot.entries, metadataComplete && slot.coverageKnown, residency) : undefined;
+      const complete = metadataComplete && !!slot?.coverageKnown;
+      // Listed, with exact windows, and none of them: known to have no data.
+      const index = slot && (slot.entries.length || complete) ? makeIndex(slot.entries, complete, residency) : undefined;
       built.set(id, index);
       return index;
     };
   };
-  const ck = build('CK', (k) => k.structures);
-  const spk = build('SPK', (k) => k.bodies);
+  // Older manifests list a file's objects and one coverage for all of them.
+  const merged = (ids: readonly number[] | undefined, coverage: Windows | undefined) =>
+    ids && new Map(ids.map((id) => [id, coverage?.length ? coverage : undefined]));
+  const exact = (objects: readonly (readonly [number, Windows])[]) => {
+    const byObject = new Map<number, Windows>();
+    // One body can have several centers or frames in a file.
+    for (const [id, windows] of objects) byObject.set(id, [...(byObject.get(id) ?? []), ...windows].sort((a, b) => a[0] - b[0]));
+    return byObject;
+  };
+  // Exact windows for each object win over the merged ones wherever a kernel has both.
+  const ck = build('CK', (k) => (k.ck && exact(k.ck.map((c) => [c.id, c.windows]))) ?? merged(k.structures, k.coverage));
+  const spk = build('SPK', (k) => (k.spk && exact(k.spk.map((c) => [c.body, c.windows]))) ?? merged(k.bodies, k.coverage));
   return { ckIndex: ck, spkIndex: spk };
 }
 

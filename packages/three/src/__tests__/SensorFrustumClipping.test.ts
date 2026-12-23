@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Body } from '@cosmolabe/core';
-import { SensorFrustum, footprintLiftKm, footprintSegments, type SensorFovClipper } from '../SensorFrustum.js';
+import { ADAPTIVE_LENGTH, SensorFrustum, footprintLiftKm, footprintSegments, type SensorFovClipper } from '../SensorFrustum.js';
 import { clipFovPerimeter, type FovSurfaceCandidate, type Vec3 } from '../surface/FovClipper.js';
 import { ReferenceEllipsoidSurface } from '../surface/ReferenceEllipsoidSurface.js';
 
@@ -249,5 +249,55 @@ describe('footprintSegments', () => {
       expect(a).not.toBe('neither');
       expect(b, `edge ${i / 6}`).toBe(a);
     }
+  });
+});
+
+describe('how far a cone is drawn', () => {
+  const toTarget = (sf: SensorFrustum, cameraKm?: number, clip = clipper([ball])) => {
+    sf.update(0, 1, target, undefined, undefined, clip, cameraKm);
+    return { drawn: sf.drawnLengthKm, field: JSON.stringify(sf.perimeter), summary: sf.clipSummary };
+  };
+  const longest = (sf: SensorFrustum) => Math.max(...triangles(sf).flat().map(p => Math.hypot(p[0], p[1], p[2] - 10000)));
+  const geometry = { horizontalFov: 8, verticalFov: 6, shape: 'rectangular', range: 5e7 };
+
+  it('keeps an adaptive cone inside the view, and reaches the surface from farther out', () => {
+    const sf = sensor({ ...geometry, displayLength: 'adaptive' });
+    const near = toTarget(sf, 0.02);
+    expect(near.drawn).toBeCloseTo(0.02 * ADAPTIVE_LENGTH, 12);
+    expect(longest(sf)).toBeCloseTo(0.02 * ADAPTIVE_LENGTH, 6);
+    const far = toTarget(sf, 1e6);
+    expect(far.drawn).toBeGreaterThan(8999);
+    // What the instrument sees is the same from anywhere, and so is the outline on the ground.
+    expect(near.field).toBe(far.field);
+    expect(near.summary).toEqual(far.summary);
+    expect(near.summary!.hitSamples).toBeGreaterThan(0);
+    sf.dispose();
+  });
+
+  it('by default reaches what it sees, and stays short when it sees nothing', () => {
+    const sf = sensor(geometry);
+    expect(toTarget(sf, 0.02).drawn).toBeGreaterThan(8999);
+    const nothing = toTarget(sf, 0.02, clipper([]));
+    expect(nothing.drawn).toBeCloseTo(0.02 * ADAPTIVE_LENGTH, 12);
+    expect(nothing.summary).toMatchObject({ hitSamples: 0, maxRangeKm: 5e7 });
+    // Without a viewer the range is the only bound, as before.
+    expect(toTarget(sf, undefined, clipper([])).drawn).toBe(5e7);
+    sf.dispose();
+  });
+
+  it('ends the sides that pass a limb beside the ones that land', () => {
+    const sf = sensor({ ...geometry, horizontalFov: 30, verticalFov: 2 });
+    const { drawn, summary } = toTarget(sf, 0.02);
+    expect(summary!.hitSamples).toBeGreaterThan(0);
+    expect(summary!.hitSamples).toBeLessThan(summary!.samples);
+    expect(drawn).toBeLessThan(10100);
+    sf.dispose();
+  });
+
+  it('takes a fixed length, and ignores one that is not a length', () => {
+    const fixed = sensor({ ...geometry, displayLength: '50 m' }), bad = sensor({ ...geometry, displayLength: -1 });
+    expect(toTarget(fixed, 1e6).drawn).toBeCloseTo(0.05, 12);
+    expect(bad.displayLength).toBeUndefined();
+    fixed.dispose(); bad.dispose();
   });
 });

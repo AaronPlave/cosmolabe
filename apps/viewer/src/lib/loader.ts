@@ -74,7 +74,7 @@ import { categorizeFiles, resolveCatalogOrder, rememberLocalFilePath } from './l
 import { workspace } from './workspace.svelte';
 import type { MissionPluginRegistration } from '@cosmolabe/three';
 import { installScenePlugins } from './mission-plugins';
-import { guardStreamedAttitude, viewpointNeedsAttitude } from './streamed-attitude';
+import { guardStreamedAttitude, pointedCraft, pointingStructure, viewpointNeedsAttitude } from './streamed-attitude';
 import { KernelStreaming, TRAIL_CACHE_MARGIN, fetchManifest, readStreamingConfig } from './kernel-streaming';
 import { StreamedAnalysisPlan, type StreamedScope } from './streamed-analysis';
 import { StreamedProfileSampler } from './streamed-profiles';
@@ -631,9 +631,12 @@ function attachStreaming(): void {
     return true;
   };
   // The timeline's buffer strip reads the pool; it re-reads when told.
+  const craft = pointedCraft(u.getAllBodies(), stream.config.attitude);
   setKernelBuffer({
     buffer: (a, b) => stream.buffer(a, b),
-    attitudeGaps: (a, b) => stream.attitudeGaps(a, b),
+    // The craft's own pointing: the frame its body is drawn in, not its arrays'.
+    attitudeGaps: (a, b) => stream.attitudeGaps(pointingStructure(craft), a, b),
+    pointingOf: craft?.name,
     ready: (et) => stream.isReady(et),
   });
   const syncRequestedTime = () => {

@@ -57,7 +57,7 @@
      */
     buffer?: {
       ranges: readonly { start: number; end: number; state: 'ready' | 'loading' | 'absent' | 'failed'; title: string }[];
-      attitudeGaps: readonly { start: number; end: number }[];
+      attitudeGaps: readonly { start: number; end: number; title: string }[];
     } | null;
     /** The held seek, updated independently of the kernel buffer ranges. */
     requestedFraction?: number | null;
@@ -281,7 +281,7 @@
         {#if buffer}
           <!-- Kernel buffer: solid where the time can be shown at once, striped
                where it is downloading, empty where nothing is loaded, red where
-               it failed; amber ticks where no attitude kernel has data. -->
+               it failed; amber ticks where no kernel has the spacecraft's own pointing. -->
           <div class="kbuffer" aria-label="Position kernel buffer">
             {#each buffer.ranges as r}
               {#if r.end > 0 && r.start < 1}
@@ -290,7 +290,7 @@
             {/each}
             {#each buffer.attitudeGaps as g}
               {#if g.end > 0 && g.start < 1}
-                <div class="kbuffer-gap" style="left: {Math.max(0, g.start) * 100}%; width: max(1px, {(Math.min(1, g.end) - Math.max(0, g.start)) * 100}%)"></div>
+                <div class="kbuffer-gap" title={g.title} style="left: {Math.max(0, g.start) * 100}%; width: max(1px, {(Math.min(1, g.end) - Math.max(0, g.start)) * 100}%)"></div>
               {/if}
             {/each}
           </div>
