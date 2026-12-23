@@ -152,7 +152,7 @@ export async function indexKernels(urls, { base, catalog, baseline = [], measure
       order, name, url: served, kind,
       bytes: read.bytes.byteLength, transferBytes: read.transferBytes, sha256: sha256(read.bytes),
       // Binaries are read again when indexed: a mission archive need not fit in memory at once.
-      ...(binary && !measure ? { _url: ref.url } : { _bytes: read.bytes }),
+      ...(binary && !measure ? { _url: url } : { _bytes: read.bytes }),
     });
     if (TEXT_KINDS.has(`KPL/${kind}`) && kind !== 'MK') texts.set(name, Buffer.from(read.bytes).toString('latin1'));
   }
