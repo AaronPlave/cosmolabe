@@ -141,7 +141,18 @@ position (km) and attitude (scalar-first quaternion, v_body = q ⊗ v_frame ⊗ 
 in any frame the scene can resolve, with availability and reasons — the same
 evaluation the scene draws. A requested frame or centre that cannot be evaluated
 is reported as unavailable with its reason (`error`, `unbound`, `dependency`),
-never as available with a null value. Velocity is not part of the readout yet:
+never as available with a null value. Where SPICE can name the files, an
+unavailable answer also lists the `kernels` around the requested epoch, each
+with its windows and its `relation`: `covers-epoch`, `last-before` or
+`next-after` (for attitude past the end of a CK, the C-kernel its coverage
+ended in), and in a streamed catalog its `residency` (`resident`, `pending`,
+`absent` or `failed`). They are candidates, never a claim about which segment
+SPICE would evaluate. A streamed catalog's data that is still loading is
+`pending`, and data that failed to download or furnish is `load-failed`;
+neither is reported as a gap. An attitude shown in its
+rotation's fallback frame (a part's rest pose) is available with
+`fallbackFrame` set, and carries no coverage of the primary attitude.
+Velocity is not part of the readout yet:
 in a rotating frame it needs the frame's rate, which the frame registry does
 not provide. `getTimelineWindow()` / `setTimelineWindow(start,
 end)` navigate the timeline without touching the clock or the scene.

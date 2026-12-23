@@ -123,19 +123,23 @@ function kernelName(url) {
  * and unloaded on its own, so one file's coverage can never be answered from a
  * namesake.
  */
-export async function buildManifest(catalogPath, { baseline = [], measure = false, root } = {}) {
+export async function buildManifest(catalogPath, { root, ...options } = {}) {
   const entryUrl = pathToFileURL(resolve(catalogPath)).href;
   const graph = await loadCatalogFromUrl(entryUrl, async (url) => JSON.parse(readFileSync(fileURLToPath(url), 'utf8')));
   const base = root ?? resolve(fileURLToPath(entryUrl), '..');
+  return indexKernels(graph.kernels.map((k) => k.url), { ...options, base, catalog: relative(base, fileURLToPath(entryUrl)).split('\\').join('/') });
+}
 
+/** The manifest of an explicit kernel list: file URLs in furnish order, written relative to `base`. */
+export async function indexKernels(urls, { base, catalog, baseline = [], measure = false }) {
   const spice = await createSpiceBindings();
   const entries = [];
   const texts = new Map();
 
-  for (const [order, ref] of graph.kernels.entries()) {
-    const name = kernelName(ref.url);
-    const served = relative(base, fileURLToPath(ref.url)).split('\\').join('/');
-    const read = readKernel(ref.url);
+  for (const [order, url] of urls.entries()) {
+    const name = kernelName(url);
+    const served = relative(base, fileURLToPath(url)).split('\\').join('/');
+    const read = readKernel(url);
     if (!read) {
       console.warn(`[manifest] missing ${served}: recorded unindexed (eager)`);
       entries.push({ order, name, url: served, kind: kernelKind(new Uint8Array(0), name), residency: 'unindexed' });
@@ -224,7 +228,7 @@ export async function buildManifest(catalogPath, { baseline = [], measure = fals
   for (const e of entries) delete e._bytes;
   return {
     schema: MANIFEST_SCHEMA,
-    catalog: relative(base, fileURLToPath(entryUrl)).split('\\').join('/'),
+    catalog,
     toolkit: spice.tkvrsn(),
     timeSystem: 'TDB seconds past J2000',
     kernels: entries,

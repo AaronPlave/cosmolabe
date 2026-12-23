@@ -182,8 +182,11 @@ export interface TerrainConfig {
   imagery?: TerrainImageryConfig | TerrainImageryConfig[];
   /** Screen-space error threshold — higher = coarser tiles. Default 6. */
   errorTarget?: number;
-  /** LRU cache max bytes. Default 256MB. */
+  /** LRU cache max bytes. Default 512 MiB. */
   maxCacheBytes?: number;
+  /** Concurrent tile downloads and parses. Defaults 12 and 6; a device budget lowers them (#88). */
+  maxDownloadJobs?: number;
+  maxParseJobs?: number;
   /** URL of a heightmap to derive per-pixel normals from.
    *  Applied to terrain tiles to smooth shadow boundaries at the terminator. */
   normalMapUrl?: string;
@@ -1672,8 +1675,8 @@ export class TerrainManager {
     }
     this.tiles.lruCache.maxBytesSize = config.maxCacheBytes ?? 512 * 1024 * 1024;
     if (this.globeBasemap) this.tiles.lruCache.minBytesSize = this.tiles.lruCache.maxBytesSize * 0.75;
-    this.tiles.downloadQueue.maxJobs = 12;
-    this.tiles.parseQueue.maxJobs = 6;
+    this.tiles.downloadQueue.maxJobs = config.maxDownloadJobs ?? 12;
+    this.tiles.parseQueue.maxJobs = config.maxParseJobs ?? 6;
 
     // Upstream bug: ThreeJS TilesRenderer.disposeTile crashes when
     // engineData.geometry/materials/textures are null (tile was partially loaded

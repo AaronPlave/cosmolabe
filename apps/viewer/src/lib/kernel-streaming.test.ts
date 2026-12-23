@@ -133,9 +133,11 @@ function scene(tc: TimeController, calls: Calls): StreamingScene {
   };
 }
 
-async function primed(log: string[] = [], spiceOpts: Parameters<typeof fakeSpice>[1] = {}) {
+async function primed(log: string[] = [], spiceOpts: Parameters<typeof fakeSpice>[1] = {}, trailDays = 0) {
   const net = controlledFetch();
-  const stream = new KernelStreaming(fakeSpice(log, spiceOpts), manifest(), { manifestUrl: 'http://x/m.json', trajectoryWindows: [] });
+  const stream = new KernelStreaming(fakeSpice(log, spiceOpts), manifest(), {
+    manifestUrl: 'http://x/m.json', trajectoryWindows: trailDays ? [{ before: trailDays * DAY, after: 0 }] : [],
+  });
   const ready = stream.prime(50 * DAY, () => {});
   await settle();
   net.release('naif.tls');
@@ -341,6 +343,56 @@ describe('KernelStreaming driving a gated clock', () => {
     await settle();
     expect(tc.et).toBe(1050 * DAY);
     expect(calls.bakes).toEqual([{ all: true, et: 1050 * DAY }]);
+  });
+
+  it('takes the files that only extend the trail together, without holding the seek', async () => {
+    const { net, tc, calls, stream } = await primed([], {}, 1900);
+    calls.bakes.length = 0;
+    const commits = stream.stats.commits;
+    tc.setTime(2050 * DAY); // needs later.bsp; its trail also crosses late.bsp and next.bsp
+    await settle();
+    net.release('later.bsp');
+    await settle();
+    expect(tc.et).toBe(2050 * DAY); // shown at once
+    net.release('next.bsp');
+    await settle();
+    expect(calls.bakes).toHaveLength(1);
+    net.release('late.bsp');
+    await settle();
+    expect(stream.residency.loaded).toEqual(expect.arrayContaining(['next.bsp', 'late.bsp', 'later.bsp']));
+    expect(calls.bakes).toHaveLength(2);
+    expect(stream.stats.commits - commits).toBe(2);
+    stream.dispose();
+  });
+
+  it('does not wait long for a slow file to add those that are here', async () => {
+    const { net, tc, stream } = await primed([], {}, 1900);
+    tc.setTime(2050 * DAY);
+    await settle();
+    net.release('later.bsp');
+    await settle();
+    net.release('next.bsp');
+    await settle();
+    expect(stream.residency.loaded).not.toContain('next.bsp');
+    await new Promise((r) => setTimeout(r, 450));
+    expect(stream.residency.loaded).toContain('next.bsp');
+    expect(stream.residency.state('late.bsp')).toBe('pending');
+    stream.dispose();
+  });
+
+  it('goes back to where it was without another download', async () => {
+    const { net, tc, stream } = await primed();
+    tc.setTime(1050 * DAY);
+    await settle();
+    net.release('late.bsp');
+    await settle();
+    expect(stream.residency.loaded).not.toContain('early.bsp');
+    tc.setTime(60 * DAY);
+    await settle();
+    expect(tc.et).toBe(60 * DAY);
+    expect(net.requested.filter((n) => n === 'early.bsp')).toHaveLength(1);
+    expect(stream.stats.reused).toBe(1);
+    stream.dispose();
   });
 
   it('defers planning while a drag sweeps across unloaded time, and plans where it rests', async () => {

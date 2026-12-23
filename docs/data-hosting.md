@@ -37,6 +37,11 @@ generate, fetch or publish the dataset. The catalog remains usable; missing
 assets return their normal 404s. External services and unmanaged assets retain
 their original URLs. Production deployment rewriting is unchanged.
 
+Streamed-kernel catalogs use their pinned `coverage.json` build through the
+same-origin R2 proxy in `DEV_DATA_MODE=auto`; local `.naif-prepared` files are
+not required for those catalogs. `DEV_DATA_MODE=local` keeps the development
+manifest and local prepared-kernel route for working on unpublished output.
+
 To inspect new or incomplete local output without any hosted substitution:
 
 ```sh

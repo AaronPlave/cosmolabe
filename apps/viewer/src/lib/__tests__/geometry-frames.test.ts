@@ -20,9 +20,12 @@ FRAME_-2_NAME = ( 'INSTRUMENT' )`;
 
   it('surfaces furnished Clipper frames without CK coverage alongside catalog and inertial frames', async () => {
     const spice = await createHeritageSpice();
-    const bytes = readFileSync(new URL('../../../test-catalogs/kernels/europa-clipper/clipper_v16.tf', import.meta.url));
+    // The frame kernel's version changes when the mission kernels are refreshed.
+    const selection = JSON.parse(readFileSync(new URL('../../../../../scripts/europa-clipper-kernels.json', import.meta.url), 'utf8')) as { text: { name: string }[] };
+    const filename = selection.text.find(k => /^clipper_v\d+\.tf$/.test(k.name))!.name;
+    const bytes = readFileSync(new URL(`../../../test-catalogs/kernels/europa-clipper/${filename}`, import.meta.url));
     const buffer = Uint8Array.from(bytes).buffer;
-    await spice.furnish({ type: 'buffer', data: buffer, filename: 'clipper_v16.tf' });
+    await spice.furnish({ type: 'buffer', data: buffer, filename });
     const names = textKernelFrameNames(buffer);
     expect(names).toContain('EUROPAM_SPACECRAFT');
     expect(names).toContain('EUROPAM_EIS_NAC');

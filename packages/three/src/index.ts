@@ -6,7 +6,7 @@ export { fetchWithRetry } from './fetchWithRetry.js';
 
 // Main renderer
 export { UniverseRenderer } from './UniverseRenderer.js';
-export type { UniverseRendererOptions, SurfacePickResult, PhysicalPickSummary } from './UniverseRenderer.js';
+export type { UniverseRendererOptions, SurfacePickResult, PhysicalPickSummary, TrajectoryCacheBuilder } from './UniverseRenderer.js';
 export {
   PICK_PRECEDENCE, resolveSceneHit, resolveSurfaceAltitude, coordinateDecimals, pointerResolution, formatLatitude, formatLongitude, formatHeight,
   describeDatum, describeSource, surfacePointToText,
@@ -16,8 +16,8 @@ export type {
 } from './SceneHit.js';
 
 // Scene components
-export { BodyMesh } from './BodyMesh.js';
-export type { ModelResolver, SurfaceBasemapOptions, SurfaceBasemapSelection } from './BodyMesh.js';
+export { BodyMesh, GlobeTextureLoadError } from './BodyMesh.js';
+export type { ModelResolver, SurfaceBasemapOptions, SurfaceBasemapSelection, GlobeMapSource, GlobeTextureLoadOptions, GlobeTierLoader } from './BodyMesh.js';
 export { TrajectoryLine } from './TrajectoryLine.js';
 export type { TrajectoryLineOptions, PositionResolver, ColorSegment, DrawnTrail } from './TrajectoryLine.js';
 export { TrajectoryLead, resolveLeadWindows, leadFade } from './TrajectoryLead.js';
@@ -29,12 +29,58 @@ export {
   GeometrySearchCancelled,
 } from './SpiceCacheWorker.js';
 export {
+  TrajectoryCacheWorker,
+  type TrajectoryCacheWorkerOptions,
+  type TrajectoryWorkerActivity,
+} from './TrajectoryCacheWorker.js';
+export {
+  CONSTRAINED_DEVICE_BUDGET,
+  STANDARD_DEVICE_BUDGET,
+  applySurfaceBudget,
+  dskTileResources,
+  budgetedBytes,
+  budgetedPixelRatio,
+  browserDeviceSignals,
+  detectDeviceTier,
+  resolveDeviceBudget,
+  type DeviceBudget,
+  type DeviceBudgetOption,
+  type DeviceSignals,
+  type DeviceTier,
+  type DskTileResources,
+} from './DeviceBudget.js';
+export {
+  GLOBE_MAP_ROLES,
+  GlobeMapTooLarge,
+  chooseGlobeMapSource,
+  declaredVariants,
+  parseImageSize,
+  probeImageSize,
+  ddsPixelFormat,
+  stitchedTileSize,
+  GlobeMapRefused,
+  GlobeMapTilesMismatched,
+  type GlobeMapChoice,
+  type GlobeMapRole,
+  type GlobeMapVariant,
+  type ImageSize,
+} from './GlobeTextureSources.js';
+export {
+  GlobeTextureResidency,
+  LoadLimiter,
+  type GlobeTextureActions,
+  type GlobeTextureResidencyOptions,
+  type GlobeTextureTier,
+} from './GlobeTextureResidency.js';
+export {
   GeometrySearchWorker,
   type GeometrySearch,
   type GeometrySearchScope,
   type GeometrySearchWorkerOptions,
 } from './GeometrySearchWorker.js';
 export { spiceAltitude, type SpiceAltitudeSource } from './spice-altitude.js';
+export { spiceAngle, type SpiceAngleSource } from './spice-angle.js';
+export { spiceCoverageSource } from './spice-coverage-source.js';
 export type {
   CacheBuildRequest,
   GeometrySearchOptions,
@@ -147,7 +193,7 @@ export type { RendererContext } from './plugins/RendererContext.js';
 export type { BodyVisualizer } from './plugins/BodyVisualizer.js';
 export { ObservationsVisualizer } from './plugins/ObservationsVisualizer.js';
 export type { AttachedVisual, AttachOptions } from './plugins/AttachedVisual.js';
-export type { RendererEventMap } from './events/RendererEventMap.js';
+export type { RendererEventMap, ResourceActivity } from './events/RendererEventMap.js';
 
 // Plugin UI slots
 export type {

@@ -19,10 +19,11 @@
   import { etToUtcString, flyToBody, hasBody, applyViewpoint } from '../../lib/viewer-state.svelte';
   import { clearSelection, openConfiguredQuery, selectEvent } from '../../lib/event-finder.svelte';
   import { configuredItem } from '../../lib/analysis.svelte';
-  import { eventCalloutTitle, formatMetric, formatSeconds, headlineMetric } from '../../lib/event-query';
+  import { eventCalloutTitle, formatSeconds, headlineMetric } from '../../lib/event-query';
   import { openTool } from '../../lib/shell.svelte';
   import { ChevronDown, ChevronUp, X } from 'lucide-svelte';
   import EventDetails from '../EventDetails.svelte';
+  import EventMetricValue from '../EventMetricValue.svelte';
   import { layerRoot, workspaceSize } from '../../lib/workspace.svelte';
 
   interface Props {
@@ -83,7 +84,7 @@
     </button>
   </div>
   {#if headline}
-    <div class="metric"><span class="ui-label">{headline.label}</span><span class="value">{formatMetric(headline)}</span></div>
+    <div class="metric"><span class="ui-label">{headline.label}</span><EventMetricValue {event} metric={headline} class="value" /></div>
   {/if}
   <!-- Time as structure, not one wrapping run: the span, then (collapsed)
        its duration on a line of its own. Expanded, the details carry the
@@ -194,7 +195,8 @@
     gap: 12px;
     margin-top: 3px;
   }
-  .value {
+  /* Rendered by EventMetricValue, so reached through the metric row. */
+  .metric :global(.value) {
     color: var(--color-text-primary);
     font-family: var(--font-mono);
     font-size: var(--text-readout);

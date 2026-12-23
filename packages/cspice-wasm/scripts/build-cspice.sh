@@ -113,7 +113,8 @@ EXPORTS='[
   "_wnintd_c","_wnunid_c","_wndifd_c","_wnsumd_c",
   "_recgeo_c","_recpgr_c","_et2lst_c","_georec_c",
   "_twovec_c","_m2q_c","_q2m_c","_raxisa_c","_axisar_c","_eul2m_c","_m2eul_c","_mxv_c","_mtxv_c",
-  "_illumf_c","_phaseq_c","_edterm_c","_gfilum_c"
+  "_illumf_c","_phaseq_c","_edterm_c","_gfilum_c",
+  "_gfpa_c","_frinfo_c"
 ]'
 
 RUNTIME_METHODS='["FS","ccall","cwrap","getValue","setValue","UTF8ToString","stringToUTF8","lengthBytesUTF8","writeArrayToMemory"]'

@@ -51,6 +51,7 @@ describe('absolutizeCatalogAssets', () => {
             radius: 1000,
             baseMap: '../textures/planet.jpg',
             normalMap: 'textures/planet-normal.jpg',
+            textureVariants: { normalMap: [{ source: 'textures/planet-normal-2k.jpg', width: 2048, height: 1024 }] },
             terrain: {
               type: 'quantized-mesh',
               url: '../terrain/',
@@ -95,6 +96,10 @@ describe('absolutizeCatalogAssets', () => {
 
     expect(planet.geometry.baseMap).toBe('https://mission.example/catalogs/textures/planet.jpg');
     expect(planet.geometry.normalMap).toBe('https://mission.example/catalogs/scenes/textures/planet-normal.jpg');
+    // Declared variants (#88) resolve like the maps they stand in for.
+    expect(planet.geometry.textureVariants.normalMap[0]).toEqual({
+      source: 'https://mission.example/catalogs/scenes/textures/planet-normal-2k.jpg', width: 2048, height: 1024,
+    });
     expect(planet.geometry.terrain.url).toBe('https://mission.example/catalogs/terrain/');
     expect(planet.geometry.terrain.cubeSphere.cpuGrids).toBe('https://mission.example/catalogs/terrain/cpu-grids.json');
     expect(planet.geometry.terrain.imagery.map((i: any) => i.url)).toEqual([
@@ -159,6 +164,9 @@ describe('the repository catalogs', () => {
         take(o.baseMap);
       }
       if (o.type === 'Globe') ['baseMap', 'normalMap', 'displacementMap', 'bumpMap'].forEach((k) => take(o[k]));
+      if (o.type === 'Globe' && o.textureVariants && typeof o.textureVariants === 'object') {
+        Object.values(o.textureVariants).forEach((list) => Array.isArray(list) && list.forEach((v: { source?: unknown }) => take(v?.source)));
+      }
       if (o.type === 'Rings') take(o.texture);
       if (o.type === 'Observations' && Array.isArray(o.groups)) {
         o.groups.forEach((g: { image?: { url?: unknown }; previewImage?: unknown }) => {

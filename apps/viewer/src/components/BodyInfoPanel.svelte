@@ -1,5 +1,6 @@
 <script lang="ts">
   import { vs, closeBodyInfo, getRenderer, flyToBody, comparisonExposure, compareObservationExposure, etToUtcString } from '../lib/viewer-state.svelte';
+  import { stateNotices, provenanceNotes } from '../lib/state-fault';
   import { getUniverse } from '../lib/loader';
   import { ReadoutTerrain, type InfoRow } from '@cosmolabe/three';
   import { CompositeTrajectory, type StateAvailability } from '@cosmolabe/core';
@@ -7,6 +8,7 @@
   import { buildInspector, classificationLabel, inspectorMotionFacts, surfaceState, windowMotion, type InspectorContext, type Readout } from '../lib/body-inspector';
   import { ShapeClearance, terrainClearance, type ClearanceReading } from '../lib/surface-clearance';
   import CollapsibleSection from './shell/CollapsibleSection.svelte';
+  import { ChevronRight, CircleAlert, Loader2, TriangleAlert } from 'lucide-svelte';
   import { Navigation } from 'lucide-svelte';
   import { Button } from '$lib/components/ui/button';
   import ObservationPhoto from './ObservationPhoto.svelte';
@@ -111,17 +113,11 @@
     void vs.frameTick;
     return vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName)?.terrainFrameAvailability : null;
   });
-  const attitudeUnavailable = $derived.by(() => {
+  // The renderer's own attitude fault, for rotations with no structured answer.
+  const renderedAttitudeFault = $derived.by(() => {
     void vs.frameTick;
     const mesh = vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName) : undefined;
-    if (!mesh?.present) return null;
-    switch (mesh.attitudeUnavailableReason) {
-      case 'coverage': return 'Outside pointing coverage';
-      case 'pending': return 'Waiting for pointing data';
-      case 'unavailable': return 'Pointing unavailable';
-      case 'error': return 'Pointing could not be resolved';
-      default: return null;
-    }
+    return mesh?.present ? mesh.attitudeUnavailableReason : null;
   });
 
   // Camera and mesh positions can change while the clock is paused.
@@ -172,6 +168,9 @@
   let selectedStateAvailability = $derived.by(() => {
     void vs.missionStateRevision;
     void vs.kernelRevision;
+    // A streamed pool's residency moves without the SPK set changing (a CK-only
+    // commit, a failed fetch): a paused inspector re-reads on those too.
+    void vs.kernelBufferRevision;
     const u = getUniverse();
     const name = vs.selectedBodyName;
     return name && u?.getBody(name) ? u.stateAvailability(name, vs.et) : null;
@@ -182,22 +181,12 @@
    * (host mission-state sources, #43's structured reasons): the same answer
    * the scene draws from, so the panel says why the model or marker is absent.
    */
-  let stateStatus = $derived.by(() => {
-    const s = selectedStateAvailability;
-    const u = getUniverse();
-    const name = vs.selectedBodyName;
-    const body = name ? u?.getBody(name) : undefined;
-    if (!s || !body) return null;
-    const aware = !!body.trajectory.availabilityAt || !!body.rotation?.availabilityAt;
-    if (!aware && s.position.available && s.attitude?.available !== false) return null;
-    return s;
-  });
-
-  function availabilityText(a: StateAvailability): string {
-    if (!a.available) return a.message ?? 'Unavailable';
-    const kind = a.classification === 'planned' ? 'Predicted' : a.classification ? a.classification[0].toUpperCase() + a.classification.slice(1) : 'Available';
-    return a.authority === 'exploratory' ? `${kind} · exploratory` : kind;
-  }
+  // One compact line per missing state product (#43), details collapsed;
+  // nothing while state is healthy.
+  let notices = $derived(stateNotices(selectedStateAvailability, renderedAttitudeFault, (et) => etToUtcString(et)));
+  // A quiet line only for a healthy answer that carries a real distinction,
+  // and never beside a fault shown for the same product.
+  let stateProvenance = $derived(provenanceNotes(selectedStateAvailability, renderedAttitudeFault));
 
   // SPE angle (Sun-Probe-Earth) — comm geometry, independent of target body
   let speAngle = $derived.by(() => {
@@ -417,23 +406,42 @@
     {#if terrainFrameStatus?.kind === 'unavailable'}
       <p class="ui-helper mb-2">Terrain unavailable: {terrainFrameStatus.reason}</p>
     {/if}
-    {#if attitudeUnavailable && !(stateStatus?.attitude && !stateStatus.attitude.available)}
-      <div class="ui-data-row"><span class="ui-label">Attitude</span><span class="ui-readout">{attitudeUnavailable}</span></div>
-    {/if}
-    <!-- State availability (#43): visible whenever a channel can go missing, so the panel says why a model or marker is absent. -->
-    {#if stateStatus && !vs.selectedObservation}
-      <div class="inspector-state" data-state-status>
-        {#each [['Position', stateStatus.position], ['Attitude', stateStatus.attitude]] as const as [label, a] (label)}
-          {#if a}
-            <div class="ui-data-row" data-availability={a.available ? 'available' : a.reason ?? 'unavailable'}>
-              <span class="ui-label">{label}</span>
-              <span class="ui-readout {a.available ? '' : 'text-warning'}" title={a.sourceId ? `Source ${a.sourceId}` : undefined}>{#if !a.available}<span aria-hidden="true">⚠ </span>{/if}{availabilityText(a)}</span>
+    {#if notices.length || stateProvenance.length}
+      <div class="state-status" data-state-status>
+        {#each notices as n (n.channel)}
+          {@const Icon = n.tone === 'loading' ? Loader2 : n.tone === 'failed' ? CircleAlert : TriangleAlert}
+          {#if n.details.length}
+            <details class="state-notice" data-state-notice={n.channel} data-availability={n.reason} data-tone={n.tone}>
+              <summary class="state-notice-summary">
+                <Icon size={13} class="state-notice-icon {n.tone === 'loading' ? 'animate-spin' : ''}" aria-hidden="true" />
+                <span class="state-notice-title">{n.title}</span>
+                {#if n.headline}<span class="state-notice-why">{n.headline}</span>{/if}
+                <ChevronRight size={12} class="state-notice-chevron" aria-hidden="true" />
+              </summary>
+              <dl class="state-notice-details">
+                {#each n.details as d (d.label)}
+                  <div class={d.stack ? 'state-notice-stacked' : 'ui-data-row'} data-fault-detail={d.label}>
+                    <dt class="ui-label">{d.label}</dt>
+                    <dd class={d.mono ? 'ui-readout' : 'ui-helper text-text-secondary'}>{d.value}</dd>
+                  </div>
+                {/each}
+              </dl>
+            </details>
+          {:else}
+            <div class="state-notice" data-state-notice={n.channel} data-availability={n.reason} data-tone={n.tone}>
+              <div class="state-notice-summary">
+                <Icon size={13} class="state-notice-icon {n.tone === 'loading' ? 'animate-spin' : ''}" aria-hidden="true" />
+                <span class="state-notice-title">{n.title}</span>
+                {#if n.headline}<span class="state-notice-why">{n.headline}</span>{/if}
+              </div>
             </div>
           {/if}
         {/each}
+        {#each stateProvenance as { label, note } (label)}
+          <div class="ui-data-row" data-state-provenance={label} data-availability="available"><span class="ui-label">{label}</span><span class="ui-body">{note}</span></div>
+        {/each}
       </div>
     {/if}
-
     {#if vs.selectedObservation}
       {@const observation = vs.selectedObservation}
       {@const productId = observationRecord?.productId ?? comparable?.image?.productId ?? observation.exposure?.recordId}
@@ -605,7 +613,6 @@
     line-height: var(--leading-interface);
     overflow-wrap: anywhere;
   }
-  .inspector-state { margin-bottom: var(--space-ui-3); }
   .inspector-primary {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
@@ -658,6 +665,74 @@
     padding-top: var(--space-ui-1);
   }
   .inspector-details-body .ui-helper { margin: var(--space-ui-1) 0; }
+  /* A missing state product: one compact, exceptional notice (#43). */
+  .state-status {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-ui-1);
+    margin: 0 0 var(--space-ui-4);
+  }
+  .state-notice {
+    --notice-tone: var(--color-warning);
+    border: 1px solid color-mix(in srgb, var(--notice-tone) 35%, transparent);
+    background: color-mix(in srgb, var(--notice-tone) 8%, transparent);
+    border-radius: var(--radius-control);
+  }
+  .state-notice[data-tone='failed'] { --notice-tone: var(--color-error); }
+  /* Data on its way: quieter, no fill. */
+  .state-notice[data-tone='loading'] {
+    border-color: var(--color-border-default);
+    background: transparent;
+  }
+  .state-notice-summary {
+    display: flex;
+    align-items: center;
+    gap: var(--space-ui-2);
+    width: 100%;
+    padding: var(--space-ui-1) var(--space-ui-2);
+    font-family: var(--font-sans);
+    font-size: var(--text-interface);
+    line-height: var(--leading-interface);
+    color: var(--color-text-primary);
+  }
+  details.state-notice > summary {
+    list-style: none;
+    cursor: pointer;
+  }
+  details.state-notice > summary::-webkit-details-marker { display: none; }
+  details.state-notice > summary:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-chrome);
+    border-radius: var(--radius-control);
+  }
+  .state-notice :global(.state-notice-icon) { flex: none; color: var(--notice-tone); }
+  .state-notice[data-tone='loading'] :global(.state-notice-icon) { color: var(--color-text-muted); }
+  .state-notice[data-tone='loading'] .state-notice-title { color: var(--color-text-secondary); }
+  .state-notice-title { min-width: 0; }
+  .state-notice-why {
+    min-width: 0;
+    color: var(--color-text-muted);
+    overflow-wrap: anywhere;
+  }
+  .state-notice :global(.state-notice-chevron) {
+    flex: none;
+    margin-left: auto;
+    color: var(--color-text-muted);
+    transition: transform 120ms ease;
+  }
+  .state-notice[open] :global(.state-notice-chevron) { transform: rotate(90deg); }
+  .state-notice-details {
+    margin: 0;
+    padding: 0 var(--space-ui-2) var(--space-ui-2) calc(var(--space-ui-2) + 13px + var(--space-ui-2));
+  }
+  .state-notice-details dt, .state-notice-details dd { margin: 0; }
+  .state-notice-details dd { overflow-wrap: anywhere; min-width: 0; }
+  .state-notice-details .ui-data-row dd { text-align: right; }
+  .state-notice-stacked {
+    display: flex;
+    flex-direction: column;
+    padding: 2px 0;
+  }
   .body-kind {
     width: fit-content;
     margin-bottom: var(--space-ui-3);
