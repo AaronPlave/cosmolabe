@@ -23,7 +23,7 @@
  */
 import type { CoverageInventory, CoverageSpan, Universe } from '@cosmolabe/core';
 
-export type CoverageState = 'usable' | 'declared' | 'not-loaded' | 'loading' | 'problem' | 'gap' | 'undetermined';
+export type CoverageState = 'usable' | 'analytic' | 'declared' | 'not-loaded' | 'loading' | 'problem' | 'gap' | 'undetermined';
 export type SourceChannel = 'position' | 'attitude';
 
 /** Follows the camera's tracked entity instead of naming one. */
@@ -45,12 +45,19 @@ export interface Band {
   center?: string;
 }
 
+/**
+ * Plain statuses (#344 re-review): Available, Not loaded (known data, not
+ * asked for), Loading (an actual request), No data (a known gap), Coverage
+ * unknown, Load failed. Analytic models and declared-only windows are named
+ * for what they are.
+ */
 export const STATE_LABELS: Record<CoverageState, string> = {
-  usable: 'Loaded',
-  declared: 'Declared',
+  usable: 'Available',
+  analytic: 'Analytic, always available',
+  declared: 'Declared only',
   'not-loaded': 'Not loaded',
   loading: 'Loading',
-  problem: 'Failed',
+  problem: 'Load failed',
   gap: 'No data',
   undetermined: 'Coverage unknown',
 };
@@ -84,6 +91,7 @@ export interface CoverageContext {
 }
 
 function restOf(inv: CoverageInventory, ctx: CoverageContext): Band {
+  if (inv.basis === 'analytic') return { start: 0, end: 0, state: 'analytic', message: 'An analytic model: evaluated at any time, with no data to load.' };
   if (inv.basis === 'undetermined' || inv.basis === 'continuous') {
     return { start: 0, end: 0, state: 'undetermined', message: 'The model declares no coverage; whether it holds data here is not established.' };
   }
@@ -121,8 +129,8 @@ function withCenter(band: Band, et: number, ctx: CoverageContext): Band {
   const name = centerOf(band, ctx);
   if (band.state !== 'usable' || !name || !ctx.inventoryOf) return band;
   const inv = ctx.inventoryOf(name);
-  if (!inv || inv.basis === 'continuous' || inv.basis === 'undetermined') return band;
-  if (inv.spans.some(s => s.state === 'usable' && s.start <= et && et <= s.end)) return band;
+  if (!inv || inv.basis === 'continuous' || inv.basis === 'undetermined' || inv.basis === 'analytic') return band;
+  if (inv.spans.some(s => (s.state === 'usable' || s.state === 'analytic') && s.start <= et && et <= s.end)) return band;
   return { ...band, state: 'declared', message: `Its centre at this time, ${name}, has no data loaded here.` };
 }
 
@@ -134,7 +142,7 @@ function withCenter(band: Band, et: number, ctx: CoverageContext): Band {
 export function channelBands(inv: CoverageInventory | null | undefined, start: number, end: number, ctx: CoverageContext = { streaming: false }): Band[] {
   if (!(end > start) || !inv) return [];
   const rest = restOf(inv, ctx);
-  if (inv.basis === 'continuous') return clipExistence([{ ...rest, start, end }], ctx, start, end);
+  if (inv.basis === 'continuous' || inv.basis === 'analytic') return clipExistence([{ ...rest, start, end }], ctx, start, end);
   const own: Band[] = [];
   const spans = inv.spans;
   let lo = 0, hi = spans.length;
@@ -161,8 +169,8 @@ function splitByCenter(bands: Band[], ctx: CoverageContext): Band[] {
   for (const b of bands) {
     const name = centerOf(b, ctx);
     const inv = b.state === 'usable' && name ? ctx.inventoryOf(name) : null;
-    if (!inv || inv.basis === 'continuous' || inv.basis === 'undetermined') { out.push(b); continue; }
-    const held = inv.spans.filter(s => s.state === 'usable');
+    if (!inv || inv.basis === 'continuous' || inv.basis === 'undetermined' || inv.basis === 'analytic') { out.push(b); continue; }
+    const held = inv.spans.filter(s => s.state === 'usable' || s.state === 'analytic');
     const message = `Its centre at this time, ${name}, has no data loaded here.`;
     let at = b.start;
     for (const h of held) {
@@ -190,7 +198,7 @@ function clipExistence(bands: Band[], ctx: CoverageContext, start: number, end: 
   return out;
 }
 
-const PRIORITY: Record<CoverageState, number> = { problem: 6, loading: 5, gap: 4, 'not-loaded': 3, undetermined: 2, declared: 1, usable: 0 };
+const PRIORITY: Record<CoverageState, number> = { problem: 6, loading: 5, gap: 4, 'not-loaded': 3, undetermined: 2, declared: 1, usable: 0, analytic: 0 };
 
 /**
  * Bands merged to the screen: runs of bands narrower than a pixel become
@@ -239,6 +247,41 @@ export class CoverageCache {
 }
 export const coverageCache = new CoverageCache();
 
+/**
+ * Exact answers at one time, shared by every row and channel that asks for
+ * the same body, time and revision (two rows following one body, a row and
+ * its channels, a redraw at an unchanged time): one `stateAvailability` read
+ * each. The time is never rounded, so the answer is the scene's own.
+ */
+export class ExactCache {
+  private readonly entries = new Map<string, { position: ExactChannel; attitude?: ExactChannel } | null>();
+  /** Availability reads since creation: for tests and measurements. */
+  reads = 0;
+  constructor(private readonly limit = 64) {}
+  get(universe: Universe, body: string, et: number, revision: string) {
+    const key = `${revision}|${body}|${et}`;
+    if (this.entries.has(key)) {
+      const hit = this.entries.get(key)!;
+      this.entries.delete(key);
+      this.entries.set(key, hit);
+      return hit;
+    }
+    this.reads++;
+    let value: { position: ExactChannel; attitude?: ExactChannel } | null = null;
+    try {
+      const r = universe.stateAvailability(body, et);
+      const pick = (x: { available: boolean; reason?: string; message?: string; classification?: string } | undefined) =>
+        x ? { available: x.available, reason: x.reason, message: x.message, classification: x.classification } : undefined;
+      value = { position: pick(r.position)!, ...(r.attitude ? { attitude: pick(r.attitude) } : {}) };
+    } catch { value = null; }
+    this.entries.set(key, value);
+    if (this.entries.size > this.limit) this.entries.delete(this.entries.keys().next().value!);
+    return value;
+  }
+  clear() { this.entries.clear(); }
+}
+export const exactCache = new ExactCache();
+
 /** One channel's exact answer at the inspected time, from the viewer's own availability. */
 export interface ExactChannel {
   available: boolean;
@@ -250,7 +293,7 @@ export interface ExactChannel {
 /** The inventory state for one channel, in words, with the declared source when loaded. */
 export function bandText(b: Band | null): string {
   if (!b) return STATE_LABELS.undetermined;
-  if (b.state === 'usable') return b.classification ? `Loaded · ${CLASS_WORDS[b.classification] ?? b.classification}` : 'Loaded';
+  if (b.state === 'usable') return b.classification ? `Available · ${CLASS_WORDS[b.classification] ?? b.classification}` : 'Available';
   return STATE_LABELS[b.state];
 }
 
@@ -272,7 +315,8 @@ export function exactText(x: ExactChannel | null | undefined): string {
   if (x.available) return 'Available';
   switch (x.reason) {
     case 'pending': return 'Loading';
-    case 'load-failed': case 'error': return 'Failed';
+    case 'not-loaded': return 'Not loaded';
+    case 'load-failed': case 'error': return 'Load failed';
     case 'gap': case 'before-coverage': case 'after-coverage': return 'No data';
     case 'dependency': return 'Unavailable (centre or frame)';
     default: return 'Unavailable';

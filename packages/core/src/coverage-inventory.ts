@@ -1,4 +1,4 @@
-import type { CoverageInterval } from './availability.js';
+import { intersectCoverage, type CoverageInterval } from './availability.js';
 import type { DataProvenance } from './plugins/PluginData.js';
 
 /**
@@ -23,7 +23,7 @@ import type { DataProvenance } from './plugins/PluginData.js';
  * its data is without evaluating it reports `undetermined`, which is not a
  * gap.
  */
-export type CoverageSpanState = 'usable' | 'not-loaded' | 'loading' | 'failed' | 'stale' | 'gap' | 'declared' | 'unknown';
+export type CoverageSpanState = 'usable' | 'analytic' | 'not-loaded' | 'loading' | 'failed' | 'stale' | 'gap' | 'declared' | 'unknown';
 
 export interface CoverageSpan {
   readonly start: number;
@@ -49,11 +49,15 @@ export interface CoverageInventory {
    * `complete`: as declared, and the source's index is complete, so time
    * outside the spans is a gap in the source.
    * `bounds`: only a start and end are declared; nothing shows the data is held.
-   * `continuous`: the model reports no coverage at all (analytic or unknown);
-   * whether it has data at a time is not established from metadata.
+   * `analytic`: the model evaluates in closed form at any time (a uniform or
+   * fixed rotation, Keplerian elements, a fixed point): there is no data to
+   * load. Stated by the model itself; dependencies (its centre or frame) are
+   * judged on their own.
+   * `continuous`: the model reports no coverage at all; whether it has data
+   * at a time is not established from metadata.
    * `undetermined`: the model can't say without evaluating state.
    */
-  readonly basis: 'declared' | 'complete' | 'bounds' | 'continuous' | 'undetermined';
+  readonly basis: 'declared' | 'complete' | 'bounds' | 'analytic' | 'continuous' | 'undetermined';
   /** Changes whenever the spans can have changed; equal revisions, equal spans. */
   readonly revision: string;
 }
@@ -149,7 +153,7 @@ export function composeInventories(parts: readonly {
     const inv = p.inventory;
     revs.push(inv?.revision ?? 'none');
     const tag = p.center ? { center: p.center } : {};
-    const rest: CoverageSpanState = !inv ? 'unknown' : inv.basis === 'complete' ? 'gap' : inv.basis === 'bounds' ? 'gap' : 'unknown';
+    const rest: CoverageSpanState = !inv ? 'unknown' : inv.basis === 'complete' ? 'gap' : inv.basis === 'bounds' ? 'gap' : inv.basis === 'analytic' ? 'analytic' : 'unknown';
     const own = (inv?.spans ?? [])
       .map(s => ({ ...s, ...tag, state: inv?.basis === 'bounds' && s.state === 'usable' ? 'declared' as const : s.state, start: Math.max(from, s.start), end: Math.min(to, s.end) }))
       .filter(s => s.end > s.start);
@@ -163,3 +167,27 @@ export function composeInventories(parts: readonly {
   });
   return { basis: 'complete', revision: `compose:${revs.join('|')}`, spans };
 }
+
+/** The inventory of a model that evaluates in closed form at any time. */
+export const ANALYTIC_INVENTORY: CoverageInventory = Object.freeze({ basis: 'analytic', revision: 'analytic', spans: Object.freeze([]) as readonly CoverageSpan[] });
+
+/**
+ * A streamed source's spans for one object: what is held (usable), and of
+ * what its index covers but isn't held, what has actually been asked for
+ * (loading) and what hasn't (not loaded).
+ */
+export function archiveSpans(
+  held: readonly CoverageInterval[], indexed: readonly CoverageInterval[] | undefined,
+  requested: readonly CoverageInterval[] | undefined, extra: Partial<CoverageSpan>,
+): CoverageSpan[] {
+  const out: CoverageSpan[] = usableSpans(held, extra);
+  if (indexed) {
+    const missing = subtractCoverage(indexed, held);
+    const loading = requested?.length ? intersectCoverage(missing, requested) : [];
+    const idle = loading.length ? subtractCoverage(missing, loading) : missing;
+    for (const w of loading) out.push({ start: w.start, end: w.end, state: 'loading', ...(extra.sourceId ? { sourceId: extra.sourceId } : {}) });
+    for (const w of idle) out.push({ start: w.start, end: w.end, state: 'not-loaded', ...(extra.sourceId ? { sourceId: extra.sourceId } : {}) });
+  }
+  return out.sort((x, y) => x.start - y.start);
+}
+

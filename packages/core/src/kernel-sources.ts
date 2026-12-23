@@ -63,10 +63,11 @@ export type KernelResidencyState = 'resident' | 'pending' | 'absent' | 'failed';
 
 /**
  * Where the indexed kernels that cover one epoch stand, as a whole: none cover
- * it, all are resident, some are on their way or not asked for, or some failed
- * and none is on its way.
+ * it, all are resident, some are on their way (`pending`: an actual request),
+ * some are not asked for and none is on its way (`absent`), or some failed
+ * and none is on its way or unasked.
  */
-export type ArchiveReadiness = 'uncovered' | 'resident' | 'pending' | 'failed';
+export type ArchiveReadiness = 'uncovered' | 'resident' | 'pending' | 'absent' | 'failed';
 
 /**
  * What a streamed source's offline index says about one object (a CK
@@ -85,6 +86,12 @@ export interface ArchiveIndex {
   readonly complete: boolean;
   /** Where the kernels covering `et` stand. Cheap and allocation-free: called on the rendering path. */
   readinessAt(et: number): ArchiveReadiness;
+  /**
+   * What the kernels actually asked for and on their way cover (residency
+   * `pending`), for the timeline's Loading spans. Optional: a source that
+   * can't say reports no requests, so nothing reads as loading.
+   */
+  requestedCoverage?(): readonly CoverageInterval[];
   /** For a fault only: the kernels around `et`, with relation and residency. */
   candidatesAt(et: number): readonly KernelCandidate[];
 }

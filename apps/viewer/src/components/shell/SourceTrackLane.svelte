@@ -21,7 +21,7 @@
   import { getUniverse } from '../../lib/loader';
   import { timeline, ghostEt, toggleTrackFocus, TL_HEAD_PX } from '../../lib/timeline.svelte';
   import {
-    channelBands, toPixels, exactAt, exactText, bandDetail, primaryText, detailLines, coverageCache, FOLLOW_TRACKED,
+    channelBands, toPixels, exactAt, exactText, bandDetail, primaryText, detailLines, coverageCache, exactCache, FOLLOW_TRACKED,
     type Band, type CoverageContext,
   } from '../../lib/source-coverage';
   import { coverageRevision } from '../../lib/scene-buffer.svelte';
@@ -41,7 +41,7 @@
     showEntity?: boolean;
   }
 
-  let { entity, track, wide, height = null, showEntity = true }: Props = $props();
+  let { entity, track, wide, height = null }: Props = $props();
   let menu = $state<ReturnType<typeof TrackMenu>>();
   let expanded = $state(false);
   let plotWidth = $state(0);
@@ -85,8 +85,11 @@
   const left = (b: Band) => ((b.start - vs.scrubMin) / span) * 100;
   const width = (b: Band) => Math.max(0, (b.end - b.start) / span) * 100;
 
-  const label = $derived(follows ? (showEntity && body ? `Data coverage · tracked (${body})` : 'Data coverage · tracked entity')
-    : showEntity ? `Data coverage · ${entity}` : 'Data coverage');
+  // Always names the body it describes, even under a group header, so it
+  // is never a guess whether this is the spacecraft, a planet or the
+  // tracked entity.
+  const label = $derived(follows ? (body ? `Data coverage · ${body} (tracked)` : 'Data coverage · tracked entity')
+    : `Data coverage · ${entity}`);
 
   const inspected = $derived(ghostEt());
   const et = $derived(inspected ?? vs.et);
@@ -98,25 +101,23 @@
   // which follows the active arc's centre and frame chain. One read per
   // inspected time and revision, shared by the row and its channels.
   const exact = $derived.by(() => {
-    void coverageRevision();
+    const revision = coverageRevision();
     const u = getUniverse();
     if (!u || !body || !u.getBody(body)) return null;
-    try {
-      const r = u.stateAvailability(body, et);
-      const pick = (x: { available: boolean; reason?: string; message?: string; classification?: string } | undefined) =>
-        x ? { available: x.available, reason: x.reason, message: x.message, classification: x.classification } : undefined;
-      return { position: pick(r.position)!, attitude: pick(r.attitude) };
-    } catch { return null; }
+    // Shared with every row asking about this body at this time.
+    return exactCache.get(u, body, et, revision);
   });
+  // Which time the readout answers for, said in its details.
+  const whenLine = $derived(`At ${etToUtcString(et)} (${inspected != null ? 'the time under the pointer' : 'the playhead'})`);
   const combined = $derived(!body ? 'Nothing tracked' : !inventory ? 'No such body' : primaryText(exact?.position ?? null, exact ? exact.attitude : null));
-  const fullDetail = $derived(!inventory ? [] : detailLines(exact?.position ?? null, exact ? exact.attitude : null, atP, atA));
+  const fullDetail = $derived(!inventory ? [] : [`${body}`, whenLine, ...detailLines(exact?.position ?? null, exact ? exact.attitude : null, atP, atA)]);
   const channelText = (ch: 'position' | 'attitude') => ch === 'attitude' && !inventory?.attitude ? 'No attitude model'
     : exactText(ch === 'position' ? exact?.position : exact?.attitude);
   const channelLines = (ch: 'position' | 'attitude') => {
     if (ch === 'attitude' && !inventory?.attitude) return ['This body has no attitude model.'];
     const x = ch === 'position' ? exact?.position : exact?.attitude;
     const inv = ch === 'position' ? atP : atA;
-    return [`${ch === 'position' ? 'Position' : 'Attitude'}: ${exactText(x)}${x?.message && !x.available ? ` (${x.message})` : ''}`, ...(inv ? [bandDetail(inv, ch)] : [])];
+    return [whenLine, `${ch === 'position' ? 'Position' : 'Attitude'}: ${exactText(x)}${x?.message && !x.available ? ` (${x.message})` : ''}`, ...(inv ? [bandDetail(inv, ch)] : [])];
   };
 
   // The legend lists only what this row shows.
@@ -126,12 +127,13 @@
     return set;
   });
   const LEGEND: { key: string; cls: string; text: string }[] = [
-    { key: 'usable', cls: 's-usable', text: 'Loaded' },
-    { key: 'usable-hatched', cls: 's-usable hatched', text: 'Loaded, declared predicted or simulated' },
-    { key: 'declared', cls: 's-declared', text: 'Declared by the catalog, not loaded' },
-    { key: 'not-loaded', cls: 's-not-loaded', text: 'Not loaded' },
-    { key: 'loading', cls: 's-loading', text: 'Loading' },
-    { key: 'problem', cls: 's-problem', text: 'Failed' },
+    { key: 'usable', cls: 's-usable', text: 'Available' },
+    { key: 'usable-hatched', cls: 's-usable hatched', text: 'Available, declared predicted or simulated' },
+    { key: 'analytic', cls: 's-analytic', text: 'Analytic model, always available' },
+    { key: 'declared', cls: 's-declared', text: 'Declared by the catalog only' },
+    { key: 'not-loaded', cls: 's-not-loaded', text: 'Not loaded (known data, not asked for)' },
+    { key: 'loading', cls: 's-loading', text: 'Loading (requested)' },
+    { key: 'problem', cls: 's-problem', text: 'Load failed' },
     { key: 'undetermined', cls: 's-undetermined', text: 'Coverage unknown' },
     { key: 'gap', cls: 's-gap', text: 'No data' },
   ];
@@ -244,10 +246,12 @@
   .s-usable { background: color-mix(in srgb, var(--cov) 62%, transparent); }
   .s-usable.hatched { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--cov) 70%, transparent) 0 3px, transparent 3px 6px); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cov) 55%, transparent); }
   .s-declared { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cov) 60%, transparent); }
-  .s-not-loaded { background: radial-gradient(color-mix(in srgb, var(--cov) 55%, transparent) 1px, transparent 1.4px) 0 50% / 5px 5px; }
+  /* Quiet solid fills, no periodic patterns that read as ruler ticks. */
+  .s-analytic { background: color-mix(in srgb, var(--cov) 38%, transparent); }
+  .s-not-loaded { background: color-mix(in srgb, var(--cov) 20%, transparent); }
   .s-loading { background: color-mix(in srgb, #e0b062 55%, transparent); }
   .s-problem { background: color-mix(in srgb, #e0675b 70%, transparent); }
-  .s-undetermined { background: repeating-linear-gradient(90deg, rgb(255 255 255 / 7%) 0 1px, transparent 1px 6px); }
+  .s-undetermined { background: rgb(255 255 255 / 6%); }
   .s-gap { background: transparent; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 12%); }
   .cov.merged { box-shadow: inset 0 -2px 0 rgb(255 255 255 / 35%); }
   .header-only .src-plot { visibility: hidden; }

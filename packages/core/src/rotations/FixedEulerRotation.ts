@@ -1,3 +1,4 @@
+import { ANALYTIC_INVENTORY, type CoverageInventory } from '../coverage-inventory.js';
 import type {
   InertialFrameName,
   Quaternion,
@@ -17,6 +18,9 @@ import type {
  * Defaults `sourceFrame` to 'EquatorJ2000' (Cosmographia convention).
  */
 export class FixedEulerRotation implements RotationModel {
+  /** Closed form at any time: no data to load (see `CoverageInventory.basis`). */
+  coverageInventory(): CoverageInventory { return ANALYTIC_INVENTORY; }
+
   readonly sourceFrame: InertialFrameName;
   private readonly q: Quaternion;
 

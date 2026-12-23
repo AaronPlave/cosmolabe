@@ -200,7 +200,7 @@ export class BodyMesh extends THREE.Object3D {
    * model frozen in its last orientation.
    */
   attitudeAvailable = true;
-  attitudeUnavailableReason: 'coverage' | 'pending' | 'unavailable' | 'error' | null = null;
+  attitudeUnavailableReason: 'coverage' | 'pending' | 'not-loaded' | 'unavailable' | 'error' | null = null;
   /** Shared uniform values — patched into every compiled shader by reference */
   private readonly shadowUniforms: ShadowUniforms = makeShadowUniforms();
   /** Ring-on-body shadow uniforms — only used when this body has rings. */
@@ -1577,7 +1577,7 @@ export class BodyMesh extends THREE.Object3D {
         this.attitudeAvailable = false;
         this.attitudeUnavailableReason =
           reason === 'gap' || reason === 'before-coverage' || reason === 'after-coverage' ? 'coverage'
-            : reason === 'pending' ? 'pending' : expected ? 'unavailable' : 'error';
+            : reason === 'pending' ? 'pending' : reason === 'not-loaded' ? 'not-loaded' : expected ? 'unavailable' : 'error';
         if (this.axesHelper) this.axesHelper.visible = false;
         if (expected) return;
       }

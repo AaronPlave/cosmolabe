@@ -46,7 +46,9 @@ export type CkResolution =
   | { readonly kind: 'not-ck'; readonly frameClass: number }
   | { readonly kind: 'unknown'; readonly why: 'undefined-frame' | 'derived-frame' | 'unsupported' | 'lookup-failed'; readonly detail?: string };
 
-const INERTIAL = 1;
+/** SPICE frame classes (frinfo): inertial and PCK body-fixed. */
+export const INERTIAL_FRAME_CLASS = 1;
+const INERTIAL = INERTIAL_FRAME_CLASS;
 const PCK = 2;
 const CK = 3;
 

@@ -1,9 +1,9 @@
 import type { DataProvenance } from '../plugins/PluginData.js';
-import { subtractCoverage, usableSpans, type CoverageInventory } from '../coverage-inventory.js';
+import { archiveSpans, ANALYTIC_INVENTORY, subtractCoverage, type CoverageInventory } from '../coverage-inventory.js';
 import type { SpiceInstance } from '../spice-injection.js';
-import { StateUnavailableError, kernelsAround, unionCoverage, type CoverageInterval, type KernelCandidate, type KernelCoverage, type StateAvailability } from '../availability.js';
+import { StateUnavailableError, intersectCoverage, kernelsAround, unionCoverage, type CoverageInterval, type KernelCandidate, type KernelCoverage, type StateAvailability } from '../availability.js';
 import { kernelArchiveOf, kernelSourcesOf, type ArchiveIndex, type KernelArchiveProvider } from '../kernel-sources.js';
-import { resolveCkStructure, type CkResolution } from '../frame-metadata.js';
+import { resolveCkStructure, INERTIAL_FRAME_CLASS, type CkResolution } from '../frame-metadata.js';
 import { spiceFrameGeneration } from '../trajectories/SpiceTrajectory.js';
 import type {
   InertialFrameName,
@@ -169,13 +169,15 @@ export class SpiceRotation implements RotationModel {
       const fault = this.outsideCoverage(et, index.coverage, false);
       return { gap: true, fault: { ...fault, kernels: index.candidatesAt(et) } };
     }
-    const loading = readiness === 'pending';
+    const reason = readiness === 'pending' ? 'pending' : readiness === 'absent' ? 'not-loaded' : 'load-failed';
     return {
       gap: false,
       fault: {
         available: false,
-        reason: loading ? 'pending' : 'load-failed',
-        message: loading ? `${this.bodyFixedFrame} pointing is loading.` : `${this.bodyFixedFrame} pointing kernels failed to load.`,
+        reason,
+        message: reason === 'pending' ? `${this.bodyFixedFrame} pointing is loading.`
+          : reason === 'not-loaded' ? `${this.bodyFixedFrame} pointing for this time is not loaded.`
+          : `${this.bodyFixedFrame} pointing kernels failed to load.`,
         epoch: et,
         ...(index.complete ? { coverage: index.coverage } : {}),
         kernels: index.candidatesAt(et),
@@ -242,17 +244,30 @@ export class SpiceRotation implements RotationModel {
   coverageInventory(): CoverageInventory {
     const classification = this.options.classification;
     const extra = { sourceId: `spice:${this.bodyFixedFrame}`, ...(classification ? { classification } : {}) };
-    if (this.coverage) return { basis: 'declared', revision: 'ck:declared', spans: usableSpans(this.coverage, extra) };
+    this.resolveStructure();
+    // An inertial frame is a fixed transform: evaluable at any time.
+    if (!this.coverage && this.resolution.kind === 'not-ck' && this.resolution.frameClass === INERTIAL_FRAME_CLASS) return ANALYTIC_INVENTORY;
     this.queryCk();
     const loaded = this.ckCoverage ?? [];
     const index = this.archiveIndex();
+    const revision = `ck:${this.coverage ? 'declared:' : ''}${this.poolGeneration.current}`;
+    if (this.coverage) {
+      // The catalog's windows say where pointing should be, not that it is
+      // loaded: inside them, held CK data is held, what the archive index
+      // has unloaded is not loaded (or loading), and the rest is declared only.
+      const declared = this.coverage;
+      const held = intersectCoverage(declared, loaded);
+      const indexed = index ? intersectCoverage(declared, index.coverage) : undefined;
+      const known = archiveSpans(held, indexed, index?.requestedCoverage?.(), extra);
+      const rest = subtractCoverage(declared, unionCoverage([...held, ...(indexed ?? [])]))
+        .map(w => ({ start: w.start, end: w.end, state: 'declared' as const, sourceId: extra.sourceId }));
+      return { basis: 'declared', revision, spans: [...known, ...rest].sort((x, y) => x.start - y.start) };
+    }
     // An eager pool with a known CK structure: the loaded CKs are everything.
     const eager = !kernelArchiveOf(this.spice) && this.ckLookup === 'read';
-    if (!loaded.length && !index) return { basis: eager ? 'complete' : 'undetermined', revision: `ck:${this.poolGeneration.current}`, spans: [] };
-    const held = usableSpans(loaded, extra);
-    const missing = index ? subtractCoverage(index.coverage, loaded).map(w => ({ start: w.start, end: w.end, state: 'not-loaded' as const, sourceId: extra.sourceId })) : [];
-    const spans = [...held, ...missing].sort((x, y) => x.start - y.start);
-    return { basis: eager || index?.complete ? 'complete' : 'declared', revision: `ck:${this.poolGeneration.current}`, spans };
+    if (!loaded.length && !index) return { basis: eager ? 'complete' : 'undetermined', revision, spans: [] };
+    const spans = archiveSpans(loaded, index?.coverage, index?.requestedCoverage?.(), extra);
+    return { basis: eager || index?.complete ? 'complete' : 'declared', revision, spans };
   }
 
   rotationAt(et: number): Quaternion {

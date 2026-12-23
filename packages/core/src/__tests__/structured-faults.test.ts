@@ -38,9 +38,11 @@ function testIndex(
     readinessAt(et) {
       const covering = kernels().filter(k => k.coverage.some(c => et >= c.start && et <= c.end));
       if (!covering.length) return 'uncovered';
-      if (covering.some(k => k.residency === 'pending' || k.residency === 'absent')) return 'pending';
+      if (covering.some(k => k.residency === 'pending')) return 'pending';
+      if (covering.some(k => k.residency === 'absent')) return 'absent';
       return covering.some(k => k.residency === 'failed') ? 'failed' : 'resident';
     },
+    requestedCoverage() { return unionCoverage(kernels().filter(k => k.residency === 'pending').flatMap(k => k.coverage)); },
     candidatesAt(et) { return kernelsAround(kernels(), et); },
   };
 }
@@ -163,10 +165,18 @@ describe.skipIf(!HAS_SOI_CK)('SPICE attitude and position faults (real Cassini k
     const rotation = new SpiceRotation(engine, 'CASSINI_SC_COORD', 'J2000');
     const inside = (ckStart + ckEnd) / 2;
 
-    // Not asked for yet: loading, and SPICE is not asked (the pool might answer from a lower-priority file).
+    // Not asked for yet: not loaded (never "loading"), and SPICE is not asked
+    // (the pool might answer from a lower-priority file).
     const loading = rotation.availabilityAt(inside);
-    expect(loading).toMatchObject({ available: false, reason: 'pending' });
+    expect(loading).toMatchObject({ available: false, reason: 'not-loaded' });
     expect(loading.kernels?.map(k => [k.kernel, k.relation, k.residency])).toEqual([['04183_04185ra.bc', 'covers-epoch', 'absent']]);
+    // Asked for and on its way: loading.
+    residency = { ...residency, '04183_04185ra.bc': 'pending' };
+    expect(rotation.availabilityAt(inside)).toMatchObject({ available: false, reason: 'pending' });
+    // The timeline's spans say the same: loading only where a request is out.
+    expect(rotation.coverageInventory().spans.find(s => s.start <= inside && inside <= s.end)?.state).toBe('loading');
+    residency = { ...residency, '04183_04185ra.bc': 'absent' };
+    expect(rotation.coverageInventory().spans.find(s => s.start <= inside && inside <= s.end)?.state).toBe('not-loaded');
     // Coverage is the source's, not the pool's.
     expect(loading.coverage?.[loading.coverage.length - 1].end).toBe(later[0].end);
 
@@ -225,8 +235,8 @@ describe.skipIf(!HAS_SOI_CK)('SPICE attitude and position faults (real Cassini k
     expect(atSoi.coverage?.[0].start).toBe(soi.coverage[0].start);
     // An epoch nothing loaded covers is SPICE's own gap, not a claimed source gap.
     expect(trajectory.availabilityAt(soi.coverage[0].start - 30 * 86400).reason).toBe('before-coverage');
-    // The indexed file that covers its epoch is still waited for.
-    expect(trajectory.availabilityAt(later[0].start + 86400)).toMatchObject({ available: false, reason: 'pending' });
+    // The indexed file that covers its epoch is still waited for: not loaded until asked for.
+    expect(trajectory.availabilityAt(later[0].start + 86400)).toMatchObject({ available: false, reason: 'not-loaded' });
     residency = 'failed';
     expect(trajectory.availabilityAt(later[0].start + 86400)).toMatchObject({ available: false, reason: 'load-failed' });
 

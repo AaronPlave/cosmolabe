@@ -1,5 +1,5 @@
 import type { DataProvenance } from '../plugins/PluginData.js';
-import { subtractCoverage, usableSpans, type CoverageInventory } from '../coverage-inventory.js';
+import { archiveSpans, type CoverageInventory } from '../coverage-inventory.js';
 import type { SpiceInstance, Vec3 } from '../spice-injection.js';
 import { kernelsAround, type CoverageInterval, type KernelCandidate, type StateAvailability } from '../availability.js';
 import { kernelArchiveOf, spkSourcesOf, type ArchiveIndex, type KernelArchiveProvider } from '../kernel-sources.js';
@@ -152,9 +152,10 @@ export class SpiceTrajectory implements Trajectory {
     // An eager pool (no archive) is everything there is: outside its windows, a gap.
     const eager = !kernelArchiveOf(this.spice);
     if (!this._coverage.length && !index) return eager && this._idcode !== undefined ? { basis: 'complete', revision, spans: [] } : { basis: 'undetermined', revision, spans: [] };
-    const held = usableSpans(this._coverage, extra);
-    const missing = index ? subtractCoverage(index.coverage, this._coverage).map(w => ({ start: w.start, end: w.end, state: 'not-loaded' as const, sourceId: extra.sourceId })) : [];
-    return { basis: eager || index?.complete ? 'complete' : 'declared', revision, spans: [...held, ...missing].sort((x, y) => x.start - y.start) };
+    // Held data, and of what the index covers but isn't held, what has
+    // actually been asked for (loading) apart from what hasn't (not loaded).
+    const spans = archiveSpans(this._coverage, index?.coverage, index?.requestedCoverage?.(), extra);
+    return { basis: eager || index?.complete ? 'complete' : 'declared', revision, spans };
   }
 
   /**
@@ -218,11 +219,13 @@ export class SpiceTrajectory implements Trajectory {
         : reason === 'after-coverage' ? `After ${this.target}'s SPK coverage.` : `In a gap in ${this.target}'s SPK coverage.`;
       return { coverage, fault: { available: false, reason, message, coverage, epoch: et, kernels: index.candidatesAt(et) } };
     }
-    const loading = readiness === 'pending';
+    const reason = readiness === 'pending' ? 'pending' : readiness === 'absent' ? 'not-loaded' : 'load-failed';
     return { coverage, fault: {
-      available: false, reason: loading ? 'pending' : 'load-failed', epoch: et, kernels: index.candidatesAt(et),
+      available: false, reason, epoch: et, kernels: index.candidatesAt(et),
       ...(coverage ? { coverage } : {}),
-      message: loading ? `${this.target}'s trajectory is loading.` : `${this.target}'s trajectory kernels failed to load.`,
+      message: reason === 'pending' ? `${this.target}'s trajectory is loading.`
+        : reason === 'not-loaded' ? `${this.target}'s trajectory for this time is not loaded.`
+        : `${this.target}'s trajectory kernels failed to load.`,
     } };
   }
 

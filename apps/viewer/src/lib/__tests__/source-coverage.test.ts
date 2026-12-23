@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { CoverageInventory, Universe } from '@cosmolabe/core';
-import { channelBands, toPixels, bandText, primaryText, exactText, bandDetail, detailLines, exactAt, CoverageCache, bandAt } from '../source-coverage';
+import { channelBands, toPixels, bandText, primaryText, exactText, bandDetail, detailLines, exactAt, CoverageCache, ExactCache, bandAt } from '../source-coverage';
 
 const inv = (spans: CoverageInventory['spans'], basis: CoverageInventory['basis'] = 'complete'): CoverageInventory => ({ basis, revision: 'r', spans });
 
@@ -71,7 +71,7 @@ describe('toPixels', () => {
 
 describe('readouts', () => {
   it('reads the exact answer in plain words, and the inventory as context', () => {
-    expect(bandText({ start: 0, end: 1, state: 'usable', classification: 'reconstructed' })).toBe('Loaded · reconstructed');
+    expect(bandText({ start: 0, end: 1, state: 'usable', classification: 'reconstructed' })).toBe('Available · reconstructed');
     expect(bandText({ start: 0, end: 1, state: 'undetermined' })).toBe('Coverage unknown');
     expect(bandDetail({ start: 0, end: 1, state: 'usable' }, 'attitude')).toMatch(/source not specified/);
     const ok = { available: true };
@@ -79,6 +79,9 @@ describe('readouts', () => {
     expect(primaryText(ok, ok)).toBe('Position + attitude');
     expect(primaryText(ok, undefined)).toBe('Position · no attitude model');
     expect(primaryText({ available: false, reason: 'pending' }, null)).toBe('Loading');
+    // Nothing asked for: not loaded, never "loading".
+    expect(primaryText({ available: false, reason: 'not-loaded' }, null)).toBe('Not loaded');
+    expect(exactText({ available: false, reason: 'load-failed' })).toBe('Load failed');
     expect(primaryText(null, null)).toBe('Coverage unknown');
     expect(exactText({ available: false, reason: 'dependency' })).toMatch(/centre or frame/);
     // Statements about the scene come only from the exact answer.
@@ -110,5 +113,28 @@ describe('CoverageCache', () => {
     expect(calls).toBe(1);
     cache.get(u, 'Cassini', 'k2|m1');
     expect(calls).toBe(2);
+  });
+});
+
+describe('analytic models and shared exact reads', () => {
+  it('draws an analytic model as always available, not as unknown coverage', () => {
+    const inv: CoverageInventory = { basis: 'analytic', revision: 'analytic', spans: [] };
+    const bands = channelBands(inv, 0, 100, { streaming: true });
+    expect(bands.map(b => [b.start, b.end, b.state])).toEqual([[0, 100, 'analytic']]);
+    expect(exactAt(inv, 50, { streaming: true })?.state).toBe('analytic');
+    // An unknown model stays unknown.
+    expect(channelBands({ basis: 'continuous', revision: 'c', spans: [] }, 0, 100)[0]!.state).toBe('undetermined');
+  });
+  it('reads the exact answer once per body, time and revision, shared by every row', () => {
+    let reads = 0;
+    const u = { stateAvailability: () => { reads++; return { position: { available: true }, attitude: { available: false, reason: 'not-loaded' } }; } } as unknown as Universe;
+    const cache = new ExactCache();
+    const a = cache.get(u, 'Cassini', 100, 'r1');
+    expect(cache.get(u, 'Cassini', 100, 'r1')).toBe(a);
+    expect(reads).toBe(1);
+    cache.get(u, 'Cassini', 100.5, 'r1');
+    cache.get(u, 'Cassini', 100, 'r2');
+    expect(reads).toBe(3);
+    expect(a?.attitude).toMatchObject({ available: false, reason: 'not-loaded' });
   });
 });

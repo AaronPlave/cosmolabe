@@ -2,8 +2,8 @@
 // or holds, without evaluating state.
 import { describe, expect, it, vi } from 'vitest';
 import {
-  HostDataAdapter, InterpolatedStatesTrajectory, MissionStateManager, Universe, overlayUsable, subtractCoverage, usableSpans,
-  type CatalogJson, type MissionStateSink, type PositionConvention,
+  HostDataAdapter, InterpolatedStatesTrajectory, MissionStateManager, Universe, archiveSpans, overlayUsable, subtractCoverage, usableSpans,
+  SpiceRotation, type CatalogJson, type MissionStateSink, type PositionConvention, type SpiceInstance,
 } from '../index.js';
 
 const adapter = new HostDataAdapter('test-host');
@@ -64,11 +64,19 @@ describe('model inventories', () => {
     expect(u.coverageInventory('SC-1').position!.revision).not.toBe(inv.revision);
   });
 
-  it('a model with no inventory reports bounds or continuous, never a gap', () => {
+  it('an analytic model says so; a model with no inventory reports continuous, never a gap', () => {
     const u = new Universe();
     u.loadCatalog({ name: 't', items: [{ name: 'Earth', trajectory: { type: 'FixedPoint', position: [0, 0, 0] } }] } as unknown as CatalogJson);
-    expect(u.coverageInventory('Earth').position!.basis).toBe('continuous');
+    // A fixed point evaluates at any time: analytic, not missing archive data.
+    expect(u.coverageInventory('Earth').position!.basis).toBe('analytic');
     expect(u.coverageInventory('Nope').position).toBeNull();
+  });
+
+  it('tells held, requested and not-requested archive data apart', () => {
+    const spans = archiveSpans([{ start: 0, end: 10 }], [{ start: 0, end: 100 }], [{ start: 20, end: 30 }], { sourceId: 's' });
+    expect(spans.map(s => [s.start, s.end, s.state])).toEqual([[0, 10, 'usable'], [10, 20, 'not-loaded'], [20, 30, 'loading'], [30, 100, 'not-loaded']]);
+    // No request out: nothing reads as loading.
+    expect(archiveSpans([], [{ start: 0, end: 5 }], undefined, {}).map(s => s.state)).toEqual(['not-loaded']);
   });
 });
 
@@ -116,5 +124,26 @@ describe('composed rotation coverage', () => {
     const r = new CompositeRotation([{ rotation: model([{ start: 10, end: 20 }]) as never, startTime: 10, endTime: 20 }], model(null) as never, {} as never);
     const inv = r.coverageInventory();
     expect(inv.spans.map(s => [s.start, s.end, s.state])).toEqual([[-Infinity, 10, 'unknown'], [10, 20, 'usable'], [20, Infinity, 'unknown']]);
+  });
+});
+
+describe('SpiceRotation coverage inventory', () => {
+  // Just enough of an engine: frame metadata, and kernel sources naming one CK.
+  const engine = (ck: { start: number; end: number }[] = []) => ({
+    frameInfo: (name: string) => name === 'J2000' ? { id: 1, center: 0, frameClass: 1, classId: 1 }
+      : name === 'SC_BUS' ? { id: -9000, center: -9, frameClass: 3, classId: -9000 } : null,
+    ckSources: (id: number) => (id === -9000 && ck.length ? [{ kernel: 'bus.bc', coverage: ck }] : []),
+    spkSourceIndex: () => new Map(),
+  }) as unknown as SpiceInstance;
+
+  it('reads catalog-declared windows as declared, not loaded, until a C-kernel holds them', () => {
+    const declared = [{ start: 0, end: 100 }];
+    const none = new SpiceRotation(engine(), 'SC_BUS', 'J2000', undefined, declared).coverageInventory();
+    expect(none.spans.map(s => [s.start, s.end, s.state])).toEqual([[0, 100, 'declared']]);
+    const some = new SpiceRotation(engine([{ start: 20, end: 40 }]), 'SC_BUS', 'J2000', undefined, declared).coverageInventory();
+    expect(some.spans.map(s => [s.start, s.end, s.state])).toEqual([[0, 20, 'declared'], [20, 40, 'usable'], [40, 100, 'declared']]);
+  });
+  it('treats an inertial frame as analytic', () => {
+    expect(new SpiceRotation(engine(), 'J2000', 'ECLIPJ2000').coverageInventory().basis).toBe('analytic');
   });
 });

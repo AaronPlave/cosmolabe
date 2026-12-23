@@ -93,16 +93,23 @@ function makeIndex(entries: readonly Entry[], complete: boolean, residency: (nam
     readinessAt(et: number): ArchiveReadiness {
       let covered = false;
       let pending = false;
+      let absent = false;
       let failed = false;
       for (let j = lastStartingBy(et); j >= 0 && maxEnd[j]! >= et; j--) {
         const w = windows[j]!;
         if (w.end < et) continue;
         covered = true;
         const r = residency(w.name);
-        if (r === 'pending' || r === 'absent') pending = true;
+        if (r === 'pending') pending = true;
+        else if (r === 'absent') absent = true;
         else if (r === 'failed') failed = true;
       }
-      return !covered ? 'uncovered' : pending ? 'pending' : failed ? 'failed' : 'resident';
+      // Loading only for an actual request; a kernel nobody asked for is not loaded.
+      return !covered ? 'uncovered' : pending ? 'pending' : absent ? 'absent' : failed ? 'failed' : 'resident';
+    },
+    requestedCoverage(): readonly CoverageInterval[] {
+      // Only kernels actually asked for and on their way: never one nobody requested.
+      return unionCoverage(windows.filter((w) => residency(w.name) === 'pending').map((w) => ({ start: w.start, end: w.end })));
     },
     candidatesAt(et: number): readonly KernelCandidate[] {
       const hi = lastStartingBy(et);

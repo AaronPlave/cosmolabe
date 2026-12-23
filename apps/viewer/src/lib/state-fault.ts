@@ -44,7 +44,7 @@ const LABEL: Record<StateChannel, string> = { position: 'Position', attitude: 'P
  * The renderer's own view of a body's attitude, for when the universe has no
  * structured answer (a rotation that is not coverage-aware but threw).
  */
-export type RenderedAttitudeFault = 'coverage' | 'pending' | 'unavailable' | 'error' | null | undefined;
+export type RenderedAttitudeFault = 'coverage' | 'pending' | 'not-loaded' | 'unavailable' | 'error' | null | undefined;
 
 /**
  * The notices for one body: at most one per state product, and none while it
@@ -75,6 +75,7 @@ function notice(channel: StateChannel, a: StateAvailability, formatEt: (et: numb
 function status(channel: StateChannel, reason: string): Pick<StateNotice, 'title' | 'headline' | 'tone'> {
   const name = LABEL[channel];
   if (reason === 'pending') return { title: `Loading ${name.toLowerCase()}`, headline: '', tone: 'loading' };
+  if (reason === 'not-loaded') return { title: `${name} not loaded`, headline: '', tone: 'fault' };
   if (reason === 'load-failed') return { title: `${name} failed to load`, headline: '', tone: 'failed' };
   const why = headline(reason);
   return { title: `${name} unavailable`, headline: why === 'Unavailable' ? '' : why, tone: 'fault' };
@@ -84,6 +85,7 @@ function status(channel: StateChannel, reason: string): Pick<StateNotice, 'title
 export function headline(reason: string): string {
   switch (reason) {
     case 'pending': return 'Loading';
+    case 'not-loaded': return 'Not loaded';
     case 'load-failed': return 'Load failed';
     case 'before-coverage': return 'Before coverage';
     case 'after-coverage': return 'After coverage';
@@ -129,7 +131,8 @@ export function faultDetails(a: StateAvailability, formatEt: (et: number) => str
   };
   const covering = (a.kernels ?? []).filter(k => k.relation === 'covers-epoch');
   // A streamed source says where each covering file is; an eager pool holds them all.
-  kernelLine('Loading', covering.filter(k => k.residency === 'pending' || k.residency === 'absent').map(k => k.kernel));
+  kernelLine('Loading', covering.filter(k => k.residency === 'pending').map(k => k.kernel));
+  kernelLine('Not loaded', covering.filter(k => k.residency === 'absent').map(k => k.kernel));
   kernelLine('Failed', covering.filter(k => k.residency === 'failed').map(k => k.kernel));
   kernelLine('Candidates', covering.filter(k => !k.residency || k.residency === 'resident').map(k => k.kernel));
   kernelLine('Ends in', (a.kernels ?? []).filter(k => k.relation === 'last-before').map(k => k.kernel));
