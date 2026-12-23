@@ -75,7 +75,6 @@ export interface OverviewModel {
   binCount: number;
 }
 
-const LABEL_PX = 72;
 /** Encounter labels: estimated width per character at the strip's label size, the cap, the gap. */
 const LABEL_CHAR_PX = 5.6;
 const LABEL_MAX_PX = 120;
@@ -131,7 +130,7 @@ export function missionOverviewModel(input: OverviewInput, widthPx: number): Ove
     .filter(p => p.end >= input.start && p.start <= input.end)
     .map(p => {
       const left = Math.max(0, frac(p.start)), right = Math.min(1, frac(p.end));
-      return { id: p.id, label: p.label, left, right, color: p.color, labelled: (right - left) * width >= Math.min(LABEL_PX, p.label.length * 6 + 8) };
+      return { id: p.id, label: p.label, left, right, color: p.color, labelled: (right - left) * width >= p.label.length * 6 + 8 };
     });
 
   // Encounters: heaviest first get labels where they don't collide. One

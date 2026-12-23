@@ -99,18 +99,20 @@
       </button>
       {#if track}<span class="tl-label-controls"><TrackMenu bind:this={menu} {track} size={11} /></span>{/if}
     </div>
-    <div class="activity-axis" bind:clientWidth={axisWidth} style={`height: ${height ?? fitHeight}px`} class:scrolls={height != null && height < fitHeight} data-tl-plot role="group" aria-label={`${vehicleLabel} ${heading} intervals`}>
+    <!-- Never an internal scrollbar: the plot is at least as tall as its
+         rows, and the dock's track region scrolls. -->
+    <div class="activity-axis" bind:clientWidth={axisWidth} style={`height: ${Math.max(height ?? fitHeight, fitHeight)}px`} data-tl-plot role="group" aria-label={`${vehicleLabel} ${heading} intervals`}>
         {#each marks as mark (mark.item.id)}
-          {@const { item, row, count, windowStart, windowEnd, members, zoom, labelRoom, labelLeft, point, failed, left, width } = mark}
-          <button class="activity-mark" class:point={point && count === 1} class:cluster={point && count > 1} class:failed={failed} class:active={vs.et >= (count > 1 ? windowStart : item.start) && vs.et <= (count > 1 ? windowEnd : item.end)}
+          {@const { item, row, count, windowStart, windowEnd, members, zoom, labelRoom, labelLeft, labelSide, insideLabel, sliver, point, failed, left, width } = mark}
+          <button class="activity-mark" class:point={point && count === 1} class:cluster={point && count > 1} class:failed={failed} class:sliver={sliver} class:active={vs.et >= (count > 1 ? windowStart : item.start) && vs.et <= (count > 1 ? windowEnd : item.end)}
             class:selected={members.some(a => a.id === selected?.id)} class:bounded={item.provenance.timing === 'bounded'}
             class:previewed={timeline.previewEventId === eventKey(activityEvent(item))}
             disabled={count === 1 && item.enabled === false} data-tl-event-mark data-ev-kind="mission-activity"
             style={`--ev: ${color}; --ev-fill: ${paint.dim.fill}; --ev-ink: ${paint.dim.ink}; --ev-fill-on: ${paint.on.fill}; --ev-ink-on: ${paint.on.ink}; top: ${row * 21 + 3}px; left: ${left}px; width: ${width}px`}
             aria-label={activityMarkLabel(mark)} title={count > 1 ? zoom ? `Zoom into ${count} activities` : `${groupTitle(members)}\nClick to choose one` : description(item)}
             onclick={event => count > 1 ? (zoom ? zoomTo(windowStart, windowEnd) : offer(members, event)) : select(item)} onfocus={() => { if (matchMedia('(hover: hover)').matches) previewEvent(count > 1 ? null : activityEvent(item)); }} onblur={() => previewEvent(null)}
-          >{#if count > 1}{#if width >= clusterPx(count)}<span class="count">{zoom && width >= clusterPx(count) + 60 ? `${count} activities` : count}</span>{/if}{:else if !point && !labelRoom}{#if item.outcome?.status === 'failed'}<CircleAlert size={10}/>{/if}<span>{item.name}</span>{/if}</button>
-          {#if labelRoom}<span class="beside" class:failed={item.outcome?.status === 'failed'} style={`top: ${row * 21 + 3}px; left: ${labelLeft}px; max-width: ${labelRoom}px`} aria-hidden="true">{#if item.outcome?.status === 'failed'}<CircleAlert size={10}/>{/if}<span>{item.name}</span></span>{/if}
+          >{#if count > 1}{#if width >= clusterPx(count)}<span class="count">{zoom && width >= clusterPx(count) + 60 ? `${count} activities` : count}</span>{/if}{:else if insideLabel}{#if item.outcome?.status === 'failed'}<CircleAlert size={10}/>{/if}<span>{item.name}</span>{/if}</button>
+          {#if labelRoom}<span class="beside" class:end={labelSide === 'end'} class:failed={item.outcome?.status === 'failed'} style={`top: ${row * 21 + 3}px; left: ${labelLeft}px; max-width: ${labelRoom}px`} aria-hidden="true">{#if item.outcome?.status === 'failed'}<CircleAlert size={10}/>{/if}<span>{item.name}</span></span>{/if}
         {/each}
         {#if vs.et >= vs.scrubMin && vs.et <= vs.scrubMax}<span class="activity-playhead" style={`left: ${fraction(vs.et)}%`}></span>{/if}
     </div>
@@ -137,7 +139,6 @@
   .activity-lane:hover .tl-label-controls { opacity:1; }
   .activity-label { display:flex; align-items:center; min-width:0; padding:2px 10px 2px calc(var(--tl-label-inset, 9px) - 4px); }
   .activity-lane:not(.focused):not(:hover) .tl-primary { color:var(--color-text-secondary); }
-  .activity-axis.scrolls { overflow-y:auto; }
   .activity-lane { padding:2px 0; font-size:11px; }
   .activity-lane.wide { display:grid; align-items:center; }
   .activity-axis { position:relative; background:rgb(255 255 255 / 3%); overflow:hidden; }
@@ -162,6 +163,11 @@
   /* Flex keeps an icon and its text on one line: the host's reset makes svg a block. */
   .beside { position:absolute; height:17px; display:flex; align-items:center; gap:3px; font-size:10px; white-space:nowrap; color:var(--color-text-secondary); pointer-events:none; }
   .beside span { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+  .beside.end { justify-content:flex-end; }
+  /* A bar narrower than a target: drawn at its true width, with an invisible
+     hit area around it that does not widen what is drawn. */
+  .activity-mark.sliver { overflow:visible; min-width:1px; }
+  .activity-mark.sliver::after { content:''; position:absolute; top:0; bottom:0; left:-3px; right:-3px; }
   .beside.failed { color:var(--color-error); }
   .activity-playhead { position:absolute; width:1px; height:100%; background:white; pointer-events:none; }
 </style>

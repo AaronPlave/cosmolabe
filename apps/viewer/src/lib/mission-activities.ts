@@ -79,6 +79,12 @@ export interface ActivityMark {
   labelRoom?: number;
   /** Where a name drawn beside its mark starts, in pixels. */
   labelLeft?: number;
+  /** A name beside its mark runs to its left (`end`) rather than its right. */
+  labelSide?: 'start' | 'end';
+  /** The name fits comfortably inside the mark's visible extent. */
+  insideLabel?: boolean;
+  /** Narrower than a comfortable target: drawn at its true width with a wider invisible hit area. */
+  sliver?: boolean;
   /** Drawn as a fixed-size glyph at its time: an instant, or a group of point-like marks. */
   point?: boolean;
   /** Some activity the mark stands for failed, so a group never hides a failure. */
@@ -102,7 +108,7 @@ const labelPx = (a: MissionActivity) => a.name.length * 6 + 10 + (failedActivity
 export const clusterPx = (count: number) => Math.max(POINT_PX + 8, String(count).length * 6 + 10);
 const MAX_ROWS = 4;
 
-interface Unit { members: MissionActivity[]; left: number; right: number; point: boolean }
+interface Unit { members: MissionActivity[]; left: number; right: number; point: boolean; sliver?: boolean }
 /**
  * The drawn extent of a group of point-like marks: their span, widened about its
  * middle to fit the count, and kept on the axis so the count is never clipped.
@@ -126,7 +132,11 @@ function unitExtent(members: MissionActivity[], left: number, right: number, wid
  * fit its mark goes beside it, only as far as the next mark on its row or the axis end.
  */
 export function visibleActivityMarks(layout: ReturnType<typeof activityLayout>, min: number, max: number, limit = 200, widthPx = 1000, minSpan = 2): ActivityMark[] {
-  const visible = layout.filter(({ item }) => item.end >= min && item.start <= max);
+  // An interval only touching the window (a phase ending exactly where the
+  // window starts) is not in it: no phantom bar. An instant at either edge is.
+  const visible = layout.filter(({ item }) => item.temporality === 'instant'
+    ? item.end >= min && item.start <= max
+    : item.end > min && item.start < max);
   if (visible.length > limit) return densityBins(visible, min, max, limit, widthPx, minSpan);
   const px = (et: number) => (et - min) / (max - min) * widthPx;
 
@@ -140,12 +150,18 @@ export function visibleActivityMarks(layout: ReturnType<typeof activityLayout>, 
       points.push({ members: [item], left: c - POINT_PX / 2, right: c + POINT_PX / 2, point: true });
       continue;
     }
-    // Clipped to the window, and widened to MIN_BAR_PX toward the axis, so a bar
-    // starting at the right edge is still drawn (and clickable) inside it.
-    const left = Math.max(0, Math.min(widthPx - MIN_BAR_PX, px(item.start)));
-    const right = Math.min(widthPx, Math.max(left + MIN_BAR_PX, px(item.end)));
-    const unit = { members: [item], left, right, point: false };
-    (px(item.end) - px(item.start) < POINT_PX ? points : units).push(unit);
+    // Its exact clipped extent: rows are assigned from it, so a sliver of a
+    // phase at the window's edge never reaches into the next phase and pushes
+    // it onto another row. A bar narrower than MIN_BAR_PX keeps its true width
+    // (at least a pixel) and gets a wider invisible hit area instead.
+    const left = Math.max(0, px(item.start));
+    const right = Math.min(widthPx, px(item.end));
+    const sliver = right - left < MIN_BAR_PX;
+    const unit = { members: [item], left, right, point: false, sliver };
+    // A short interval inside the window reads as a point; one cut short by the
+    // window's edge is still a bar.
+    const short = px(item.end) - px(item.start) < POINT_PX;
+    (short ? points : units).push(unit);
   }
 
   // 2. Point-like marks that would touch merge, judged on the group's drawn extent,
@@ -174,7 +190,7 @@ export function visibleActivityMarks(layout: ReturnType<typeof activityLayout>, 
     const lone = g.members.length === 1;
     const point = !lone || g.members[0].temporality === 'instant';
     const [left, right] = unitExtent(g.members, g.left, g.right, widthPx);
-    units.push({ members: g.members, left, right, point });
+    units.push({ members: g.members, left, right, point, sliver: lone && !point && right - left < MIN_BAR_PX });
   }
 
   // 3. Rows from drawn extents, in order along the axis; overflow merges on the last row.
@@ -199,6 +215,7 @@ export function visibleActivityMarks(layout: ReturnType<typeof activityLayout>, 
     }
     const mark: ActivityMark = {
       item: u.members[0], row, count: u.members.length, members: u.members, left: u.left, width: u.right - u.left, point: u.point, failedCount: 0,
+      ...(u.sliver && !u.point && u.members.length === 1 ? { sliver: true } : {}),
       windowStart: Math.min(...u.members.map(a => a.start)), windowEnd: Math.max(...u.members.map(a => a.end)),
     };
     marks.push(mark);
@@ -210,14 +227,26 @@ export function visibleActivityMarks(layout: ReturnType<typeof activityLayout>, 
     k.failed = k.failedCount > 0;
   }
 
-  // 4. Names beside marks too narrow for them, bounded by the next mark on the row and the axis end.
-  for (const k of marks) {
-    if (k.count > 1 || (!k.point && k.width >= labelPx(k.item))) continue;
+  // 4. Names: inside a bar whose visible extent fits the whole name; else
+  // beside it, after it or before it, where the row has real room up to the
+  // next mark and the axis ends; else none (hover, focus and selection name
+  // it). Never a clipped letter or a label across another mark.
+  // Each row's occupied boxes: its marks, then each label as it is placed.
+  const taken = marks.map(k => ({ row: k.row, from: k.left, to: k.left + k.width }));
+  for (const k of [...marks].sort((a, b) => a.left - b.left)) {
+    if (k.count > 1) continue;
+    const need = labelPx(k.item);
+    if (!k.point && k.width >= need) { k.insideLabel = true; continue; }
     const right = k.left + k.width;
-    const next = Math.min(widthPx, ...marks.filter(o => o !== k && o.row === k.row && o.left >= right).map(o => o.left));
-    const room = next - right - 2 * LABEL_GAP_PX;
-    // A name cut to a few letters is clutter, not a label: show it whole or with room to read.
-    if (room >= Math.min(labelPx(k.item), 56)) { k.labelRoom = Math.min(room, labelPx(k.item)); k.labelLeft = right + LABEL_GAP_PX; }
+    const onRow = taken.filter(o => o.row === k.row && !(o.from === k.left && o.to === right));
+    const next = Math.min(widthPx, ...onRow.filter(o => o.from >= right).map(o => o.from));
+    const prev = Math.max(0, ...onRow.filter(o => o.to <= k.left).map(o => o.to));
+    const after = next - right - 2 * LABEL_GAP_PX;
+    const before = k.left - prev - 2 * LABEL_GAP_PX;
+    if (after >= need) { k.labelRoom = need; k.labelLeft = right + LABEL_GAP_PX; k.labelSide = 'start'; }
+    else if (before >= need) { k.labelRoom = need; k.labelLeft = k.left - LABEL_GAP_PX - need; k.labelSide = 'end'; }
+    else continue;
+    taken.push({ row: k.row, from: k.labelLeft! - LABEL_GAP_PX, to: k.labelLeft! + need + LABEL_GAP_PX });
   }
   return marks;
 }
