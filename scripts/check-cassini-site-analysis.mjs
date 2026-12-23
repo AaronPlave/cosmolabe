@@ -240,7 +240,10 @@ try {
     c.upsertEventQuery({ id, label: id, enabled: true, visible: true, query: { id, kind: 'site-closest-approach', bodies: { target: 'Cassini' }, window: w, abcorr: 'NONE', step: 300, params: { site } } });
     const abort = new AbortController();
     const first = window.__siteCheck.run(id, abort.signal);
-    await new Promise((r) => setTimeout(r, 1500));
+    // Abort as soon as the search is running: a warm search takes well under a second.
+    let settled = false;
+    void first.then(() => { settled = true; });
+    for (let i = 0; i < 150 && !settled && !(c.getEventSearch().query === id && c.getEventSearch().status === 'running'); i++) await new Promise((r) => setTimeout(r, 10));
     abort.abort();
     const cancelled = await first;
     const again = await window.__siteCheck.run(id);
