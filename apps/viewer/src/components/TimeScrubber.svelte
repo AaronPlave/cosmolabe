@@ -514,7 +514,6 @@
 
   /* Clusters use the shared .tl-cluster vocabulary (app.css); here they
      only keep the mark's placement. */
-  .event-marker.tl-cluster { transform: none; }
   .event-marker.interval {
     min-width: 4px;
     opacity: 0.72;

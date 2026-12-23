@@ -104,7 +104,7 @@
     <div class="activity-axis" bind:clientWidth={axisWidth} style={`height: ${Math.max(height ?? fitHeight, fitHeight)}px`} data-tl-plot role="group" aria-label={`${vehicleLabel} ${heading} intervals`}>
         {#each marks as mark (mark.item.id)}
           {@const { item, row, count, windowStart, windowEnd, members, zoom, labelRoom, labelLeft, labelSide, insideLabel, sliver, point, failed, left, width } = mark}
-          <button class="activity-mark" class:point={point && count === 1} class:cluster={point && count > 1} class:failed={failed} class:sliver={sliver} class:active={vs.et >= (count > 1 ? windowStart : item.start) && vs.et <= (count > 1 ? windowEnd : item.end)}
+          <button class="activity-mark" class:point={point && count === 1} class:cluster={count > 1} class:tl-cluster={count > 1} class:failed={failed} class:sliver={sliver} class:active={vs.et >= (count > 1 ? windowStart : item.start) && vs.et <= (count > 1 ? windowEnd : item.end)}
             class:selected={members.some(a => a.id === selected?.id)} class:bounded={item.provenance.timing === 'bounded'}
             class:previewed={timeline.previewEventId === eventKey(activityEvent(item))}
             disabled={count === 1 && item.enabled === false} data-tl-event-mark data-ev-kind="mission-activity"
@@ -157,9 +157,8 @@
   .activity-mark.point::before { content:''; position:absolute; left:calc(50% - 3.5px); top:calc(50% - 3.5px); width:7px; height:7px; transform:rotate(45deg); background:var(--ev); }
   /* A failed instant is a warning triangle, not only a differently colored diamond. */
   .activity-mark.point.failed::before { left:calc(50% - 4.5px); top:calc(50% - 4px); width:9px; height:8px; transform:none; clip-path:polygon(50% 0, 100% 100%, 0 100%); background:var(--color-error); }
-  .activity-mark.cluster { opacity:1; border-radius:8px; background:color-mix(in srgb, var(--ev) 80%, #000); color:#111; font-weight:600; }
-  .activity-mark.cluster .count { padding:0; }
-  .activity-mark.cluster.failed { background:color-mix(in srgb, var(--color-error) 60%, var(--color-surface-0)); color:var(--color-text-primary); }
+  /* A cluster with a failure keeps the shared cluster shape, ringed in red. */
+  .activity-mark.cluster.failed { --ev: var(--color-error); }
   /* Flex keeps an icon and its text on one line: the host's reset makes svg a block. */
   .beside { position:absolute; height:17px; display:flex; align-items:center; gap:3px; font-size:10px; white-space:nowrap; color:var(--color-text-secondary); pointer-events:none; }
   .beside span { min-width:0; overflow:hidden; text-overflow:ellipsis; }

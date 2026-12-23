@@ -372,31 +372,45 @@
      low-profile density mark at the members' true extent, never a blob
      that reads as one record. Counts and extents are in its tooltip. */
   .tl-cluster {
-    display: flex;
+    /* The one cluster primitive: these win over any lane's own mark styles
+       (a point glyph's centring transform, a bar's fade or radius), so a
+       counted cluster looks and sits the same in every lane, the activity
+       lanes and the ruler included (#344 re-review). The box is the
+       aggregation's computed extent: never shifted, never widened. */
+    display: flex !important;
     align-items: center;
     justify-content: center;
-    border-radius: 3px;
-    background: color-mix(in srgb, var(--ev, var(--bar, #8ab)) 30%, var(--color-panel, #12161c));
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ev, var(--bar, #8ab)) 65%, transparent);
-    color: var(--color-text-primary);
+    padding: 0 !important;
+    border: 0;
+    border-radius: 4px !important;
+    transform: none !important;
+    opacity: 1 !important;
+    background: color-mix(in srgb, var(--ev, var(--bar, #8ab)) 34%, var(--color-surface-1, #0c0d10)) !important;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ev, var(--bar, #8ab)) 70%, transparent) !important;
+    color: var(--color-text-primary) !important;
     font-family: var(--font-mono);
     font-size: 10px;
+    font-weight: 500;
     font-variant-numeric: tabular-nums;
     line-height: 1;
     overflow: hidden;
-    opacity: 1;
+    cursor: pointer;
   }
   .tl-cluster span { padding: 0 4px; pointer-events: none; }
+  /* Low-profile density where a readable count can't fit: a quiet solid
+     strip at the members' true extent, not a lone record and not ticks. */
   .tl-cluster.density {
     top: auto !important;
     bottom: 1px !important;
     height: 4px !important;
     min-width: 2px;
-    border-radius: 1px;
-    box-shadow: none;
-    background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--ev, var(--bar, #8ab)) 80%, transparent) 0 1px, transparent 1px 3px);
+    border-radius: 2px !important;
+    box-shadow: none !important;
+    background: color-mix(in srgb, var(--ev, var(--bar, #8ab)) 60%, transparent) !important;
   }
-  .tl-cluster:hover, .tl-cluster:focus-visible { box-shadow: inset 0 0 0 1px rgb(255 255 255 / 70%); z-index: 1; }
+  .tl-cluster.active { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ev, var(--bar, #8ab)) 100%, white 20%) !important; }
+  .tl-cluster.selected { box-shadow: inset 0 0 0 2px var(--color-text-primary) !important; z-index: 2; }
+  .tl-cluster:hover, .tl-cluster:focus-visible, .tl-cluster.previewed { box-shadow: inset 0 0 0 1px rgb(255 255 255 / 75%) !important; z-index: 1; }
 
   /* The readout token (12 px). Only the clock is sized up, explicitly. */
   .tl-num {
