@@ -7,6 +7,9 @@ describe('timeline range control', () => {
   it('names the window by the chosen preset while it still is that span', () => {
     expect(rangeName(3600, 8 * YEAR, 3600)).toBe('Hour');
     expect(rangeName(86400 * 1.001, 8 * YEAR, 86400)).toBe('Day');
+    // The whole range is a mission's extent only when the catalog says so; otherwise it is the data's full range.
+    expect(rangeName(8 * YEAR, 8 * YEAR)).toBe('Mission');
+    expect(rangeName(8 * YEAR, 8 * YEAR, null, false)).toBe('Full range');
     expect(rangeName(7 * 86400, 8 * YEAR, 7 * 86400)).toBe('Week');
     expect(rangeName(8 * YEAR, 8 * YEAR)).toBe('Mission');
     // A manual zoom that lands on a day is not the Day preset.

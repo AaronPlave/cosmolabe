@@ -52,7 +52,12 @@ height and which track has focus; the components only draw what it returns.
 
 - **Mission overview.** Expanded, an optional strip above the detail axis
   (`MissionOverview`, model in `mission-overview.ts`): a stable frame of
-  reference. Its domain is the catalog's navigable range (it only grows as
+  reference, across the dock's full width with a small inset. It has its
+  own geometry and is never measured from the label gutter or readout rail
+  below (only the ruler and the tracks share an x mapping), and a gesture
+  keeps the plot's mapping from its press, so nothing that moves during a
+  drag changes what the pointer means. A seek still loading draws the same
+  dashed requested line on it, at its own scale. Its domain is the catalog's navigable range (it only grows as
   data extends it), never the visible window, so detail zoom and pan never
   move its scale and the brush is always the window's true proportion. The
   catalog declares no mission lifetime: the extent of the records on file
@@ -86,8 +91,13 @@ height and which track has focus; the components only draw what it returns.
   at the pointer, never a report that nothing happened.
 - **Toolbar.** Expanded on desktop, the transport is one row: the label
   gutter holds play, step, speed and **Tracks**; the ruler sits over the
-  track plots; the rail holds the range control and the clock. No second
-  row, and the playhead crosses the ruler and lanes, never a control.
+  track plots; the rail holds the range control and the clock, each in a
+  fixed slot, so a new duration, unit or time never moves the axis. No
+  second row, and the playhead crosses the ruler and lanes, never a control.
+- **Speed.** One button shows the direction (a light arrow) and the whole
+  rate, in a slot wide enough for every supported rate. Its menu sets
+  Forward or Reverse and lists the clock's own rates to pick from directly,
+  the current one checked; Up and Down still step the rate and R reverses.
 - **One gesture contract.** The ruler and every track plot share one
   interaction plane (`timelineSurface`): a click seeks (snapped to a nearby
   event), a background drag pans the window, a drag from the playhead (a
@@ -126,7 +136,21 @@ height and which track has focus; the components only draw what it returns.
   selected record never folds into a cluster. A cluster click zooms the
   window onto its members while that separates them and otherwise offers
   them as a choice — never a silent pick of one member. Activity lanes keep
-  their own density bins and cluster menu.
+  their own density bins and cluster menu. Every counted cluster, in every
+  lane, the activity lanes and the ruler, uses one primitive (`.tl-cluster`
+  in `app.css`): the same capsule, count type, contrast and states, at the
+  aggregation's computed box with no lane's own transform, fade or radius;
+  a density mark where no readable count fits is a quiet solid strip, never
+  ticks.
+- **Activity bars.** A bar is its exact clipped interval, and rows are
+  assigned from those true extents, so a sliver of a phase at the window's
+  edge never pushes the next phase onto another row; an interval only
+  touching the window is not drawn. A bar narrower than a target keeps its
+  true width with a wider invisible hit area. A lane is at least as tall as
+  its rows, never an inner scrollbar. A name goes inside a bar only when it
+  fits whole, else beside it (after or before, where the row has room),
+  else nowhere: hover, focus and selection name it. Overview phase labels
+  follow the same rule.
 - **Choosing a record.** A deliberate click on an identifiable mark (an
   activity, an event, an observation or plugin interval, in a lane or on
   the overview strip) focuses its track, selects the record and moves the
@@ -185,8 +209,11 @@ height and which track has focus; the components only draw what it returns.
   the playhead; a fit detaches Follow.
 - **Clock, request, hover and Now.** Four times are drawn apart: the
   committed clock (solid playhead), a seek still loading in a streamed
-  scene (dashed requested playhead; the clock holds at the last time that
-  can be shown), the hover preview (ghost line), and wall-clock Now (a
+  scene (one dashed requested line through the ruler and every track, and
+  on the overview at its own scale, from the clock's own held seek, gone
+  when the seek is shown, cancelled or superseded; the clock holds at the
+  last time that can be shown), the hover preview (ghost line), and
+  wall-clock Now (a
   restrained dashed red line labeled Now, only when it falls inside the
   range).
 - **Tracks.** The **Tracks** popover (`TimelineTrackManager`) has a Manage
@@ -233,13 +260,24 @@ height and which track has focus; the components only draw what it returns.
   inspected time, independent of the window and zoom; drawing merges what
   is narrower than a pixel and never feeds a readout. States claim no more
   than the metadata: data held (one level of centre checked; deeper chains
-  are not), declared but not shown held (trajectory bounds), not loaded or
-  loading or failed (the body's own source only), no data, and unknown where
-  metadata can't establish it, including time outside a streamed scene's
-  loaded files. A composite model (Cassini's arcs from the Sun to Saturn)
+  are not); declared only (trajectory bounds, or a catalog's pointing
+  windows no loaded C-kernel holds); not loaded, meaning known to the
+  archive and nobody has asked for it; loading, only where a request is
+  actually out (`ArchiveIndex.requestedCoverage`, residency `pending`);
+  load failed; no data; analytic (a model that evaluates in closed form at
+  any time, such as a uniform rotation, a fixed point or an inertial frame);
+  and unknown where metadata can't establish it, including time outside a
+  streamed scene's loaded files. Hovering never starts a load, and the exact
+  answer says Not loaded, not Loading, until a request is out (the
+  `not-loaded` reason, apart from `pending`). A composite model (Cassini's arcs from the Sun to Saturn)
   composes its arcs' inventories, each with its own active centre, so the
   rows follow the arcs rather than one static parent. Statuses are plain:
-  Loaded, Declared, Not loaded, Loading, Failed, No data, Coverage unknown.
+  Available, Not loaded, Loading, No data, Coverage unknown, Load failed,
+  plus Declared only and Analytic where they apply, drawn as quiet solid
+  fills (no periodic patterns that read as ruler ticks). The row always
+  names its body, and its details say which time they answer for (the
+  pointer's or the playhead's). Rows asking about the same body at the
+  same time share one exact read (`ExactCache`).
   The readout at the inspected time comes from the universe's own
   availability answer (`stateAvailability`), not from geometry sampling;
   click it for the per-channel detail and declared provenance ("source not
