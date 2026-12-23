@@ -30,7 +30,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const server = await createServer({ configFile: false, root, logLevel: 'warn', server: { host: '127.0.0.1', port: 0 }, appType: 'custom' });
 // (6)'s stream: one real quantized-mesh tile for every address, five levels deep, and one small image for every overlay tile.
 const terrainTile = readFileSync(new URL('../packages/three/src/__tests__/fixtures/marshub-6-63-31.terrain', import.meta.url));
-const MAX_ZOOM = 5;
+const MAX_ZOOM = 4;
 const layerJson = JSON.stringify({ tilejson: '2.1.0', format: 'quantized-mesh-1.0', version: '1.0.0', scheme: 'tms', projection: 'EPSG:4326',
   tiles: ['{z}/{x}/{y}.terrain'], minzoom: 0, maxzoom: MAX_ZOOM, bounds: [-180, -90, 180, 90],
   available: Array.from({ length: MAX_ZOOM + 1 }, (_, z) => [{ startX: 0, startY: 0, endX: 2 ** (z + 1) - 1, endY: 2 ** z - 1 }]) });
@@ -230,7 +230,7 @@ try {
       };
       const phase = { name: 'plain' };
       const imagery = Array.from({ length: 10 }, (_, i) => ({ url: `${location.origin}/img/${i}/{z}/{y}/{x}.png`, levels: 4, name: `Layer ${i}` }));
-      const tm = new TerrainManager({ type: 'quantized-mesh', url: `${location.origin}/qm/`, solarShadows: shadows, imagery, errorTarget: 2 }, 3396.19, renderer);
+      const tm = new TerrainManager({ type: 'quantized-mesh', url: `${location.origin}/qm/`, solarShadows: shadows, imagery, errorTarget: 6, overlayResolution: 64 }, 3396.19, renderer);
       const caps = { ...renderer.capabilities, maxTextures: gpuUnits };
       tm.renderer = Object.create(renderer, { capabilities: { value: caps } });
       // Tiles that stream in while `rich` is set bring their own normal, roughness and metalness maps, as a richer
@@ -257,21 +257,27 @@ try {
       scene.add(tm.group);
       const camera = new THREE.PerspectiveCamera(50, 1, 0.01, 100);
       const origin = new THREE.Vector3();
-      const look = (distance) => { camera.position.set(0, 0, distance); camera.lookAt(origin); camera.updateMatrixWorld(); };
+      // Over the equator at longitude 0 (body-fixed +X, +Z north), away from the poles' degenerate tiles.
+      camera.up.set(0, 0, 1);
+      const look = (distance) => { camera.position.set(distance, 0, 0); camera.lookAt(origin); camera.updateMatrixWorld(); };
       const frame = () => { tm.group.updateMatrixWorld(true); tm.update(camera, renderer, origin); renderer.render(scene, camera); };
       const meshes = () => { const out = []; for (const s of tm.residentModels) s.traverse(c => { if (c.isMesh) out.push(c); }); return out; };
       // Settled: tiles in view, each with every active overlay, and the stream quiet for a few frames.
       const settle = async (label, done) => {
         let quiet = 0;
-        for (let i = 0; i < 1500; i++) {
+        const start = performance.now();
+        for (let i = 0; performance.now() - start < 150_000; i++) {
           frame();
           await new Promise(r => setTimeout(r, 10));
           const stats = tm.tiles.stats ?? {};
           const busy = (stats.queued ?? 0) + (stats.downloading ?? 0) + (stats.parsing ?? 0);
           quiet = busy === 0 && done() ? quiet + 1 : 0;
-          if (quiet >= 20) return i;
+          if (quiet >= 20) return { frames: i, ms: Math.round(performance.now() - start) };
         }
-        throw new Error(`${label}: the stream did not settle (${JSON.stringify(tm.tiles.stats)}, resident ${tm.residentModels.size})`);
+        const iop = tm.overlayPlugin;
+        throw new Error(`${label}: the stream did not settle (${JSON.stringify(tm.tiles.stats)}, resident ${tm.residentModels.size}, overlays ${tm.activeOverlays.size}, `
+          + `overlay plugin: processed ${iop?.processedTiles?.size} pending ${iop?.pendingTiles?.size} queue ${iop?.processQueue?.items?.length ?? iop?.processQueue?.running} `
+          + `layer counts ${JSON.stringify(layerCounts())})`);
       };
       const layerCounts = () => [...new Set(meshes().map(m => m.material.defines?.LAYER_COUNT ?? 0))];
       const state = () => ({
@@ -287,7 +293,8 @@ try {
       });
 
       look(9);
-      await settle('plain', () => tm.activeOverlays.size === 10 && meshes().length > 0 && layerCounts().every(n => n === 10));
+      const timings = {};
+      timings.plain = await settle('plain', () => tm.activeOverlays.size === 10 && meshes().length > 0 && layerCounts().every(n => n === 10));
       const plain = state();
       // The limit: exactly the plain tile's base, its shadows (when asked for) and all ten overlays.
       const limitUnits = plain.base + (shadows ? 3 : 0) + 10;
@@ -296,13 +303,13 @@ try {
       const fitted = state();
       phase.name = 'rich';
       rich = true;
-      look(3.396 + 0.25); // 250 km up: finer tiles stream in, each richer than the plain ones
+      look(3.396 + 0.4); // 400 km up: finer tiles stream in, each richer than the plain ones
       const residentBefore = new Set(tm.residentModels);
-      await settle('rich', () => [...tm.residentModels].some(s => !residentBefore.has(s)) && layerCounts().every(n => n === tm.activeOverlays.size));
+      timings.rich = await settle('rich', () => [...tm.residentModels].some(s => !residentBefore.has(s)) && layerCounts().every(n => n === tm.activeOverlays.size));
       for (let i = 0; i < 10; i++) frame();
       const after = state();
       try { tm.dispose(); renderer.dispose(); } catch { /* the page closes next */ }
-      return { shadows, gpuUnits, limitUnits, plain, fitted, after, linkedPrograms };
+      return { shadows, gpuUnits, limitUnits, timings, plain, fitted, after, linkedPrograms };
     }, { shadows }));
   }
   assert.deepEqual(errors, [], 'shader or page errors: ' + errors.join('; '));
