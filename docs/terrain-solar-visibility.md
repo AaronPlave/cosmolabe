@@ -38,8 +38,19 @@ relit terrain and vehicle shadow maps use their existing paths.
 **A height clipmap filled from source terrain, a horizon map per clipmap texel computed on the GPU, and one filtered
 fetch per terrain fragment.** Not a shadow map, and no per-pixel ray march.
 
-An open instrument view has its own clipmap of the same fixed size, built around its own footprint; the two share one CPU build
-budget per frame, and the second is released a few seconds after the view closes.
+**Instrument views.** An open instrument view has its own clipmap of the same level count and size, released a few seconds
+after the view closes. It differs from the main view's in three ways, because an orbiting instrument never holds still:
+
+- Its levels follow the imaged ground, not a held site. They are filled coarsest first, so the whole image has shadows
+  early and then sharpens.
+- The finest texel is fitted to the image: about one displayed pixel, or half the terrain's sample spacing when that is
+  coarser, and never finer than configured. The outermost level keeps its reach.
+- When the ground has moved 5° from the anchor, a second clipmap is filled ahead of it. It takes over when its levels are
+  filled, with no more terrain missing than before, and its outermost level still holds the image.
+  Memory for shadow maps is therefore up to one more set for as long as that takes.
+
+The views share one CPU build budget per frame (`budgetMs`). Only views that are building get a part of it. A main view
+that is not drawn, behind a full-screen instrument, waits for the instrument.
 
 1. **Clipmap** (`SolarShadowClipmap.ts`). Up to four nested squares (default 8 / 24 / 80 / 320 km half-width at 256²:
    62 m / 0.19 km / 0.62 km / 2.5 km texels), each holding the terrain's radius minus the anchor radius in a **gnomonic** projection about
@@ -104,7 +115,15 @@ to shadowed. Terrain that **no** level holds is drawn lit (the #204 term) and fl
 `terrainShadowStatus` reports each level's `unknownFraction`. While any level has unknown texels a ray is not called
 clear until it rises above `unknownReliefKm` (default 10 km).
 
-**Diagnostics** (`terrainShadowStatus(body)`): per level `offsetKm`, `builds`, `lastReason` (`initial` / `recenter` /
+**Per-view diagnostics** (`terrainShadowViews(body)`, the main view first, then an open instrument): whether the view's
+maps are enabled and bound, the tier, the share of ground points across the image that some level holds (`covered`) and
+that have their intended texel (`resolved`), texel and source spacing there, `sunLagDeg`, and `state`. `ready` means
+the imaged ground is covered at its intended detail and its distant occluders are known. `partial` and `building` are
+not ready. `source-limited` means the map is complete but the terrain's samples are more than a quarter of the image's
+half-width apart, so relief inside the image, and its shadows, are missing. The instrument panel shows one short line for the
+last three and nothing else.
+
+**Main-view diagnostics** (`terrainShadowStatus(body)`): per level `offsetKm`, `builds`, `lastReason` (`initial` / `recenter` /
 `new-data`), `lastSampledTexels`, `unknownFraction`, `coarseFraction`, `lastBuildMs`, `horizonSunLagDeg` (the Sun its
 horizon map was rendered for vs the current Sun); plus `anchorResets` and `horizonRenders`.
 

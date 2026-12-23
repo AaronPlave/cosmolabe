@@ -1,4 +1,4 @@
-import { archiveTimeToEt, resolveSurfaceMethod } from '@cosmolabe/core';
+import { archiveTimeToEt, etToDate, resolveSurfaceMethod } from '@cosmolabe/core';
 import { ode, ODE_API, type ArchiveObservation, type FetchLike } from '@cosmolabe/interop';
 import type { ObservationArchiveAvailability, ObservationArchiveDetails, ObservationArchiveProvider, ObservationArchiveQuery } from '../../embed-api';
 import type { UniverseRenderer } from '@cosmolabe/three';
@@ -172,6 +172,8 @@ const FRAME = 'MOON_ME_DE421';
 const LRO_ID = -85;
 /** Epochs across the exposure at which spacecraft and camera pose are sampled (not a continuity check). */
 const INTERVAL_SAMPLES = 5;
+/** Archive pages read for one page of replay-covered results. */
+const REPLAY_BATCHES = 4;
 
 /** `cameraToTarget` is a scalar-first unit quaternion [w, x, y, z]. */
 type Pose = { positionKm: readonly number[]; cameraToTarget: readonly number[] };
@@ -366,6 +368,32 @@ export function lrocProvider(renderer: UniverseRenderer): ObservationArchiveProv
 
   return {
     ...archive, availability, supportsReplay: true,
+    /**
+     * With `replayOnly`, only products this scene has LRO position and camera attitude for, by the same check as
+     * their row's replay label. A product asked for by ID is always returned.
+     */
+    async search(query, signal) {
+      if (!query.replayOnly || query.product) return archive.search(query, signal);
+      const { minEt, maxEt } = renderer.timeController, indexed = acquisitionGeometry(renderer)?.indexedWindow;
+      // ODE dates a product midway through it, and a covered WAC sequence can have its middle outside the window.
+      const from = Math.max(minEt, indexed?.start ?? -Infinity) - 900, to = Math.min(maxEt, indexed?.end ?? Infinity) + 900;
+      const utc = (et: number) => etToDate(et).toISOString().slice(0, 19);
+      const parse = (time: string) => archiveEpoch(renderer, time);
+      const start = Number.isFinite(from) && !(query.start && parse(query.start) >= from) ? utc(from) : query.start;
+      const end = Number.isFinite(to) && !(query.end && parse(query.end) <= to) ? utc(to) : query.end;
+      if (start && end && parse(start) > parse(end)) return { records: [], total: 0, more: false };
+      const records: ArchiveObservation[] = [];
+      let offset = query.offset, more = true, status: string | undefined;
+      for (let i = 0; i < REPLAY_BATCHES && more && records.length < ARCHIVE_PAGE_SIZE / 2; i++) {
+        const batch = await archive.search({ ...query, start, end, offset }, signal);
+        records.push(...batch.records.filter(record => availability(record).replay !== 'none'));
+        status = batch.status;
+        more = batch.more && batch.records.length > 0;
+        offset = batch.nextOffset ?? offset + batch.records.length;
+      }
+      return { records, total: null, more, nextOffset: offset,
+        status: status ?? (more ? 'Showing products the scene has geometry for, from the results checked so far.' : undefined) };
+    },
     async inspect(record, signal) {
       const details = await archive.inspect(record, signal);
       const result: ObservationArchiveDetails = { ...details, availability: availability(record),

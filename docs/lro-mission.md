@@ -43,7 +43,13 @@ and opening it does not change the main view.
   the image center, for example 40° at 2012-09-16 00:00 UTC.
 - **After a jump**, the view shows **No pointing** until that time's camera
   kernels load, then **Loading surface detail…** while coarser terrain or imagery
-  is replaced.
+  is replaced. While terrain shadows are being computed it reads **Building
+  terrain shadows…**.
+- **Terrain shadows need fine terrain.** The scene's elevation model has samples
+  6.8 km apart, except near the south pole (13–50 m) and in two small test areas.
+  Elsewhere, only relief larger than about 14 km casts a shadow. The narrow NAC
+  image then reads **Terrain too coarse for shadows here**, and the shadows you
+  see are the ones photographed in the mosaic.
 
 ## Inspect and replay an LROC acquisition
 
@@ -54,6 +60,10 @@ kernels, and is available as soon as that pose resolves. It seeks to the
 acquisition and opens the live instrument view. NAC
 strip projection is tracked in
 [#469](https://github.com/AaronPlave/cosmolabe/issues/469).
+
+The search opens with **Replay coverage** selected. It lists only products for
+which the scene has LRO's position and the camera's attitude. Choose **Entire archive**
+to see the rest. A product entered by ID is always found.
 
 WAC products work the same way: choose **WAC** under **Instrument**, or enter an
 ID such as `wac.m1188536835cc`. A WAC product is a sequence of framelets that

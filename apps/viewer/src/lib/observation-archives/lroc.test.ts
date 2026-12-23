@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { etFromDate } from '@cosmolabe/core';
 import type { ArchiveObservation } from '@cosmolabe/interop';
 import type { UniverseRenderer } from '@cosmolabe/three';
 import { NO_NATIVE_ROUTE_MESSAGE, type NativeAttitude } from '../native-attitude';
@@ -274,6 +275,44 @@ describe('LROC archive search', () => {
     const second = pages[1]!;
     expect(ids(await provider.search({ ...q, offset: second.offset }, signal))).toEqual(second.ids);
     expect(ids(await setup().provider.search({ ...q, offset: second.offset }, signal))).toEqual(second.ids);
+  });
+
+  it('Replay coverage keeps only products the scene has geometry for', async () => {
+    // Indexed from 01:00 to 04:00 with a gap from 02:00 to 03:00. The scene's clock is unbounded.
+    const at = (hour: number) => Date.parse(`2015-06-10T0${hour}:00:00Z`) / 1000;
+    const covered = (et: number) => et >= at(1) && et <= at(4) && !(et > at(2) && et < at(3));
+    const { provider } = setup({ indexedAt: covered });
+    const q: ObservationArchiveQuery = { target: 'Moon', offset: 0, replayOnly: true };
+    const found: string[] = [];
+    let batches = 0;
+    for (let offset = 0; ;) {
+      const page = await provider.search({ ...q, offset }, signal);
+      expect(page.records.every(r => provider.availability!(r).replay !== 'none')).toBe(true);
+      found.push(...ids(page)); batches++;
+      if (!page.more) break;
+      expect(page.nextOffset!).toBeGreaterThan(offset);
+      offset = page.nextOffset!;
+    }
+    const seconds = (time: string) => Date.parse(time) / 1000;
+    const middle = TYPES.flatMap(pt => saved.window[pt]!).filter(([, start, stop]) => covered((seconds(start) + seconds(stop)) / 2)).map(([id]) => id);
+    expect(middle.length).toBeGreaterThan(20);
+    expect(found).toEqual(expect.arrayContaining(middle));
+    expect(found.length).toBeLessThan(138);
+    expect(batches).toBeGreaterThan(1);
+    // By ID, a product outside coverage is still found; its row says replay is unavailable.
+    const outside = saved.products.find(p => p.pt === 'CDRNAC4')!.pdsid!;
+    const byId = await setup({ indexedAt: () => false }).provider.search({ ...q, product: outside }, signal);
+    expect(ids(byId)).toEqual([outside]);
+  });
+
+  it('Replay coverage narrows the archive query to the indexed window', async () => {
+    const window = { start: etFromDate(new Date('2015-06-10T01:00:00Z')), end: etFromDate(new Date('2015-06-10T04:00:00Z')) };
+    const { provider } = setup({ indexedWindow: window });
+    await provider.search({ target: 'Moon', detector: 'NAC', offset: 0, replayOnly: true }, signal);
+    expect(Object.fromEntries(requests[0]!.searchParams)).toMatchObject({ minobtime: '2015-06-10T00:45:00', maxobtime: '2015-06-10T04:15:00' });
+    requests.length = 0;
+    await provider.search({ target: 'Moon', detector: 'NAC', offset: 0 }, signal);
+    expect(requests[0]!.searchParams.has('minobtime')).toBe(false);
   });
 
   it('starts again when the query changes', async () => {

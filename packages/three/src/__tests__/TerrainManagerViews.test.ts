@@ -213,6 +213,27 @@ describe('drawing a surface from two cameras', () => {
     expect(t.solarMaterialUniforms.enabled.value).toBe(0);
   });
 
+  it('spends the frame\'s shadow budget only on views that are building and drawn', () => {
+    const { tm, t, main, instrument, frame } = scene();
+    type Shadow = { building: boolean; update(frame: unknown, radius: number, renderer: unknown, share?: number): void };
+    tm.updateSolarShadow(frame(main), [frame(instrument)]);
+    const own = (t as unknown as { mainShadow: Shadow }).mainShadow, view = t.viewShadows.get(instrument)!.shadow as unknown as Shadow;
+    const shares = (building: [boolean, boolean], mainDrawn?: boolean) => {
+      const [a, b] = [own, view].map((shadow, i) => {
+        vi.spyOn(shadow, 'building', 'get').mockReturnValue(building[i]!);
+        return vi.spyOn(shadow, 'update').mockImplementation(() => {});
+      });
+      tm.updateSolarShadow(frame(main), [frame(instrument)], mainDrawn);
+      return [a!.mock.lastCall![3], b!.mock.lastCall![3]];
+    };
+    expect(shares([true, true])).toEqual([0.5, 0.5]);
+    // A main view with nothing to build (idle, or out of its altitude range) left half the budget unused.
+    expect(shares([false, true])[1]).toBe(1);
+    // Full-screen instrument: the main view is not drawn.
+    expect(shares([true, true], false)).toEqual([0, 1]);
+    expect(shares([true, false])[0]).toBe(1);
+  });
+
   it('gives the traversal camera an acquisition view\'s off-centre principal point', () => {
     const { tm, main, instrument, body } = scene();
     instrument.setViewOffset(100, 100, 20, -10, 100, 100);

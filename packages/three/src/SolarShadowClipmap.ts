@@ -39,6 +39,11 @@ export interface ClipmapSource {
    * heights there are known: see `SLOPE_UNCERTAINTY`.
    */
   cellKm?(latDeg: number, lonDeg: number): number;
+  /**
+   * Both of the above along a body-fixed unit direction, as a geocentric radius (NaN where unknown), when the source
+   * can skip the geodetic round trip. Must agree with them.
+   */
+  sampleAlong?(direction: readonly [number, number, number], texelKm: number, out: { radiusKm: number; cellKm: number }): void;
   /** Changes whenever resident data may have changed. */
   readonly revision: number;
 }
@@ -100,6 +105,10 @@ const SITE_FADE_MS = 800;
 /** Gnomonic texels stretch by 1/cos² away from the anchor: 3 % at 10°. A reset discards every level, so it must be rare. */
 const ANCHOR_RESET_DEG = 10;
 const REVISION_REBUILD_MS = 2000;
+/** The same for a level that follows a footprint: its ground may leave the view within seconds. */
+const FOLLOW_REBUILD_MS = 300;
+/** A following view replaces its clipmap before this (see `ViewSolarShadow`); 13 % gnomonic stretch. */
+const FOLLOW_ANCHOR_LIMIT_DEG = 20;
 /**
  * How well source heights `c` km apart are known, as a slope: the relief between two points `t` km apart that the
  * samples cannot show is about `SLOPE_UNCERTAINTY · min(t, c)` (between samples it is interpolated; past the spacing it
@@ -227,7 +236,7 @@ interface Level {
   data: Float32Array | null;
   building: {
     offset: [number, number]; row: number; unknown: number; coarse: number; known: number; sum: number; ms: number;
-    reason: SolarShadowBuildReason; kept: Uint8Array; sampled: number;
+    reason: SolarShadowBuildReason; kept: Uint8Array | null; sampled: number;
     /** A re-centre waiting for source tiles of its new strip: re-sample its unknown texels from this time. */
     startedMs: number; retryAtMs: number;
   } | null;
@@ -254,6 +263,41 @@ export interface SolarShadowFrame {
   scaleFactor: number;
   /** Scene point the surface views are centred on (e.g. the orbit target); defaults to the camera. */
   focus?: THREE.Vector3;
+  /**
+   * What a fixed optic images: the ground's half-extent around `focus` and one displayed pixel, km. Every level then
+   * follows that footprint, coarse levels built first, instead of holding one site until the camera has moved
+   * `SITE_ALTITUDES` altitudes: from orbit that site is hundreds of km behind the ground being imaged.
+   */
+  footprint?: { halfKm: number; pixelKm: number };
+}
+
+/** What one ground point of a view gets from a clipmap. */
+export interface SolarShadowCoverage {
+  /** Texel of the finest level holding the point, km; null when none does. */
+  texelKm: number | null;
+  /** Texel the point would have with every level built and centred on the focus, km. */
+  intendedTexelKm: number;
+  /** Source spacing there, km. */
+  sourceKm: number;
+}
+
+/**
+ * Levels for a view of a footprint: the finest texel about one displayed pixel (or half the source's spacing, when that
+ * is coarser), never finer than configured, the outermost as configured, the rest spaced evenly between. Count and
+ * sizes stay as configured, so every view costs the same and spends it where it can be seen. `current` keeps its own
+ * finest texel through small changes.
+ */
+export function footprintLevels(base: readonly ClipmapLevelConfig[], pixelKm: number, sourceKm: number,
+  current?: readonly ClipmapLevelConfig[]): readonly ClipmapLevelConfig[] {
+  const texel = (l: ClipmapLevelConfig) => 2 * l.halfKm / l.size, inner = base[0], outer = base[base.length - 1];
+  const octaves = (km: number, of: number) => Math.log2(Math.max(1e-6, km) / of);
+  const wanted = octaves(Math.max(0.75 * pixelKm, 0.5 * sourceKm), texel(inner));
+  const held = current && octaves(texel(current[0]), texel(inner));
+  const coarsest = Math.max(0, Math.floor(octaves(outer.halfKm / 2, inner.halfKm)));
+  const step = Math.min(coarsest, Math.max(0, held !== undefined && Math.abs(held - wanted) < 0.75 ? held : Math.round(wanted)));
+  if (base.length < 2 || step === 0) return base;
+  const first = inner.halfKm * 2 ** step;
+  return base.map((l, i) => ({ size: l.size, halfKm: first * (outer.halfKm / first) ** (i / (base.length - 1)) }));
 }
 
 const _inv = new THREE.Matrix4();
@@ -348,9 +392,36 @@ export class SolarShadowClipmap {
   private active = true;
   private sceneToBody: { origin: THREE.Vector3; q: THREE.Quaternion; scale: number } | null = null;
 
+  get levelConfigs(): readonly ClipmapLevelConfig[] { return this.levels.map(l => l.cfg); }
+  /** A level is being filled and is not waiting for source tiles: the clipmap can use build time now. */
+  get building(): boolean { return this.levels.some(l => l.building && l.building.retryAtMs <= this.nowMs); }
+  /**
+   * It can take over from `other`: its levels (or just the outermost) are filled, with no more terrain missing than there.
+   * A level filled before its source tiles arrived holds nothing, and would turn shadowed ground lit. So does an outermost
+   * level that the followed footprint moved off while it was being filled.
+   */
+  canReplace(other: SolarShadowClipmap, footprintKm: number, outermostOnly = false): boolean {
+    const outer = this.levels[this.levels.length - 1], { site } = this, { offset } = outer;
+    if (!site || !offset || Math.max(Math.abs(site[0] - offset[0]), Math.abs(site[1] - offset[1])) + footprintKm > outer.cfg.halfKm) return false;
+    return this.levels.every((l, i) => (outermostOnly && i < this.levels.length - 1)
+      || (l.offset !== null && l.unknownFraction <= (other.levels[i]?.offset ? other.levels[i].unknownFraction : 0) + 0.02));
+  }
+  /** The outermost level, on which coverage rests, is being filled. */
+  get buildingCoverage(): boolean { const l = this.levels[this.levels.length - 1]; return !!l.building && l.building.retryAtMs <= this.nowMs; }
+  /** The outermost level, so every receiver near the focus, holds terrain. */
+  get usable(): boolean { return this.levels[this.levels.length - 1].offset !== null; }
+
+  /** Start over around a body-fixed direction. */
+  anchorAt(direction: readonly [number, number, number]): void { this.resetAnchor([direction[0], direction[1], direction[2]]); }
+  /** Angle from the anchor to a body-fixed unit direction, degrees; null before the first frame. */
+  anchorAngleDeg(d: readonly [number, number, number]): number | null {
+    return this.anchor && Math.acos(Math.min(1, dot(this.anchor.frame.up, [d[0], d[1], d[2]]))) / DEG;
+  }
+  get anchorDirection(): readonly [number, number, number] | null { return this.anchor?.frame.up ?? null; }
+
   /**
    * One frame: choose anchor and level centres, spend the build budget, refresh uniforms.
-   * `budgetShare` clipmaps of the same surface are updated this frame and split that budget.
+   * `budgetShare` is this clipmap's part of the budget when several share it; at 0 it still fills one row.
    */
   update(frame: SolarShadowFrame, nowMs = performance.now(), budgetShare = 1): void {
     if (!this.active) { this.state = 'off'; this.uniforms.enabled.value = 0; return; }
@@ -372,12 +443,21 @@ export class SolarShadowClipmap {
     if (!(focusR > 0)) { this.state = 'out-of-range'; this.uniforms.enabled.value = 0; return; }
     const focusDir: V3 = [focus[0] / focusR, focus[1] / focusR, focus[2] / focusR];
 
-    if (!this.anchor || Math.acos(Math.min(1, dot(this.anchor.frame.up, focusDir))) > ANCHOR_RESET_DEG * DEG) this.resetAnchor(focusDir);
+    if (!this.anchor || Math.acos(Math.min(1, dot(this.anchor.frame.up, focusDir))) > (frame.footprint ? FOLLOW_ANCHOR_LIMIT_DEG : ANCHOR_RESET_DEG) * DEG) this.resetAnchor(focusDir);
     const { frame: tf, rcKm } = this.anchor!;
     const g = gnomonicCoordinates(tf, focusDir, rcKm);
     if (!g) { this.state = 'out-of-range'; this.uniforms.enabled.value = 0; return; }
 
     this.nowMs = nowMs;
+    if (frame.footprint) {
+      if (!this.site) this.siteMoves++;
+      this.site = g;
+      this.transition = null;
+      this.schedule(g, nowMs, frame.footprint.halfKm);
+      this.fill(nowMs, this.budgetMs * budgetShare);
+      this.refreshUniforms(frame, tf, rcKm);
+      return;
+    }
     // Altitude above the terrain under the camera, where the clipmap holds it (else above the reference surface).
     const camG = gnomonicCoordinates(tf, [cam[0] / camR, cam[1] / camR, cam[2] / camR], rcKm);
     const ground = camG ? this.find(camG) : null;
@@ -390,7 +470,7 @@ export class SolarShadowClipmap {
       this.site = g; this.siteMoves++;
     }
     this.schedule(this.site!, nowMs);
-    this.fill(nowMs, this.budgetMs / budgetShare);
+    this.fill(nowMs, this.budgetMs * budgetShare);
     this.refreshUniforms(frame, tf, rcKm);
   }
 
@@ -422,26 +502,62 @@ export class SolarShadowClipmap {
     this.uniforms.valid.value.set(0, 0, 0, 0);
   }
 
-  /** Mark a level for rebuild when the site moved or newly resident data may matter. */
-  private schedule(site: [number, number], nowMs: number): void {
-    const rev = this.source.revision;
-    for (const l of this.levels) {
-      if (l.building) continue;
+  /** Levels in build order. A followed footprint needs whole coverage first, then detail. */
+  private buildOrder: Level[] = [];
+
+  /**
+   * Where a level goes to hold a followed footprint: put, until it has used half its room, which leaves the other half
+   * for tiles to load and the level to be filled; then ahead, the way the ground moves.
+   */
+  private follow(l: Level, g: [number, number], footprintKm: number): [number, number] {
+    const half = l.cfg.halfKm, slack = Math.max(half / 4, (half - footprintKm) / 2), off = l.offset;
+    // The anchor is put ahead of the moving ground, so a level centred there lasts the longest.
+    if (!off) return Math.max(Math.abs(g[0]), Math.abs(g[1])) + footprintKm <= 0.8 * half ? [0, 0] : g;
+    const d = [g[0] - off[0], g[1] - off[1]], distance = Math.hypot(d[0], d[1]);
+    if (distance <= slack) return off;
+    const lead = distance < 2 * half ? 0.6 * slack / distance : 0;
+    return [g[0] + d[0] * lead, g[1] + d[1] * lead];
+  }
+
+  /** Mark a level for rebuild when the site (or a followed footprint) moved or newly resident data may matter. */
+  private schedule(site: [number, number], nowMs: number, footprintKm?: number): void {
+    const rev = this.source.revision, following = footprintKm !== undefined;
+    this.buildOrder = following ? [...this.levels].reverse() : this.levels;
+    for (const l of this.buildOrder) {
+      // A queued level of a followed footprint takes its place when its turn comes: the ground has moved on since.
+      if (l.building && !(following && l.building.row === 0 && l.building.sampled === 0)) continue;
       const snap = (v: number) => Math.round(v / l.texelKm) * l.texelKm;
-      const want: [number, number] = [snap(site[0]), snap(site[1])];
+      const goal = following ? this.follow(l, site, footprintKm) : site;
+      const want: [number, number] = [snap(goal[0]), snap(goal[1])];
       const off = l.offset;
       const moved = !off || off[0] !== want[0] || off[1] !== want[1];
-      const stale = !moved && rev !== l.builtRevision && l.unknownFraction > 0 && nowMs - l.builtAtMs > REVISION_REBUILD_MS;
+      const stale = !moved && rev !== l.builtRevision && l.unknownFraction > 0
+        && nowMs - l.builtAtMs > (following ? FOLLOW_REBUILD_MS : REVISION_REBUILD_MS);
+      if (l.building && (!moved || (l.building.offset[0] === want[0] && l.building.offset[1] === want[1]))) continue;
       if (moved || stale) {
         const offset = moved ? want : off!;
         l.building = {
           offset, row: 0, unknown: 0, coarse: 0, known: 0, sum: 0, ms: 0, sampled: 0, startedMs: nowMs, retryAtMs: 0,
-          reason: !off ? 'initial' : moved ? 'recenter' : 'new-data', kept: this.keep(l, offset),
+          reason: !off ? 'initial' : moved ? 'recenter' : 'new-data', kept: null,
         };
         l.builtRevision = rev;
+        if (following) {
+          if (moved) this.requestTerrain(l, offset);
+          continue;
+        }
         // Stop at the first level started this frame: one build at a time keeps the CPU budget honest.
         break;
       }
+    }
+  }
+
+  /** Sample a level sparsely, only so that its source tiles start loading now, beside the other levels', not in its turn. */
+  private requestTerrain(l: Level, offset: [number, number]): void {
+    if (!this.source.sampleAlong || !this.anchor) return;
+    const n = 16, out = { radiusKm: NaN, cellKm: 0 };
+    for (let y = 0; y <= n; y++) for (let x = 0; x <= n; x++) {
+      this.source.sampleAlong(gnomonicDirection(this.anchor.frame, offset[0] + (2 * x / n - 1) * l.cfg.halfKm,
+        offset[1] + (2 * y / n - 1) * l.cfg.halfKm, this.anchor.rcKm), l.texelKm, out);
     }
   }
 
@@ -469,12 +585,12 @@ export class SolarShadowClipmap {
 
   /** Fill the level being built, row by row, within the frame budget. Swaps it in when complete. */
   private fill(nowMs: number, budgetMs: number): void {
-    const l = this.levels.find(x => x.building && x.building.retryAtMs <= nowMs);
+    const l = this.buildOrder.find(x => x.building && x.building.retryAtMs <= nowMs);
     if (!l || !l.building || !this.anchor) { this.finishState(); return; }
     if (l.building.row >= l.cfg.size) this.retryUnknown(l.building, l.back);
     const { frame, rcKm } = this.anchor;
-    const b = l.building, n = l.cfg.size, datum = this.source.datum;
-    const start = performance.now();
+    const b = l.building, n = l.cfg.size, datum = this.source.datum, kept = b.kept ??= this.keep(l, b.offset);
+    const start = performance.now(), along = { radiusKm: NaN, cellKm: 0 };
     let rows = 0;
     // At least one row per frame, so a zero budget still makes progress.
     while (b.row < n && (rows === 0 || performance.now() - start < budgetMs)) {
@@ -482,10 +598,20 @@ export class SolarShadowClipmap {
       const y = b.row++;
       const nn = b.offset[1] + (y + 0.5 - n / 2) * l.texelKm;
       for (let x = 0; x < n; x++) {
-        if (b.kept[y * n + x]) { b.known++; b.sum += l.back[(y * n + x) * 4]; if (l.back[(y * n + x) * 4 + 2] > l.texelKm) b.coarse++; continue; }
+        if (kept[y * n + x]) { b.known++; b.sum += l.back[(y * n + x) * 4]; if (l.back[(y * n + x) * 4 + 2] > l.texelKm) b.coarse++; continue; }
         b.sampled++;
         const e = b.offset[0] + (x + 0.5 - n / 2) * l.texelKm;
         const d = gnomonicDirection(frame, e, nn, rcKm);
+        if (this.source.sampleAlong) {
+          const i = (y * n + x) * 4;
+          this.source.sampleAlong(d, l.texelKm, along);
+          l.back[i + 2] = along.cellKm;
+          if (along.cellKm > l.texelKm) b.coarse++;
+          if (!Number.isFinite(along.radiusKm)) { l.back[i] = NaN; l.back[i + 1] = 0; b.unknown++; continue; }
+          const h = along.radiusKm - rcKm;
+          l.back[i] = h; l.back[i + 1] = 1; b.known++; b.sum += h;
+          continue;
+        }
         const pos = bodyFixedToGeodetic({ xKm: d[0] * rcKm, yKm: d[1] * rcKm, zKm: d[2] * rcKm }, datum);
         const i = (y * n + x) * 4;
         const cell = this.source.cellKm?.(pos.latDeg, pos.lonDeg) ?? 0;
@@ -538,7 +664,8 @@ export class SolarShadowClipmap {
 
   /** Next pass of a waiting build: keep its known texels, sample the rest again (their tiles were requested). */
   private retryUnknown(b: NonNullable<Level['building']>, back: Float32Array): void {
-    for (let i = 0; i < b.kept.length; i++) b.kept[i] = back[i * 4 + 1] === 1 ? 1 : 0;
+    const kept = b.kept!;
+    for (let i = 0; i < kept.length; i++) kept[i] = back[i * 4 + 1] === 1 ? 1 : 0;
     b.row = 0; b.unknown = 0; b.coarse = 0; b.known = 0; b.sum = 0;
   }
 
@@ -728,6 +855,18 @@ export class SolarShadowClipmap {
     return before + (now - before) * u.fade.value;
   }
 
+  /** What the clipmap holds at body-fixed unit directions, against what it is meant to hold there. CPU only. */
+  coverage(directions: readonly (readonly [number, number, number])[]): (SolarShadowCoverage | null)[] {
+    return directions.map(d => {
+      const g = this.anchor && gnomonicCoordinates(this.anchor.frame, [d[0], d[1], d[2]], this.anchor.rcKm);
+      if (!g || !this.site) return null;
+      const away = Math.max(Math.abs(g[0] - this.site[0]), Math.abs(g[1] - this.site[1]));
+      const intended = this.levels.find(l => away <= 0.75 * l.cfg.halfKm) ?? this.levels[this.levels.length - 1];
+      const held = this.uniforms.enabled.value > 0.5 ? this.find(g) : null;
+      return { texelKm: held ? this.levels[held.level].texelKm : null, intendedTexelKm: intended.texelKm, sourceKm: held?.c ?? 0 };
+    });
+  }
+
   private marchFrom(p: V3, levels: LevelData[]): number {
     const u = this.uniforms, a = this.anchor!, rc = a.rcKm, f = a.frame;
     const r = Math.hypot(...p);
@@ -801,6 +940,11 @@ export class SolarShadowClipmap {
 
   dispose(): void {
     for (const l of this.levels) l.texture.dispose();
+    // Including placeholders that nothing ever replaced: instruments open and re-anchor many times.
+    for (const uniform of Object.values(this.uniforms)) {
+      const value = (uniform as { value?: unknown }).value;
+      if (value instanceof THREE.Texture) value.dispose();
+    }
     if (this.horizon) {
       for (const t of this.horizon.targets) t.dispose();
       this.horizon.material.dispose();

@@ -30,7 +30,7 @@ import { directionToCubeFace, type CubeFace } from './surface/CubeSphere.js';
 import { fetchWithRetry, fetchCompleteResponse } from './fetchWithRetry.js';
 import { dayNumber, parseTimeExtent, resolveImageryTime, ImageryTimeFollower, type ImageryAvailability, type ImageryLayerTime, type ImageryTemporalConfig, type ImageryTimePolicy, type ResolvedImageryTime } from './ImageryTime.js';
 import { SolarShadowClipmap, injectSolarShadowIntoShader, type ClipmapLevelConfig, type ClipmapSource, type SolarShadowConfig, type SolarShadowFrame, type SolarShadowQuality, type SolarShadowStatus, type SolarShadowDebugMode, type SolarShadowUniforms } from './SolarShadowClipmap.js';
-import { bindSolarShadow, createSolarShadowBinding, ViewSolarShadow } from './ViewSolarShadow.js';
+import { bindSolarShadow, createSolarShadowBinding, ViewSolarShadow, type ViewSolarShadowStatus } from './ViewSolarShadow.js';
 import { CubeImageryLayer, type CubeImageryConfig, type CubeImageryStats } from './CubeImageryLayer.js';
 import { needsNearSurfaceDetail, radialCellRadius, radialCubeCoordinates, renderedCubeRadius, type NearSurfaceDetail } from './surface/CubeNavigation.js';
 
@@ -975,7 +975,7 @@ export class TerrainManager {
   private mainShadow: ViewSolarShadow | null = null;
   /** One more shadow per additional view, kept briefly while the view loses pointing or the body. */
   private readonly viewShadows = new Map<THREE.Camera, { shadow: ViewSolarShadow; seenAt: number }>();
-  private makeViewShadow: (() => ViewSolarShadow) | null = null;
+  private makeViewShadow: ((following: boolean) => ViewSolarShadow) | null = null;
   /** The main view's clipmap, for diagnostics and vehicle lighting. */
   private get solarShadow(): SolarShadowClipmap | null { return this.mainShadow?.near ?? null; }
   /** What the tile programs read; bound to the shadow of the view being drawn. */
@@ -1019,16 +1019,28 @@ export class TerrainManager {
       },
       get revision() { return revision(); },
     };
+    if (this.cubeConfigured && datum.referenceShape.kind === 'sphere') {
+      const at = { radiusKm: NaN, availableLevel: 0 };
+      source.sampleAlong = (direction, texelKm, out) => {
+        const cube = this.cube?.source;
+        if (!cube) { out.radiusKm = NaN; out.cellKm = 0; return; }
+        cube.radiusAlong(direction, levelFor(texelKm), at);
+        out.radiusKm = at.radiusKm;
+        out.cellKm = 2 * this.bodyRadiusKm / (2 ** at.availableLevel * (cube.manifest.grid.width - 1));
+      };
+    }
     this.solarQuality = config.quality ?? 'high';
     const orbital = this.config.orbitalSolarShadows;
-    this.makeViewShadow = () => {
+    this.makeViewShadow = (following) => {
       const near = new SolarShadowClipmap(source, config, this.floatLinear);
       return new ViewSolarShadow(near, this.cubeConfigured && orbital && orbital.maxAltitudeKm > near.maxAltitudeKm
         ? new SolarShadowClipmap(source, {
           ...config, levels: [{ halfKm: orbital.halfKm, size: orbital.size }], maxAltitudeKm: orbital.maxAltitudeKm,
-        }, this.floatLinear) : null);
+        }, this.floatLinear) : null,
+      following ? levels => new SolarShadowClipmap(source, { ...config, levels: [...levels], maxAltitudeKm: near.maxAltitudeKm }, this.floatLinear) : undefined,
+      following ? ([x, y, z]) => { const p = bodyFixedToGeodetic({ xKm: x * this.bodyRadiusKm, yKm: y * this.bodyRadiusKm, zKm: z * this.bodyRadiusKm }, datum); return source.cellKm!(p.latDeg, p.lonDeg); } : undefined);
     };
-    this.mainShadow = this.makeViewShadow();
+    this.mainShadow = this.makeViewShadow(false);
     // Tile programs keep these uniform objects across altitude tiers and views.
     this.solarMaterialUniforms = createSolarShadowBinding(this.mainShadow.uniforms);
   }
@@ -1073,25 +1085,28 @@ export class TerrainManager {
   /**
    * Every frame, after the cameras are final: refresh each view's clipmap, its uniforms and (when stale) its horizon maps.
    * An additional view has its own clipmap of the same fixed size, so neither view's shadows depend on the other camera.
+   * One frame's build budget goes to the views that are building; a main view that is not drawn waits for the others.
    */
-  updateSolarShadow(frame: SolarShadowFrame, views: readonly SolarShadowFrame[] = []): void {
+  updateSolarShadow(frame: SolarShadowFrame, views: readonly SolarShadowFrame[] = [], mainDrawn = true): void {
     const main = this.mainShadow;
     if (!main) return;
     const now = performance.now(), active = this.solarShadowActive;
     main.setActive(active);
-    main.update(frame, this.bodyRadiusKm, this.glRenderer, 1 + views.length);
+    const waiting = views.filter(view => this.viewShadows.get(view.camera)?.shadow.building ?? true).length;
+    const share = 1 / Math.max(1, waiting + (mainDrawn && main.building ? 1 : 0));
+    main.update(frame, this.bodyRadiusKm, this.glRenderer, mainDrawn || !waiting ? share : 0);
     for (const view of views) {
       let entry = this.viewShadows.get(view.camera);
       if (!entry) {
         if (!active) continue;
-        entry = { shadow: this.makeViewShadow!(), seenAt: now };
+        entry = { shadow: this.makeViewShadow!(true), seenAt: now };
         entry.shadow.setQuality(main.near.quality);
         entry.shadow.setDebug(main.uniforms.debug.value as SolarShadowDebugMode);
         this.viewShadows.set(view.camera, entry);
       }
       entry.seenAt = now;
       entry.shadow.setActive(active);
-      entry.shadow.update(view, this.bodyRadiusKm, this.glRenderer, 1 + views.length);
+      entry.shadow.update(view, this.bodyRadiusKm, this.glRenderer, share);
     }
     for (const [camera, entry] of this.viewShadows) {
       if (active && now - entry.seenAt <= VIEW_SHADOW_RETAIN_MS) continue;
@@ -1122,6 +1137,12 @@ export class TerrainManager {
     return this.solarShadow && this.solarShadowsOn ? this.solarShadow.quality : 'off';
   }
   get solarShadowStatus(): SolarShadowStatus | null { return this.mainShadow?.status ?? null; }
+  /** Diagnostics for the shadow `camera` draws with, over body-fixed directions across its image; null without one. */
+  viewShadowStatus(camera: THREE.Camera | null, directions: readonly [number, number, number][], extent: { halfKm: number; pixelKm: number }): ViewSolarShadowStatus | null {
+    const shadow = camera ? this.viewShadows.get(camera)?.shadow : this.mainShadow;
+    return shadow ? shadow.describe(camera ? 'instrument' : 'main', directions, extent,
+      this.solarMaterialUniforms?.tex0.value === shadow.uniforms.tex0.value) : null;
+  }
   setSolarShadowDebug(mode: SolarShadowDebugMode): void {
     for (const shadow of this.solarShadows()) shadow.setDebug(mode);
     if (this.mainShadow) this.bindShadow(this.mainShadow);

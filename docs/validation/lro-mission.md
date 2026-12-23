@@ -170,8 +170,84 @@ shadow set of the same fixed size, released a few seconds after it closes. With
 no instrument open, images, draw calls, triangles and requests were identical to
 the previous version, with shadows on and off.
 
-The surface tile set of a mission site (`surfaceTiles`) is still selected for the
-main camera only, and is not drawn in instrument views.
+The runs with shadows on in this section raise the shadow build budget from 3 ms
+to 400 ms per frame, so that a settled image is reached quickly under software
+rendering. They compare settled images only. They say nothing about how soon
+shadows arrive, or whether they are right; the next section does.
+
+## Terrain shadows in the instrument view
+
+`node scripts/test-instrument-shadows.mjs http://localhost:5240 OUTPUT` runs at
+the shipped 3 ms budget. Chromium used software rendering (SwiftShader), at two
+to four frames per second. **None of this has been repeated on GPU hardware.**
+
+### Are the shadows right?
+
+The pass at 2010-10-15 22:08:40 UTC crosses the south pole with the Sun about 2°
+high, where the terrain product has samples 13–50 m apart. The main camera was on
+the far side of the Moon. For a 24 × 24 grid of image points, a ray toward the
+Sun was marched through the finest terrain, independently of the shadow map.
+Points where the terrain comes within three solar radii of the Sun's center are
+left out, because the answer there depends on interpolation between samples.
+
+| Feed | Lit points wrong | Shaded points wrong | Full screen | Main view, same ground |
+| --- | --- | --- | --- | --- |
+| WAC | 0 of 141 | 6 of 352 | 10 of 493 | 11 of 493 |
+| NAC Left | 0 of 124 | 0 of 383 | 0 of 510 | 0 of 529 |
+| NAC Right | 0 of 227 | 0 of 198 | 0 of 429 | 0 of 456 |
+
+The wrong points examined lie 1–12 pixels from a shadow edge. Turning shadows on
+took the median brightness of the shaded points to 0 and left that of the lit points
+unchanged, with both default and simulated lighting. In default lighting the mosaic's own
+photographed shadows remain visible when shadows are off.
+
+![Each instrument with shadows off and on in both lighting modes, and its shadow mask](lro-mission/instrument-shadows.webp)
+
+**Limit:** elsewhere the published terrain has samples 6.8 km apart, except in two
+small test areas. A NAC image is 5 km wide, so the relief inside it is not in the
+data and casts no shadow. The panel says so. Finer terrain would have to be built
+and published to change that.
+
+### Do they arrive in time?
+
+A 15 × 15 grid of image points was checked for shadow data every frame.
+
+| At the shipped budget | Before | After |
+| --- | --- | --- |
+| WAC, cold, after 240 frames | 1 of 225 points covered | All covered after 5–17 frames |
+| NAC, 60 s of mission time after settling | 0 of 225 covered | All covered |
+| Full intended detail after a cold seek | Not reached | 24–59 frames, 63–123 ms of build time |
+| 10× playback, lowest coverage in any frame | Not measured | 100% in three WAC and three NAC runs |
+
+The seeks went to 2025-01-15, 2012-09-16 and 2018-04-07, with the main camera on
+the opposite side (its shadows out of range) and nearby (both views building).
+In playback, coverage stays complete but the finest levels lag: 30–55% of points
+had their intended detail at these low frame rates.
+
+### Other scenes
+
+- **Mission site tiles** (`surfaceTiles`): at Dingo Gap on Mars, the site's tiles
+  appear in the feed with the main camera far away, near, or on the other side,
+  and the feed is identical in all three.
+
+  ![Feed over Dingo Gap before and after](lro-mission/instrument-site-tiles.webp)
+- **Bennu** (PolyCam, 2019-03-21 19:27:34 UTC), against rays cast at its drawn
+  mesh: 3 of 360 lit and 5 of 37 shaded points wrong. The feed was identical for
+  every main camera position, including 30 m above the imaged ground, where the
+  main view takes the close-range shadow window. An instrument in orbit uses the
+  whole-body map.
+- **Memory.** Six rounds of three instruments at three times, closing the view after
+  each round: geometry (155), textures (36), imagery (59 MB) and terrain (23 MB)
+  stopped growing by the fourth round. The JavaScript heap rose from 60 to 63 MB.
+  Four catalog changes with an instrument open: the heap was 90 MB after the first
+  LRO load and 91 MB after the second. That check needs a server started with
+  `NODE_ENV=production npx vite --mode production`, because Svelte's development
+  mode keeps every old scene.
+- **No instrument open**: at two places on the Moon, with shadows off and high, the
+  settled main view matched the previous version in every pixel, with the same draw
+  calls, triangles and imagery requests.
+
+Not checked: any GPU, frame rate or smoothness on real hardware.
 
 The [LRO guide](../lro-mission.md) contains the build, acceptance and release
 commands.

@@ -172,6 +172,12 @@
             <span class="warn" title="The Sun is below the local horizon at the image center, so an unlit surface is expected here">Night side · Sun {Math.abs(info.sunElevationDeg).toFixed(0)}° below horizon</span>
           {:else if info.surfaceRefining}
             <span title="Finer terrain or imagery for the current views is still loading">Loading surface detail…</span>
+          {:else if info.terrainShadow === 'building'}
+            <span title="Shadows cast by terrain are still being computed for the ground in this image">Building terrain shadows…</span>
+          {:else if info.terrainShadow === 'partial'}
+            <span class="warn" title="Terrain that could shade the ground in this image is missing or has not loaded, so shadows may be missing">Terrain shadows incomplete</span>
+          {:else if info.terrainShadow === 'source-limited'}
+            <span title="The terrain's height samples are too far apart to hold relief inside this image, so its shadows are missing too. Shadows visible in the imagery were there when it was taken.">Terrain too coarse for shadows here</span>
           {:else}Follows the viewer clock{/if}
         </p>
         {#if comparable}
