@@ -175,18 +175,49 @@ export const ANALYTIC_INVENTORY: CoverageInventory = Object.freeze({ basis: 'ana
  * A streamed source's spans for one object: what is held (usable), and of
  * what its index covers but isn't held, what has actually been asked for
  * (loading) and what hasn't (not loaded).
+ *
+ * With the index's own `readiness`, the index decides wherever it covers,
+ * exactly as the exact availability answer does (it never asks SPICE where
+ * the index says a covering file is pending, absent or failed): so the
+ * timeline and the readout can't disagree because the pool happens to hold
+ * the same time from another file.
  */
 export function archiveSpans(
   held: readonly CoverageInterval[], indexed: readonly CoverageInterval[] | undefined,
   requested: readonly CoverageInterval[] | undefined, extra: Partial<CoverageSpan>,
+  readiness?: (et: number) => 'resident' | 'pending' | 'absent' | 'failed' | 'uncovered',
 ): CoverageSpan[] {
+  const tag = extra.sourceId ? { sourceId: extra.sourceId } : {};
+  if (indexed && readiness) {
+    const cuts = new Set<number>();
+    for (const list of [held, indexed, requested ?? []]) for (const w of list) { cuts.add(w.start); cuts.add(w.end); }
+    const points = [...cuts].sort((x, y) => x - y);
+    const inside = (list: readonly CoverageInterval[], et: number) => list.some(w => et >= w.start && et <= w.end);
+    const out: CoverageSpan[] = [];
+    for (let i = 0; i + 1 < points.length; i++) {
+      const start = points[i], end = points[i + 1], mid = (start + end) / 2;
+      const isHeld = inside(held, mid);
+      let state: CoverageSpanState | null;
+      if (!inside(indexed, mid)) state = isHeld ? 'usable' : null;
+      else {
+        const r = readiness(mid);
+        state = r === 'pending' ? 'loading' : r === 'absent' ? 'not-loaded' : r === 'failed' ? 'failed'
+          : isHeld ? 'usable' : requested && inside(requested, mid) ? 'loading' : 'not-loaded';
+      }
+      if (!state) continue;
+      const last = out[out.length - 1];
+      if (last && last.state === state && last.end >= start) out[out.length - 1] = { ...last, end };
+      else out.push(state === 'usable' ? { ...extra, start, end, state } : { start, end, state, ...tag });
+    }
+    return out;
+  }
   const out: CoverageSpan[] = usableSpans(held, extra);
   if (indexed) {
     const missing = subtractCoverage(indexed, held);
     const loading = requested?.length ? intersectCoverage(missing, requested) : [];
     const idle = loading.length ? subtractCoverage(missing, loading) : missing;
-    for (const w of loading) out.push({ start: w.start, end: w.end, state: 'loading', ...(extra.sourceId ? { sourceId: extra.sourceId } : {}) });
-    for (const w of idle) out.push({ start: w.start, end: w.end, state: 'not-loaded', ...(extra.sourceId ? { sourceId: extra.sourceId } : {}) });
+    for (const w of loading) out.push({ start: w.start, end: w.end, state: 'loading', ...tag });
+    for (const w of idle) out.push({ start: w.start, end: w.end, state: 'not-loaded', ...tag });
   }
   return out.sort((x, y) => x.start - y.start);
 }

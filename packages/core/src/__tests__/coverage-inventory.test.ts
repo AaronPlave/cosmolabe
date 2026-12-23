@@ -78,6 +78,20 @@ describe('model inventories', () => {
     // No request out: nothing reads as loading.
     expect(archiveSpans([], [{ start: 0, end: 5 }], undefined, {}).map(s => s.state)).toEqual(['not-loaded']);
   });
+
+  it('lets the index decide where it covers, as the exact answer does', () => {
+    // The pool holds 0–50 from another file, but the index's own file for 0–50 is
+    // still on its way (or not asked for): the spans follow the index, not the pool.
+    const held = [{ start: 0, end: 50 }];
+    const indexed = [{ start: 0, end: 100 }];
+    const pending = (et: number) => (et < 50 ? 'pending' as const : 'failed' as const);
+    expect(archiveSpans(held, indexed, [{ start: 0, end: 50 }], {}, pending).map(s => [s.start, s.end, s.state]))
+      .toEqual([[0, 50, 'loading'], [50, 100, 'failed']]);
+    const absent = () => 'absent' as const;
+    expect(archiveSpans(held, indexed, undefined, {}, absent).map(s => s.state)).toEqual(['not-loaded']);
+    const resident = () => 'resident' as const;
+    expect(archiveSpans(held, indexed, undefined, {}, resident).map(s => [s.start, s.end, s.state])).toEqual([[0, 50, 'usable'], [50, 100, 'not-loaded']]);
+  });
 });
 
 describe('subtractCoverage', () => {
