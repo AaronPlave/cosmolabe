@@ -2309,8 +2309,11 @@ export class UniverseRenderer {
       for (const bm of this.bodyMeshes.values()) bm.beginSurfaceView(view.camera);
       // Archive comparison must show the independent surface and basemap.
       view.render(this.renderer, this.scene, () => {
-        this.renderSurfaceTiles(view.camera, null);
-        if (view.pointing !== 'acquisition') this.observationProjections.renderInstrument(this.renderer, view.camera, this.bodyMeshes.values());
+        // The main view's order: projections onto the surface share its depth, before the
+        // site tile pass clears depth and redraws it in its own camera-relative range.
+        const projections = view.pointing !== 'acquisition';
+        if (projections) this.observationProjections.renderInstrument(this.renderer, view.camera, this.bodyMeshes.values());
+        this.renderSurfaceTiles(view.camera, null, projections);
       });
     } finally {
       // A failed feed must also restore the main camera's surface state.
@@ -5262,8 +5265,14 @@ export class UniverseRenderer {
   /**
    * Draw the mission-site tiles over the surface `camera` has just drawn. `main` adds the main view's own overlays;
    * an instrument passes null, inside `beginSurfaceView` / `endSurfaceView`, so the tiles shown are the ones it sees.
+   * `instrumentProjections`: drape the instrument's observation projections on the tiles too, inside its viewport.
+   *
+   * The pass moves `camera` to the origin with its own near/far and puts the site transforms and grid origin in
+   * camera-relative form. All of that is restored on every exit, a failed draw included: the instrument pass shares
+   * this camera state with what it draws next, and the main view with the rest of its frame.
    */
-  private renderSurfaceTiles(camera: THREE.PerspectiveCamera, main: { instrumentOnly: boolean; drawSolarOptics: boolean } | null): void {
+  private renderSurfaceTiles(camera: THREE.PerspectiveCamera, main: { instrumentOnly: boolean; drawSolarOptics: boolean } | null,
+    instrumentProjections = false): void {
     let hasVisibleTiles = false;
     let minTileDist = Infinity;
     let maxTileDist = 0;
@@ -5287,11 +5296,12 @@ export class UniverseRenderer {
       }
     }
 
-    if (hasVisibleTiles) {
-      const savedPos = camera.position.clone();
-      const savedNear = camera.near;
-      const savedFar = camera.far;
-
+    if (!hasVisibleTiles) return;
+    const savedPos = camera.position.clone();
+    const savedNear = camera.near;
+    const savedFar = camera.far;
+    let gridRelative = false;
+    try {
       // Tight near/far for full depth precision on small surface geometry
       camera.near = Math.max(1e-10, Math.min(savedNear, minTileDist * 0.01));
       camera.far = Math.max(maxTileDist * 10, minTileDist * 1000);
@@ -5312,7 +5322,8 @@ export class UniverseRenderer {
 
       // Rebuild proven foreground planetary relief in this pass's logarithmic/CRR
       // depth space. Only terrain beyond the nearest site envelope is cleared;
-      // close ridges must still hide distant reconstructed pixels.
+      // close ridges must still hide distant reconstructed pixels. Anything drawn
+      // after this pass with the restored camera must not depth-test against it.
       this.renderer.clearDepth();
       const foreground: THREE.Mesh[] = [];
       for (const bm of this.bodyMeshes.values()) {
@@ -5328,17 +5339,24 @@ export class UniverseRenderer {
       this.siteForegroundDepth.update(foreground, savedPos, Infinity, savedPos);
       this.renderer.render(this.siteForegroundDepth.scene, camera);
       this.renderSurfaceTileHoldouts(camera, savedPos, !main);
-      if (main) for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(savedPos);
+      if (main) {
+        gridRelative = true;
+        for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(savedPos);
+      }
       this.renderer.render(this.tileScene, camera);
       if (main) {
+        gridRelative = false;
         for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(null);
         this.surfaceRasters.render(this.renderer, camera, this.bodyMeshes.values(), true, savedPos);
         if (!main.instrumentOnly) this.observationProjections.render(this.renderer, camera, this.bodyMeshes.values(), true, savedPos);
         this.geographicVectors.render(this.renderer, camera, this.bodyMeshes.values(), true, savedPos);
         if (main.drawSolarOptics) this.sunGlareEffect?.captureOccluders(this.tileScene, camera, savedPos);
+      } else if (instrumentProjections) {
+        // The same site drape the main view gets, in this pass's depth, kept inside the instrument's viewport.
+        this.observationProjections.renderInstrumentOverlay(this.renderer, camera, this.bodyMeshes.values(), savedPos);
       }
-
-      // Restore camera
+    } finally {
+      if (gridRelative) for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(null);
       camera.position.copy(savedPos);
       camera.near = savedNear;
       camera.far = savedFar;
