@@ -111,6 +111,11 @@ describe('reconcileOps', () => {
   it('re-furnishes the suffix behind an inserted kernel', () => {
     expect(reconcileOps(['a', 'c', 'd'], ['a', 'b', 'c'], order)).toEqual({ unload: ['d', 'c'], furnish: ['b', 'c'] });
   });
+  it('leaves other kinds of kernel alone: they never compete for an answer', () => {
+    const kind = (n: string) => (n === 'd' ? 'CK' : 'SPK');
+    expect(reconcileOps(['a', 'c', 'd'], ['a', 'b', 'c', 'd'], order, kind)).toEqual({ unload: ['c'], furnish: ['b', 'c'] });
+    expect(reconcileOps(['a', 'd'], ['a', 'b', 'c', 'd'], order, kind)).toEqual({ unload: [], furnish: ['b', 'c'] });
+  });
 });
 
 /** A fake CSPICE pool recording furnish order, with a SPICE-like "later wins" lookup. */
@@ -124,11 +129,11 @@ class FakePool {
   unload(name: string) {
     this.loaded = this.loaded.filter((n) => n !== name);
   }
-  /** Which file answers at `et`: the last loaded whose coverage contains it. */
-  answer(m: KernelManifest, et: number): string | null {
+  /** Which file of a kind answers at `et`: the last loaded whose coverage contains it. */
+  answer(m: KernelManifest, et: number, kind: 'SPK' | 'CK'): string | null {
     for (let i = this.loaded.length - 1; i >= 0; i--) {
       const k = m.kernels.find((x) => x.name === this.loaded[i])!;
-      if (k.coverage?.some(([s, e]) => et >= s && et <= e)) return k.name;
+      if (k.kind === kind && k.coverage?.some(([s, e]) => et >= s && et <= e)) return k.name;
     }
     return null;
   }
@@ -165,15 +170,18 @@ describe('KernelResidency', () => {
           await Promise.resolve();
           await Promise.resolve();
           r.commit();
-          // Invariant: always a subsequence of canonical order.
-          const orders = pool.loaded.map((n) => m.kernels.find((k) => k.name === n)!.order);
-          expect(orders).toEqual([...orders].sort((a, b) => a - b));
-          expect(pool.loaded).toEqual(r.loaded);
+          // Invariant: always canonical order among kernels of one kind.
+          const held = pool.loaded.map((n) => m.kernels.find((k) => k.name === n)!);
+          for (const kind of new Set(held.map((k) => k.kind))) {
+            const orders = held.filter((k) => k.kind === kind).map((k) => k.order);
+            expect(orders).toEqual([...orders].sort((a, b) => a - b));
+          }
+          expect(held.sort((a, b) => a.order - b.order).map((k) => k.name)).toEqual(r.loaded);
           if (r.readiness(epoch).status === 'ready') break;
         }
         expect(r.readiness(epoch).status).toBe('ready');
         for (const probe of [epoch, epoch - DAY / 4, epoch + DAY / 4]) {
-          expect(pool.answer(m, probe)).toBe(eager.answer(m, probe));
+          for (const kind of ['SPK', 'CK'] as const) expect(pool.answer(m, probe, kind)).toBe(eager.answer(m, probe, kind));
         }
       }
       r.dispose();

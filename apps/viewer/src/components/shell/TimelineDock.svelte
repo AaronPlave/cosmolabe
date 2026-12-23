@@ -149,7 +149,10 @@
         start: timelineFraction(r.start), end: timelineFraction(r.end), state: r.state,
         title: `${{ ready: 'Positions resident', loading: 'Positions loading', absent: 'Positions not resident', failed: 'Position kernels failed' }[r.state]} · ${etToUtcString(r.start)} – ${etToUtcString(r.end)}`,
       })),
-      attitudeGaps: src.attitudeGaps(vs.scrubMin, vs.scrubMax).map(([a, b]) => ({ start: timelineFraction(a), end: timelineFraction(b) })),
+      attitudeGaps: src.attitudeGaps(vs.scrubMin, vs.scrubMax).map(([a, b]) => ({
+        start: timelineFraction(a), end: timelineFraction(b),
+        title: `No pointing data for ${src.pointingOf ?? 'the spacecraft'} · ${etToUtcString(a)} – ${etToUtcString(b)}`,
+      })),
     };
   });
   const requestedFraction = $derived(vs.kernelRequestedEt == null ? null : timelineFraction(vs.kernelRequestedEt));
@@ -1165,6 +1168,7 @@
     span: currentRange,
     baseSpan: baseRange,
     chosen: vs.rangeChoice,
+    baseIsMission: vs.scrubBaseIsMission,
     extent: currentRange > 0 ? extentText(etToUtcString(vs.scrubMin), etToUtcString(vs.scrubMax), currentRange) : '',
     fitOptions,
     overview: overviewOn,

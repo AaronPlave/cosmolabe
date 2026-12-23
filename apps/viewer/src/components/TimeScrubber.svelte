@@ -56,7 +56,7 @@
      */
     buffer?: {
       ranges: readonly { start: number; end: number; state: 'ready' | 'loading' | 'absent' | 'failed'; title: string }[];
-      attitudeGaps: readonly { start: number; end: number }[];
+      attitudeGaps: readonly { start: number; end: number; title: string }[];
     } | null;
     /** The held seek, updated independently of the kernel buffer ranges. */
     requestedFraction?: number | null;

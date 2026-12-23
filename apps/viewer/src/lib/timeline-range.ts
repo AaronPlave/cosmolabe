@@ -61,10 +61,14 @@ export function spanWords(seconds: number): string {
   return `${fmt(s / 31556952)} yr`;
 }
 
-/** The range control's name for a window: the preset, "Mission", or the span. */
-export function rangeName(span: number, baseSpan: number, chosen: number | null = null): string {
+/**
+ * The range control's name for a window: the preset, "Mission" (or "Full
+ * range" when the base range is plain data coverage, not a mission's
+ * extent), or the span.
+ */
+export function rangeName(span: number, baseSpan: number, chosen: number | null = null, baseIsMission = true): string {
   const active = activeRange(span, baseSpan, chosen);
-  if (active === 'mission') return 'Mission';
+  if (active === 'mission') return baseIsMission ? 'Mission' : 'Full range';
   if (active) return RANGE_PRESETS.find(p => p.id === active)!.label;
   return spanWords(span);
 }

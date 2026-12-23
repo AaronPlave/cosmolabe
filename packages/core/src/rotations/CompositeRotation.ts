@@ -1,3 +1,4 @@
+import { intersectCoverage, StateUnavailableError, type StateAvailability } from '../availability.js';
 import type { FrameRegistry } from '../frames/FrameRegistry.js';
 import { mat3Mul, mat3ToQuat, quatToMat3 } from '../frames/mat3.js';
 import type { InertialFrameName, Quaternion, RotationModel } from './RotationModel.js';
@@ -66,6 +67,28 @@ export class CompositeRotation implements RotationModel {
     const first = this.arcs[0]!;
     const last = this.arcs[this.arcs.length - 1]!;
     return et < first.startTime ? first.rotation : last.rotation;
+  }
+
+  /**
+   * The answer of the model in effect, so a gap, a fallback frame and their
+   * reasons are the same inside an arc as outside one. Coverage stops at the
+   * arc's bounds: another model answers beyond them.
+   */
+  availabilityAt(et: number): StateAvailability {
+    const model = this.rotationFor(et);
+    const declared = model.availabilityAt?.(et);
+    if (declared) {
+      const arc = this.arcs.find(a => et >= a.startTime && et <= a.endTime);
+      if (!declared.available || !declared.coverage || !arc) return declared;
+      return { ...declared, coverage: intersectCoverage(declared.coverage, [{ start: arc.startTime, end: arc.endTime }]) };
+    }
+    try {
+      return model.rotationAt(et).every(Number.isFinite) ? { available: true, epoch: et }
+        : { available: false, epoch: et, message: 'Rotation model returned a non-finite attitude.' };
+    } catch (err) {
+      return err instanceof StateUnavailableError ? err.availability
+        : { available: false, epoch: et, reason: 'error', message: err instanceof Error ? err.message : String(err) };
+    }
   }
 
   rotationAt(et: number): Quaternion {

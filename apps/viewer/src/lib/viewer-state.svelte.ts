@@ -184,6 +184,8 @@ export const vs = $state({
   followPlayhead: true,
   /** The named range last chosen, seconds; cleared by a manual zoom (#344). */
   rangeChoice: null as number | null,
+  /** The base range is a mission's extent, not plain data coverage or a range grown by going outside it. */
+  scrubBaseIsMission: false,
 
   // UI
   /** Scene graph is built — bodies exist, but their models and textures may not
@@ -335,7 +337,9 @@ export function setAssetsReady(v: boolean, summary: InitialAssetsSummary | null 
 /** What the timeline reads from a streamed scene's kernel pool. */
 export interface KernelBufferSource {
   buffer(start: number, end: number): readonly { start: number; end: number; state: 'ready' | 'loading' | 'absent' | 'failed' }[];
+  /** Where the spacecraft named by `pointingOf` has no pointing. */
   attitudeGaps(start: number, end: number): readonly (readonly [number, number])[];
+  readonly pointingOf?: string;
   /** Whether the playback pool can answer exactly at `et` (the clock may be shown there). */
   ready(et: number): boolean;
 }
@@ -563,7 +567,7 @@ export function endLoad() {
 
 function initScrubberRange() {
   if (!_universe) return;
-  const range = _universe.getTimeRange();
+  const extent = _universe.getTimelineExtent(), range = extent && [extent.start, extent.end];
   let min: number, max: number;
   if (range) {
     const span = range[1] - range[0];
@@ -583,6 +587,7 @@ function initScrubberRange() {
   vs.scrubBaseMin = min;
   vs.scrubBaseMax = max;
   vs.followPlayhead = true;
+  vs.scrubBaseIsMission = !!extent && extent.source !== 'coverage';
 }
 
 function syncTimeState() {
@@ -2381,7 +2386,7 @@ export function syncBodies(universe: Universe) {
   const allBodies = universe.getAllBodies();
   vs.bodies = allBodies.map(b => ({
     name: b.name,
-    visible: true,
+    visible: !b.startsHidden,
     classification: b.classification,
     role: catalogObjectRole(b),
     parentName: b.parentName,
@@ -2411,6 +2416,7 @@ export function extendTimelineBase(min: number, max: number) {
   const whole = vs.scrubMin === vs.scrubBaseMin && vs.scrubMax === vs.scrubBaseMax;
   vs.scrubBaseMin = Math.min(vs.scrubBaseMin, min - pad);
   vs.scrubBaseMax = Math.max(vs.scrubBaseMax, max + pad);
+  vs.scrubBaseIsMission = false;
   if (whole) {
     vs.scrubMin = vs.scrubBaseMin;
     vs.scrubMax = vs.scrubBaseMax;

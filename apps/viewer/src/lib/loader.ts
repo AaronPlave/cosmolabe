@@ -25,7 +25,7 @@ import {
 // only the bundler knows where that asset lands.
 import { createHeritageSpice, kernelNameFromUrl, type HeritageSpice } from '@cosmolabe/frames';
 import cspiceWasmUrl from 'cspice-wasm/wasm/cspice.wasm?url';
-import { UniverseRenderer, SpiceCacheWorker, ScreenshotPlugin, VideoRecordPlugin, OrbitalInfoPlugin, captureFrameDataUrl } from '@cosmolabe/three';
+import { UniverseRenderer, TrajectoryCacheWorker, ScreenshotPlugin, VideoRecordPlugin, OrbitalInfoPlugin, captureFrameDataUrl } from '@cosmolabe/three';
 import { streamedAcquisitionGeometry } from './streamed-acquisition';
 import { setSceneAcquisitionGeometry, type SceneAcquisitionGeometry } from './observation-geometry';
 import { GeometrySearchWorker, setVirtualImageryWorkerFactory, type GeometrySearchScope, type KernelSource } from '@cosmolabe/three';
@@ -74,11 +74,16 @@ import { categorizeFiles, resolveCatalogOrder, rememberLocalFilePath } from './l
 import { workspace } from './workspace.svelte';
 import type { MissionPluginRegistration } from '@cosmolabe/three';
 import { installScenePlugins } from './mission-plugins';
-import { guardStreamedAttitude, viewpointNeedsAttitude } from './streamed-attitude';
+import { guardStreamedAttitude, pointedCraft, pointingStructure, viewpointNeedsAttitude } from './streamed-attitude';
 import { KernelStreaming, TRAIL_CACHE_MARGIN, fetchManifest, readStreamingConfig } from './kernel-streaming';
 import { StreamedAnalysisPlan, type StreamedScope } from './streamed-analysis';
 import { StreamedProfileSampler } from './streamed-profiles';
 import { etToIso } from './camera-view-io';
+import {
+  SETTLE_FRAMES, beginStartupRecord, markStartupSettled, markStartupStage, noteGlobeMap, noteRenderContext,
+  reportPreviousStartup, startupDiagnosticsEnabled, watchContextLoss,
+} from './startup-diagnostics';
+import { DEVICE_BUDGET_OPTION, deviceBudget } from './device-budget-option';
 
 /**
  * What an embedding host adds to every scene (`embed.ts`): asset locations
@@ -118,7 +123,10 @@ function rememberKernelFrames(buffer: ArrayBuffer): void {
 }
 let universe: Universe | null = null;
 let renderer: UniverseRenderer | null = null;
-let cacheWorker: SpiceCacheWorker | null = null;
+let cacheWorker: TrajectoryCacheWorker | null = null;
+
+// Opt-in (`?diagnostics=startup`): say how far the load before a reload got.
+reportPreviousStartup();
 /** The scene's kernel streaming, when its catalog opts in (#440). */
 let streaming: KernelStreaming | null = null;
 /** A streamed scene's analysis plan: working sets from the full manifest, not the playback pool. */
@@ -168,6 +176,10 @@ export async function acquireStreamedStateTransform(from: string, to: string, et
   return worker.runScoped(scope, signal ? AbortSignal.any([lifetime, signal]) : lifetime,
     handle => handle.stateTransform(from, to, et));
 }
+/**
+ * Whether the cache worker holds every kernel the main thread does. A worker
+ * not started yet will read the whole list when it starts, so it counts.
+ */
 let cacheWorkerSynchronized = Promise.resolve(false);
 let cacheWorkerMissingDroppedKernels = false;
 let pendingUserKernelDrop = Promise.resolve();
@@ -315,6 +327,7 @@ const TEST_MODE =
 const profileLoad = typeof location !== 'undefined' && new URLSearchParams(location.search).has('profileLoad');
 function recordLoadDuration(stage: string, start: number): void {
   if (profileLoad) performance.measure(`Scene load: ${stage}`, { start, end: performance.now() });
+  markStartupStage(stage);
 }
 
 async function fetchWithProgress(
@@ -621,9 +634,12 @@ function attachStreaming(): void {
     return true;
   };
   // The timeline's buffer strip reads the pool; it re-reads when told.
+  const craft = pointedCraft(u.getAllBodies(), stream.config.attitude);
   setKernelBuffer({
     buffer: (a, b) => stream.buffer(a, b),
-    attitudeGaps: (a, b) => stream.attitudeGaps(a, b),
+    // The craft's own pointing: the frame its body is drawn in, not its arrays'.
+    attitudeGaps: (a, b) => stream.attitudeGaps(pointingStructure(craft), a, b),
+    pointingOf: craft?.name,
     ready: (et) => stream.isReady(et),
   });
   const syncRequestedTime = () => {
@@ -823,14 +839,21 @@ function startSceneWorkers(): void {
   if (TEST_MODE || workerKernels(furnished).length === 0) return;
 
   try {
-    cacheWorker = new SpiceCacheWorker(new SpiceCacheRelayWorker(), hooks.cspiceWasmUrl);
-    const worker = cacheWorker;
-    cacheWorkerSynchronized = currentWorkerKernels()
-      .then((sources) => worker.loadKernels(sources))
-      .then(() => true, (err) => {
-        console.warn('[Cosmolabe] Cache worker kernel loading failed:', err);
-        return false;
-      });
+    // Demand-driven (#88): no worker, and no second CSPICE heap, until a
+    // trajectory actually asks for a cache. On a constrained device it is
+    // also released once idle and rebuilt by the next build.
+    // Tagged with this scene's record: a worker that outlives its scene (a
+    // furnish finishing after a switch) cannot write into the next record.
+    const recordId = startupRecordId;
+    cacheWorker = new TrajectoryCacheWorker({
+      createWorker: () => new SpiceCacheRelayWorker(),
+      wasmUrl: hooks.cspiceWasmUrl,
+      kernels: () => currentWorkerKernels(),
+      idleTimeoutMs: deviceBudget.trajectoryWorkerIdleMs,
+      onActivity: ({ phase, kernels, reason }) => markStartupStage(
+        `trajectory worker ${phase}${kernels !== undefined ? ` (${kernels} kernels)` : ''}${reason ? `: ${reason}` : ''}`, {}, recordId),
+    });
+    cacheWorkerSynchronized = Promise.resolve(true);
     // Lazy: nothing is spawned until a search actually runs, and the same
     // kernel list is replayed whenever the geometry worker is rebuilt after a
     // cancellation that had to terminate it.
@@ -847,6 +870,67 @@ function startSceneWorkers(): void {
   }
 }
 
+/** Context-loss watch is per canvas, which outlives scenes. */
+const diagnosedCanvases = new WeakSet<HTMLCanvasElement>();
+/** The opt-in startup record of the load in progress; stale scenes write nothing into it. */
+let startupRecordId = 0;
+/** Whether the scene about to be built already has a record (a catalog URL load begins one early). */
+let sceneRecordBegun = false;
+
+/** Begin the opt-in startup record for the next scene. */
+function beginSceneRecord(catalog: string): void {
+  startupRecordId = beginStartupRecord(catalog, {
+    tier: deviceBudget.tier,
+    devicePixelRatio: typeof window === 'undefined' ? 1 : window.devicePixelRatio,
+    userAgent: typeof navigator === 'undefined' ? '' : navigator.userAgent,
+  });
+  sceneRecordBegun = true;
+}
+
+/**
+ * Feed the opt-in startup record (#88): the ratio, drawing buffer and WebGL
+ * context the renderer got, each globe map it uploads or frees, how its
+ * initial assets progress, and whether it then settled: assets ready, no
+ * on-demand map loading, and `SETTLE_FRAMES` frames actually drawn (WebGL draw
+ * calls, not animation callbacks) since. Everything is tagged with this load's
+ * record, so a scene torn down mid-load cannot mark the next one settled.
+ */
+function trackStartupSettling(r: UniverseRenderer, canvas: HTMLCanvasElement, id: number): void {
+  const gl = r.renderer.getContext();
+  noteRenderContext({
+    renderPixelRatio: r.renderer.getPixelRatio(),
+    drawingBuffer: [canvas.width, canvas.height],
+    context: { ...(gl.getContextAttributes() ?? {}), maxTextureSize: gl.getParameter(gl.MAX_TEXTURE_SIZE) },
+  }, id);
+  markStartupStage('scene started', {}, id);
+  if (!diagnosedCanvases.has(canvas)) {
+    diagnosedCanvases.add(canvas);
+    watchContextLoss(canvas);
+  }
+  r.events.on('resource:activity', activity => noteGlobeMap(activity, id));
+  let quarter = 0;
+  r.events.on('assets:progress', ({ total, settled }) => {
+    const reached = total > 0 ? Math.floor((4 * settled) / total) : 0;
+    if (reached > quarter && reached < 4) {
+      quarter = reached;
+      markStartupStage(`initial assets ${settled}/${total}`, {}, id);
+    }
+  });
+  void r.waitForInitialAssets().then(() => {
+    markStartupStage('assets ready', {}, id);
+    let quietSince: number | null = null;
+    const tick = () => {
+      if (renderer !== r) return;
+      const frame = r.renderer.info.render.frame;
+      if (r.pendingGlobeMapLoads > 0) quietSince = null;
+      else quietSince ??= frame;
+      if (quietSince !== null && frame - quietSince >= SETTLE_FRAMES) markStartupSettled(id);
+      else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
 function initScene(
   canvas: HTMLCanvasElement,
   catalogs: Record<string, unknown>[],
@@ -855,6 +939,9 @@ function initScene(
   modelFiles?: Map<string, string>,
   geographicCatalogs?: readonly PreparedGeographicCatalog[],
 ) {
+  // Every scene gets its own record; a local-file load has not begun one.
+  if (!sceneRecordBegun) beginSceneRecord('Local files');
+  sceneRecordBegun = false;
   // Nothing to clean up here: the scene that was up was torn down before its
   // SPICE instance was replaced (`teardownScene`), which is the only way in.
   // The home screen's backdrop shares this canvas; a scene takes it over.
@@ -928,6 +1015,7 @@ function initScene(
     trajectoryOptions: { trailDuration: 86400 * 30 },
     minBodyPixels: 0,
     antialias: !TEST_MODE,
+    deviceBudget: DEVICE_BUDGET_OPTION,
     cacheWorker: cacheWorker ?? undefined,
     // A streamed scene rebuilds trails whenever kernels change: bake only
     // around the clock so a rebuild stays short (#440).
@@ -1014,6 +1102,7 @@ function initScene(
   // The epoch the catalog asked for, before the clock is allowed to run.
   const catalogEt = universe.time;
   renderer.start();
+  if (startupDiagnosticsEnabled()) trackStartupSettling(renderer, canvas, startupRecordId);
 
   if (TEST_MODE) {
     // `start()` plays at real-time rate, so without this the captured epoch is
@@ -1141,6 +1230,8 @@ export async function loadCatalogUrl(canvas: HTMLCanvasElement, entryUrl: string
   // catalog graph is what knows the kernel byte total, so the bar sits at zero
   // for the moment it takes to fetch and then gets its phase weights.
   beginLoad('Fetching catalog', { catalog: name });
+  beginSceneRecord(name);
+  const recordId = startupRecordId;
 
   try {
     const graph = await loadCatalogFromUrl(entryUrl, fetcher);
@@ -1185,6 +1276,9 @@ export async function loadCatalogUrl(canvas: HTMLCanvasElement, entryUrl: string
     initScene(canvas, graph.catalogs.map(c => c.json as Record<string, unknown>), dataFiles, undefined, undefined, geographicCatalogs);
     attachStreaming();
   } catch (err) {
+    // Its record stays as the report of where it died; the next scene starts its own.
+    markStartupStage(`load failed: ${(err instanceof Error ? err.message : String(err)).slice(0, 160)}`, {}, recordId);
+    if (startupRecordId === recordId) sceneRecordBegun = false;
     // A load that dies mid-way (missing catalog, a kernel the scene can't do
     // without) must not leave the bar sitting at whatever fraction it reached.
     // Close it and let the error surface. The home screen comes back, which
@@ -1391,25 +1485,20 @@ async function syncWorkersWithDroppedKernels(added: readonly FurnishedKernel[]):
   }
 
   if (!worker) return false;
-  const ready = cacheWorkerSynchronized;
-  cacheWorkerSynchronized = (async () => {
-    if (!await ready || cacheWorker !== worker) return false;
-    try {
-      await worker.loadKernels(
-        await Promise.all(
-          forWorkers.map(async ({ source }) =>
-            'url' in source
-              ? source.url
-              : { name: source.file.name, data: await source.file.arrayBuffer() },
-          ),
-        ),
-      );
-      return true;
-    } catch (err) {
-      console.warn('[Cosmolabe] Cache worker did not take the dropped kernels:', err);
-      return false;
-    }
-  })();
+  // Called now, synchronously after the main thread furnished these: whether
+  // a worker is running is decided here, so a worker that starts later reads
+  // them with its complete list and is never given them twice. The worker
+  // keeps successive drops in call order itself.
+  cacheWorkerSynchronized = worker.appendKernels(() => Promise.all(
+    forWorkers.map(async ({ source }) =>
+      'url' in source
+        ? source.url
+        : { name: source.file.name, data: await source.file.arrayBuffer() },
+    ),
+  )).catch((err: unknown) => {
+    console.warn('[Cosmolabe] Cache worker did not take the dropped kernels:', err);
+    return false;
+  });
   return await cacheWorkerSynchronized && !cacheWorkerMissingDroppedKernels;
 }
 
@@ -1531,15 +1620,14 @@ export function getSpice(): HeritageSpice | null {
 }
 
 /**
- * The SPICE worker backing the scene, when there is one.
+ * The trajectory-cache worker backing the scene, when there is one.
  *
- * It exists for the trajectory caches, but its SPICE instance has the same
- * kernels furnished as the main thread's — so it is also where a geometry-event
- * search runs, which is the only way a long search leaves the viewer usable.
- * Null in TEST_MODE and for a catalog with no kernels; callers fall back to the
- * main thread.
+ * It starts its SPICE instance only when a cache is built (#88), so having one
+ * does not mean a second heap is resident: see `TrajectoryCacheWorker.started`.
+ * Null in TEST_MODE and for a catalog with no kernels; trails then sample on
+ * the main thread.
  */
-export function getCacheWorker(): SpiceCacheWorker | null {
+export function getCacheWorker(): TrajectoryCacheWorker | null {
   return cacheWorker;
 }
 

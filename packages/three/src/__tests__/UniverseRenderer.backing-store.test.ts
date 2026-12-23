@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UniverseRenderer } from '../UniverseRenderer.js';
+import { CONSTRAINED_DEVICE_BUDGET, STANDARD_DEVICE_BUDGET, type DeviceBudget } from '../DeviceBudget.js';
 
-function harness(dpr: number) {
+function harness(dpr: number, deviceBudget: DeviceBudget = STANDARD_DEVICE_BUDGET, css = { width: 1280, height: 800 }) {
   vi.stubGlobal('window', { devicePixelRatio: dpr });
-  const canvas = { clientWidth: 1280, clientHeight: 800, width: 1280 * dpr, height: 800 * dpr };
+  const canvas = { clientWidth: css.width, clientHeight: css.height, width: css.width * dpr, height: css.height * dpr };
   const renderer = {
     domElement: canvas,
     getPixelRatio: () => dpr,
@@ -15,6 +16,7 @@ function harness(dpr: number) {
   };
   const state = Object.assign(Object.create(UniverseRenderer.prototype), {
     renderer,
+    deviceBudget,
     bloomEffect: { setSize: vi.fn() },
     _devicePixelBox: null,
   }) as {
@@ -69,5 +71,26 @@ describe('UniverseRenderer backing-store observations (#350)', () => {
     vi.stubGlobal('window', { devicePixelRatio: 1.2495 });
     state._syncBackingStore();
     expect(canvas.width).toBe(Math.round(1281 * 1.2495));
+  });
+
+  it('holds a phone to the budgeted ratio through rotation and resize (#88)', () => {
+    // iPhone 12 mini: 375 × 812 CSS pixels at a native ratio of 3.
+    const { canvas, renderer, state } = harness(3, CONSTRAINED_DEVICE_BUDGET, { width: 375, height: 812 });
+    state._syncBackingStore();
+    expect(renderer.getPixelRatio()).toBe(2);
+    expect([canvas.width, canvas.height]).toEqual([750, 1624]);
+
+    canvas.clientWidth = 812; canvas.clientHeight = 375;
+    state._syncBackingStore();
+    expect(renderer.getPixelRatio()).toBe(2);
+    expect([canvas.width, canvas.height]).toEqual([1624, 750]);
+  });
+
+  it('ignores a device-pixel observation made at the native ratio once the ratio is capped', () => {
+    const { canvas, state } = harness(3, CONSTRAINED_DEVICE_BUDGET, { width: 375, height: 812 });
+    // The observer reports the native box (1125 × 2436); the buffer must not adopt it.
+    state._devicePixelBox = { pixels: { inlineSize: 1125, blockSize: 2436 }, cssWidth: 375, cssHeight: 812, dpr: 3 };
+    state._syncBackingStore();
+    expect([canvas.width, canvas.height]).toEqual([750, 1624]);
   });
 });

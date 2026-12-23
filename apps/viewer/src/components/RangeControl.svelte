@@ -8,6 +8,8 @@
     extent?: string;
     /** The preset span last chosen, seconds; a manual zoom clears it. */
     chosen?: number | null;
+    /** The base range is a mission's extent, not plain data coverage: names it "Mission" rather than "Full range". */
+    baseIsMission?: boolean;
     /** Framing presets offered under the named ranges. */
     fitOptions?: readonly { label: string; onSelect: () => void }[];
     /** The mission overview strip along the track; omitted where it has no toggle. */
@@ -40,12 +42,12 @@
   }
 
   let {
-    span, baseSpan, extent = '', chosen = null, variant = 'inline', fitOptions = [],
+    span, baseSpan, extent = '', chosen = null, baseIsMission = true, variant = 'inline', fitOptions = [],
     overview, onOverviewChange, follow, onFollowChange, onRecenter, onSetZoom, onResetZoom,
   }: Props = $props();
 
   let open = $state(false);
-  const name = $derived(rangeName(span, baseSpan, chosen));
+  const name = $derived(rangeName(span, baseSpan, chosen, baseIsMission));
   const active = $derived(activeRange(span, baseSpan, chosen));
   const presets = $derived(availablePresets(baseSpan));
 
@@ -75,7 +77,7 @@
           </button>
         {/each}
         <button class="zoom-preset" role="menuitemradio" aria-checked={active === 'mission'} onclick={() => choose(onResetZoom)}>
-          <span>Mission</span>{#if active === 'mission'}<Check size={12} />{/if}
+          <span>{baseIsMission ? 'Mission' : 'Full range'}</span>{#if active === 'mission'}<Check size={12} />{/if}
         </button>
         {#if fitOptions.length}
           <div class="border-t border-border mt-0.5 pt-0.5">
