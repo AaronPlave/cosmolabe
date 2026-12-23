@@ -40,6 +40,8 @@
     windowEnd: number;
     /** The clock, ET. */
     et: number;
+    /** The time the clock is holding for, while a streamed seek loads; drawn dashed at the overview's own scale. */
+    requestedEt?: number | null;
     /** The narrowest window, seconds. */
     minSpan: number;
     /** Show a new window (viewport navigation only). */
@@ -56,7 +58,7 @@
     onTip?: (tip: OverviewTip | null) => void;
   }
 
-  let { input, windowStart, windowEnd, et, minSpan, onWindow, onZoom, onPan, onSeek, onSeekCancel, onTip }: Props = $props();
+  let { input, windowStart, windowEnd, et, requestedEt = null, minSpan, onWindow, onZoom, onPan, onSeek, onSeekCancel, onTip }: Props = $props();
 
   let width = $state(0);
   let plot = $state<HTMLDivElement>();
@@ -112,26 +114,29 @@
     return { start: { left: sl, width: Math.max(EDGE_IN, sr - sl) }, end: { left: Math.min(el, w - EDGE_IN), width: Math.max(EDGE_IN, er - el) } };
   });
   const playhead = $derived(frac(et));
+  const requested = $derived(requestedEt == null ? null : frac(requestedEt));
 
   // ── Gestures ──
   const SLOP = 3;
   type Mode = 'pan' | 'start' | 'end' | 'pending' | 'range' | 'seek';
-  let drag = $state<{ id: number; mode: Mode; x: number; fromEt: number; window: { start: number; end: number }; moved: boolean; offset: number } | null>(null);
-  const etAt = (clientX: number) => {
-    const r = plot!.getBoundingClientRect();
-    return input.start + clamp01((clientX - r.left) / Math.max(1, r.width)) * span;
-  };
+  // A gesture keeps the plot's mapping from its press: nothing that moves
+  // or resizes during the drag changes what a pointer x means.
+  let drag = $state<{ id: number; mode: Mode; x: number; fromEt: number; window: { start: number; end: number }; moved: boolean; offset: number; rect: { left: number; width: number } } | null>(null);
+  const etAt = (clientX: number, rect: { left: number; width: number } = drag?.rect ?? plot!.getBoundingClientRect()) =>
+    input.start + clamp01((clientX - rect.left) / Math.max(1, rect.width)) * span;
   function down(e: PointerEvent) {
     if (e.button !== 0 || !plot || !(span > 0)) return;
     const target = e.target as Element;
     const mode: Mode = target.closest('.mo-grip') && onSeek ? 'seek'
       : target.closest('[data-edge="start"]') ? 'start' : target.closest('[data-edge="end"]') ? 'end'
       : target.closest('.mo-brush-hit') ? 'pan' : 'pending';
-    const fromEt = etAt(e.clientX);
+    const r = plot.getBoundingClientRect();
+    const rect = { left: r.left, width: r.width };
+    const fromEt = etAt(e.clientX, rect);
     // An edge keeps the pointer's offset from it: the edge moves with the
     // pointer from where it is, not to the pointer.
     const offset = mode === 'start' ? windowStart - fromEt : mode === 'end' ? windowEnd - fromEt : 0;
-    drag = { id: e.pointerId, mode, x: e.clientX, fromEt, window: { start: windowStart, end: windowEnd }, moved: false, offset };
+    drag = { id: e.pointerId, mode, x: e.clientX, fromEt, window: { start: windowStart, end: windowEnd }, moved: false, offset, rect };
     tip(null);
     plot.setPointerCapture(e.pointerId);
     e.preventDefault();
@@ -155,7 +160,7 @@
     if (!drag || drag.id !== e.pointerId) return;
     const d = drag;
     finish(e);
-    if (d.mode === 'seek' && !d.moved) onSeek?.(etAt(e.clientX));
+    if (d.mode === 'seek' && !d.moved) onSeek?.(etAt(e.clientX, d.rect));
     const click = d.mode === 'pending' || (d.mode === 'pan' && !d.moved);
     if (!click) return;
     // A click: centre the window there (outside it); a second click on the
@@ -339,6 +344,9 @@
     <div class="mo-axis" style="top:{layout.axis.top}px; height:{layout.axis.h}px" aria-hidden="true">
       <span>{stamp(input.start, span)}</span><span>{stamp(input.end, span)}</span>
     </div>
+    {#if requested != null && requested >= 0 && requested <= 1}
+      <div class="mo-requested" style="left:{requested * 100}%; height:{layout.axis.top}px" aria-hidden="true"></div>
+    {/if}
     {#if playhead >= 0 && playhead <= 1}
       <div class="mo-playhead" style="left:{playhead * 100}%; height:{layout.axis.top}px"></div>
       {#if onSeek}<div class="mo-grip" style="left:{playhead * 100}%" title="Drag to move the time"><span class="mo-knob"></span></div>{/if}
@@ -410,4 +418,5 @@
   .mo-edge[data-edge="end"]::after { left: 0; transform: translateX(calc(3px - 50%)); }
   .mo-plot:has(.mo-brush-hit:hover, .mo-brush-hit:focus-visible, .mo-edge:hover) .mo-edge::after, .mo-plot.dragging:not(.seeking) .mo-edge::after { opacity: 1; }
   .mo-edge.whole::after { opacity: 0 !important; }
+  .mo-requested { position: absolute; top: 0; width: 0; border-left: 2px dashed rgba(170, 190, 255, 0.9); transform: translateX(-1px); pointer-events: none; z-index: 4; }
 </style>

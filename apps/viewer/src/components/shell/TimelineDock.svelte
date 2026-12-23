@@ -1304,8 +1304,11 @@
     <SelectedEventInspector event={inspector.event} x={inspector.x} bottom={inspector.bottom} />
   {/if}
   {#if expanded && overviewOn}
-    <div style="--tl-gutter: {axis.left}px; --tl-axis: {axis.width}px;">
-      <MissionOverview input={overviewInput} windowStart={vs.scrubMin} windowEnd={vs.scrubMax} et={vs.et}
+    <!-- Full width, independent of the detail axis below: its own domain,
+         its own geometry (#344 re-review). Only the ruler and the tracks
+         share an x mapping. -->
+    <div class="overview-wrap">
+      <MissionOverview input={overviewInput} windowStart={vs.scrubMin} windowEnd={vs.scrubMax} et={vs.et} requestedEt={vs.kernelRequestedEt}
         minSpan={MIN_WINDOW_SECONDS} onWindow={onOverviewWindow} onZoom={onOverviewZoom} onPan={onOverviewPan}
         onSeek={onOverviewSeek} onSeekCancel={onOverviewSeekCancel} onTip={t => { hoverTip = t; }} />
     </div>
@@ -1388,7 +1391,7 @@
         buffer={kernelBuffer}
         ruler={rulerWindow}
         onReadinessTip={t => { hoverTip = t; }}
-        {requestedFraction}
+        requestedFraction={lines ? null : requestedFraction}
         {nowFraction}
         bands={familyCount <= MAX_BANDS ? Math.max(1, familyCount) : 1}
         dense={familyCount > MAX_BANDS}
@@ -1520,6 +1523,16 @@
         <div
           class="axis-line ghost"
           style="left: {lines.left + hoverFraction * lines.width}px; top: {lines.top}px; height: {lines.bottom - lines.top}px"
+        ></div>
+      {/if}
+      <!-- The requested time, while the clock holds for data: one dashed
+           line from the ruler through every row (and on the overview, at its
+           own scale), from the same held seek the clock reports. Gone when
+           the seek is shown, cancelled or superseded. -->
+      {#if requestedFraction != null && inWindow(requestedFraction)}
+        <div
+          class="axis-line requested"
+          style="left: {lines.left + requestedFraction * lines.width}px; top: {lines.top}px; height: {lines.bottom - lines.top}px"
         ></div>
       {/if}
       {#if inWindow(currentFraction)}
@@ -1693,9 +1706,15 @@
   /* Desktop, expanded: two rows on the dock's grid. The gutter is the label
      column below; the rail sizes to the clock. Each row centres on its own
      content, so the controls and clock line up with the track itself. */
+  /* Every column has a stable width: the rail's range and clock have fixed
+     slots, so a new duration, unit or time never moves the axis (#344
+     re-review: the axis, and everything measured from it, must not jitter). */
+  .overview-wrap {
+    padding: 0 12px;
+  }
   .transport.gridded {
     display: grid;
-    grid-template-columns: clamp(284px, 22cqw, 340px) minmax(0, 1fr) auto;
+    grid-template-columns: clamp(284px, 22cqw, 340px) minmax(0, 1fr) max-content;
     grid-template-areas: 'controls track clock';
     column-gap: 0;
   }
@@ -1711,6 +1730,10 @@
   .transport.gridded .transport-rail {
     grid-area: clock;
     padding-left: 10px;
+  }
+  .transport.gridded :global(.current-time) {
+    min-width: 24ch;
+    text-align: right;
   }
   /* Tracks ends the controls column, before the axis. */
   .transport-add {
@@ -1752,6 +1775,10 @@
     width: 1px;
     background: var(--color-text-secondary);
     opacity: 0.6;
+  }
+  .axis-line.requested {
+    width: 0;
+    border-left: 2px dashed rgba(170, 190, 255, 0.9);
   }
   .axis-line.playhead {
     width: 2px;

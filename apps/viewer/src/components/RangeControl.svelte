@@ -121,7 +121,8 @@
   }
   /* A fixed slot: "Mission", "Day" or "3 hr 20 min" never resizes the
      axis beside it. The full extent is in the title and the menu. */
-  :global(.range-btn.inline) {
+  :global(.range-btn.inline),
+  :global(.range-btn.caption) {
     flex: none;
     width: 11ch;
   }
@@ -131,6 +132,7 @@
     text-overflow: ellipsis;
   }
   :global(.range-btn.caption) {
+    justify-content: flex-end;
     padding: 0 6px;
     font-size: var(--text-xs);
     color: var(--color-text-muted);
