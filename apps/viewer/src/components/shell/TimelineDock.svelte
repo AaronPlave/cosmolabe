@@ -18,7 +18,7 @@
    * the scene; the profiles stay configured.
    */
   import {
-    vs, togglePlay, reverse, faster, slower,
+    vs, togglePlay, setTimeRate,
     stepForward, stepBackward, scrubTo, scrubToEt, zoomScrubberBy, cancelScrub, setTime,
     resetScrubberZoom, setZoomDuration, etToUtcString,
     setScrubberWindow, panScrubberBy, getRenderer, previewObservationSelection,
@@ -40,7 +40,7 @@
   import EventLane from './EventLane.svelte';
   import PluginTrackLane from './PluginTrackLane.svelte';
   import SourceTrackLane from './SourceTrackLane.svelte';
-  import type { TimeInterval } from '@cosmolabe/three';
+  import { TimeController, rateLabel, type TimeInterval } from '@cosmolabe/three';
   import {
     loadedObservations, matchesObservation, observationControl, observationKey, observationReplayLabel, observationUtc,
     type LoadedObservation,
@@ -79,8 +79,8 @@
     eventCalloutLines, eventContainsTime, eventLaneTitle, eventTimelineFractions,
   } from '../../lib/event-query';
   import {
-    ChevronsLeft, ChevronLeft, Rewind, Play, Pause,
-    ChevronRight, ChevronsRight, ChevronUp, ChevronDown,
+    ChevronLeft, Play, Pause, ArrowLeft, ArrowRight, Check,
+    ChevronRight, ChevronUp, ChevronDown,
   } from 'lucide-svelte';
   import TimeScrubber from '../TimeScrubber.svelte';
   import * as Popover from '$lib/components/ui/popover';
@@ -1185,6 +1185,18 @@
   let controlsWidth = $state(0);
   const TOUCH_BTN = 34;
   let speedOpen = $state(false);
+  // The supported rates, from the clock's own tiers: each speed once, its
+  // direction set apart (#344 re-review: pick a speed, don't cycle to it).
+  const SPEEDS = TimeController.rateTiers.filter(r => r > 0);
+  const speedText = $derived(rateLabel(Math.abs(vs.rate)));
+  function chooseSpeed(speed: number) {
+    setTimeRate(vs.rate < 0 ? -speed : speed);
+    if (!vs.playing) setPlaying(true);
+    speedOpen = false;
+  }
+  function setDirection(sign: 1 | -1) {
+    if ((vs.rate < 0 ? -1 : 1) !== sign) setTimeRate(-vs.rate || sign);
+  }
   let trackManager = $state<ReturnType<typeof TimelineTrackManager>>();
   const clockRoom = $derived.by(() => {
     // Collapsed on a desktop the axis comes first: the clock drops its
@@ -1342,17 +1354,27 @@
              button of fixed width labelled with the rate, with a chevron. A
              phone's collapsed bar keeps play alone. -->
         <Popover.Root bind:open={speedOpen}>
-          <Popover.Trigger class="speed-btn" aria-label="Playback speed {vs.rateText}: slower, reverse, faster" title="Speed and direction (Up, Down, R)">
-            <span class="speed-text">{vs.rateText}</span><ChevronDown size={12} />
+          <!-- The closed trigger shows the direction and the whole rate, in a
+               slot wide enough for every supported rate: a new rate never
+               truncates or moves the timeline. -->
+          <Popover.Trigger class="speed-btn" aria-label="Playback speed {speedText}, {vs.rate < 0 ? 'reverse' : 'forward'}: choose speed and direction" title="Speed and direction (Up, Down, R)">
+            {#if vs.rate < 0}<ArrowLeft size={12} strokeWidth={1.75} />{:else}<ArrowRight size={12} strokeWidth={1.75} />{/if}
+            <span class="speed-text">{speedText}</span><ChevronDown size={12} />
           </Popover.Trigger>
           <Popover.Portal>
-            <Popover.Content side="top" sideOffset={8} class="w-auto p-1">
-              <div class="flex items-center gap-px" role="group" aria-label="Playback speed">
-                <button class="tl-btn" onclick={slower} title="Slower (Down)" aria-label="Slower"><ChevronsLeft size={14} /></button>
-                <button class="tl-btn" onclick={reverse} title="Reverse (R)" aria-label="Reverse"><Rewind fill="currentColor" size={13} /></button>
-                <span class="ui-readout min-w-16 text-center text-text-secondary">{vs.rateText}</span>
-                <button class="tl-btn" onclick={faster} title="Faster (Up)" aria-label="Faster"><ChevronsRight size={14} /></button>
+            <Popover.Content side="top" sideOffset={8} class="speed-menu w-44 p-1">
+              <div class="speed-dir" role="radiogroup" aria-label="Direction">
+                <button role="radio" aria-checked={vs.rate >= 0} class:on={vs.rate >= 0} onclick={() => setDirection(1)}><ArrowRight size={12} strokeWidth={1.75} />Forward</button>
+                <button role="radio" aria-checked={vs.rate < 0} class:on={vs.rate < 0} onclick={() => setDirection(-1)}><ArrowLeft size={12} strokeWidth={1.75} />Reverse</button>
               </div>
+              <div role="menu" aria-label="Playback speed">
+                {#each SPEEDS as s (s)}
+                  <button role="menuitemradio" aria-checked={Math.abs(vs.rate) === s} class="speed-item" class:on={Math.abs(vs.rate) === s} onclick={() => chooseSpeed(s)}>
+                    <span class="speed-check">{#if Math.abs(vs.rate) === s}<Check size={12} />{/if}</span>{rateLabel(s)}
+                  </button>
+                {/each}
+              </div>
+              <p class="speed-keys">Up and Down step the speed, R reverses.</p>
             </Popover.Content>
           </Popover.Portal>
         </Popover.Root>
@@ -1859,7 +1881,8 @@
     align-items: center;
     justify-content: space-between;
     gap: 2px;
-    width: 10ch;
+    /* Wide enough for every supported rate ("1 day/s"), the arrow and chevron. */
+    width: calc(8ch + 34px);
     height: 24px;
     padding: 0 4px 0 6px;
     border: 1px solid var(--color-chrome-divider);
@@ -1876,7 +1899,16 @@
   :global(.speed-btn:active) { transform: translateY(1px); }
   :global(.speed-btn[data-state='open']) { background: var(--color-control-hover); color: var(--color-text-primary); border-color: var(--color-chrome-border); }
   :global(.speed-btn:focus-visible) { outline: 2px solid var(--color-accent); outline-offset: 1px; }
-  :global(.speed-btn .speed-text) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  :global(.speed-btn .speed-text) { flex: 1; text-align: left; white-space: nowrap; }
+  :global(.speed-menu .speed-dir) { display: flex; gap: 2px; padding: 2px; margin-bottom: 4px; border: 1px solid var(--color-chrome-border); border-radius: 5px; background: var(--color-surface-1); }
+  :global(.speed-menu .speed-dir button) { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 3px 6px; border-radius: 3px; color: var(--color-text-secondary); font-size: var(--text-label); }
+  :global(.speed-menu .speed-dir button:hover) { background: var(--color-control-hover); }
+  :global(.speed-menu .speed-dir button.on) { background: var(--color-surface-3); color: var(--color-text-primary); }
+  :global(.speed-menu .speed-item) { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 8px; border-radius: 3px; color: var(--color-text-secondary); font-family: var(--font-mono); font-size: var(--text-label); font-variant-numeric: tabular-nums; text-align: left; }
+  :global(.speed-menu .speed-item:hover), :global(.speed-menu .speed-item:focus-visible) { background: var(--color-control-hover); color: var(--color-text-primary); outline: none; }
+  :global(.speed-menu .speed-item.on) { color: var(--color-text-primary); }
+  :global(.speed-menu .speed-check) { display: inline-flex; width: 12px; }
+  :global(.speed-menu .speed-keys) { margin: 4px 0 0; padding: 4px 8px 2px; border-top: 1px solid var(--color-chrome-divider); color: var(--color-text-muted); font-size: var(--text-metadata); }
   :global(.current-time.compact-current) {
     font-size: 12px;
     min-width: 0;
