@@ -136,6 +136,16 @@
   :global(.range-btn.caption) {
     justify-content: flex-end;
   }
+  /* Beside the collapsed scrubber the axis comes first: no inset padding or
+     border, and a narrower slot on a phone (the full name is in the title
+     and the menu). */
+  :global(.range-btn.inline) {
+    padding: 0 2px;
+    border-width: 0;
+  }
+  @media (max-width: 480px) {
+    :global(.range-btn.inline) { width: 8ch; }
+  }
   .range-name {
     color: var(--color-text-secondary);
   }

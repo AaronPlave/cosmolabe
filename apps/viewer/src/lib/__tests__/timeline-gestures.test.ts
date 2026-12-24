@@ -8,7 +8,7 @@ vi.mock('../viewer-state.svelte', async (importOriginal) => ({
   cancelScrub: (et: number | undefined) => cancelScrub(et),
 }));
 
-const { timeline, timelineSurface, wheelIntent, wheelGesture, wheelPixels, wheelZoomFactor, hoverTarget, eventKey, ghostEt, profileRowHeight, clockLines, TL_HEAD_PX } =
+const { timeline, timelineSurface, wheelIntent, wheelGesture, wheelPixels, wheelZoomFactor, hoverTarget, eventKey, ghostEt, profileRowHeight, clockLines, TL_HEAD_PX, windowForJump } =
   await import('../timeline.svelte');
 const { vs, panScrubberBy, setScrubberWindow, zoomScrubberBy } = await import('../viewer-state.svelte');
 
@@ -556,5 +556,16 @@ describe('stacked rows', () => {
     expect(profileRowHeight(false, false)).toBeGreaterThan(TL_HEAD_PX + 24);
     expect(profileRowHeight(true, false) - profileRowHeight(false, false))
       .toBe(profileRowHeight(true, true) - profileRowHeight(false, true));
+  });
+});
+
+describe('a jump to an overview event (#344, Follow off)', () => {
+  it('leaves the window alone when the time is already in view', () => {
+    expect(windowForJump(50, 0, 100)).toBeNull();
+    expect(windowForJump(100, 0, 100)).toBeNull();
+  });
+  it('moves the window, same span, centred on a time outside it', () => {
+    expect(windowForJump(1000, 0, 100)).toEqual({ start: 950, end: 1050 });
+    expect(windowForJump(-300, 0, 100)).toEqual({ start: -350, end: -250 });
   });
 });

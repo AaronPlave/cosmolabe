@@ -717,3 +717,15 @@ export function chooseTimelineRecord(trackId: string, recordId: string): boolean
 export function timelineTimestamp(et: number): string {
   return etToUtcString(et);
 }
+
+/**
+ * The detail window after a deliberate jump to `et` (an overview event):
+ * unchanged when `et` is already in view; otherwise the same span, centred
+ * on `et`, so the playhead lands on screen. Follow is not turned on: only
+ * this jump moves the window (#344, Aaron's choice on Dec 24).
+ */
+export function windowForJump(et: number, start: number, end: number): { start: number; end: number } | null {
+  if (!(end > start) || (et >= start && et <= end)) return null;
+  const half = (end - start) / 2;
+  return { start: et - half, end: et + half };
+}

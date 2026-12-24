@@ -48,8 +48,10 @@ export type CkResolution =
 
 /** SPICE frame classes (frinfo): inertial and PCK body-fixed. */
 export const INERTIAL_FRAME_CLASS = 1;
+/** SPICE frame class of a PCK body-fixed frame (IAU_SATURN): orientation from the PCK's rotation elements. */
+export const PCK_FRAME_CLASS = 2;
 const INERTIAL = INERTIAL_FRAME_CLASS;
-const PCK = 2;
+const PCK = PCK_FRAME_CLASS;
 const CK = 3;
 
 /** Resolve `frame`'s CK structure from the pool's frame definitions. */

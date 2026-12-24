@@ -55,13 +55,15 @@
     onPan: (seconds: number) => void;
     /** Seek (the grip only), through the shared scrub path. */
     onSeek?: (et: number) => void;
+    /** A deliberate jump to an event's exact time (click or Enter on its tick or label). */
+    onJump?: (et: number) => void;
     /** A seek drag was cancelled. */
     onSeekCancel?: () => void;
     /** The hover readout, drawn by the dock in the shared callout. */
     onTip?: (tip: OverviewTip | null) => void;
   }
 
-  let { input, windowStart, windowEnd, et, requestedEt = null, minSpan, onWindow, onZoom, onPan, onSeek, onSeekCancel, onTip }: Props = $props();
+  let { input, windowStart, windowEnd, et, requestedEt = null, minSpan, onWindow, onZoom, onPan, onSeek, onJump, onSeekCancel, onTip }: Props = $props();
 
   let width = $state(0);
   let plot = $state<HTMLDivElement>();
@@ -181,7 +183,7 @@
     if (d.mode === 'seek' && !d.moved) onSeek?.(etAt(e.clientX, d.rect));
     if (d.mode === 'seek') tip(null);
     // A click on an event or its label seeks to that record's exact time.
-    if (d.mode === 'event' && !d.moved && d.eventEt != null) { onSeek?.(d.eventEt); return; }
+    if (d.mode === 'event' && !d.moved && d.eventEt != null) { (onJump ?? onSeek)?.(d.eventEt); return; }
     const click = d.mode === 'pending' || (d.mode === 'pan' && !d.moved);
     if (!click) return;
     // A click: centre the window there (outside it); a second click on the
@@ -360,7 +362,7 @@
           aria-label="{t.label}, {etToUtcString(t.et)}: go to this time"
           onfocus={() => tip({ title: t.label, lines: [etToUtcString(t.et)], x: (plot?.getBoundingClientRect().left ?? 0) + t.x * width, y: (plot?.getBoundingClientRect().top ?? 0) - 14 })}
           onblur={() => tip(null)}
-          onclick={(ev) => { if (ev.detail === 0) onSeek?.(t.et); }}>{t.short}</button>{/each}
+          onclick={(ev) => { if (ev.detail === 0) (onJump ?? onSeek)?.(t.et); }}>{t.short}</button>{/each}
       </div>
     {/if}
     <!-- Outside the window the plot dims; text stays readable above it. -->

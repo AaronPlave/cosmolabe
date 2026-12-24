@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { CoverageInventory, Universe } from '@cosmolabe/core';
-import { channelBands, toPixels, bandText, primaryText, exactText, bandDetail, detailLines, exactAt, CoverageCache, ExactCache, bandAt } from '../source-coverage';
+import { STATE_LABELS, channelBands, toPixels, bandText, primaryText, exactText, bandDetail, detailLines, exactAt, CoverageCache, ExactCache, bandAt } from '../source-coverage';
 
 const inv = (spans: CoverageInventory['spans'], basis: CoverageInventory['basis'] = 'complete'): CoverageInventory => ({ basis, revision: 'r', spans });
 
@@ -95,7 +95,7 @@ describe('readouts', () => {
     expect(exactText(ok, { start: 0, end: 1, state: 'analytic' })).toBe('Analytic, always available');
     // Statements about the scene come only from the exact answer.
     const lines = detailLines(ok, undefined, { start: 0, end: 1, state: 'undetermined' }, undefined).join(' ');
-    expect(lines).toMatch(/Position: Loaded/);
+    expect(lines).toMatch(/Position: Evaluates here, coverage not declared/);
     expect(lines).toMatch(/no attitude model/);
     expect(lines).not.toMatch(/not placed/);
     expect(bandAt([{ start: 0, end: 5, state: 'gap' }], 3)?.state).toBe('gap');
@@ -145,5 +145,45 @@ describe('analytic models and shared exact reads', () => {
     cache.get(u, 'Cassini', 100, 'r2');
     expect(reads).toBe(3);
     expect(a?.attitude).toMatchObject({ available: false, reason: 'not-loaded' });
+  });
+});
+
+describe('states the browser pass could not reach (#344)', () => {
+  it('names a declared range "Expected coverage"', () => {
+    const b = channelBands(inv([{ start: 0, end: 10, state: 'usable' }], 'bounds'), 0, 10);
+    expect(b.map(x => x.state)).toEqual(['declared']);
+    expect(bandText(b[0]!)).toBe('Expected coverage');
+    expect(STATE_LABELS.declared).toBe('Expected coverage');
+  });
+
+  it('says where the scene shows a fallback frame, on the band and the readout', () => {
+    const withRest: CoverageInventory = { ...inv([{ start: 0, end: 10, state: 'usable' }], 'complete'), fallbackFrame: 'J2000' };
+    const b = channelBands(withRest, 0, 20);
+    expect(b.map(x => x.state)).toEqual(['usable', 'gap']);
+    expect(b[1]!.message).toMatch(/fallback frame J2000/);
+    expect(exactAt(withRest, 15, { streaming: false })?.message).toMatch(/fallback frame J2000/);
+    expect(exactText({ available: true, fallbackFrame: 'J2000' })).toBe('Fallback frame J2000');
+  });
+
+  it('names a missing centre and its own state', () => {
+    const centres: Record<string, CoverageInventory> = { Saturn: inv([{ start: 0, end: 50, state: 'not-loaded' }, { start: 50, end: 100, state: 'usable' }], 'declared') };
+    const ctx = { streaming: true, center: 'Saturn', inventoryOf: (n: string) => centres[n] ?? null };
+    const own = inv([{ start: 0, end: 100, state: 'usable' }], 'complete');
+    const b = channelBands(own, 0, 100, ctx);
+    expect(b.map(x => [x.start, x.end, x.state, x.centerState])).toEqual([[0, 50, 'dependency', 'not-loaded'], [50, 100, 'usable', undefined]]);
+    expect(bandText(b[0]!)).toBe('Centre missing');
+    expect(b[0]!.message).toBe('Loaded, but its centre here, Saturn, is not loaded.');
+  });
+
+  it('never reads "Loaded" beside an unknown band, and an analytic attitude does not make "Attitude only"', () => {
+    expect(exactText({ available: true }, { start: 0, end: 0, state: 'undetermined' })).toBe('Evaluates here, coverage not declared');
+    expect(primaryText({ available: false, reason: 'not-loaded' }, { available: true }, { start: 0, end: 0, state: 'analytic' })).toBe('Not loaded');
+    expect(primaryText({ available: false, reason: 'not-loaded' }, { available: true }, { start: 0, end: 0, state: 'usable' })).toBe('Attitude only');
+  });
+
+  it('draws no zero-width span as a tick', () => {
+    const b = channelBands(inv([{ start: 0, end: 10, state: 'not-loaded' }, { start: 10, end: 10, state: 'usable' }, { start: 10, end: 20, state: 'not-loaded' }]), 0, 20);
+    expect(b.every(x => x.end > x.start)).toBe(true);
+    expect(b.some(x => x.state === 'usable')).toBe(false);
   });
 });

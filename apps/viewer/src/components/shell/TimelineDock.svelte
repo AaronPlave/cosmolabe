@@ -26,7 +26,7 @@
   } from '../../lib/viewer-state.svelte';
   import { navigatorPosition, nearestAcrossTracks } from '../../lib/timeline-navigator';
   import {
-    timeline, timelineSurface, ghostEt, timelineFraction, clockLines, timelineTimestamp,
+    timeline, timelineSurface, ghostEt, timelineFraction, clockLines, timelineTimestamp, windowForJump,
     eventKey, eventHoverTargets, focusTrack, registerTimelineNavigator, registerRecordChooser, chooseTimelineRecord, profileRowHeight, selectTimelineInterval,
     type ProfileEventTick, type TimelineGestureOptions,
   } from '../../lib/timeline.svelte';
@@ -1181,6 +1181,14 @@
   // same held clock and requested time in a streamed scene, the same cancel.
   let overviewSeek: number | undefined;
   function onOverviewSeek(et: number) { overviewSeek = scrubToEt(et); }
+  // A click on an overview event is a jump: seek there, and when that time
+  // is outside the detail window, move the window to it (Follow stays as it
+  // is; nothing else starts moving the window).
+  function onOverviewJump(et: number) {
+    const w = windowForJump(et, vs.scrubMin, vs.scrubMax);
+    if (w) setScrubberWindow(w.start, w.end);
+    overviewSeek = scrubToEt(et);
+  }
   function onOverviewSeekCancel() { cancelScrub(overviewSeek); overviewSeek = undefined; }
   // Its wheel zooms and pans the same window as the ruler, by the same rule.
   function onOverviewZoom(factor: number, anchorEt: number) { if (zoomScrubberBy(factor, anchorEt)) detachTimelineFollow(); }
@@ -1357,7 +1365,7 @@
     <div class="overview-wrap">
       <MissionOverview input={overviewInput} windowStart={vs.scrubMin} windowEnd={vs.scrubMax} et={vs.et} requestedEt={vs.kernelRequestedEt}
         minSpan={MIN_WINDOW_SECONDS} onWindow={onOverviewWindow} onZoom={onOverviewZoom} onPan={onOverviewPan}
-        onSeek={onOverviewSeek} onSeekCancel={onOverviewSeekCancel} onTip={t => { hoverTip = t; }} />
+        onSeek={onOverviewSeek} onJump={onOverviewJump} onSeekCancel={onOverviewSeekCancel} onTip={t => { hoverTip = t; }} />
     </div>
   {/if}
   <!-- The transport. Collapsed, one row: play, axis, clock — the wrapped
@@ -1602,13 +1610,14 @@
         ></div>
       {/if}
       {#if inWindow(currentFraction)}
-        <!-- One playhead, with a forgiving grab target along its whole
-             length: grabbing it anywhere (ruler, rows or the chrome between
-             them) scrubs, data ready or a seek still pending. -->
+        <!-- One playhead. Its forgiving grab target covers the ruler only:
+             over the rows, a mark under the line (a cluster badge) stays
+             clickable, and the surface still scrubs from a press near the
+             line on a plot. -->
         <div
           class="axis-line playhead"
           style="left: {lines.left + currentFraction * lines.width}px; top: {lines.top}px; height: {lines.bottom - lines.top}px"
-        ><div class="playhead-grab" data-tl-playhead title="Drag to scrub"></div></div>
+        ><div class="playhead-grab" data-tl-playhead title="Drag to scrub" style="height: {Math.max(0, lines.lanesTop - lines.top)}px"></div></div>
       {/if}
     {/if}
   {/if}
@@ -1876,7 +1885,6 @@
   .playhead-grab {
     position: absolute;
     top: 0;
-    bottom: 0;
     left: 50%;
     width: 14px;
     transform: translateX(-50%);

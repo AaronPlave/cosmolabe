@@ -160,6 +160,7 @@ describe('SpiceRotation coverage inventory', () => {
   // Just enough of an engine: frame metadata, and kernel sources naming one CK.
   const engine = (ck: { start: number; end: number }[] = []) => ({
     frameInfo: (name: string) => name === 'J2000' ? { id: 1, center: 0, frameClass: 1, classId: 1 }
+      : name === 'IAU_SATURN' ? { id: 10016, center: 699, frameClass: 2, classId: 699 }
       : name === 'SC_BUS' ? { id: -9000, center: -9, frameClass: 3, classId: -9000 } : null,
     ckSources: (id: number) => (id === -9000 && ck.length ? [{ kernel: 'bus.bc', coverage: ck }] : []),
     spkSourceIndex: () => new Map(),
@@ -174,5 +175,8 @@ describe('SpiceRotation coverage inventory', () => {
   });
   it('treats an inertial frame as analytic', () => {
     expect(new SpiceRotation(engine(), 'J2000', 'ECLIPJ2000').coverageInventory().basis).toBe('analytic');
+  });
+  it('treats a PCK body-fixed frame as analytic, never coverage unknown', () => {
+    expect(new SpiceRotation(engine(), 'IAU_SATURN', 'J2000').coverageInventory().basis).toBe('analytic');
   });
 });

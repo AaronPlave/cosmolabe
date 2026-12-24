@@ -109,7 +109,7 @@
   });
   // Which time the readout answers for, said in its details.
   const whenLine = $derived(`At ${etToUtcString(et)} (${inspected != null ? 'the time under the pointer' : 'the playhead'})`);
-  const combined = $derived(!body ? 'Nothing tracked' : !inventory ? 'No such body' : primaryText(exact?.position ?? null, exact ? exact.attitude : null));
+  const combined = $derived(!body ? 'Nothing tracked' : !inventory ? 'No such body' : primaryText(exact?.position ?? null, exact ? exact.attitude : null, atA));
   const fullDetail = $derived(!inventory ? [] : [`${body}`, whenLine, ...detailLines(exact?.position ?? null, exact ? exact.attitude : null, atP, atA)]);
   /** A readout worth drawing the eye: anything but plain loaded or analytic data. */
   const exceptional = (text: string) => /^(Load failed|Loading|Not loaded|Centre missing|No data|Coverage unknown|Fallback)/.test(text);

@@ -190,7 +190,9 @@ export function channelBands(inv: CoverageInventory | null | undefined, start: n
     at = Math.max(at, b.end);
   }
   if (end > at) out.push({ ...rest, start: at, end });
-  return clipExistence(splitByCenter(out, ctx), ctx, start, end).map(b => withFallback(b, inv));
+  // A zero-width span (two files' touching ends) is no stretch of time:
+  // never drawn as a 1 px tick.
+  return clipExistence(splitByCenter(out, ctx), ctx, start, end).filter(b => b.end > b.start).map(b => withFallback(b, inv));
 }
 
 /** Loaded stretches whose active centre holds nothing are drawn as a dependency, as `exactAt` reads them. */
@@ -366,7 +368,11 @@ export function exactText(x: ExactChannel | null | undefined, band?: Band | null
   if (!x) return 'Not checked';
   if (x.available) {
     if (x.fallbackFrame) return `Fallback frame ${x.fallbackFrame}`;
-    return band?.state === 'analytic' ? STATE_LABELS.analytic : STATE_LABELS.usable;
+    if (band?.state === 'analytic') return STATE_LABELS.analytic;
+    // Evaluated here, but the model declares no coverage: say both, so the
+    // readout never reads "Loaded" beside a "Coverage unknown" band.
+    if (band?.state === 'undetermined') return 'Evaluates here, coverage not declared';
+    return STATE_LABELS.usable;
   }
   switch (x.reason) {
     case 'pending': return STATE_LABELS.loading;
@@ -383,11 +389,13 @@ export function exactText(x: ExactChannel | null | undefined, band?: Band | null
  * is undefined when the body has no attitude model, which differs from
  * attitude being unavailable.
  */
-export function primaryText(p: ExactChannel | null, a: ExactChannel | null | undefined): string {
+export function primaryText(p: ExactChannel | null, a: ExactChannel | null | undefined, attitudeBand?: Band | null): string {
   if (!p) return 'Coverage unknown';
   if (p.available && a?.available) return 'Position + attitude';
   if (p.available) return a === undefined ? 'Position · no attitude model' : 'Position only';
-  if (a?.available) return 'Attitude only';
+  // An analytic rotation is always available: it says nothing about data, so
+  // the summary is the position's own state, not "Attitude only".
+  if (a?.available && attitudeBand?.state !== 'analytic') return 'Attitude only';
   return exactText(p);
 }
 
