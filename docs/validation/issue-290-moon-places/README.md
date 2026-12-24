@@ -16,7 +16,9 @@ Chromium with software WebGL, 2026-12-24, dev server with hosted kernels. Frame 
 - **Load.** From navigation to a searchable index: 4.5 s for Clipper and 6.4–6.6 s for Cassini. The names' share, first request to last response, was 0.7 s and 1.0 s on a local server.
 - **Errors.** No page or console errors. With `europa-001.geojson` returning 404, the scene loads, the other three moons stay searchable and Places reports the failed file.
 - **Fly and Jump also reach** Rhea (Obatala), Ganymede, Callisto, Io, Iapetus, Tethys and Mimas.
-- **Not covered:** typing in the Places panel's own search box, label stability while the camera moves, and hardware rendering. Titan's label set changed once while settling at 1,500 km.
+- **Places panel search** finds and selects Pwyll, Xanadu and Salih on their own bodies.
+- **Label stability.** Sweeping the view 10° at 3,000 km, no name on Europa or Titan disappeared and came back.
+- **Not covered:** hardware rendering.
 
 Enceladus craters, drawn map minus Gazetteer point:
 
