@@ -185,6 +185,50 @@ describe('Cassini archive projection eligibility', () => {
       expect(observation.groups[0]?.image?.acquisition).toMatchObject({ cameraToTarget: [1, 0, 0, 0] });
     });
 
+    describe('choosing the body', () => {
+      const signal = new AbortController().signal;
+      const sky = { ...enceladus, target: 'Sky', surfaceTargets: ['Enceladus', 'Iapetus'] };
+      /** Which bodies each solution finds in view. The refined one covers Enceladus alone. */
+      const solutions = (nominalHits: string[], refinedHit: boolean) => {
+        const base = refinedSetup(() => Response.json(source));
+        const solve = base.geometry.queryGeometry;
+        const solved: string[] = [];
+        base.geometry.queryGeometry = async (query, s, pool) => {
+          const result = await solve(query, s, pool);
+          solved.push(`${pool ? 'refined ' : ''}${query.request.target}`);
+          const intersects = pool ? refinedHit : nominalHits.includes(query.request.target);
+          return { ...result, footprint: { coverage: { kind: 'unavailable' }, illumination: undefined, intersects } };
+        };
+        return { ...base, solved };
+      };
+
+      it('takes a body that only the refined pointing finds in view', async () => {
+        const { provider, renderer } = solutions([], true);
+        const details = await provider.inspect(sky, signal);
+        expect(details).toMatchObject({ surfaceTarget: 'Enceladus', availability: { surface: 'image' } });
+        const observation = renderer.getObservation(await materializeArchiveObservation(renderer, provider, sky, details, signal))!;
+        expect(observation.groups[0]!.image!.acquisition).toMatchObject({ frame: 'IAU_ENCELADUS', derivation: expect.stringContaining('USGS test network') });
+      });
+
+      it('passes over a body that the refined pointing misses, for another in view', async () => {
+        const { provider, solved } = solutions(['Enceladus', 'Iapetus'], false);
+        expect(await provider.inspect(sky, signal)).toMatchObject({ surfaceTarget: 'Iapetus', availability: { surface: 'image' } });
+        // Each body once, and the refined source only for the body it covers.
+        expect(solved.sort()).toEqual(['Enceladus', 'Iapetus', 'refined Enceladus']);
+        // The intended body gives way too, when it is not in view after all.
+        expect((await solutions(['Enceladus', 'Iapetus'], false).provider.inspect({ ...sky, target: 'Enceladus' }, signal)).surfaceTarget).toBe('Iapetus');
+      });
+
+      it('leaves it a photo when the refined pointing misses the only body', async () => {
+        const { provider } = solutions(['Enceladus'], false);
+        const details = await provider.inspect({ ...sky, surfaceTargets: ['Enceladus'] }, signal);
+        expect(details.surfaceTarget).toBeUndefined();
+        expect(details.availability).toMatchObject({ surface: 'none', projectionReason: expect.stringContaining('the field of view misses it') });
+        const own = await solutions(['Enceladus'], false).provider.inspect(enceladus, signal);
+        expect(own.availability).toMatchObject({ surface: 'none', projectionReason: 'The instrument field of view has no surface intercept.' });
+      });
+    });
+
     it('keeps the refined boresight on its surface point, and its limb aim off the body', () => {
       const boresight = (q: readonly number[]) => mat3Vec(quatToMat3(q as [number, number, number, number]), [0, 0, 1]);
       const miss = (from: readonly number[], d: readonly number[], point: readonly number[]) => {
@@ -308,6 +352,21 @@ describe('Cassini archive projection eligibility', () => {
       expect(details.availability).toMatchObject({ surface: 'none', replay: 'none',
         projectionReason: 'The archive lists Enceladus in this exposure, but the field of view misses it.' });
       expect((await setup(true).provider.inspect(from('Sky', []), signal)).availability).toMatchObject({ surface: 'none', replay: 'none' });
+      // Selecting it in Discover asks for a footprint, checked or not. There is none, on no body.
+      expect(base.provider.previewFootprint!(from('Sky', ['Enceladus']), details)).toBeNull();
+      expect(base.provider.previewFootprint!(from('Sky', ['Enceladus']))).toBeNull();
+    });
+
+    it('previews the footprint it verified, on the body it verified it on', async () => {
+      const base = setup(true);
+      inView(base, { Enceladus: 5000 });
+      const nominal = base.geometry.queryGeometry;
+      base.geometry.queryGeometry = async (query, s) => {
+        const result = await nominal(query, s);
+        return { ...result, footprint: { ...result.footprint!, coverage: { kind: 'footprint', frame: 'IAU_ENCELADUS', polygonLonLat: [[[0, 0], [1, 0], [1, 1]]] } } };
+      };
+      const sky = from('Sky', ['Enceladus']);
+      expect(base.provider.previewFootprint!(sky, await base.provider.inspect(sky, signal))).toMatchObject({ target: 'Enceladus', coverage: { kind: 'footprint' } });
     });
   });
 });

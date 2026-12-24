@@ -11,7 +11,7 @@ import type { ArchiveObservation } from '@cosmolabe/interop';
 import type { UniverseRenderer } from '@cosmolabe/three';
 import type { ObservationArchiveProvider } from '../embed-api';
 import {
-  archiveEpoch, archiveObservationSource, automaticObservationSource, isAutomaticSource, materializeArchiveObservation,
+  archiveEpoch, archiveObservationSource, automaticObservationSource, isAutomaticSource, materializeArchiveObservation, surfaceRecord,
 } from './observation-archives';
 import { defaultObservationProviders } from './observation-archives/builtins';
 import {
@@ -103,7 +103,10 @@ export function autoDiscoveryHost(renderer: UniverseRenderer, provider: Observat
       if (renderer.runtimeObservationSource(name) === source) renderer.replaceObservationSource(source, []);
     },
     keep(record, name, show) {
-      if (!renderer.adoptObservationSource(automaticObservationSource(provider, record), archiveObservationSource(provider, record))) return false;
+      const observation = renderer.getObservation(name);
+      // The user's records are known by the body they are on, however they were found.
+      if (!observation || !renderer.adoptObservationSource(automaticObservationSource(provider, record),
+        archiveObservationSource(provider, surfaceRecord(record, { surfaceTarget: observation.target })))) return false;
       settle(name);
       const id = imageId(name);
       const image = id ? projections.status(id) : null;

@@ -198,7 +198,7 @@ export function cassiniIssProvider(renderer: UniverseRenderer, options: Observat
     }
   }
 
-  const verified = new WeakMap<ObservationArchiveDetails, { request: AcquisitionGeometryRequest; product?: ObservationImageProduct; footprint?: { coverage: ObservationCoverage; illumination?: ObservationIllumination } }>();
+  const verified = new WeakMap<ObservationArchiveDetails, { request: AcquisitionGeometryRequest; product?: ObservationImageProduct; footprint?: { coverage: ObservationCoverage; illumination?: ObservationIllumination; intersects: boolean } }>();
 
   function locate(record: ArchiveObservation) {
     const camera = cameras[record.detector as keyof typeof cameras];
@@ -370,30 +370,49 @@ export function cassiniIssProvider(renderer: UniverseRenderer, options: Observat
       if (result.availability.surface === 'none' && result.availability.replay === 'none') return result;
       try {
         signal.throwIfAborted();
-        const solve = (body: NonNullable<typeof found>) => querySceneAcquisitionGeometry(renderer, {
-          request: { ...body.request, et: request.et },
-          instrument: body.request.target.toLowerCase() === 'saturn' ? undefined : { id: body.camera.id, radii: body.radii, camera },
-        }, signal);
+        /** One body's geometry as it would be drawn: from refined pointing where a source covers the exposure. */
+        const solve = async (body: NonNullable<typeof found>) => {
+          const target = { ...body.request, et: request.et };
+          const clouds = target.target.toLowerCase() === 'saturn';
+          const geometry = await querySceneAcquisitionGeometry(renderer, {
+            request: target, instrument: clouds ? undefined : { id: body.camera.id, radii: body.radii, camera },
+          }, signal);
+          signal.throwIfAborted();
+          let refined: Awaited<ReturnType<typeof refinedGeometry>>;
+          let refinedFailure: string | undefined;
+          if (camera && !clouds && geometry.pose.status === 'resolved' && geometry.attitude?.quality !== 'predicted') {
+            try {
+              refined = await refinedGeometry(target, { id: body.camera.id, radii: body.radii, camera }, signal);
+            } catch (error) {
+              signal.throwIfAborted();
+              refinedFailure = error instanceof Error ? error.message : String(error);
+            }
+          }
+          // Coverage, Locate and the drawn pose all follow the selected pointing, and so does the choice of body.
+          const { footprint, footprintError } = refined ? refined.geometry : geometry;
+          return { body, clouds, request: target, geometry, refined, refinedFailure, footprint, footprintError };
+        };
+        type Solved = Awaited<ReturnType<typeof solve>>;
         // The intended body if it is in view, else the one that looks largest.
-        let seen: { body: (typeof candidates)[number]; geometry: Awaited<ReturnType<typeof solve>>; size: number } | undefined;
-        let first: Awaited<ReturnType<typeof solve>> | undefined;
+        let seen: Solved | undefined;
+        let first: Solved | undefined;
+        let largest = 0;
         for (const body of candidates) {
           const solved = await solve(body);
-          signal.throwIfAborted();
           first ??= solved;
-          if (solved.pose.status !== 'resolved' || solved.attitude?.quality === 'predicted' || !solved.footprint?.intersects) continue;
-          const size = body.radii[0] / Math.hypot(...solved.pose.pose.positionKm);
-          if (!seen || size > seen.size) seen = { body, geometry: solved, size };
+          const { pose, attitude } = solved.geometry;
+          if (pose.status !== 'resolved' || attitude?.quality === 'predicted' || !solved.footprint?.intersects) continue;
+          const size = body.radii[0] / Math.hypot(...pose.pose.positionKm);
+          if (size > largest) { seen = solved; largest = size; }
           if (body.intended) break;
         }
         // Nothing in view: the record stays with its own target, if the scene has it.
         const own = seen ? undefined : locate(record);
-        found = seen?.body ?? own ?? found;
-        request = { ...found.request, et: request.et };
-        const clouds = request.target.toLowerCase() === 'saturn';
-        const geometry = seen?.geometry ?? (first && !clouds ? first : await solve(found));
-        signal.throwIfAborted();
-        if (seen && !seen.body.intended) result.surfaceTarget = request.target;
+        const final = seen ?? (first && !(own && own.request.target.toLowerCase() === 'saturn') ? first : await solve(own ?? found));
+        found = final.body;
+        request = final.request;
+        const { geometry, clouds, refined, refinedFailure, footprint } = final;
+        if (seen && request.target.toLowerCase() !== record.target?.toLowerCase()) result.surfaceTarget = request.target;
         const { pose } = geometry;
         if (geometry.attitude?.quality === 'predicted') {
           throw new Error('The selected instrument pointing is predicted for this acquisition.');
@@ -404,19 +423,7 @@ export function cassiniIssProvider(renderer: UniverseRenderer, options: Observat
               : pose.reason === 'missing-frame' ? `The body-fixed frame for ${request.target} is missing at this acquisition time.` : pose.message;
           throw new Error(reason, { cause: pose.message });
         }
-        let refined: Awaited<ReturnType<typeof refinedGeometry>>;
-        let refinedFailure: string | undefined;
-        if (camera && !clouds) {
-          try {
-            refined = await refinedGeometry(request, { id: found.camera.id, radii: found.radii, camera }, signal);
-          } catch (error) {
-            signal.throwIfAborted();
-            refinedFailure = error instanceof Error ? error.message : String(error);
-          }
-        }
-        // Coverage, Locate and the drawn pose all follow the selected pointing.
-        const footprint = refined ? refined.geometry.footprint : geometry.footprint;
-        failure ??= refined ? refined.geometry.footprintError : geometry.footprintError;
+        failure ??= final.footprintError;
         const cameraToTarget = refined ? reaimRefinedPointing(refined.pose, pose.pose.positionKm, found.radii) : pose.pose.cameraToTarget;
         const pointing = refined ? `${refined.source.name} (${refined.ck.name})`
           : geometry.attitude ? `${geometry.attitude.name} (${geometry.attitude.quality})` : '';
@@ -447,14 +454,17 @@ export function cassiniIssProvider(renderer: UniverseRenderer, options: Observat
       return result;
     },
     previewFootprint(record, details) {
-      const footprint = details && verified.get(details)?.footprint;
-      return footprint ? { ...normalizeArchiveRecord(renderer, record, details), ...footprint } : null;
+      if (!details) return null;
+      const footprint = verified.get(details)?.footprint;
+      // Checked geometry with nothing in view has no footprint to show, and perhaps no body to show it on.
+      return footprint?.intersects && footprint.coverage.kind === 'footprint'
+        ? { ...normalizeArchiveRecord(renderer, record, details), coverage: footprint.coverage, illumination: footprint.illumination } : null;
     },
     async load(record, details) {
       const match = verified.get(details);
       let observation = normalizeArchiveRecord(renderer, record, details, match?.request.sensor);
       const product = match?.product;
-      if (match?.footprint) observation = { ...observation, ...match.footprint };
+      if (match?.footprint) observation = { ...observation, coverage: match.footprint.coverage, illumination: match.footprint.illumination };
       const group = observation.groups[0]!;
       return {
         observation: { ...observation, groups: [{ ...group, exposureEt: match?.request.et, image: product }] },

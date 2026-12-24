@@ -835,14 +835,24 @@ try {
           async search(query) {
             if (query.target !== 'Earth') throw new Error('Expected scene target');
             return { records: [{ id: 'survey-12', target: 'Earth', archive: 'Survey plans', timeSystem: 'UTC',
-              startTime: '2026-08-18T10:22:04Z', footprint }], total: 1, more: false };
+              startTime: '2026-08-18T10:22:04Z', footprint },
+              ...['sky-1', 'sky-2'].map((id) => ({ id, target: 'Sky', surfaceTargets: ['Earth'], archive: 'Survey plans', timeSystem: 'UTC', startTime: '2026-08-18T10:23:04Z' }))],
+            total: 3, more: false };
           },
-          async inspect() { return { availability: { surface: 'footprint', replay: replayKnown ? 'on-demand' : 'none' } }; },
+          async inspect(record) {
+            if (record.id === 'sky-1') return { availability: { surface: 'none', replay: 'none', projectionReason: 'The field of view misses Earth.' } };
+            return { availability: { surface: 'footprint', replay: replayKnown ? 'on-demand' : 'none' }, ...(record.id === 'sky-2' ? { surfaceTarget: 'Earth' } : {}) };
+          },
+          // As a provider that cannot place a record nothing was found in view for.
+          previewFootprint(record, details) {
+            if (record.id === 'sky-1' && details) throw new Error('This product targets a body outside the scene.');
+            return null;
+          },
           async replay() { throw new Error('The fixture geometry source is offline.'); },
-          async load() {
-            return { observation: { name: 'survey-12', target: 'Earth', archive: 'Survey plans',
+          async load({ id }) {
+            return { observation: { name: id, target: 'Earth', archive: 'Survey plans',
               coverage: { kind: 'footprint', polygonLonLat: [footprint[0][0]] },
-              groups: [{ recordId: 'survey-12', obsRate: 0, startEt: host.T0 + 60, endEt: host.T0 + 90,
+              groups: [{ recordId: id, obsRate: 0, startEt: host.T0 + 60, endEt: host.T0 + 90,
                 exposureEt: replayKnown ? host.T0 + 65 : undefined, provenance: 'planned' }] } };
           },
         }],
@@ -866,6 +876,23 @@ try {
     });
     assert(current.time === start, 'Showing the host footprint changed time');
     assert(current.records.some(row => row.productId === 'survey-12' && row.provenance === 'planned'), 'The host product was not loaded');
+    // Aimed at the sky: one with nothing in view stays a photo without an error, one with Earth in view goes on Earth.
+    const archive = page.getByRole('list', { name: 'Archive results' });
+    await archive.getByRole('button', { name: /sky-1/ }).click();
+    const selection = page.getByRole('region', { name: 'Archive observation details' });
+    await selection.getByText('The field of view misses Earth.', { exact: true }).waitFor();
+    assert(await selection.getByRole('heading', { name: 'sky-1' }).isVisible() && await selection.getByRole('button', { name: /Show/ }).count() === 0
+      && await selection.getByRole('button', { name: 'Go to Sky' }).isDisabled(), 'A record with nothing in view offered a projection');
+    await archive.getByRole('button', { name: /sky-2/ }).click();
+    await selection.getByText(/^Earth · /).waitFor();
+    await selection.getByRole('button', { name: 'Show footprint', exact: true }).click();
+    await selection.getByRole('button', { name: 'Release footprint', exact: true, pressed: true }).waitFor();
+    // Selecting another record and coming back finds it again, by the body it was checked on.
+    await archive.getByRole('button', { name: /survey-12/ }).click();
+    await archive.getByRole('button', { name: /sky-2/ }).click();
+    await selection.getByRole('button', { name: 'Release footprint', exact: true, pressed: true }).waitFor();
+    const sky = await inPage(() => window.customArchiveViewer.control.listObservations().filter((row) => row.productId === 'sky-2'));
+    assert(sky.length === 1 && sky[0].target === 'Earth' && sky[0].runtimeSource === 'archive:["survey-plans","sky-2","Earth"]', JSON.stringify(sky));
     await inPage(() => window.reinspectSurvey());
     await result.click();
     await page.getByRole('button', { name: 'Replay acquisition', exact: true }).click();

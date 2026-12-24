@@ -10,7 +10,7 @@
   import { imageDisplayAction, imageDisplayLabel, imageWindowLabel, setPersistentImage, toggleSurfaceImage, useAuthoredImageTiming } from '../lib/observation-image-display';
   import type { ArchiveObservation } from '@cosmolabe/interop';
   import type { ObservationArchiveAvailability, ObservationArchiveProvider, ObservationArchiveQuery } from '../embed-api';
-  import { ARCHIVE_PAGE_SIZE, archiveEpoch, archiveObservationSource, archiveSceneRow, https, surfaceRecord, materializeArchiveObservation, validateArchiveQuery, type ArchiveDetails } from '../lib/observation-archives';
+  import { ARCHIVE_PAGE_SIZE, archiveEpoch, archiveSceneRow, https, surfaceRecord, materializeArchiveObservation, validateArchiveQuery, type ArchiveDetails } from '../lib/observation-archives';
   import { loadedObservations, observationControl, observationLocationLabel, observationUtc, parseObservationUtc } from '../lib/observation-control.svelte';
   import { removeArchiveObservation } from '../lib/observation-auto.svelte';
   import { observationProjectionControl } from '../lib/observation-projection-control';
@@ -61,6 +61,8 @@
   let previous = $state<number[]>([]);
   let selected = $state.raw<ArchiveObservation | null>(null);
   let details = $state.raw<ArchiveDetails | null>(null);
+  /** What the checks of this page's records found, so each keeps matching its scene record by the verified body. */
+  let checked = $state.raw<ReadonlyMap<string, ArchiveDetails>>(new Map());
   let status = $state('');
   let error = $state('');
   let notice = $state('');
@@ -74,7 +76,7 @@
   let pickMessage = $state('');
   const sceneRows = $derived(new Map(loadedObservations().filter(row => row.record.runtimeSource)
     .map(row => [row.record.runtimeSource, row.record])));
-  const selectedRow = $derived(provider && selected ? archiveSceneRow(sceneRows, provider, selected) : undefined);
+  const selectedRow = $derived(provider && selected ? archiveSceneRow(sceneRows, provider, selected, details ?? undefined) : undefined);
   const projectionStatuses = $derived.by(() => {
     void vs.frameTick; void displayRevision;
     return new Map(active ? getRenderer()?.observationProjections.statuses().map(status => [status.id, status] as const) : []);
@@ -105,8 +107,13 @@
   function preview(record: ArchiveObservation | null, info?: ArchiveDetails) {
     const renderer = getRenderer();
     if (!renderer) return;
-    try { renderer.setArchiveFootprintPreview(record && provider?.previewFootprint?.(record, info) || null); }
+    try { renderer.setArchiveFootprintPreview(record && footprintOf(record, info)); }
     catch { renderer.setArchiveFootprintPreview(null); }
+  }
+
+  /** A provider's footprint for a record, or none when it cannot place one. Rendering reads this, so it never throws. */
+  function footprintOf(record: ArchiveObservation, info?: ArchiveDetails) {
+    try { return provider?.previewFootprint?.(record, info) ?? null; } catch { return null; }
   }
 
   const boundRenderer = untrack(getRenderer);
@@ -170,7 +177,7 @@
     cancel();
     preview(null);
     editingSearch = true;
-    page = null; query = null; selected = null; details = null; error = ''; notice = '';
+    page = null; query = null; selected = null; details = null; checked = new Map(); error = ''; notice = '';
   }
 
   async function run(label: string, work: (signal: AbortSignal) => Promise<void>) {
@@ -187,7 +194,7 @@
     void run('Searching archive…', async signal => {
       validateArchiveQuery(p, q);
       preview(null);
-      page = null; selected = null; details = null;
+      page = null; selected = null; details = null; checked = new Map();
       query = q;
       const result = await p.search(q, signal);
       signal.throwIfAborted();
@@ -315,6 +322,7 @@
       const result = await p.inspect(record, signal);
       signal.throwIfAborted();
       details = result;
+      checked = new Map(checked).set(record.id, result);
       preview(record, result);
     });
   }
@@ -324,9 +332,8 @@
     const renderer = getRenderer();
     if (!renderer || !p) return;
     void run(action === 'replay' ? 'Preparing replay geometry…' : 'Preparing observation…', async signal => {
-      const existing = archiveSceneRow(sceneRows, p, record);
-      const name = await materializeArchiveObservation(renderer, p, record, info, signal, existing?.ref.observation,
-        existing?.runtimeSource ?? archiveObservationSource(p, record));
+      const existing = archiveSceneRow(sceneRows, p, record, info);
+      const name = await materializeArchiveObservation(renderer, p, record, info, signal, existing?.ref.observation);
       if (getRenderer() !== renderer) return;
       const row = loadedObservations().find(entry => entry.record.ref.observation === name);
       if (!row) throw new Error('This observation could not be added to the scene.');
@@ -560,7 +567,7 @@
     {#each result.records as record (record.id)}
       {@const thumbnail = result.thumbnails?.get(record.id) ?? record.browseUrl}
       {@const availability = selected?.id === record.id ? selectedAvailability : p.availability?.(record)}
-      {@const scene = archiveSceneRow(sceneRows, p, record)}
+      {@const scene = archiveSceneRow(sceneRows, p, record, checked.get(record.id))}
       {@const id = scene?.components[0]?.projectionId}
       {@const image = id ? projectionStatuses.get(id) : undefined}
       {@const selectedNow = selected?.id === record.id}
@@ -603,7 +610,7 @@
   {@const surface = selectedRow?.components[0]?.projectionId ? 'image' : selectedAvailability?.surface}
   {@const target = loadedSelection?.target ?? surfaceRecord(record, info ?? {}).target ?? (allTargets ? '' : selectedTarget)}
   {@const hasLocation = loadedSelection ? observationLocationLabel(loadedSelection) === 'Go to location'
-    : provider?.previewFootprint ? !!provider.previewFootprint(record, info ?? undefined) : !!record.footprint?.length}
+    : provider?.previewFootprint ? !!footprintOf(record, info ?? undefined) : !!record.footprint?.length}
   {@const canLocate = surface === 'image' || surface === 'footprint'}
   {@const canReplay = !!provider?.replay && (selectedAvailability?.replay === 'resident' || selectedAvailability?.replay === 'on-demand')}
   {@const canView = !!(loadedSelection?.exposure?.previewImage || info?.previewUrl || record.browseUrl || photoFor(record))}

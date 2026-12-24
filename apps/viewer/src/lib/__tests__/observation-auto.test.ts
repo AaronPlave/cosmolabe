@@ -4,7 +4,7 @@ import { Body, FixedPointTrajectory, Universe, catalogTimeParser, type Observati
 import type { ArchiveObservation } from '@cosmolabe/interop';
 import { ObservationProjectionLayer, ObservationsVisualizer, TimeController, UniverseRenderer } from '@cosmolabe/three';
 import type { ObservationArchiveProvider } from '../../embed-api';
-import { archiveObservationSource, archiveSceneRow, automaticObservationSource, isAutomaticSource } from '../observation-archives';
+import { archiveObservationSource, archiveSceneRow, automaticObservationSource, isAutomaticSource, materializeArchiveObservation } from '../observation-archives';
 import {
   autoDiscovery, autoDiscoveryHost, autoDiscoverySnapshot, dismissAutoObservation, keepAutoObservation, removeArchiveObservation, restoreAutoObservations, setAutoDiscovery, updateAutoDiscovery,
 } from '../observation-auto.svelte';
@@ -274,7 +274,7 @@ describe('automatic discovery in a scene', () => {
     expect(aimed('Titan')).toBe('Titan is not in this scene.');
   });
 
-  it('shows an exposure aimed at the sky on the body it holds, keeps both names, and finds its row from either search', async () => {
+  it('shows an exposure aimed at the sky on the body it holds, keeps both names, and is the same record from either search', async () => {
     const [sky] = records;
     records[0] = { ...sky!, target: 'Sky', surfaceTargets: ['Rhea'] };
     active.provider.inspect = async () => ({ availability: { surface: 'image', replay: 'none' }, surfaceTarget: 'Rhea' });
@@ -283,13 +283,36 @@ describe('automatic discovery in a scene', () => {
       await seek(20.5, 6000);
       expect(row('shot-1')).toMatchObject({ result: 'image', image: 'resident', surfaceTarget: 'Rhea', record: { target: 'Sky' } });
       const kept = keepAutoObservation('shot-1')!;
-      const rows = new Map([[renderer.runtimeObservationSource(kept), { target: renderer.getObservation(kept)!.target }]]);
-      expect(archiveSceneRow(rows, active.provider, records[0]!)).toEqual({ target: 'Rhea' });
-      expect(archiveSceneRow(rows, active.provider, { ...sky!, target: 'Rhea', archiveTarget: 'Sky' })).toEqual({ target: 'Rhea' });
-      expect(archiveSceneRow(rows, active.provider, { ...sky!, target: 'Dione', archiveTarget: 'Sky' })).toBeUndefined();
-      const named = new Map([[archiveObservationSource(active.provider, { ...sky!, archiveTarget: 'Sky' }), { target: 'Rhea' }]]);
-      expect(archiveSceneRow(named, active.provider, records[0]!)).toEqual({ target: 'Rhea' });
+      const mine = { target: renderer.getObservation(kept)!.target };
+      const rows = new Map([[renderer.runtimeObservationSource(kept), mine]]);
+      // The same record from an all-target search once checked, and from a search of its body.
+      expect(archiveSceneRow(rows, active.provider, records[0]!, { surfaceTarget: 'Rhea' })).toBe(mine);
+      expect(archiveSceneRow(rows, active.provider, { ...sky!, target: 'Rhea', archiveTarget: 'Sky' })).toBe(mine);
     } finally { records[0] = sky!; }
+  });
+
+  it('keeps a product the user has on one body apart from the body an all-target check finds', async () => {
+    const both = { ...records[0]!, target: 'Sky', surfaceTargets: ['Dione', 'Rhea'] };
+    renderer.getContext().universe.addBody(new Body({ name: 'Dione', radii: [561, 561, 561], trajectory: new FixedPointTrajectory([0, 0, 0]) }));
+    const provider: ObservationArchiveProvider = { ...active.provider, load: undefined };
+    const signal = new AbortController().signal;
+    const add = (r: ArchiveObservation, surfaceTarget?: string, existing?: string) => materializeArchiveObservation(renderer, provider, r, { surfaceTarget }, signal, existing);
+    const rows = () => new Map([...(renderer as unknown as { records: Map<string, unknown> }).records.keys()]
+      .map(key => [renderer.runtimeObservationSource(key), { name: key, target: renderer.getObservation(key)!.target }]));
+    const manual = await add({ ...both, target: 'Dione', archiveTarget: 'Sky', surfaceTargets: undefined });
+    // Unchecked, it could be on either body, so no row is claimed. Checked on Rhea, Dione's is not its row.
+    expect(archiveSceneRow(rows(), provider, both)).toBeUndefined();
+    expect(archiveSceneRow(rows(), provider, both, { surfaceTarget: 'Rhea' })).toBeUndefined();
+    expect(archiveSceneRow(rows(), provider, both, { surfaceTarget: 'Dione' })).toMatchObject({ name: manual, target: 'Dione' });
+    // Adding it leaves the user's as it was. Checked on Dione, the same record is upgraded in place.
+    const added = await add(both, 'Rhea');
+    expect([...rows().values()].map(r => r.target).sort()).toEqual(['Dione', 'Rhea']);
+    expect(await add(both, 'Dione', manual)).toBe(manual);
+    expect(archiveSceneRow(rows(), provider, both, { surfaceTarget: 'Rhea' })).toMatchObject({ name: added });
+    // A record aimed at a moon and found on another is not the one the user has on the first.
+    const aimed = { ...both, id: 'aimed', target: 'Dione' };
+    await add(aimed);
+    expect(archiveSceneRow(rows(), provider, aimed, { surfaceTarget: 'Rhea' })).toBeUndefined();
   });
 
   it('gives up a source only to one that has no records yet', () => {
