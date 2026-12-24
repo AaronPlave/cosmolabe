@@ -40,6 +40,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createSpiceBindings } from 'cspice-wasm';
+import { dafSummaries, fetchRetry, fetchText, mergeWindows as merge, metaKernelUnion, pool, precedenceOrder } from './lib/pds-archive.mjs';
 
 const ROOT = resolve(fileURLToPath(import.meta.url), '../..');
 const ARCHIVE = 'https://naif.jpl.nasa.gov/pub/naif/pds/data/co-s_j_e_v-spice-6-v1.0/cosp_1000';
@@ -53,98 +54,26 @@ const BUS_CK = /^ck\/\d{5}_\d{5}(ra|rb|rc|ra_hf|pd|pa_gapfill)(_v\d+)?\.bc$/;
 /** Binaries spanning less than this fraction of the longest are fetched per window. */
 const TEMPORAL_SPAN_FRACTION = 0.5;
 
-async function fetchRetry(url, init = {}, tries = 5) {
-  for (let i = 0; ; i++) {
-    try {
-      const res = await fetch(url, init);
-      if (res.ok || res.status === 206) return res;
-      if (res.status === 404) throw Object.assign(new Error(`404 ${url}`), { fatal: true });
-      throw new Error(`${res.status} ${url}`);
-    } catch (err) {
-      if (err.fatal || i >= tries - 1) throw err;
-      await new Promise((r) => setTimeout(r, 500 * 2 ** i));
-    }
-  }
-}
-
 async function text(url) {
-  return (await fetchRetry(url)).text();
-}
-
-async function range(url, start, length) {
-  const res = await fetchRetry(url, { headers: { Range: `bytes=${start}-${start + length - 1}` } });
-  if (res.status !== 206) throw new Error(`no range support for ${url}`);
-  const total = Number(res.headers.get('content-range')?.split('/')[1]);
-  return { bytes: new Uint8Array(await res.arrayBuffer()), total };
+  return fetchText(url);
 }
 
 /** The ordered inventory: union of the latest per-year meta-kernels. */
 async function inventory() {
   const listing = await text(`${ARCHIVE}/extras/mk/`);
   const all = [...new Set(listing.match(/cas_\d{4}_v\d+\.tm/g))];
-  const seen = new Set();
-  const order = [];
-  const years = new Map();
+  const metaKernels = [];
   for (const year of YEARS) {
     const versions = all.filter((n) => n.startsWith(`cas_${year}_`)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
     const mk = versions.at(-1);
     if (!mk) throw new Error(`no meta-kernel for ${year}`);
-    const body = (await text(`${ARCHIVE}/extras/mk/${mk}`)).split('\\begindata')[1];
-    years.set(year, [...body.matchAll(/'\$KERNELS\/([^']+)'/g)].map((m) => m[1]));
-    for (const [, path] of body.matchAll(/'\$KERNELS\/([^']+)'/g)) {
-      if (!seen.has(path)) {
-        seen.add(path);
-        order.push({ path, firstYear: year, metaKernel: mk });
-      }
-    }
+    metaKernels.push([year, await text(`${ARCHIVE}/extras/mk/${mk}`), mk]);
   }
-  return { order, years };
+  const { order, lists } = metaKernelUnion(metaKernels);
+  return { order: order.map(({ firstKey, ...k }) => ({ ...k, firstYear: firstKey })), years: lists };
 }
 
-/** Approximate ET of 1 January of a year: only used to bound overlap tests. */
-const yearEt = (y) => (Date.UTC(y, 0, 1) - Date.UTC(2000, 0, 1, 12)) / 1000 + 64.184;
-
-/**
- * Reorder `entries` (each { name, kind, coverage? }) so every year's
- * meta-kernel precedence holds wherever it can change an answer: for two SPKs
- * (or two CKs) a year lists in some order whose coverage overlaps inside that
- * year, the later-listed one must be furnished later. Everything else keeps
- * its current position (Kahn's algorithm, ties broken by current index).
- * Throws on contradictory years.
- */
-export function precedenceOrder(entries, years) {
-  const index = new Map(entries.map((e, i) => [e.name, i]));
-  const after = entries.map(() => new Set());
-  const indegree = entries.map(() => 0);
-  const overlaps = (a, b, lo, hi) =>
-    (a.coverage ?? [[-Infinity, Infinity]]).some(([s1, e1]) =>
-      (b.coverage ?? [[-Infinity, Infinity]]).some(([s2, e2]) => Math.max(s1, s2, lo) < Math.min(e1, e2, hi)));
-  for (const [year, paths] of years) {
-    const listed = paths.map((p) => index.get(p.split('/').pop())).filter((i) => i !== undefined);
-    const lo = yearEt(year);
-    const hi = yearEt(year + 1);
-    for (let x = 0; x < listed.length; x++) {
-      for (let y = x + 1; y < listed.length; y++) {
-        const [a, b] = [entries[listed[x]], entries[listed[y]]];
-        if (a.kind !== b.kind || !['SPK', 'CK'].includes(a.kind) || !overlaps(a, b, lo, hi)) continue;
-        if (!after[listed[x]].has(listed[y])) {
-          after[listed[x]].add(listed[y]);
-          indegree[listed[y]]++;
-        }
-      }
-    }
-  }
-  const out = [];
-  const ready = entries.map((_, i) => i).filter((i) => indegree[i] === 0);
-  while (ready.length) {
-    ready.sort((a, b) => a - b);
-    const i = ready.shift();
-    out.push(entries[i]);
-    for (const j of after[i]) if (--indegree[j] === 0) ready.push(j);
-  }
-  if (out.length !== entries.length) throw new Error('meta-kernels disagree on precedence: no order satisfies every year');
-  return out;
-}
+export { precedenceOrder };
 
 function keep(path) {
   if (EXCLUDED.has(path)) return false;
@@ -153,62 +82,8 @@ function keep(path) {
   return ['lsk', 'pck', 'fk', 'ik', 'sclk', 'spk'].includes(dir);
 }
 
-/** Segment descriptors of a DAF, read through Range requests. */
-async function dafSummaries(url) {
-  const { bytes: fr, total } = await range(url, 0, 1024);
-  const idword = new TextDecoder('latin1').decode(fr.subarray(0, 8)).trim();
-  const fmt = new TextDecoder('latin1').decode(fr.subarray(88, 96));
-  const little = fmt === 'LTL-IEEE';
-  if (!little && fmt !== 'BIG-IEEE') throw new Error(`${url}: unexpected DAF format ${JSON.stringify(fmt)}`);
-  const fv = new DataView(fr.buffer, fr.byteOffset);
-  const nd = fv.getInt32(8, little);
-  const ni = fv.getInt32(12, little);
-  let next = fv.getInt32(76, little);
-  const ss = nd + Math.ceil(ni / 2);
-  const out = [];
-  let guard = 0;
-  while (next > 0) {
-    if (++guard > 100_000) throw new Error(`${url}: summary chain does not end`);
-    const { bytes } = await range(url, (next - 1) * 1024, 1024);
-    const v = new DataView(bytes.buffer, bytes.byteOffset);
-    next = Math.round(v.getFloat64(0, little));
-    const nsum = Math.round(v.getFloat64(16, little));
-    for (let i = 0; i < nsum; i++) {
-      const base = 24 + i * ss * 8;
-      const dc = [];
-      for (let d = 0; d < nd; d++) dc.push(v.getFloat64(base + d * 8, little));
-      const ic = [];
-      for (let k = 0; k < ni; k++) ic.push(v.getInt32(base + nd * 8 + k * 4, little));
-      out.push({ dc, ic });
-    }
-  }
-  return { idword, total, summaries: out };
-}
 
-function merge(windows) {
-  const sorted = windows.map((w) => [w[0], w[1]]).sort((a, b) => a[0] - b[0]);
-  const out = [];
-  for (const w of sorted) {
-    const last = out.at(-1);
-    if (last && w[0] <= last[1]) last[1] = Math.max(last[1], w[1]);
-    else out.push(w);
-  }
-  return out;
-}
 
-async function pool(items, n, fn) {
-  const results = new Array(items.length);
-  let next = 0;
-  let done = 0;
-  await Promise.all(Array.from({ length: n }, async () => {
-    while (next < items.length) {
-      const i = next++;
-      results[i] = await fn(items[i], i);
-      if (++done % 50 === 0) process.stderr.write(`  ${done}/${items.length}\n`);
-    }
-  }));
-  return results;
-}
 
 async function main() {
   const { values } = parseArgs({ options: { out: { type: 'string' }, reorder: { type: 'boolean' } } });

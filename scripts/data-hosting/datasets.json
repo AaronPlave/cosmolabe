@@ -613,6 +613,23 @@
         "group": "Experimental"
       }
     },
+    "streamed-kernels/lro-mission": {
+      "kind": "streamed-kernels",
+      "name": "lro-mission",
+      "catalogPrefix": "streamed-kernels/lro-mission/",
+      "localDir": "apps/viewer/.naif-publication/lro-mission",
+      "build": "lro-v1",
+      "catalogs": [
+        "lro-mission.json"
+      ],
+      "discovery": {
+        "id": "lro-mission",
+        "name": "LRO Full Mission",
+        "catalog": "./lro-mission.json",
+        "description": "Experimental LRO replay from 2009 lunar orbit insertion to 2026 with streamed ephemeris, attitude and articulation.",
+        "group": "Experimental"
+      }
+    },
     "streamed-kernels/europa-clipper": {
       "kind": "streamed-kernels",
       "name": "europa-clipper",

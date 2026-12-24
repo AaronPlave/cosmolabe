@@ -98,11 +98,13 @@ import { CameraController } from './controls/CameraController.js';
 import { CameraModeName } from './controls/CameraModes.js';
 import type { InstrumentMode } from './controls/modes/InstrumentMode.js';
 import { TimeController } from './controls/TimeController.js';
+import { surfaceScreenPixels } from './surfaceViews.js';
 import { applyNamedViewpoint, type ApplyViewpointOptions } from './controls/applyNamedViewpoint.js';
 import { cameraViewpointFromDefinition } from './controls/catalogViewpoint.js';
 import type { TerrainDebugMode } from './TerrainManager.js';
 import { RuntimeImagery } from './RuntimeImagery.js';
 import { resolveGlobeSurfaceConfig } from './ImageryLayers.js';
+import type { ViewSolarShadowStatus } from './ViewSolarShadow.js';
 import type { SurfaceTileConfig } from './SurfaceTileOverlay.js';
 import { SURFACE_TILE_HOLDOUT_LAYER } from './SurfaceTileHoldout.js';
 import { BloomEffect, type BloomConfig } from './BloomEffect.js';
@@ -537,6 +539,8 @@ export class UniverseRenderer {
   private instrumentView: InstrumentView | null = null;
   private instrumentImageCenterBody: string | null = null;
   private instrumentImageCenterUnavailable = false;
+  private instrumentSunElevationDeg: number | null = null;
+  private instrumentTerrainShadow: ViewSolarShadowStatus['state'] | null = null;
   private instrumentObservedEt: number | null = null;
   private instrumentObservedPointing: import('./InstrumentView.js').InstrumentPointing = 'none';
   private instrumentComparison: { sensor: string; projection: ImageProjection } | null = null;
@@ -1807,11 +1811,21 @@ export class UniverseRenderer {
         if (bm.hasTerrain) {
           // Time-indexed imagery follows the simulation's UTC day (#214).
           if (bm.followsImageryTime) bm.updateImageryTime(etToDate(et).getTime());
-          bm.updateTerrain(this.camera, this.renderer, screenPx, null);
+          // An instrument view that sees the body drives its own terrain and
+          // imagery detail and keeps the streamed surface shown, whatever the
+          // main camera does (the DSK path's multi-view demand, generalized).
+          const views = this.surfaceViewsOf(bm, dskViews);
+          // While the instrument waits for pointing it has no view. Keep the
+          // surface it was drawing, or a seek would swap in the static globe.
+          if (views.length) this.instrumentSurfaces.add(bm);
+          else if (!instrument || instrument.pointing !== 'unavailable') this.instrumentSurfaces.delete(bm);
+          const viewPx = Math.max(screenPx, ...views.map(view => view.screenPx),
+            this.instrumentSurfaces.has(bm) ? bm.terrainShowAtPixels : 0);
+          bm.updateTerrain(this.camera, this.renderer, viewPx, null, views);
           bm.observeSurfaceView(this.camera, this.renderer, et);
-          if (bm.hasSolarShadow) this.updateTerrainSolarShadow(bm);
+          if (bm.hasSolarShadow) this.updateTerrainSolarShadow(bm, views, !instrumentOnly);
         }
-        if (bm.hasSurfaceTiles) bm.updateSurfaceTiles(this.camera, this.renderer, screenPx);
+        if (bm.hasSurfaceTiles) bm.updateSurfaceTiles(this.camera, this.renderer, screenPx, this.surfaceViewsOf(bm, dskViews));
       }
     }
     // #205: a vehicle near terrain with solar shadows gets only the Sun that terrain leaves it, landed or flying.
@@ -2012,90 +2026,7 @@ export class UniverseRenderer {
     // issues with terrain. Positions are computed in float64, camera is moved to
     // origin, and the small delta is cast to float32 for the GPU. Depth is cleared
     // so tiles composite on top of Pass 1's terrain.
-    {
-      let hasVisibleTiles = false;
-      let minTileDist = Infinity;
-      let maxTileDist = 0;
-      let foregroundLimit = Infinity;
-
-      for (const bm of this.bodyMeshes.values()) {
-        if (!bm.hasSurfaceTiles) continue;
-        for (const overlay of bm.getSurfaceOverlays()) {
-          if (!overlay.group.visible) continue;
-          const d = overlay.distanceTo(
-            this.camera.position, bm.position,
-            bm.mesh.quaternion, this.scaleFactor,
-          );
-          if (d > 0) {
-            hasVisibleTiles = true;
-            if (d < minTileDist) minTileDist = d;
-            if (d > maxTileDist) maxTileDist = d;
-            foregroundLimit = Math.min(foregroundLimit, overlay.foregroundDistanceTo(
-              this.camera.position, bm.position, bm.mesh.quaternion, this.scaleFactor));
-          }
-        }
-      }
-
-      if (hasVisibleTiles) {
-        const savedPos = this.camera.position.clone();
-        const savedNear = this.camera.near;
-        const savedFar = this.camera.far;
-
-        // Tight near/far for full depth precision on small surface geometry
-        this.camera.near = Math.max(1e-10, Math.min(savedNear, minTileDist * 0.01));
-        this.camera.far = Math.max(maxTileDist * 10, minTileDist * 1000);
-        this.camera.position.set(0, 0, 0);
-        this.camera.updateMatrixWorld(true);
-        this.camera.updateProjectionMatrix();
-        // Apply camera-relative transforms: body center offset from saved camera pos
-        for (const bm of this.bodyMeshes.values()) {
-          if (!bm.hasSurfaceTiles) continue;
-          for (const overlay of bm.getSurfaceOverlays()) {
-            if (!overlay.group.visible) continue;
-            overlay.setCameraRelativeTransform(
-              bm.position, bm.mesh.quaternion,
-              this.scaleFactor, savedPos,
-            );
-          }
-        }
-
-        // Rebuild proven foreground planetary relief in this pass's logarithmic/CRR
-        // depth space. Only terrain beyond the nearest site envelope is cleared;
-        // close ridges must still hide distant reconstructed pixels.
-        this.renderer.clearDepth();
-        const foreground: THREE.Mesh[] = [];
-        for (const bm of this.bodyMeshes.values()) {
-          if (!bm.visible) continue;
-          const collect = (group: THREE.Object3D) => group.traverseVisible(object => {
-            if ((object as THREE.Mesh).isMesh) foreground.push(object as THREE.Mesh);
-          });
-          if (bm.mesh.visible) collect(bm.mesh);
-          for (const mesh of bm.getDskDepthMeshes()) if (mesh.visible) collect(mesh);
-          if (bm.terrainTileGroup?.visible) collect(bm.terrainTileGroup);
-        }
-        this.siteForegroundDepth.clipDistance.value = foregroundLimit;
-        this.siteForegroundDepth.update(foreground, savedPos, Infinity, savedPos);
-        this.renderer.render(this.siteForegroundDepth.scene, this.camera);
-        this.renderSurfaceTileHoldouts(savedPos);
-        for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(savedPos);
-        this.renderer.render(this.tileScene, this.camera);
-        for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(null);
-        this.surfaceRasters.render(this.renderer, this.camera, this.bodyMeshes.values(), true, savedPos);
-        if (!instrumentOnly) this.observationProjections.render(this.renderer, this.camera, this.bodyMeshes.values(), true, savedPos);
-        this.geographicVectors.render(this.renderer, this.camera, this.bodyMeshes.values(), true, savedPos);
-        if (drawSolarOptics) this.sunGlareEffect?.captureOccluders(this.tileScene, this.camera, savedPos);
-
-        // Restore camera
-        this.camera.position.copy(savedPos);
-        this.camera.near = savedNear;
-        this.camera.far = savedFar;
-        this.camera.updateMatrixWorld(true);
-        this.camera.updateProjectionMatrix();
-        for (const bm of this.bodyMeshes.values()) {
-          if (bm.hasSurfaceTiles) bm.updateSurfaceTileTransforms();
-        }
-      }
-    }
+    this.renderSurfaceTiles(this.camera, { instrumentOnly: !!instrumentOnly, drawSolarOptics });
 
     this.surfaceRasters.end();
     this.geographicVectors.end();
@@ -2306,22 +2237,18 @@ export class UniverseRenderer {
       if (iv.pointing === 'unavailable') {
         this.instrumentImageCenterBody = null;
         this.instrumentImageCenterUnavailable = false;
+        this.instrumentSunElevationDeg = null;
+        this.instrumentTerrainShadow = null;
+        iv.presentUnavailable();
         this.instrumentObservedEt = et;
         this.instrumentObservedPointing = iv.pointing;
         this.instrumentObservedUnavailable = iv.unavailableReason;
         this.instrumentRenderError = null;
         return;
       }
-      // The terrain draw cull is the main camera's.
-      for (const bm of this.bodyMeshes.values()) bm.showCulledTerrainTiles();
       // The instrument has its own observer position and may be inside a
       // different shell. Refresh its sky lookup and surface transport too.
-      try {
-        this.renderInstrumentScene();
-      } finally {
-        // A failed feed must also restore the main camera's terrain cull.
-        if (!iv.fullScreen) for (const bm of this.bodyMeshes.values()) bm.recullTerrainTiles();
-      }
+      this.renderInstrumentScene();
       const center = iv.pointing !== 'none'
         ? this._sensorClipping.imageCenter(
           iv.camera.position.clone().divideScalar(this.scaleFactor).toArray(),
@@ -2334,6 +2261,10 @@ export class UniverseRenderer {
         : null;
       this.instrumentImageCenterBody = center?.hit?.candidateId ?? null;
       this.instrumentImageCenterUnavailable = center?.unavailable ?? false;
+      this.instrumentSunElevationDeg = center?.hit ? this.imageCenterSunElevation(iv.camera, center.hit.candidateId, center.hit.surfaceDistanceKm) : null;
+      const body = this.instrumentImageCenterBody;
+      this.instrumentTerrainShadow = (body && this.viewShadowStatus(body, iv.camera, 5)?.state) || null;
+      iv.setStatus(this.instrumentStatus());
       // Publish only after a successful draw. The clock has an independent RAF:
       // a later clock tick makes this receipt stale, not physically unpointable.
       this.instrumentObservedEt = et;
@@ -2346,18 +2277,49 @@ export class UniverseRenderer {
     }
   }
 
+  private imageCenterSunElevation(camera: THREE.Camera, bodyName: string, distanceKm: number): number | null {
+    const body = this.bodyMeshes.get(bodyName), sun = this.bodyMeshes.get('Sun');
+    if (!body || !sun || body === sun) return null;
+    // An off-centre acquisition camera's image centre is not its optical axis.
+    const point = new THREE.Vector3(0, 0, 0.5).unproject(camera).sub(camera.position)
+      .setLength(distanceKm * this.scaleFactor).add(camera.position);
+    const up = point.clone().sub(body.position).normalize();
+    return THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(up.dot(sun.position.clone().sub(point).normalize()), -1, 1)));
+  }
+
+  private instrumentSurfaceRefining(): boolean {
+    const name = this.instrumentImageCenterBody;
+    return !!name && !this.instrumentRenderError && this.bodyMeshes.get(name)?.surfaceRefining === true;
+  }
+
+  /** One line for the default inset, which has no host UI to explain a dark or coarse image. */
+  private instrumentStatus(): string | null {
+    const sun = this.instrumentSunElevationDeg;
+    if (sun !== null && sun < 0) return `Sun ${Math.abs(sun).toFixed(0)}° below horizon`;
+    if (this.instrumentSurfaceRefining()) return 'Loading surface…';
+    const shadows = this.instrumentTerrainShadow;
+    return shadows === 'building' ? 'Building terrain shadows…' : shadows === 'partial' ? 'Terrain shadows incomplete'
+      : shadows === 'source-limited' ? 'Terrain too coarse for shadows here' : null;
+  }
+
   private renderInstrumentScene(): void {
     const view = this.instrumentView;
     if (!view) return;
     try {
       const brightness = this.updateAtmospheres(view.camera);
       this.starField?.setSkyBrightness(brightness);
-      for (const bm of this.bodyMeshes.values()) bm.updateDskDisplay(view.camera);
+      for (const bm of this.bodyMeshes.values()) bm.beginSurfaceView(view.camera);
       // Archive comparison must show the independent surface and basemap.
-      view.render(this.renderer, this.scene, view.pointing === 'acquisition' ? undefined : () =>
-        this.observationProjections.renderInstrument(this.renderer, view.camera, this.bodyMeshes.values()));
+      view.render(this.renderer, this.scene, () => {
+        // The main view's order: projections onto the surface share its depth, before the
+        // site tile pass clears depth and redraws it in its own camera-relative range.
+        const projections = view.pointing !== 'acquisition';
+        if (projections) this.observationProjections.renderInstrument(this.renderer, view.camera, this.bodyMeshes.values());
+        this.renderSurfaceTiles(view.camera, null, projections);
+      });
     } finally {
-      for (const bm of this.bodyMeshes.values()) bm.updateDskDisplay(this.camera);
+      // A failed feed must also restore the main camera's surface state.
+      for (const bm of this.bodyMeshes.values()) bm.endSurfaceView(this.camera);
       const brightness = this.updateAtmospheres(this.camera, false);
       this.starField?.setSkyBrightness(brightness);
     }
@@ -3151,6 +3113,7 @@ export class UniverseRenderer {
     this.instrumentObservedEt = null;
     this.instrumentImageCenterBody = null;
     this.instrumentImageCenterUnavailable = false;
+    this.instrumentSunElevationDeg = null;
     this.instrumentObservedPointing = 'none';
     this.instrumentObservedUnavailable = null;
     this.instrumentRenderError = null;
@@ -3242,9 +3205,19 @@ export class UniverseRenderer {
     sensor: string; spacecraft: string | null; target: string | null;
     imageCenterBody: string | null;
     imageCenterSurfaceUnavailable: boolean;
+    /**
+     * Sun elevation in degrees where the image center meets a body, above the
+     * plane normal to that body's radius. Null without a surface hit. Negative
+     * values are the body's night side, where a black image is the correct one.
+     */
+    sunElevationDeg: number | null;
+    /** The imaged surface is still replacing coarse geometry or imagery with finer data. */
+    surfaceRefining: boolean;
+    /** Terrain-cast shadows in this image: `ready` only when the imaged ground has its intended detail. Null where they do not apply. */
+    terrainShadow: ViewSolarShadowStatus['state'] | null;
     /** Sensor coverage, degrees; null when neither the catalog nor an IK gives one. */
     fov: [number, number] | null;
-    /** Rendered image extent, degrees (coverage plus a small margin for SPICE boundaries). */
+    /** Rendered image extent, degrees (coverage plus a small margin for SPICE boundaries; square around a line sensor). */
     viewFov: [number, number];
     pointing: import('./InstrumentView.js').InstrumentPointing;
     /** Why the instrument has no pointing (`pointing === 'unavailable'`). */
@@ -3266,6 +3239,9 @@ export class UniverseRenderer {
       target: sf?.targetName ?? null,
       imageCenterBody: this.instrumentRenderError ? null : this.instrumentImageCenterBody,
       imageCenterSurfaceUnavailable: this.instrumentImageCenterUnavailable,
+      sunElevationDeg: this.instrumentRenderError ? null : this.instrumentSunElevationDeg,
+      surfaceRefining: this.instrumentSurfaceRefining(),
+      terrainShadow: this.instrumentRenderError ? null : this.instrumentTerrainShadow,
       fov: iv.fov,
       viewFov: iv.viewFov,
       observedEt: this.instrumentObservedEt,
@@ -4589,15 +4565,84 @@ export class UniverseRenderer {
 
   private readonly _shadowQuat = new THREE.Quaternion();
 
-  /** #205: refresh a body's terrain-shadow clipmap around what the camera is looking at. */
-  private updateTerrainSolarShadow(bm: BodyMesh): void {
+  /** Additional views (an active instrument view) whose frustum contains `bm`, with the pixels it subtends there. */
+  private surfaceViewsOf(bm: BodyMesh, views: readonly import('./DskVisualTiles.js').DskView[]): (import('./DskVisualTiles.js').DskView & { screenPx: number })[] {
+    const out: (import('./DskVisualTiles.js').DskView & { screenPx: number })[] = [];
+    if (!bm.visible) return out;
+    const radius = bm.displayRadius * this.scaleFactor;
+    for (const view of views) {
+      if (view.camera === this.camera) continue;
+      this.surfaceFrustum.setFromProjectionMatrix(this.dskViewProjection.multiplyMatrices(view.camera.projectionMatrix, view.camera.matrixWorldInverse));
+      this.dskBounds.center.copy(bm.position);
+      this.dskBounds.radius = radius;
+      if (!this.surfaceFrustum.intersectsSphere(this.dskBounds)) continue;
+      out.push({ ...view, screenPx: surfaceScreenPixels(view, bm.position, radius) });
+    }
+    return out;
+  }
+  private readonly surfaceFrustum = new THREE.Frustum();
+  /** Bodies whose streamed surface the active instrument view draws. */
+  private readonly instrumentSurfaces = new WeakSet<BodyMesh>();
+
+  /**
+   * #205: refresh a body's terrain shadow around what each camera is looking at.
+   * Each view has its own fixed-size clipmap, centred on and expressed for its own camera.
+   */
+  private updateTerrainSolarShadow(bm: BodyMesh, views: readonly import('./DskVisualTiles.js').DskView[] = [], mainDrawn = true): void {
     const sun = this.bodyMeshes.get('Sun');
     if (!sun || sun === bm) return;
     this.camera.updateMatrixWorld();
-    bm.updateSolarShadow({
-      camera: this.camera, bodyPosition: bm.position, bodyToScene: bm.bodyToWorldQuaternion(this._shadowQuat),
-      sunPosition: sun.position, scaleFactor: this.scaleFactor, focus: this.terrainShadowFocus(bm),
+    const body = { bodyPosition: bm.position, bodyToScene: bm.bodyToWorldQuaternion(this._shadowQuat),
+      sunPosition: sun.position, scaleFactor: this.scaleFactor };
+    bm.updateSolarShadow({ ...body, camera: this.camera, focus: this.terrainShadowFocus(bm) },
+      views.map(({ camera, height }) => {
+        const focus = this.terrainShadowFocus(bm, camera, null);
+        return { ...body, camera, focus, footprint: this.imagedFootprint(bm, camera, height, focus) };
+      }), mainDrawn);
+  }
+
+  /** Directions from the body's centre to the ground under points spread across a camera's image, on its reference sphere; scene axes. */
+  private imagedGround(bm: BodyMesh, camera: THREE.Camera, points: readonly (readonly [number, number])[]): THREE.Vector3[] {
+    const sphere = new THREE.Sphere(bm.position, bm.displayRadius * this.scaleFactor), ray = new THREE.Ray(camera.position);
+    return points.flatMap(([x, y]) => {
+      ray.direction.set(x, y, 0.5).unproject(camera).sub(camera.position).normalize();
+      const hit = ray.intersectSphere(sphere, new THREE.Vector3());
+      return hit ? [hit.sub(bm.position).normalize()] : [];
     });
+  }
+
+  /** Half-extent of the ground a camera images around `focus`, and the ground size of one pixel at its centre, km. */
+  private imagedFootprint(bm: BodyMesh, camera: THREE.PerspectiveCamera, height: number, focus: THREE.Vector3): { halfKm: number; pixelKm: number } {
+    const centre = focus.clone().sub(bm.position).normalize(), edge = [-1, 0, 1];
+    const rays = edge.flatMap(x => edge.map(y => [x, y] as const));
+    const ground = this.imagedGround(bm, camera, rays);
+    const range = camera.position.distanceTo(focus) / this.scaleFactor;
+    // Past the limb the ground runs to the horizon.
+    const R = bm.displayRadius, radius = camera.position.distanceTo(bm.position) / this.scaleFactor;
+    const horizon = ground.length < rays.length ? Math.acos(Math.min(1, R / Math.max(R, radius))) : 0;
+    return { halfKm: R * Math.max(horizon, ...ground.map(d => d.angleTo(centre))),
+      pixelKm: 2 * range / (camera.projectionMatrix.elements[5] * Math.max(1, height)) };
+  }
+
+  /**
+   * Terrain-shadow diagnostics per view, main first: which maps are bound, their tier, how much of the imaged ground
+   * they cover and at what detail, unknown terrain, and whether they are building or lag the Sun. Not for the ordinary UI.
+   */
+  terrainShadowViews(bodyName: string): ViewSolarShadowStatus[] {
+    const instrument = this.instrumentView;
+    return [null, ...(instrument?.active ? [instrument.camera] : [])].flatMap(camera => this.viewShadowStatus(bodyName, camera, 15) ?? []);
+  }
+
+  /** `camera` null: the main view. `n` × `n` points across the image. */
+  private viewShadowStatus(bodyName: string, camera: THREE.PerspectiveCamera | null, n: number): ViewSolarShadowStatus | null {
+    const bm = this.bodyMeshes.get(bodyName);
+    if (!bm?.hasSolarShadow) return null;
+    const eye = camera ?? this.camera, at = Array.from({ length: n }, (_, i) => -0.97 + 1.94 * i / (n - 1));
+    const toBody = bm.bodyToWorldQuaternion(new THREE.Quaternion()).invert();
+    const ground = this.imagedGround(bm, eye, at.flatMap(x => at.map(y => [x, y] as const)));
+    const height = (camera ? this.instrumentView!.imageHeight : this.renderer.domElement.clientHeight) * this.renderer.getPixelRatio();
+    const focus = this.terrainShadowFocus(bm, eye, camera ? null : undefined);
+    return bm.viewShadowStatus(camera, ground.map(d => d.applyQuaternion(toBody).toArray()), this.imagedFootprint(bm, eye, height, focus));
   }
 
   /**
@@ -4606,18 +4651,18 @@ export class UniverseRenderer {
    * ~75° keeps its target at the centre, and a grazing view or a far target cannot pull the fine levels away from the
    * terrain in front of the camera (a ground point's level texel stays within ~5/128 of its distance from the camera).
    */
-  private terrainShadowFocus(bm: BodyMesh): THREE.Vector3 {
-    const centre = bm.position, cam = this.camera.position, R = bm.displayRadius * this.scaleFactor;
+  private terrainShadowFocus(bm: BodyMesh, camera: THREE.Camera = this.camera,
+    orbitTarget: THREE.Vector3 | null = this.cameraController.controls.target): THREE.Vector3 {
+    const centre = bm.position, cam = camera.position, R = bm.displayRadius * this.scaleFactor;
     const up = cam.clone().sub(centre);
     const altitude = up.length() - R;
     up.normalize();
     const nadir = centre.clone().addScaledVector(up, R);
     if (!(altitude > 0)) return nadir;
-    const target = this.cameraController.controls.target;
-    const targetR = target.distanceTo(centre);
-    let look: THREE.Vector3 | null = targetR > 0.8 * R && targetR < 1.2 * R ? target.clone() : null;
+    const targetR = orbitTarget?.distanceTo(centre) ?? 0;
+    let look: THREE.Vector3 | null = orbitTarget && targetR > 0.8 * R && targetR < 1.2 * R ? orbitTarget.clone() : null;
     if (!look) {
-      const ray = new THREE.Ray(cam.clone(), this.camera.getWorldDirection(new THREE.Vector3()));
+      const ray = new THREE.Ray(cam.clone(), camera.getWorldDirection(new THREE.Vector3()));
       look = ray.intersectSphere(new THREE.Sphere(centre, R), new THREE.Vector3());
     }
     if (!look) return nadir;
@@ -5287,6 +5332,112 @@ export class UniverseRenderer {
   }
 
   /**
+   * Draw the mission-site tiles over the surface `camera` has just drawn. `main` adds the main view's own overlays;
+   * an instrument passes null, inside `beginSurfaceView` / `endSurfaceView`, so the tiles shown are the ones it sees.
+   * `instrumentProjections`: drape the instrument's observation projections on the tiles too, inside its viewport.
+   *
+   * The pass moves `camera` to the origin with its own near/far and puts the site transforms and grid origin in
+   * camera-relative form. All of that is restored on every exit, a failed draw included: the instrument pass shares
+   * this camera state with what it draws next, and the main view with the rest of its frame.
+   */
+  private renderSurfaceTiles(camera: THREE.PerspectiveCamera, main: { instrumentOnly: boolean; drawSolarOptics: boolean } | null,
+    instrumentProjections = false): void {
+    let hasVisibleTiles = false;
+    let minTileDist = Infinity;
+    let maxTileDist = 0;
+    let foregroundLimit = Infinity;
+
+    for (const bm of this.bodyMeshes.values()) {
+      if (!bm.hasSurfaceTiles) continue;
+      for (const overlay of bm.getSurfaceOverlays()) {
+        if (!overlay.group.visible) continue;
+        const d = overlay.distanceTo(
+          camera.position, bm.position,
+          bm.mesh.quaternion, this.scaleFactor,
+        );
+        if (d > 0) {
+          hasVisibleTiles = true;
+          if (d < minTileDist) minTileDist = d;
+          if (d > maxTileDist) maxTileDist = d;
+          foregroundLimit = Math.min(foregroundLimit, overlay.foregroundDistanceTo(
+            camera.position, bm.position, bm.mesh.quaternion, this.scaleFactor));
+        }
+      }
+    }
+
+    if (!hasVisibleTiles) return;
+    const savedPos = camera.position.clone();
+    const savedNear = camera.near;
+    const savedFar = camera.far;
+    let gridRelative = false;
+    try {
+      // Tight near/far for full depth precision on small surface geometry
+      camera.near = Math.max(1e-10, Math.min(savedNear, minTileDist * 0.01));
+      camera.far = Math.max(maxTileDist * 10, minTileDist * 1000);
+      camera.position.set(0, 0, 0);
+      camera.updateMatrixWorld(true);
+      camera.updateProjectionMatrix();
+      // Apply camera-relative transforms: body center offset from saved camera pos
+      for (const bm of this.bodyMeshes.values()) {
+        if (!bm.hasSurfaceTiles) continue;
+        for (const overlay of bm.getSurfaceOverlays()) {
+          if (!overlay.group.visible) continue;
+          overlay.setCameraRelativeTransform(
+            bm.position, bm.mesh.quaternion,
+            this.scaleFactor, savedPos,
+          );
+        }
+      }
+
+      // Rebuild proven foreground planetary relief in this pass's logarithmic/CRR
+      // depth space. Only terrain beyond the nearest site envelope is cleared;
+      // close ridges must still hide distant reconstructed pixels. Anything drawn
+      // after this pass with the restored camera must not depth-test against it.
+      this.renderer.clearDepth();
+      const foreground: THREE.Mesh[] = [];
+      for (const bm of this.bodyMeshes.values()) {
+        if (!bm.visible) continue;
+        const collect = (group: THREE.Object3D) => group.traverseVisible(object => {
+          if ((object as THREE.Mesh).isMesh) foreground.push(object as THREE.Mesh);
+        });
+        if (bm.mesh.visible) collect(bm.mesh);
+        for (const mesh of bm.getDskDepthMeshes()) if (mesh.visible) collect(mesh);
+        if (bm.terrainTileGroup?.visible) collect(bm.terrainTileGroup);
+      }
+      this.siteForegroundDepth.clipDistance.value = foregroundLimit;
+      this.siteForegroundDepth.update(foreground, savedPos, Infinity, savedPos);
+      this.renderer.render(this.siteForegroundDepth.scene, camera);
+      this.renderSurfaceTileHoldouts(camera, savedPos, !main);
+      if (main) {
+        gridRelative = true;
+        for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(savedPos);
+      }
+      this.renderer.render(this.tileScene, camera);
+      if (main) {
+        gridRelative = false;
+        for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(null);
+        this.surfaceRasters.render(this.renderer, camera, this.bodyMeshes.values(), true, savedPos);
+        if (!main.instrumentOnly) this.observationProjections.render(this.renderer, camera, this.bodyMeshes.values(), true, savedPos);
+        this.geographicVectors.render(this.renderer, camera, this.bodyMeshes.values(), true, savedPos);
+        if (main.drawSolarOptics) this.sunGlareEffect?.captureOccluders(this.tileScene, camera, savedPos);
+      } else if (instrumentProjections) {
+        // The same site drape the main view gets, in this pass's depth, kept inside the instrument's viewport.
+        this.observationProjections.renderInstrumentOverlay(this.renderer, camera, this.bodyMeshes.values(), savedPos);
+      }
+    } finally {
+      if (gridRelative) for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(null);
+      camera.position.copy(savedPos);
+      camera.near = savedNear;
+      camera.far = savedFar;
+      camera.updateMatrixWorld(true);
+      camera.updateProjectionMatrix();
+      for (const bm of this.bodyMeshes.values()) {
+        if (bm.hasSurfaceTiles) bm.updateSurfaceTileTransforms();
+      }
+    }
+  }
+
+  /**
    * Write the depth of main-scene objects on SURFACE_TILE_HOLDOUT_LAYER into the
    * surface tile pass, so tiles behind them do not paint over what Pass 1 drew.
    * The camera returns to its real position for this render: view-space depth,
@@ -5297,27 +5448,31 @@ export class UniverseRenderer {
    *
    * Only drawable geometry counts. Lights have every layer enabled, so counting
    * any object on the layer would run this pass in every scene with tiles.
+   *
+   * `models`: also hold out layer 1, for a view that has already drawn its models
+   * (the main view draws them after the tiles).
    */
-  private renderSurfaceTileHoldouts(cameraPosition: THREE.Vector3): void {
+  private renderSurfaceTileHoldouts(camera: THREE.PerspectiveCamera, cameraPosition: THREE.Vector3, models: boolean): void {
     let any = false;
     this.scene.traverseVisible(object => {
-      if (!any && isHoldoutGeometry(object)) any = true;
+      if (!any && (isHoldoutGeometry(object) || (models && isHoldoutGeometry(object, 1)))) any = true;
     });
     if (!any) return;
-    const savedMask = this.camera.layers.mask;
+    const savedMask = camera.layers.mask;
     const savedOverride = this.scene.overrideMaterial;
-    const tilePassPosition = this.camera.position.clone();
+    const tilePassPosition = camera.position.clone();
     try {
-      this.camera.position.copy(cameraPosition);
-      this.camera.updateMatrixWorld(true);
-      this.camera.layers.set(SURFACE_TILE_HOLDOUT_LAYER);
+      camera.position.copy(cameraPosition);
+      camera.updateMatrixWorld(true);
+      camera.layers.set(SURFACE_TILE_HOLDOUT_LAYER);
+      if (models) camera.layers.enable(1);
       this.scene.overrideMaterial = this.surfaceTileHoldoutMaterial;
-      this.renderer.render(this.scene, this.camera);
+      this.renderer.render(this.scene, camera);
     } finally {
       this.scene.overrideMaterial = savedOverride;
-      this.camera.layers.mask = savedMask;
-      this.camera.position.copy(tilePassPosition);
-      this.camera.updateMatrixWorld(true);
+      camera.layers.mask = savedMask;
+      camera.position.copy(tilePassPosition);
+      camera.updateMatrixWorld(true);
     }
   }
 
@@ -7304,8 +7459,8 @@ function plotColor(c: string | number[] | undefined): number | undefined {
 }
 
 /** Drawable geometry on the holdout layer; lights and groups enable every layer. */
-function isHoldoutGeometry(object: THREE.Object3D): boolean {
-  if (!object.layers.isEnabled(SURFACE_TILE_HOLDOUT_LAYER)) return false;
+function isHoldoutGeometry(object: THREE.Object3D, layer = SURFACE_TILE_HOLDOUT_LAYER): boolean {
+  if (!object.layers.isEnabled(layer)) return false;
   const o = object as Partial<THREE.Mesh & THREE.Line & THREE.Points & THREE.Sprite>;
   return o.isMesh === true || o.isLine === true || o.isPoints === true || o.isSprite === true;
 }

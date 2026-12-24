@@ -54,9 +54,15 @@ try {
   assert.match(await page.evaluate(() => window.cosmo.getSelected()), /→ Titan\)$/);
   assert.notEqual(await page.evaluate(() => window.cosmo.getTime()), timeBefore, 'campaign click seeks');
   assert.deepEqual(await page.evaluate(() => window.cosmo.getTimelineWindow()), windowBefore, 'campaign click does not reframe the window');
-  const exposure = page.getByRole('button', { name: /co-iss-n1467454230$/ });
+  const exposure = page.getByRole('button', { name: 'co-iss-n1467454230', exact: true });
   await exposure.press('Enter');
-  await page.getByText('Computed surface intersection', { exact: true }).waitFor();
+  await page.waitForFunction(() => {
+    const { renderer: r, cosmo } = window;
+    const et = cosmo.getTime();
+    const selection = r.getObservationIntervals(et - 1, et + 1, new Set())
+      .find(item => item.observation?.name === cosmo.getSelected())?.observation;
+    return selection && r.getObservationCoverageStatus(selection) === 'Computed surface intersection';
+  });
   assert.match(await page.evaluate(() => window.cosmo.getSelected()), /→ Titan\)$/);
   assert.deepEqual(await frustums(), ['ISS NAC']);
 

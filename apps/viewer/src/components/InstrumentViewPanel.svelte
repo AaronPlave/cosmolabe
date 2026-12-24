@@ -59,10 +59,14 @@
   // No teardown here: this component also unmounts for a layout switch or a
   // scene load, which must not end the feed. Closing the tool does (App.svelte).
 
-  const records = $derived.by(() => vs.sceneLoaded && sensor
-    ? resolvePluginTracks(renderer, -Infinity, Infinity).flatMap(track =>
-      track.intervals.filter(iv => iv.observation?.sensor === sensor && (iv.observation.exposure || track.track.id === 'observation-windows')))
-    : []);
+  const records = $derived.by(() => {
+    // Discover adds records while the same sensor stays selected.
+    void vs.observationRevision;
+    return vs.sceneLoaded && sensor
+      ? resolvePluginTracks(renderer, -Infinity, Infinity).flatMap(track =>
+        track.intervals.filter(iv => iv.observation?.sensor === sensor && (iv.observation.exposure || track.track.id === 'observation-windows')))
+      : [];
+  });
   const currentRecord = $derived(records.find(iv => iv.startEt <= vs.et && vs.et <= iv.endEt));
   const comparable = $derived(comparisonExposure(currentRecord?.observation));
   let comparisonError = $state<string | null>(null);
@@ -94,6 +98,10 @@
   // roughly the instrument's aspect, within reason for very wide or tall FOVs.
   const sized = $derived(shell.layout === 'compact' || !isFloating('instrument'));
   const feedAspect = $derived(info ? Math.min(Math.max(info.viewFov[0] / info.viewFov[1], 1), 2.5) : 4 / 3);
+
+  // The renderer draws a square around a sensor that images a single line (LROC NAC).
+  const lineSensor = $derived(!!info?.fov && !info.comparisonProductId
+    && Math.max(info.viewFov[0] / info.fov[0], info.viewFov[1] / info.fov[1]) > 2);
 
   const deg = (d: number) => (d >= 10 ? d.toFixed(1) : d >= 1 ? d.toFixed(2) : d.toPrecision(3));
   const POINTING = {
@@ -136,6 +144,9 @@
       <span>{vs.timeText}</span>
       {#if info.fov}
         <span title="The image includes a margin to show the full sensor boundary.">FOV {deg(info.fov[0])}° × {deg(info.fov[1])}°</span>
+        {#if lineSensor}
+          <span title="This sensor sees one line at a time, too narrow to draw. The image shows the {deg(info.viewFov[0])}° around it; the outline marks the line itself.">Line sensor · surroundings shown</span>
+        {/if}
       {:else}
         <span class="warn" title="Neither the catalog nor a loaded instrument kernel gives this sensor's field of view; the image shows a nominal {deg(info.viewFov[0])}° × {deg(info.viewFov[1])}°">FOV unknown</span>
       {/if}
@@ -155,7 +166,20 @@
         <p class="ui-meta">Paused at acquisition · Image projections disabled in this view</p>
         <Button size="sm" variant="outline" class="mt-1" onclick={() => renderer?.endInstrumentImageComparison()}>Live instrument</Button>
       {:else}
-        <p class="ui-meta">Follows the viewer clock</p>
+        <!-- One line that is always present, so a changing status never resizes the feed. -->
+        <p class="ui-meta truncate">
+          {#if info.fresh && info.sunElevationDeg != null && info.sunElevationDeg < 0}
+            <span class="warn" title="The Sun is below the local horizon at the image center, so an unlit surface is expected here">Night side · Sun {Math.abs(info.sunElevationDeg).toFixed(0)}° below horizon</span>
+          {:else if info.surfaceRefining}
+            <span title="Finer terrain or imagery for the current views is still loading">Loading surface detail…</span>
+          {:else if info.terrainShadow === 'building'}
+            <span title="Shadows cast by terrain are still being computed for the ground in this image">Building terrain shadows…</span>
+          {:else if info.terrainShadow === 'partial'}
+            <span class="warn" title="Terrain that could shade the ground in this image is missing or has not loaded, so shadows may be missing">Terrain shadows incomplete</span>
+          {:else if info.terrainShadow === 'source-limited'}
+            <span title="The terrain's height samples are too far apart to hold relief inside this image, so its shadows are missing too. Shadows visible in the imagery were there when it was taken.">Terrain too coarse for shadows here</span>
+          {:else}Follows the viewer clock{/if}
+        </p>
         {#if comparable}
           <Button size="sm" class="mt-1" onclick={compareExposure}>Compare exposure</Button>
         {:else if currentRecord?.observation?.exposure?.previewImage}
