@@ -94,6 +94,8 @@ Every agreed criterion is met, with evidence that fits its risk:
 - lasting regression tests and public docs, including limitations, are updated;
 - visual changes come with before and after captures, interaction changes with a
   short recording, and performance changes with comparable measurements;
+- scientific changes give the measured residuals, the reference sources and
+  conventions, and the modes they hold for;
 - published datasets are checked against pinned, production-equivalent assets,
   with rollback known. Keep what was shown before merge apart from what is
   confirmed after it.
