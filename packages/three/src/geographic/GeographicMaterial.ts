@@ -28,6 +28,7 @@ export class GeographicMaterial extends THREE.ShaderMaterial {
     const records = texture(packed.records), cells = texture(packed.cells), references = texture(packed.references);
     const detailCells = packed.detail ? texture(packed.detail.cells) : cells;
     super({
+      toneMapped: false,
       transparent: true, depthTest: true, depthWrite: false, depthFunc: THREE.LessEqualDepth,
       side: THREE.FrontSide,
       defines: equatorialKm === polarKm ? { VECTOR_SPHERE: 1 } : {},
@@ -325,7 +326,6 @@ export class GeographicMaterial extends THREE.ShaderMaterial {
           if (total.a == 0.0) discard;
           gl_FragColor = vec4(total.rgb / total.a, total.a);
           #include <logdepthbuf_fragment>
-          #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }
       `,

@@ -3702,7 +3702,7 @@ export class TerrainManager {
       && (this.cubeConfigured || this.config.type === 'quantized-mesh' || this.isImageryOnly);
     const matte = usesMatteSurface(this.config.surfaceMaterial, lunarHorizon || marsTerrain);
     const globeBasemap = this.globeBasemap;
-    const cacheKey = (globeBasemap ? '_globe_basemap' : '') + (su ? '_shadow_v1' : '') + (apu ? '_ap_v2' : '') + '_illum_v2' + (solar ? '_ss_v1' : '') + (lunarHorizon ? '_lunar_horizon' : '')
+    const cacheKey = (globeBasemap ? '_globe_basemap' : '') + (su ? '_shadow_v2' : '') + (apu ? '_ap_v3' : '') + '_illum_v3' + (solar ? '_ss_v1' : '') + (lunarHorizon ? '_lunar_horizon' : '')
       + (apu ? aerialPerspectiveCacheKey(apu as unknown as Record<string, { value: unknown }>) : '');
 
     scene.traverse((child) => {

@@ -1349,7 +1349,7 @@ export class BodyMesh extends THREE.Object3D {
           // After the shadow injection: it owns uTerrainSunVisibility.
           if (atm) injectAtmosphericLightingIntoShader(shader, atm as unknown as Record<string, { value: unknown }>, true);
         };
-        mat.customProgramCacheKey = () => `${logDepth ? 'dsk_logdepth' : 'model_nologdepth'}${dskBaseMap ? '_basemap' : ''}${receiveShadow ? '_shadow_v1' : ''}${atm ? '_atm_v1' : ''}${solar ? (solar.globalOnly ? '_irregular_global_sun' : '_irregular_sun') : ''}${cube ? '_baked_display' : ''}${cube?.config.photometry ? '_photometry' : ''}`;
+        mat.customProgramCacheKey = () => `${logDepth ? 'dsk_logdepth' : 'model_nologdepth'}${dskBaseMap ? '_basemap' : ''}${receiveShadow ? '_shadow_v2' : ''}${atm ? '_atm_v2' : ''}${solar ? (solar.globalOnly ? '_irregular_global_sun' : '_irregular_sun') : ''}${cube ? '_baked_display' : ''}${cube?.config.photometry ? '_photometry' : ''}`;
         cube?.bindCoarseMaterial(mat);
         if (recompile) mat.needsUpdate = true;
       }
@@ -1395,7 +1395,7 @@ export class BodyMesh extends THREE.Object3D {
       prevOBC?.(shader, renderer);
       injectShadowIntoShader(shader, su);
     };
-    mat.customProgramCacheKey = () => prevKey + '_shadow_v1';
+    mat.customProgramCacheKey = () => prevKey + '_shadow_v2';
     mat.needsUpdate = true;
 
     // Also enable on terrain tiles if already initialized
@@ -1433,7 +1433,7 @@ export class BodyMesh extends THREE.Object3D {
     };
     // Bump cache key so the program is recompiled with both injections combined.
     const prevKey = (mat.customProgramCacheKey ?? (() => ''))();
-    mat.customProgramCacheKey = () => prevKey + '_ap_v4' + aerialPerspectiveCacheKey(uniforms as unknown as Record<string, { value: unknown }>);
+    mat.customProgramCacheKey = () => prevKey + '_ap_v5' + aerialPerspectiveCacheKey(uniforms as unknown as Record<string, { value: unknown }>);
     mat.needsUpdate = true;
 
     // Forward to terrain tiles if already initialized (or queued for future tiles).
@@ -1473,7 +1473,7 @@ export class BodyMesh extends THREE.Object3D {
       injectRingShadowIntoShader(shader, u as unknown as Record<string, { value: unknown }>);
     };
     const prevKey = (mat.customProgramCacheKey ?? (() => ''))();
-    mat.customProgramCacheKey = () => prevKey + '_rs_v1';
+    mat.customProgramCacheKey = () => prevKey + '_rs_v2';
     mat.needsUpdate = true;
   }
 
@@ -1523,7 +1523,7 @@ export class BodyMesh extends THREE.Object3D {
       if (su) injectShadowIntoShader(shader, su);
       if (apu) injectAerialPerspectiveIntoShader(shader, apu as unknown as Record<string, { value: unknown }>);
     };
-    const suffix = (su ? '_shadow_v1' : '') + (apu ? '_ap_v2' : '') + '_child';
+    const suffix = (su ? '_shadow_v2' : '') + (apu ? '_ap_v3' : '') + '_child';
     mat.customProgramCacheKey = () => suffix + (apu ? aerialPerspectiveCacheKey(apu as unknown as Record<string, { value: unknown }>) : '');
   }
 
@@ -1857,6 +1857,12 @@ export class BodyMesh extends THREE.Object3D {
   /** Sun fraction this body's terrain leaves a scene point (a vehicle), this frame; 1 without terrain shadows. */
   solarSunFractionAt(scenePos: THREE.Vector3): number { return this.terrainManager?.solarSunFractionAt(scenePos) ?? 1; }
   /** Dim this body's (model's) sunlight by the fraction of the Sun terrain leaves it (#205). */
+  /** Sunlight on this body relative to 1 AU, as drawn: see `solarIlluminance`. */
+  setSolarIlluminance(value: number): void {
+    this.shadowUniforms.uSolarIlluminance.value = value;
+    if (this.dskTiles) this.dskTiles.solarIlluminance.value = value;
+  }
+
   setTerrainSunVisibility(fraction: number): void { this.shadowUniforms.uTerrainSunVisibility.value = fraction; }
   get hasSolarShadow(): boolean { return this.terrainManager?.hasSolarShadow ?? false; }
   get solarShadowStatus(): SolarShadowStatus | null { return this.terrainManager?.solarShadowStatus ?? null; }
@@ -2593,7 +2599,7 @@ export class BodyMesh extends THREE.Object3D {
       ? [...(southPole ? [] : [parallels(s, w, w + 360)]), ...(northPole ? [] : [parallels(n, w, w + 360)])]
       : [[...parallels(s, w, e), ...meridians(e, s, n), ...parallels(n, e, w), ...meridians(w, n, s)]];
     const color = new THREE.Color(0xffcc33);
-    const style = { vertexColors: true, depthTest: false, depthWrite: false, transparent: true };
+    const style = { toneMapped: false, vertexColors: true, depthTest: false, depthWrite: false, transparent: true };
     const withAlpha = (points: THREE.Vector3[]) => {
       const g = new THREE.BufferGeometry().setFromPoints(points);
       const rgba = new Float32Array(points.length * 4);

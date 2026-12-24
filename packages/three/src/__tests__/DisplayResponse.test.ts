@@ -1,0 +1,64 @@
+import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
+import {
+  DISPLAY_DITHER_LEVELS, DISPLAY_KNEE, DISPLAY_RESPONSE_GLSL, displayDitherPattern, displayResponse, installDisplayResponse,
+} from '../DisplayResponse.js';
+
+const grey = (p: number) => displayResponse([p, p, p])[0];
+
+describe('shared display response', () => {
+  it('is the identity up to the knee, for every channel ratio', () => {
+    for (const rgb of [[0, 0, 0], [0.8, 0.1, 0], [2 / Math.PI, 2 / Math.PI, 2 / Math.PI], [1e-5, 2e-5, 3e-5]]) {
+      expect(displayResponse(rgb)).toEqual(rgb);
+    }
+    expect(displayResponse([-1, 0.2, -0.1])).toEqual([0, 0.2, 0]);
+  });
+
+  it('follows p\' = 1 - (1-k)^2 / (p + 1 - 2k) above it, with matching value and slope at the knee', () => {
+    for (const p of [0.9, 1, 2, 10]) expect(grey(p)).toBeCloseTo(1 - 0.04 / (p - 0.6), 12);
+    expect(grey(DISPLAY_KNEE + 1e-9)).toBeCloseTo(DISPLAY_KNEE, 8);
+    expect((grey(DISPLAY_KNEE + 1e-5) - DISPLAY_KNEE) / 1e-5).toBeCloseTo(1, 3);
+  });
+
+  it('is monotonic and never reaches past white', () => {
+    let last = -1;
+    for (let p = 0; p < 1e5; p = p * 1.1 + 0.001) {
+      const [r, g, b] = displayResponse([p, p * 0.5, p * 0.1]);
+      expect(r).toBeGreaterThan(last);
+      expect(r).toBeLessThan(1);
+      expect(r).toBeGreaterThanOrEqual(g);
+      expect(g).toBeGreaterThanOrEqual(b);
+      last = r;
+    }
+  });
+
+  it('scales RGB together just above the knee and eases very bright light toward white', () => {
+    const [r, g] = displayResponse([0.9, 0.45, 0]);
+    expect(g / r).toBeCloseTo(0.5, 2);
+    expect(displayResponse([1000, 100, 10])[2]).toBeGreaterThan(0.95);
+  });
+
+  it('has a static dither pattern that stays within half a level and averages out', () => {
+    let sum = 0, min = 1, max = -1;
+    for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
+      const d = displayDitherPattern(x, y);
+      sum += d; min = Math.min(min, d); max = Math.max(max, d);
+    }
+    expect(Math.abs(sum / 65536)).toBeLessThan(1e-3);
+    expect(min).toBeGreaterThanOrEqual(-0.5);
+    expect(max).toBeLessThan(0.5);
+    expect(DISPLAY_DITHER_LEVELS).toBeLessThan(0.5);
+  });
+
+  it('installs once behind CustomToneMapping, leaving the other curves alone', () => {
+    installDisplayResponse();
+    const chunk = THREE.ShaderChunk.tonemapping_pars_fragment;
+    installDisplayResponse();
+    expect(THREE.ShaderChunk.tonemapping_pars_fragment).toBe(chunk);
+    expect(chunk).toContain('return cosmolabeDisplay( color * toneMappingExposure );');
+    expect(chunk).toContain('ACESFilmicToneMapping');
+    expect(chunk.split('vec3 cosmolabeDisplayResponse(')).toHaveLength(2);
+    // The dither is not part of what additive passes include.
+    expect(DISPLAY_RESPONSE_GLSL).not.toContain('Dither');
+  });
+});

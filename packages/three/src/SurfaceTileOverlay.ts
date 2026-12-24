@@ -68,6 +68,7 @@ export class SurfaceTileOverlay {
           child.renderOrder = this.priority;
           if (child.isMesh && child.material) {
             child.material.side = THREE.DoubleSide;
+            child.material.toneMapped = false; // Photogrammetry with its light baked in, shown as-is.
           }
         });
       }

@@ -108,7 +108,7 @@ export class RingMesh extends THREE.Object3D {
         );
       // Insert ring lighting AFTER the shadow uniforms (so it sees
       // uSunWorldPos / vShadowWorldPos) and BEFORE computeEclipseShadow.
-      // Then multiply outgoingLight by it alongside the shadow factor that
+      // Then fold it into the visibility factor alongside the shadow factor that
       // injectShadowIntoShader already installed.
       shader.fragmentShader = shader.fragmentShader
         .replace(
@@ -116,13 +116,16 @@ export class RingMesh extends THREE.Object3D {
           RING_FRAG_PARS + '\nfloat computeEclipseShadow()',
         )
         .replace(
-          'outgoingLight *= computeEclipseShadow();',
-          'outgoingLight *= computeEclipseShadow() * computeRingLighting();',
+          'float surfaceSunVisibility = computeEclipseShadow();',
+          'float surfaceSunVisibility = computeEclipseShadow() * computeRingLighting();',
         );
     };
-    matExt.customProgramCacheKey = () => 'ring_shading_v1';
+    matExt.customProgramCacheKey = () => 'ring_shading_v2';
     mat.needsUpdate = true;
   }
+
+  /** Sunlight on the rings relative to 1 AU, as drawn (see `solarIlluminance`). */
+  setSolarIlluminance(value: number): void { this.shadowUniforms.uSolarIlluminance.value = value; }
 
   /**
    * Update eclipse shadow occluder uniforms for this frame.

@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { DISPLAY_RESPONSE_GLSL } from './DisplayResponse.js';
+import { stellarIrradiance } from './SolarRadiometry.js';
 import { decodeStarCatalog, type DecodedStarCatalog } from './StarCatalog.js';
 
 export interface StarFieldOptions {
@@ -13,10 +15,10 @@ export interface StarFieldOptions {
   /** Faintest apparent magnitude to decode (default: catalog limit). */
   magLimit?: number;
   /**
-   * Provisional magnitude-zero linear-light signal in CSS-pixel units.
-   * Default 0.6, evaluated with the viewer's fixed no-tone-mapping sRGB output.
-   * This is a single normalization hook for #212's shared scene exposure, NOT
-   * a camera- or FOV-dependent star-specific auto exposure pipeline.
+   * Magnitude-zero linear-light signal in CSS-pixel units for the default
+   * `display-boost` star policy. Default 0.6: chosen so stars are legible, far
+   * brighter than their physical flux next to a sunlit surface. It does not
+   * depend on FOV. Unused under `physical-flux`.
    */
   linearFluxScale?: number;
 }
@@ -33,10 +35,15 @@ export type StarCatalogStatus =
  *
  * m1 vs m2 in a common bandpass: F1/F2 = 10^(-0.4*(m1-m2)).
  * STR2 B-V-derived RGB is only approximate chromaticity, not calibrated
- * detector/spectral flux. The CSS-pixel integral of a star's pre-tone signal
- * is relativeFlux * linearFluxScale, independent of DPR and subpixel phase.
- * Unlike physical source radiance, this provisional signal normalization is
- * intended to be connected to the common scene exposure policy in #212.
+ * detector/spectral flux.
+ *
+ * Two star policies (#212):
+ * - `display-boost` (default): the CSS-pixel integral of a star's signal is
+ *   relativeFlux * linearFluxScale, independent of DPR, FOV and subpixel phase.
+ * - `physical-flux`: V magnitudes against the Sun's -26.74 give a scene-linear
+ *   irradiance; dividing by the solid angle of the pixel it lands on gives
+ *   radiance in the unit surfaces and sky use, times the scene exposure. Its
+ *   integral over solid angle is the star's irradiance at any DPR and FOV.
  *
  * No Milky Way, twinkle, speculative stars, or Sun/bloom routing.
  */
@@ -44,6 +51,7 @@ export class StarField extends THREE.Object3D {
   private points: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial> | null = null;
   private skyBrightness = 0;
   private fluxScale: number;
+  private physicalExposure: number | null = null;
   private readonly psfSigmaCss: number;
   private readonly magLimit: number | undefined;
   private requestId = 0;
@@ -75,7 +83,15 @@ export class StarField extends THREE.Object3D {
     return { ...this.status };
   }
 
-  /** The fixed relative-flux normalization hook to be driven by #212. */
+  /**
+   * `null` draws the default display boost; a number draws physical flux times
+   * that scene exposure multiplier.
+   */
+  setPhysicalExposure(multiplier: number | null): void {
+    this.physicalExposure = multiplier;
+  }
+
+  /** Magnitude-zero signal of the default display boost, in CSS-pixel units. */
   setLinearFluxScale(value: number): void {
     this.fluxScale = StarField.safeFluxScale(value);
     if (this.points) this.points.material.uniforms.uLinearFluxScale.value = value;
@@ -132,6 +148,8 @@ export class StarField extends THREE.Object3D {
         uSigmaCss: { value: this.psfSigmaCss },
         uPixelRatio: { value: 1 },
         uLinearFluxScale: { value: this.fluxScale },
+        uPhysicalSignal: { value: 0 },
+        uPhysicalStars: { value: false },
         uSkyBrightness: { value: this.skyBrightness },
       },
       vertexShader: /* glsl */ `
@@ -139,6 +157,8 @@ export class StarField extends THREE.Object3D {
         uniform float uSigmaCss;
         uniform float uPixelRatio;
         uniform float uLinearFluxScale;
+        uniform float uPhysicalSignal; // exposed radiance of V = 0 over one axial pixel
+        uniform bool uPhysicalStars;
         uniform float uSkyBrightness;
         varying vec3 vColor;
         varying float vSignal;
@@ -150,8 +170,12 @@ export class StarField extends THREE.Object3D {
           // change the relative luminance-flux relationship.
           float y = max(dot(color, vec3(0.2126, 0.7152, 0.0722)), 0.05);
           vColor = color / y;
-          vSignal = uLinearFluxScale * pow(10.0, -0.4 * aMagnitude)
-                    * uPixelRatio * uPixelRatio * (1.0 - uSkyBrightness);
+          vec3 direction = mat3(modelViewMatrix) * normalize(position);
+          // A rectilinear pixel at angle t off the axis subtends cos^3(t) of an axial one.
+          float cosine = max(-direction.z, 1e-3);
+          float scale = uPhysicalStars ? uPhysicalSignal / (cosine * cosine * cosine)
+            : uLinearFluxScale * uPixelRatio * uPixelRatio;
+          vSignal = scale * pow(10.0, -0.4 * aMagnitude) * (1.0 - uSkyBrightness);
           vSigmaPx = uSigmaCss * uPixelRatio;
           // A 4-sigma footprint + guard pixels avoids clipping PSF energy.
           // The hardware point size is *support*, not apparent star diameter.
@@ -160,7 +184,6 @@ export class StarField extends THREE.Object3D {
 
           // Strip camera translation: directions are at infinity. Depth test
           // against the real scene so limb/terrain/body silhouettes occlude.
-          vec3 direction = mat3(modelViewMatrix) * normalize(position);
           vec4 clip = projectionMatrix * vec4(direction, 1.0);
           if (clip.w <= 0.0) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -172,6 +195,7 @@ export class StarField extends THREE.Object3D {
         }
       `,
       fragmentShader: /* glsl */ `
+        ${DISPLAY_RESPONSE_GLSL}
         varying vec3 vColor;
         varying float vSignal;
         varying float vSigmaPx;
@@ -181,13 +205,11 @@ export class StarField extends THREE.Object3D {
           float r2 = dot(deltaPx, deltaPx);
           // Gaussian normalized to integral 1 over *physical* pixels.
           // Sampled in a broad footprint for stable subpixel motion; vSignal
-          // includes DPR squared to preserve CSS-resolution integrated flux.
+          // carries the DPR or solid-angle factor that conserves integrated flux.
           float kernel = exp(-0.5 * r2 / (vSigmaPx * vSigmaPx))
                        / (6.28318530718 * vSigmaPx * vSigmaPx);
-          gl_FragColor = vec4(vColor * (vSignal * kernel), 1.0);
-          // Shared Three renderer output/tone convention, pending the full
-          // linear HDR intermediate and display contract in #212.
-          #include <tonemapping_fragment>
+          // The shared response without dither: stars blend additively.
+          gl_FragColor = vec4(cosmolabeDisplayResponse(vColor * (vSignal * kernel)), 1.0);
           #include <colorspace_fragment>
         }
       `,
@@ -196,7 +218,7 @@ export class StarField extends THREE.Object3D {
       depthTest: true,
       vertexColors: true,
       blending: THREE.AdditiveBlending,
-      toneMapped: true,
+      toneMapped: false,
     });
 
     const points = new THREE.Points(geometry, material);
@@ -204,8 +226,15 @@ export class StarField extends THREE.Object3D {
     points.renderOrder = -1000;
     // Once per draw, not once per star. Supports live DPR changes as well as
     // alternate viewers rendering through the same material.
-    points.onBeforeRender = renderer => {
+    points.onBeforeRender = (renderer, _scene, camera) => {
       material.uniforms.uPixelRatio.value = Math.max(1, renderer.getPixelRatio());
+      const exposure = this.physicalExposure;
+      material.uniforms.uPhysicalStars.value = exposure !== null;
+      if (exposure !== null) {
+        const viewport = renderer.getCurrentViewport(_viewport);
+        material.uniforms.uPhysicalSignal.value =
+          exposure * stellarIrradiance(0) / axialPixelSolidAngle(camera, viewport.z, viewport.w);
+      }
     };
     this.points = points;
     this.add(points);
@@ -224,4 +253,12 @@ export class StarField extends THREE.Object3D {
     ++this.requestId;
     this.clearPoints();
   }
+}
+
+const _viewport = new THREE.Vector4();
+
+/** Solid angle, in steradians, of the pixel on the optical axis of a perspective camera drawing width × height pixels. */
+export function axialPixelSolidAngle(camera: THREE.Camera, width: number, height: number): number {
+  const p = camera.projectionMatrix.elements;
+  return (2 / (Math.abs(p[0]) * width)) * (2 / (Math.abs(p[5]) * height));
 }

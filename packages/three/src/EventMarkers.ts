@@ -390,6 +390,7 @@ class SpanStroke {
 
   constructor(name: string, color: THREE.ColorRepresentation, private readonly opacity: number, renderOrder: number) {
     this.material = new LineMaterial({
+      toneMapped: false,
       color,
       linewidth: SELECTED_SPAN_WIDTH_PX,
       transparent: true,
@@ -1114,6 +1115,7 @@ export class EventMarkers extends THREE.Object3D {
     name: string,
   ): THREE.Sprite {
     const material = new THREE.SpriteMaterial({
+      toneMapped: false,
       color,
       transparent: true,
       depthTest: this.options.depthTest ?? false,

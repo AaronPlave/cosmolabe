@@ -6,7 +6,7 @@ import { ATMOSPHERE_PROFILES_GLSL, makeAtmosphereProfileUniforms } from './Atmos
 import { buildTransmittanceLUT } from './TransmittanceLUT.js';
 import { buildSkyIrradianceLUT } from './SkyIrradianceLUT.js';
 import { SkyViewLUT, SKY_VIEW_BASIS_GLSL } from './SkyViewLUT.js';
-import { SOLAR_DISPLAY_GLSL, solarIrradiance, SOLAR_REFERENCE_DISTANCE_KM, solarDisplayExposure, makeSolarDisplayUniforms } from './SolarRadiometry.js';
+import { SCENE_SOLAR_IRRADIANCE, solarIlluminance, type ResolvedSolarExposure } from './SolarRadiometry.js';
 
 /**
  * Atmosphere scattering parameters for a body.
@@ -165,7 +165,6 @@ uniform vec3  uPlanetWorldPos;
 uniform float uShellSceneScale;
 uniform mat4 uAtmModelToWorld;
 ${ATMOSPHERE_PROFILES_GLSL}
-${SOLAR_DISPLAY_GLSL}
 
 varying vec3  vColor;       // linear scattered radiance
 varying float vAlpha;       // view-ray transmittance (atmosphere alpha for blend)
@@ -324,7 +323,6 @@ uniform vec3  uPlanetWorldPos;
 uniform float uShellSceneScale;
 uniform mat4 uAtmModelToWorld;
 ${ATMOSPHERE_PROFILES_GLSL}
-${SOLAR_DISPLAY_GLSL}
 ${SKY_VIEW_BASIS_GLSL}
 
 /** 1.0 when camera is inside the atm shell (use cheap per-vertex), 0.0 when
@@ -380,7 +378,8 @@ void main() {
       gl_FragColor = texture2D(uSkyViewLUT, vec2(
         (azimuth + 3.14159265358979) / (2.0 * 3.14159265358979),
         skyVFromTheta(theta, skyHorizonTheta(eye, capR))));
-      gl_FragColor.rgb = radianceToDisplay(lightColor * gl_FragColor.rgb);
+      gl_FragColor.rgb *= lightColor;
+      #include <tonemapping_fragment>
       #include <colorspace_fragment>
       return;
     }
@@ -388,7 +387,8 @@ void main() {
       gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
       return;
     }
-    gl_FragColor = vec4(radianceToDisplay(vColor), vAlpha);
+    gl_FragColor = vec4(vColor, vAlpha);
+    #include <tonemapping_fragment>
     #include <colorspace_fragment>
     return;
   }
@@ -469,7 +469,7 @@ void main() {
   alpha  = mix(1.0, alpha, edgeFade);
 
   gl_FragColor = vec4(color, alpha);
-  gl_FragColor.rgb = radianceToDisplay(gl_FragColor.rgb);
+  #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
 `;
@@ -510,14 +510,13 @@ export class AtmosphereMesh extends THREE.Mesh {
     const geometry = new THREE.SphereGeometry(1.15, renderer ? 256 : 1024, renderer ? 128 : 512);
     const material = new THREE.ShaderMaterial({
       uniforms: {
-        ...makeSolarDisplayUniforms(),
         ...makeAtmosphereProfileUniforms(model, shellRadius, planetRadius / shellRadius, 1, null),
         planetR:        { value: 0 },
         planetCapBias:  { value: 0 },
         mieK:           { value: 0 },
         invModelMat:    { value: new THREE.Matrix4() },
         lightDir:       { value: new THREE.Vector3(1, 0, 0) },
-        lightColor:     { value: new THREE.Vector3(...solarIrradiance(SOLAR_REFERENCE_DISTANCE_KM)) },
+        lightColor:     { value: new THREE.Vector3().setScalar(SCENE_SOLAR_IRRADIANCE) },
         uMultiScatterLUT: { value: null as THREE.Texture | null },
         uSkyViewLUT: { value: null as THREE.Texture | null },
         uHasSkyViewLUT: { value: false },
@@ -533,8 +532,9 @@ export class AtmosphereMesh extends THREE.Mesh {
       },
       vertexShader: renderer ? skyViewVertexShader : atmosphereVertexShader,
       fragmentShader: atmosphereFragmentShader,
+      // Opposite phase to the surfaces' dither; see DisplayResponse.
+      defines: { COSMOLABE_DITHER_SIGN: '-1.0' },
       transparent: true,
-      toneMapped: false,
       depthWrite: false,
       depthTest: true,
       // Custom blend: finalColor = src * 1 + dst * srcAlpha
@@ -612,7 +612,7 @@ export class AtmosphereMesh extends THREE.Mesh {
     shellSceneScale?: number,
     observer: 'main' | 'instrument' = 'main',
     renderSkyView = true,
-    exposureOverride?: number,
+    exposurePolicy: ResolvedSolarExposure['policy'] = 'normalized',
   ): void {
     const u = (this.material as THREE.ShaderMaterial).uniforms;
 
@@ -622,12 +622,10 @@ export class AtmosphereMesh extends THREE.Mesh {
 
     this._lightLocal.copy(sunWorldPos).applyMatrix4(this._invModelMatrix).normalize();
     u.lightDir.value.copy(this._lightLocal);
-    if (planetWorldPos && shellSceneScale && sunRadius && sunRadius > 0) {
+    if (planetWorldPos && shellSceneScale) {
       const distanceKm = sunWorldPos.distanceTo(planetWorldPos) * this.shellRadius / shellSceneScale;
-      const radiusKm = sunRadius * this.shellRadius / shellSceneScale;
-      u.lightColor.value.set(...solarIrradiance(distanceKm, radiusKm));
-      const observerDistanceKm = sunWorldPos.distanceTo(cameraWorldPos) * this.shellRadius / shellSceneScale;
-      u.uSolarExposure.value = exposureOverride ?? solarDisplayExposure(observerDistanceKm, radiusKm);
+      // Sunlight at the body, never at the camera.
+      u.lightColor.value.setScalar(SCENE_SOLAR_IRRADIANCE * solarIlluminance(exposurePolicy, distanceKm));
     }
 
     // Cache camera altitude + local-space directions for getDaytimeSkyBrightness()

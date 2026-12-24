@@ -243,7 +243,7 @@ export class SurfaceAppearance {
   }
 
   private key(): string {
-    return this.active ? `_surface_v9_${Number(this.settings.hillshade)}_${this.settings.baseColor}_${Number(!!this.settings.contours)}` : '';
+    return this.active ? `_surface_v10_${Number(this.settings.hillshade)}_${this.settings.baseColor}_${Number(!!this.settings.contours)}` : '';
   }
 
   /** Matrix maps mesh local coordinates into the tiles renderer's ECEF frame,
@@ -528,7 +528,10 @@ vec3 saNormal = normalize(saUp + vSAReliefNormal);
 if (dot(saNormal, saUp) < 0.0) saNormal = -saNormal;
 vec3 saDirection = saEast * saLight.x + saNorth * saLight.y + saUp * saLight.z;
 float saShade = clamp((max(0.0, dot(saNormal, saDirection)) - 0.5) * saContrast + 0.5, 0.0, 1.0);
-outgoingLight = diffuseColor.rgb * (0.12 + 0.88 * saShade) * getShadowMask();`);
+outgoingLight = diffuseColor.rgb * (0.12 + 0.88 * saShade) * getShadowMask();
+#ifdef COSMOLABE_SOLAR_ILLUMINANCE
+outgoingLight *= uSolarIlluminance;
+#endif`);
     }
   }
 }

@@ -17,9 +17,10 @@ float saContourLine(float height, float delta, float spacing, float width) {
   return line * (1.0 - smoothstep(limit * 0.45, limit * 0.9, delta));
 }
 ` + shader.fragmentShader;
-  // Unlit annotation after Sun/hillshade, eclipse and aerial perspective,
-  // before output conversion and the existing fog/fade/debug hooks.
-  shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+  // Unlit annotation after Sun/hillshade, eclipse, aerial perspective and the
+  // display response, so its colour is the same at any exposure; before output
+  // conversion and the existing fog/fade/debug hooks.
+  shader.fragmentShader = shader.fragmentShader.replace('#include <colorspace_fragment>', `
 float saDelta = max(length(vec2(dFdx(vSAHeight), dFdy(vSAHeight))), 1e-8);
 float saStep = max(saContourIntervalKm, 0.000001);
 float saMajorStep = saStep * 5.0;
@@ -44,7 +45,7 @@ float saFade = smoothstep(1e-8, 1e-7, saDelta);
 // Skirts share top vertices with ground. Reject the varying mask on their
 // faces so a threshold alone cannot admit a dashed strip at the top edge.
 float saGround = step(0.999, vSAContourGround) * (1.0 - step(1e-6, fwidth(vSAContourGround)));
-outgoingLight = mix(outgoingLight, saContourColor,
+gl_FragColor.rgb = mix(gl_FragColor.rgb, saContourColor,
   saLine * saFade * saContourOpacity * saGround);
-#include <opaque_fragment>`);
+#include <colorspace_fragment>`);
 }

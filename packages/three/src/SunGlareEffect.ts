@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { BodyMesh } from './BodyMesh.js';
 import { SOLAR_OPTICAL_FOOTPRINT, type SunVisual } from './SunVisual.js';
-import { makeSolarDisplayUniforms, SOLAR_DISPLAY_GLSL } from './SolarRadiometry.js';
+import { DISPLAY_RESPONSE_GLSL } from './DisplayResponse.js';
+import { solarRadianceToScene } from './SolarRadiometry.js';
 import { isMesh } from './internal/three-typeguards.js';
 
 // Leave one clear texel on each side of the projected 8 px photosphere.
@@ -60,7 +61,8 @@ export class SunGlareEffect {
     this.blurScene.add(this.blurQuad);
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
       uniforms: {
-        ...makeSolarDisplayUniforms(),
+        uSolarExposure: { value: new THREE.Vector3(...solarRadianceToScene()) },
+        displayExposure: { value: 1 },
         source: { value: this.target.texture },
         coreSource: { value: this.coreTarget.texture },
         resolveSignal: { value: false },
@@ -91,9 +93,10 @@ export class SunGlareEffect {
         uniform bool resolveSignal;
         uniform vec2 quadSize;
         uniform vec2 sourceCenter, sourceRadii, radialDirection;
-        uniform float haloRadius, unresolved, strength;
+        uniform float haloRadius, unresolved, strength, displayExposure;
+        uniform vec3 uSolarExposure;
         varying vec2 p;
-        ${SOLAR_DISPLAY_GLSL}
+        ${DISPLAY_RESPONSE_GLSL}
         void main() {
           if (resolveSignal) {
             // Integrate the whole photosphere in principal-axis coordinates.
@@ -106,7 +109,7 @@ export class SunGlareEffect {
               for (int x = 0; x < size; ++x) {
                 vec4 sampleValue = texelFetch(coreSource, ivec2(x, y), 0);
                 if (sampleValue.a <= 0.0) continue;
-                vec3 display = radianceToDisplay(sampleValue.rgb / sampleValue.a) * sampleValue.a;
+                vec3 display = cosmolabeDisplayResponse(sampleValue.rgb / sampleValue.a * uSolarExposure) * sampleValue.a;
                 signal += display;
                 vec2 offset = vec2(x, y) + 0.5 - float(size) * 0.5;
                 moment += offset * dot(display, vec3(0.2126, 0.7152, 0.0722));
@@ -130,6 +133,9 @@ export class SunGlareEffect {
             float outsideSource = 1.0 - smoothstep(0.001, 0.1, max(raw.r, max(raw.g, raw.b)));
             glare = (0.07 * texture2D(compactTex, screenUV).rgb +
               0.007 * texture2D(tailTex, screenUV).rgb) * outsideSource * strength;
+            // An optical effect with its own calibration, added in display space. It follows
+            // the scene's exposure and shoulder, but is not solar radiance in scene units.
+            glare = cosmolabeDisplayResponse(glare * displayExposure);
           }
           gl_FragColor = vec4(glare, 1.0);
           #include <colorspace_fragment>
@@ -423,7 +429,8 @@ export class SunGlareEffect {
         u.sourceCenter.value.set((this.projected.x + 1) / 2, (this.projected.y + 1) / 2);
         u.sourceRadii.value.set(disk, visual.minorDiameterPixels / 2);
         u.radialDirection.value.copy(visual.radialDirection);
-        u.uSolarExposure.value = visual.uniforms.uSolarExposure.value;
+        u.uSolarExposure.value.copy(visual.uniforms.uSolarExposure.value);
+        u.displayExposure.value = this.renderer.toneMappingExposure;
         u.quadCenter.value.set(this.projected.x, this.projected.y);
         u.quadSize.value.set(halo * 2 / this.size.x, halo * 2 / this.size.y);
         u.haloRadius.value = halo;

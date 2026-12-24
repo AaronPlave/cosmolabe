@@ -77,6 +77,7 @@ function markerTexture(draw: (ctx: CanvasRenderingContext2D, size: number) => vo
  */
 function makeMarker(sizePx: number, texture: THREE.Texture | null, opacity: number): THREE.Mesh {
   const mat = new THREE.MeshBasicMaterial({
+    toneMapped: false,
     map: texture,
     transparent: true,
     opacity,

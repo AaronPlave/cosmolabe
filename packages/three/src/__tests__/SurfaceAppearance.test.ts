@@ -95,9 +95,11 @@ describe('surface appearance physical and material contracts', () => {
     expect(fs.indexOf('vec3 saTint')).toBeLessThan(fs.indexOf('float saDelta'));
     expect(fs.indexOf('#include <lights_physical_fragment>')).toBeLessThan(fs.indexOf('float saDelta'));
     expect(fs.indexOf('outgoingLight = diffuseColor.rgb')).toBeLessThan(fs.indexOf('AerialPerspectiveResult _ap'));
-    expect(fs.indexOf('outgoingLight *= computeEclipseShadow()')).toBeLessThan(fs.indexOf('float saDelta'));
+    expect(fs.indexOf('outgoingLight *= surfaceSunVisibility')).toBeLessThan(fs.indexOf('float saDelta'));
     expect(fs.indexOf('outgoingLight = outgoingLight * _ap.transmittance')).toBeLessThan(fs.indexOf('float saDelta'));
-    expect(fs.indexOf('outgoingLight = mix(outgoingLight, saContourColor')).toBeLessThan(fs.indexOf('#include <opaque_fragment>'));
+    // After the display response, so the colour does not depend on exposure.
+    expect(fs.indexOf('#include <tonemapping_fragment>')).toBeLessThan(fs.indexOf('float saDelta'));
+    expect(fs.indexOf('gl_FragColor.rgb = mix(gl_FragColor.rgb, saContourColor')).toBeLessThan(fs.indexOf('#include <colorspace_fragment>'));
     expect(shader.vertexShader.match(/attribute float surfaceHeightKm/g)).toHaveLength(1);
     // Styling settings on one body cannot bleed into another.
     expect(new SurfaceAppearance(datum).current.contours).toBe(false);

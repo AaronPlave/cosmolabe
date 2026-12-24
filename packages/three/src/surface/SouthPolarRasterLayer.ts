@@ -47,6 +47,7 @@ function materialFor(product: SouthPolarRaster) {
     vectorFadeOut: { value: 0 },
   };
   return new THREE.ShaderMaterial({
+    toneMapped: false,
     uniforms,
     defines: m.features ? { PSR_COVERAGE: 1 } : m.overviewEncoding === 'mean-with-coverage' ? { VALID_FRACTION: 1 } : {},
     transparent: true, depthTest: true, depthWrite: false, depthFunc: THREE.LessEqualDepth,

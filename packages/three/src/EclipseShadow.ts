@@ -49,6 +49,29 @@ float computeEclipseVisibility(vec3 worldPos) {
 #endif
 `;
 
+/**
+ * Scale the Sun and the ambient fill on one receiver by `uSolarIlluminance`:
+ * 1 in the `normalized` exposure policy, (1 AU / d)² in `fixed-reference`.
+ * Local lights, emissive light and photographs shown as-is are untouched. The
+ * macros wrap Three's own light accessors, so they hold wherever the light loop
+ * is expanded; an unlit sunlit surface (rings) is scaled as a whole. Idempotent.
+ */
+export function injectSolarIlluminance(
+  shader: { fragmentShader: string; uniforms: Record<string, unknown> },
+  illuminance: { value: number },
+): void {
+  shader.uniforms.uSolarIlluminance = illuminance;
+  if (shader.fragmentShader.includes('COSMOLABE_SOLAR_ILLUMINANCE')) return;
+  const lights = '#include <lights_pars_begin>';
+  shader.fragmentShader = '#define COSMOLABE_SOLAR_ILLUMINANCE\nuniform float uSolarIlluminance;\n' + (shader.fragmentShader.includes(lights)
+    ? shader.fragmentShader.replace(lights, `${lights}
+#define getAmbientLightIrradiance( ambient ) ( getAmbientLightIrradiance( ambient ) * uSolarIlluminance )
+#if NUM_DIR_LIGHTS > 0
+#define getDirectionalLightInfo( source, light ) getDirectionalLightInfo( source, light ); light.color *= uSolarIlluminance
+#endif`)
+    : shader.fragmentShader.replace('#include <opaque_fragment>', 'outgoingLight *= uSolarIlluminance;\n#include <opaque_fragment>'));
+}
+
 export const SHADOW_FRAG_PARS = /* glsl */`
 varying vec3 vShadowWorldPos;
 // Sun fraction a body's terrain leaves this object (#205): 1 except for vehicles near terrain with solar shadows.
@@ -72,6 +95,8 @@ export type ShadowUniforms = {
   uShadowOccluderRadius: { value: Float32Array };
   uShadowOccluderCount:  { value: number };
   uTerrainSunVisibility: { value: number };
+  /** Sunlight on this body relative to 1 AU, as drawn. See `injectSolarIlluminance`. */
+  uSolarIlluminance:     { value: number };
 };
 
 export function makeShadowUniforms(): ShadowUniforms {
@@ -82,6 +107,7 @@ export function makeShadowUniforms(): ShadowUniforms {
     uShadowOccluderRadius: { value: new Float32Array(MAX_SHADOW_OCCLUDERS) },
     uShadowOccluderCount:  { value: 0.0 },
     uTerrainSunVisibility: { value: 1 },
+    uSolarIlluminance:     { value: 1 },
   };
 }
 
@@ -164,6 +190,12 @@ export function injectShadowIntoShader(
   shader.fragmentShader = SHADOW_FRAG_PARS +
     shader.fragmentShader.replace(
       '#include <opaque_fragment>',
-      'outgoingLight *= computeEclipseShadow();\n#include <opaque_fragment>',
+      `float surfaceSunVisibility = computeEclipseShadow();
+outgoingLight *= surfaceSunVisibility;
+#ifdef SURFACE_BAKED_DISPLAY
+surfaceShownAsIs *= surfaceSunVisibility;
+#endif
+#include <opaque_fragment>`,
     );
+  injectSolarIlluminance(shader, shadowUniforms.uSolarIlluminance as { value: number });
 }

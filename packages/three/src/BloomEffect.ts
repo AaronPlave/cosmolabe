@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { DISPLAY_RESPONSE_GLSL } from './DisplayResponse.js';
 import { isLine, isMesh, isPoints, isSprite } from './internal/three-typeguards.js';
 
 /**
@@ -56,7 +57,7 @@ export class BloomEffect {
   // Drawing-buffer size the composer is allocated for, in device pixels.
   private readonly bufferSize = new THREE.Vector2();
 
-  private readonly darkMaterial = new THREE.MeshBasicMaterial({ color: 0x000000 });
+  private readonly darkMaterial = new THREE.MeshBasicMaterial({ color: 0x000000, toneMapped: false });
   private readonly originalMaterials = new Map<string, THREE.Material | THREE.Material[]>();
   private readonly forcedVisibleMeshes: THREE.Mesh[] = [];
   private readonly hiddenNonMesh: THREE.Object3D[] = [];
@@ -117,6 +118,7 @@ export class BloomEffect {
     this.compositeMaterial = new THREE.ShaderMaterial({
       uniforms: {
         bloomTex: { value: this.bloomComposer.renderTarget2.texture },
+        displayExposure: { value: 1 },
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -127,11 +129,17 @@ export class BloomEffect {
       `,
       fragmentShader: /* glsl */ `
         uniform sampler2D bloomTex;
+        uniform float displayExposure;
+        ${DISPLAY_RESPONSE_GLSL}
         varying vec2 vUv;
         void main() {
-          gl_FragColor = texture2D(bloomTex, vUv);
+          // Scene-linear glow through the shared exposure and response, then added in display
+          // space without sRGB encoding: a documented exception that keeps the glow's look.
+          vec4 glow = texture2D(bloomTex, vUv);
+          gl_FragColor = vec4(cosmolabeDisplayResponse(glow.rgb * displayExposure), glow.a);
         }
       `,
+      toneMapped: false,
       blending: THREE.AdditiveBlending,
       depthTest: false,
       depthWrite: false,
@@ -203,6 +211,7 @@ export class BloomEffect {
 
     this.restoreMaterials();
 
+    this.compositeMaterial.uniforms.displayExposure.value = this.renderer.toneMappingExposure;
     const savedAutoClear = this.renderer.autoClear;
     this.renderer.autoClear = false;
     this.renderer.render(this.compositeScene, this.compositeCamera);
