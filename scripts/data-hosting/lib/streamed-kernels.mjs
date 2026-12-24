@@ -8,6 +8,18 @@ import { validateKernelHeader } from './kernels.mjs';
 export const COVERAGE_FILE = 'coverage.json';
 export const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
+/** Distinct `derivedFrom.segmentIndex` references of a coverage manifest. */
+export function segmentIndexes(manifest) {
+  const refs = new Map();
+  for (const k of manifest.kernels) {
+    const ref = k.derivedFrom?.segmentIndex;
+    if (!ref) continue;
+    if (!/^objects\/[\w.+-]+\.segments\.json$/.test(ref.url)) throw new Error(`Invalid segment index path for ${k.name}`);
+    refs.set(ref.url, ref);
+  }
+  return [...refs.values()];
+}
+
 export async function streamedKernelsManifest({ dataset, build, entries, inventorySha256, srcDir, gitCommit }) {
   const files = new Map(entries.map((entry) => [entry.path, entry]));
   const coverageFile = files.get(COVERAGE_FILE);
@@ -17,6 +29,7 @@ export async function streamedKernelsManifest({ dataset, build, entries, invento
   if (manifest.schema !== 'cosmolabe.kernel-manifest/1' || !manifest.kernels?.length) {
     throw new Error('Expected a nonempty coverage manifest');
   }
+  if (manifest.partial) throw new Error('coverage.json is a partial development manifest (scripts/build-streamed-archive.mjs --allow-partial)');
   const names = new Set();
   const kernels = [];
   for (const [order, k] of manifest.kernels.entries()) {
@@ -46,6 +59,15 @@ export async function streamedKernelsManifest({ dataset, build, entries, invento
     }
     kernels.push(entry);
     files.delete(k.url);
+  }
+  // Segment indexes of thinned CKs (scripts/build-streamed-archive.mjs), read only for native-precision requests.
+  for (const ref of segmentIndexes(manifest)) {
+    const entry = files.get(ref.url);
+    if (!entry || entry.gzip || entry.size !== ref.bytes || entry.sha256 !== ref.sha256) {
+      throw new Error(`Missing segment index or identity mismatch for ${ref.url}`);
+    }
+    kernels.push(entry);
+    files.delete(ref.url);
   }
   if (files.size) throw new Error(`Files outside the coverage manifest: ${[...files.keys()].join(', ')}`);
   return {

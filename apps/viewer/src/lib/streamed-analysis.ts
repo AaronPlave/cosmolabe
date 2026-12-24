@@ -24,6 +24,8 @@ import { windowOutsideCoverage, type CoverageAssessment, type EtInterval, type E
 import type { GeometrySearch, GeometrySearchScope, KernelSource } from '@cosmolabe/three';
 import { KERNEL_WINDOW_PAD_SECONDS, kernelSetKey, type KernelWindow } from './geometry-kernels';
 import type { KernelManifest, ManifestKernel } from './kernel-residency';
+import { ckKernelWanted } from './frame-dependencies';
+
 
 const MB = 1024 * 1024;
 
@@ -34,6 +36,7 @@ const MB = 1024 * 1024;
  * mission's attitude history.
  */
 export type AttitudeScope = boolean | { readonly structures: readonly number[] };
+const attitudeKey = (attitude: AttitudeScope) => typeof attitude === 'boolean' ? '' : `|ck:${[...attitude.structures].sort((a, b) => a - b).join(',')}`;
 
 export interface StreamedScope extends GeometrySearchScope {
   readonly window: KernelWindow;
@@ -51,7 +54,8 @@ export interface AlternatePool {
   /** Identity of the source, e.g. its manifest URL. */
   readonly id: string;
   readonly replacesKinds: readonly string[];
-  readonly kernels: readonly { name: string; url: string; bytes?: number; sha256?: string }[];
+  /** Fetched by URL, or held in memory (a repacked native subset). */
+  readonly kernels: readonly ({ name: string; url: string; bytes?: number; sha256?: string } | { name: string; data: ArrayBuffer; bytes?: number })[];
 }
 
 export interface StreamedAnalysisOptions {
@@ -82,7 +86,9 @@ export class StreamedAnalysisPlan {
       if (k.residency !== 'temporal') return true;
       if (k.kind === 'CK') {
         if (!attitude || (attitude !== true && attitude.structures.length === 0)) return false;
-        // A CK that does not say which structures it holds could hold any of them.
+        // Per-structure windows (`ck`) say exactly which structures a CK holds; `structures` lists them.
+        // A CK that says neither could hold any of them.
+        if (attitude !== true && !ckKernelWanted(k, new Set(attitude.structures))) return false;
         if (attitude !== true && k.structures && !k.structures.some((id) => attitude.structures.includes(id))) return false;
       }
       return (k.coverage ?? []).some(([s, e]) => e >= start && s <= end);
@@ -98,7 +104,7 @@ export class StreamedAnalysisPlan {
       const names = [...this.poolBaseline(pool).map((k) => k.name), ...pool.kernels.map((k) => k.name)];
       return { key: `${pool.id}|${kernelSetKey(names)}`, window, attitude, pool };
     }
-    return { key: kernelSetKey(this.kernelsFor(window, attitude).map((k) => k.name)), window, attitude };
+    return { key: kernelSetKey(this.kernelsFor(window, attitude).map((k) => k.name)) + attitudeKey(attitude), window, attitude };
   }
 
   private poolBaseline(pool: AlternatePool): ManifestKernel[] {

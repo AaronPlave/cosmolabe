@@ -49,6 +49,16 @@
 // offline measurement script (scripts/measure-kernel-residency.mjs).
 import type { KernelWindow } from './geometry-kernels';
 
+/**
+ * Whether a manifest CK kernel can answer for any of `structures` (null: all
+ * are wanted). Defined here, not in frame-dependencies.ts, so this module keeps
+ * no value imports (re-exported there).
+ */
+export function ckKernelWanted(k: { kind: string; ck?: readonly { id: number }[] }, structures: ReadonlySet<number> | null): boolean {
+  if (k.kind !== 'CK' || !structures || !k.ck?.length) return true;
+  return k.ck.some((c) => structures.has(c.id));
+}
+
 /** The geometry-search pad (`KERNEL_WINDOW_PAD_SECONDS`), restated so this module has no value imports. */
 const REQUIRED_PAD_SECONDS = 86_400;
 
@@ -73,14 +83,17 @@ export interface ManifestKernel {
   readonly sha256?: string;
   /** Merged ET coverage over every body/structure in the file. */
   readonly coverage?: readonly (readonly [number, number])[];
+  /**
+   * CK structures the file carries, with their segments' reference frame codes
+   * and their own interpolation-interval coverage when recorded.
+   */
+  readonly ck?: readonly { readonly id: number; readonly refs?: readonly number[]; readonly windows?: readonly (readonly [number, number])[] }[];
+  /** SPK (body, center, frame) chains the file carries, with each chain's coverage when recorded. */
+  readonly spk?: readonly { readonly body: number; readonly center?: number; readonly windows?: readonly (readonly [number, number])[] }[];
   /** CK structures the file carries (`ckobj`), where the manifest records them. */
   readonly structures?: readonly number[];
   /** SPK bodies the file has segments for (`spkobj`), where the manifest records them. */
   readonly bodies?: readonly number[];
-  /** Each CK structure's own windows, as `build-kernel-manifest.mjs` writes them. */
-  readonly ck?: readonly { readonly id: number; readonly windows: readonly (readonly [number, number])[] }[];
-  /** Each SPK chain's own windows, as `build-kernel-manifest.mjs` writes them. */
-  readonly spk?: readonly { readonly body: number; readonly windows: readonly (readonly [number, number])[] }[];
 }
 
 export interface KernelManifest {
@@ -147,6 +160,12 @@ export interface ResidencyPolicy {
    * only ever asked at the epoch itself, so CKs keep the plain windows.
    */
   readonly spkSpan?: (epoch: number) => readonly [before: number, after: number];
+  /**
+   * CK structures the scene's active consumers need; null (or absent) plans
+   * every CK. A CK whose recorded structures are all outside the set is left
+   * out of the working set entirely (see ckKernelWanted).
+   */
+  readonly ckStructures?: () => ReadonlySet<number> | null;
 }
 
 export const DEFAULT_RESIDENCY_POLICY: ResidencyPolicy = {
@@ -228,9 +247,11 @@ export function planResidency(
   const plain = residencyWindows(epoch, rate, policy);
   const spk = widen(plain, policy.spkSpan?.(epoch));
   const windowsOf = (k: ManifestKernel) => (k.kind === 'SPK' ? spk : plain);
+  const structures = policy.ckStructures?.() ?? null;
+  const kernels = structures ? manifest.kernels.filter((k) => ckKernelWanted(k, structures)) : manifest.kernels;
   const required = new Set<string>();
   let temporalBytes = 0;
-  for (const k of manifest.kernels) {
+  for (const k of kernels) {
     if (k.residency !== 'temporal' || overlaps(k, plain.required)) {
       required.add(k.name);
       if (k.residency === 'temporal') temporalBytes += k.bytes ?? 0;
@@ -239,7 +260,7 @@ export function planResidency(
   const wanted = new Set(required);
   const byDistance = (a: ManifestKernel, b: ManifestKernel) => distance(a, epoch) - distance(b, epoch) || a.order - b.order;
   const optional = (pick: (w: Windows) => KernelWindow, onlyResident: boolean) =>
-    manifest.kernels
+    kernels
       .filter((k) => k.residency === 'temporal' && !wanted.has(k.name) && overlaps(k, pick(windowsOf(k))) && (!onlyResident || resident.has(k.name)))
       .sort(byDistance);
   for (const k of [...optional((w) => w.required, false), ...optional((w) => w.prefetch, false), ...optional((w) => w.retain, true)]) {
@@ -615,10 +636,14 @@ export class KernelResidency {
    * `positions`, attitude kernels (CKs) are left out: positions (and the
    * trails, frames and text kernels they need) can be shown while pointing is
    * still on its way, and the scene shows attitude as unavailable until then.
+   * With `structures`, only the CKs carrying those structures count (one
+   * consumer's attitude, whether or not the scene plans others).
    */
-  readiness(epoch: number, opts: { positions?: boolean } = {}): EpochReadiness {
+  readiness(epoch: number, opts: { positions?: boolean; structures?: ReadonlySet<number> | null } = {}): EpochReadiness {
     if (this.brokenBy) return { status: 'failed', failed: ['(kernel pool)'] };
-    const all = this.requiredAt(epoch);
+    const all = opts.structures
+      ? planResidency(this.manifest, epoch, 0, new Set(), { ...this.policy, temporalByteBudget: 0, ckStructures: () => opts.structures! }).required
+      : this.requiredAt(epoch);
     const need = opts.positions ? all.filter((n) => this.byName.get(n)?.kind !== 'CK') : all;
     const failed = need.filter((n) => this.failed.has(n));
     if (failed.length) return { status: 'failed', failed };

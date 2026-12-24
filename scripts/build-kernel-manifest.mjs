@@ -45,6 +45,7 @@ import { parseArgs } from 'node:util';
 import { performance } from 'node:perf_hooks';
 import { createSpiceBindings } from 'cspice-wasm';
 import { loadCatalogFromUrl } from '@cosmolabe/core';
+import { readDaf } from './prepare-streamed-kernels.mjs';
 
 export const MANIFEST_SCHEMA = 'cosmolabe.kernel-manifest/1';
 
@@ -131,7 +132,11 @@ export async function buildManifest(catalogPath, { root, ...options } = {}) {
 }
 
 /** The manifest of an explicit kernel list: file URLs in furnish order, written relative to `base`. */
-export async function indexKernels(urls, { base, catalog, baseline = [], measure = false }) {
+/**
+ * `ckRefs`: record each CK structure's segment reference frames (`ck[].refs`), which the viewer's
+ * frame-dependency planning reads. Off only for a committed manifest built before they existed.
+ */
+export async function indexKernels(urls, { base, catalog, baseline = [], measure = false, ckRefs = true }) {
   const spice = await createSpiceBindings();
   const entries = [];
   const texts = new Map();
@@ -146,10 +151,12 @@ export async function indexKernels(urls, { base, catalog, baseline = [], measure
       continue;
     }
     const kind = kernelKind(read.bytes, name);
+    const binary = kind === 'SPK' || kind === 'CK' || kind === 'BPCK' || kind === 'DSK';
     entries.push({
       order, name, url: served, kind,
       bytes: read.bytes.byteLength, transferBytes: read.transferBytes, sha256: sha256(read.bytes),
-      _bytes: read.bytes,
+      // Binaries are read again when indexed: a mission archive need not fit in memory at once.
+      ...(binary && !measure ? { _url: url } : { _bytes: read.bytes }),
     });
     if (TEXT_KINDS.has(`KPL/${kind}`) && kind !== 'MK') texts.set(name, Buffer.from(read.bytes).toString('latin1'));
   }
@@ -167,6 +174,7 @@ export async function indexKernels(urls, { base, catalog, baseline = [], measure
   const byName = new Map(entries.map((e) => [e.name, e]));
 
   for (const e of entries) {
+    if (e._url) e._bytes = readKernel(e._url).bytes;
     if (!e._bytes) continue;
     if (e.kind === 'SPK') {
       spice.furnsh(e.name, e._bytes);
@@ -190,10 +198,13 @@ export async function indexKernels(urls, { base, catalog, baseline = [], measure
       try {
         const ids = spice.ckObjects(e.name);
         const clocks = new Set();
+        // Each structure's segment reference frames: what its frame depends on (frame-dependencies.ts).
+        const refs = new Map();
+        if (ckRefs) for (const seg of readDaf(e._bytes).segments) refs.set(seg.ic[0], new Set([...(refs.get(seg.ic[0]) ?? []), seg.ic[1]]));
         e.ck = ids.map((id) => {
           const clock = ckClock.get(id) ?? Math.trunc(id / 1000);
           clocks.add(clock);
-          return { id, clock, windows: spice.ckCoverage(e.name, id, { level: 'INTERVAL', timeSystem: 'TDB' }) };
+          return { id, clock, ...(ckRefs && { refs: [...(refs.get(id) ?? [])].sort((a, b) => a - b) }), windows: spice.ckCoverage(e.name, id, { level: 'INTERVAL', timeSystem: 'TDB' }) };
         });
         e.coverage = mergeWindows(e.ck.flatMap((c) => c.windows));
         // The ET coverage is only as valid as the clock it was converted through.
@@ -209,6 +220,8 @@ export async function indexKernels(urls, { base, catalog, baseline = [], measure
         spice.unload(e.name);
       }
     }
+    // A mission archive's binaries need not all fit in memory at once.
+    if (!measure && (e.kind === 'SPK' || e.kind === 'CK' || e.kind === 'BPCK' || e.kind === 'DSK')) delete e._bytes;
   }
 
   // Residency classes.
@@ -225,7 +238,10 @@ export async function indexKernels(urls, { base, catalog, baseline = [], measure
 
   if (measure) await measureEager(entries);
 
-  for (const e of entries) delete e._bytes;
+  for (const e of entries) {
+    delete e._bytes;
+    delete e._url;
+  }
   return {
     schema: MANIFEST_SCHEMA,
     catalog,
