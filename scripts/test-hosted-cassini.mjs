@@ -45,9 +45,15 @@ try {
   assert.match(await page.evaluate(() => window.cosmo.getSelected()), /→ Titan\)$/);
   const fraction = await span.evaluate(bar => bar.getBoundingClientRect().width / bar.parentElement.getBoundingClientRect().width);
   assert.ok(fraction > 0.88 && fraction < 0.90, 'campaign click frames the full interval with padding');
-  const exposure = page.getByRole('button', { name: /co-iss-n1467454230$/ });
+  const exposure = page.getByRole('button', { name: 'co-iss-n1467454230', exact: true });
   await exposure.press('Enter');
-  await page.getByText('Computed surface intersection', { exact: true }).waitFor();
+  await page.waitForFunction(() => {
+    const { renderer: r, cosmo } = window;
+    const et = cosmo.getTime();
+    const selection = r.getObservationIntervals(et - 1, et + 1, new Set())
+      .find(item => item.observation?.name === cosmo.getSelected())?.observation;
+    return selection && r.getObservationCoverageStatus(selection) === 'Computed surface intersection';
+  });
   assert.match(await page.evaluate(() => window.cosmo.getSelected()), /→ Titan\)$/);
   assert.deepEqual(await frustums(), ['ISS NAC']);
 

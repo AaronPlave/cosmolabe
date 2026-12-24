@@ -1,0 +1,141 @@
+{
+  "$comment": "Full-mission LRO source selection (#457). Inventory: node scripts/build-archive-inventory.mjs --config scripts/lro-mission-sources.json --out <dir>/inventory.json. scripts/build-archive-kernels.py validates reduced CKs against native CSPICE. Native CK and SPK data are preserved through publication.",
+  "archive": "https://naif.jpl.nasa.gov/pub/naif/pds/data/lro-l-spice-6-v1.0/lrosp_1000",
+  "metaKernelPattern": "lro_(\\d{4})_v\\d+\\.tm",
+  "metaKernels": {
+    "2009": {
+      "name": "lro_2009_v05.tm",
+      "sha256": "c8e2473aaca356eaa1144fc54d316103b7ff4954654bd83ca31e0da285b22483"
+    },
+    "2010": {
+      "name": "lro_2010_v08.tm",
+      "sha256": "35fdb688eb38af80abc7a309bf88e1c0cc8817b9873f975e83bdfe67ec73fa46"
+    },
+    "2011": {
+      "name": "lro_2011_v09.tm",
+      "sha256": "761f6b382b6afbe992224f970e60c202027d8a5eb0d10e2f0267e71a5d9d91e8"
+    },
+    "2012": {
+      "name": "lro_2012_v10.tm",
+      "sha256": "56ac199e3ca45c4962c1414a803a5a21f4ebb5a4482c5be90be952e336f7aaa2"
+    },
+    "2013": {
+      "name": "lro_2013_v09.tm",
+      "sha256": "891afe8fd54a972dfdc97e8403f5cb6925aaad4b3007c91d1d761738eeff471c"
+    },
+    "2014": {
+      "name": "lro_2014_v09.tm",
+      "sha256": "412e54fe750dc27edeff722c56e706454907fd5c1bc4b792fcd3935e655022b8"
+    },
+    "2015": {
+      "name": "lro_2015_v07.tm",
+      "sha256": "fae71fa0f8719cf34d5fd147a992b79ea63ea350b61a63e34b3c73bbd938d235"
+    },
+    "2016": {
+      "name": "lro_2016_v06.tm",
+      "sha256": "ea6bbc62552de5197aa764d7e45a6662905045c0d67818874099300a1881da95"
+    },
+    "2017": {
+      "name": "lro_2017_v06.tm",
+      "sha256": "f985c2aab509169ad06d0655a14434ab1094c278150ea969e2b5b0c067adfe1b"
+    },
+    "2018": {
+      "name": "lro_2018_v06.tm",
+      "sha256": "0ffb3878bb4ee0a2fcafd53e55b401e98a20871dd46b3671e2314991a5b267a1"
+    },
+    "2019": {
+      "name": "lro_2019_v06.tm",
+      "sha256": "996cde1eacf1ea04deea3c06010aabd9de22642c7a614e679d25a1909c176d3a"
+    },
+    "2020": {
+      "name": "lro_2020_v06.tm",
+      "sha256": "dd60667c018657e227a01e394cf76fb0f4cf897d8c70bcced0d3ce7b54bba146"
+    },
+    "2021": {
+      "name": "lro_2021_v06.tm",
+      "sha256": "c293113fa4629aec3fe5dcedc6f28e9955ef895014777b911358b830e5de42ff"
+    },
+    "2022": {
+      "name": "lro_2022_v06.tm",
+      "sha256": "d605d117f64ba877b34e5a14d5ac7d7bf00221c1c0af1de717248499531c8d07"
+    },
+    "2023": {
+      "name": "lro_2023_v06.tm",
+      "sha256": "8c040a1d1a4d7ce7429461a4ed80935938b62a46d62435a909f36893f486eafb"
+    },
+    "2024": {
+      "name": "lro_2024_v06.tm",
+      "sha256": "c7f085ab690836760ca976d04daa770c84b2843413fa2f057dec9acba9d2a1a8"
+    },
+    "2025": {
+      "name": "lro_2025_v05.tm",
+      "sha256": "c46764c2cb9b66e1f3e47557e7634935ce8879978b2f4e9e0285d9dc3eb37590"
+    },
+    "2026": {
+      "name": "lro_2026_v03.tm",
+      "sha256": "6b9ffc64aee8a6405ad959c95d37b34042064b15cb1ad47edfb797cba59128f9"
+    }
+  },
+  "exclude": [
+    {
+      "match": "^sclk/lro_clkcor_(2025351|2026077)_v00\\.tsc$",
+      "reason": "The 2026 meta-kernel loads lro_clkcor_2026259_v00.tsc. It contains all correlation epochs from both older kernels and replaces each terminal extrapolation rate with a fitted rate."
+    }
+  ],
+  "families": [
+    {
+      "id": "trajectory",
+      "match": "^spk/lrorg_",
+      "publish": "native",
+      "description": "Reconstructed LRO ephemeris (lrorg)."
+    },
+    {
+      "id": "planets",
+      "match": "^spk/de421\\.bsp$",
+      "publish": "native",
+      "description": "DE421 planetary ephemeris the archive pairs with MOON_ME_DE421."
+    },
+    {
+      "id": "bus",
+      "match": "^ck/lrosc_",
+      "publish": "thinned",
+      "thinArcsec": 10,
+      "structures": [
+        -85000
+      ],
+      "description": "Reconstructed spacecraft bus attitude (lrosc), 10 Hz type 3.",
+      "quality": "reconstructed"
+    },
+    {
+      "id": "lroc",
+      "match": "^ck/lrolc_",
+      "publish": "native",
+      "description": "LROC camera orientation relative to the bus (lrolc).",
+      "quality": "reconstructed"
+    },
+    {
+      "id": "diviner",
+      "match": "^ck/lrodv_",
+      "publish": "thinned",
+      "thinArcsec": null,
+      "description": "Diviner (DLRE) articulation (lrodv).",
+      "quality": "reconstructed"
+    },
+    {
+      "id": "solar-array",
+      "match": "^ck/lrosa_",
+      "publish": "thinned",
+      "thinArcsec": 60,
+      "description": "Solar array articulation relative to the bus (lrosa).",
+      "quality": "reconstructed"
+    },
+    {
+      "id": "hga",
+      "match": "^ck/lrohg_",
+      "publish": "thinned",
+      "thinArcsec": 60,
+      "description": "High-gain antenna articulation relative to the bus (lrohg).",
+      "quality": "reconstructed"
+    }
+  ]
+}

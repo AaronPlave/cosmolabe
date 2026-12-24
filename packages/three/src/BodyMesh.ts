@@ -11,8 +11,9 @@ import { TDSLoader } from 'three/examples/jsm/loaders/TDSLoader.js';
 import { DDSLoader } from 'three/examples/jsm/loaders/DDSLoader.js';
 import { parseCmod, type CmodTextureResolver } from './CmodLoader.js';
 import type { AssetLoadTracker } from './AssetLoadTracker.js';
+import type { ViewSolarShadowStatus } from './ViewSolarShadow.js';
 import type { SolarShadowDebugMode, SolarShadowFrame, SolarShadowQuality, SolarShadowStatus } from './SolarShadowClipmap.js';
-import { TerrainManager, type TerrainConfig, type TerrainDebugMode, type TerrainPerformanceMetrics } from './TerrainManager.js';
+import { TerrainManager, type TerrainConfig, type TerrainDebugMode, type TerrainPerformanceMetrics, type TerrainView } from './TerrainManager.js';
 import { geodeticToBodyFixed, type BodyFixedCartesian, type BodyFixedPosition, type TerrainDatum, type TerrainSample, type TerrainSampler, type TerrainSamplerDiagnostics } from './TerrainSampler.js';
 import type { CubeCoverage } from './surface/CubeSphereGrids.js';
 import { normalizedRay, type PhysicalSurfaceMetadata, type SurfaceIntersection, type SurfaceQueryOptions, type SurfaceRay } from './surface/PhysicalSurface.js';
@@ -36,7 +37,7 @@ import { aerialPerspectiveCacheKey, injectAerialPerspectiveIntoShader, injectAtm
 import { injectRingShadowIntoShader, makeRingShadowUniforms, type RingShadowUniforms } from './RingShadow.js';
 import { BLOOM_LAYER } from './BloomEffect.js';
 import { isMesh } from './internal/three-typeguards.js';
-import { SurfaceTileOverlay, type SurfaceTileConfig } from './SurfaceTileOverlay.js';
+import { SurfaceTileOverlay, type SurfaceTileConfig, type SurfaceTileView } from './SurfaceTileOverlay.js';
 import { bodySurfaceCoordinates, isSupportedGeodeticDatum, composeBodyToWorldQuat, SpiceRotation, StateUnavailableError, type Body, type FrameRegistry, type SurfaceCoordinates, type Universe } from '@cosmolabe/core';
 
 import { AdaptiveGraticule } from './AdaptiveGraticule.js';
@@ -1646,6 +1647,7 @@ export class BodyMesh extends THREE.Object3D {
     this.axesHelper?.scale.setScalar(this.axesLengthKm() * scaleFactor);
 
     // Apply rotation if available (try/catch: CK-based rotations may not cover all times)
+    if (this.body.attached && !this.userVisible) return;
     try {
       const q = this.body.rotationAt(et);
       const rotation = this.body.rotation;
@@ -1862,7 +1864,11 @@ export class BodyMesh extends THREE.Object3D {
   /** Whether this body has streaming terrain active */
   get hasTerrain(): boolean { return this.terrainManager !== null; }
   /** Terrain-cast solar shadows (#205): per-frame update, status, toggle and debug view. Inert unless `terrain.solarShadows` is set. */
-  updateSolarShadow(frame: SolarShadowFrame): void { this.terrainManager?.updateSolarShadow(frame); }
+  updateSolarShadow(frame: SolarShadowFrame, views: readonly SolarShadowFrame[] = [], mainDrawn = true): void { this.terrainManager?.updateSolarShadow(frame, views, mainDrawn); }
+  /** See `TerrainManager.viewShadowStatus`. */
+  viewShadowStatus(camera: THREE.Camera | null, directions: readonly [number, number, number][], extent: { halfKm: number; pixelKm: number }): ViewSolarShadowStatus | null {
+    return this.terrainManager?.viewShadowStatus(camera, directions, extent) ?? null;
+  }
   /** Sun fraction this body's terrain leaves a scene point (a vehicle), this frame; 1 without terrain shadows. */
   solarSunFractionAt(scenePos: THREE.Vector3): number { return this.terrainManager?.solarSunFractionAt(scenePos) ?? 1; }
   /** Dim this body's (model's) sunlight by the fraction of the Sun terrain leaves it (#205). */
@@ -1943,14 +1949,36 @@ export class BodyMesh extends THREE.Object3D {
     return (this.terrainManager?.occlusionInnerRadiusKm ?? 0) * this.scaleFactor;
   }
 
-  /** Draw every selected terrain tile until the next update (before rendering with a non-main camera). */
-  showCulledTerrainTiles(): void {
-    this.terrainManager?.showCulledTiles();
+  /**
+   * Prepare this body's streamed surface (terrain or irregular shape) to be
+   * drawn by a camera other than the main one: draw cull, terminator, solar
+   * shadow and site tiles. Always paired with `endSurfaceView`, in a `finally`.
+   */
+  beginSurfaceView(camera: THREE.Camera): void {
+    this.terrainManager?.beginViewPass(camera);
+    this.updateDskDisplay(camera);
+    this.showSurfaceTilesFor(camera);
   }
 
-  /** Restore the main camera's terrain draw cull (after `showCulledTerrainTiles`). */
-  recullTerrainTiles(): void {
-    this.terrainManager?.recullToMainView();
+  /** Restore the main camera's state after `beginSurfaceView`. */
+  endSurfaceView(mainCamera: THREE.Camera): void {
+    this.terrainManager?.endViewPass();
+    this.updateDskDisplay(mainCamera);
+    this.showSurfaceTilesFor(mainCamera);
+  }
+
+  /** Pixels at which the streamed surface replaces the static one; 0 without streamed terrain. */
+  get terrainShowAtPixels(): number { return this.terrainManager?.showAtPixels ?? 0; }
+  /** The streamed surface is still replacing coarse geometry or imagery with the detail its views asked for. */
+  get surfaceRefining(): boolean {
+    const terrain = this.terrainManager, dsk = this.dskTiles?.tiles;
+    if (!terrain && !dsk) return false;
+    if (this._surfaceState === 'preloading' || this._surfaceState === 'waiting') return true;
+    if (terrain && this._surfaceState !== 'streamed') return false;
+    const network = terrain ? terrain.metrics.network : (dsk as unknown as { stats: { queued: number; downloading: number; parsing: number } }).stats;
+    const imagery = terrain ? terrain.cubeImageryStats : this.dskTiles!.imagery?.stats;
+    return network.queued + network.downloading + network.parsing > 0
+      || !!imagery && imagery.fallbackBlocks > 0 && imagery.queued + imagery.inFlight > 0 && !imagery.budgetLimited;
   }
 
   /** Toggle debug tile bounds on terrain */
@@ -2170,9 +2198,11 @@ export class BodyMesh extends THREE.Object3D {
    *
    * @param camera Scene camera
    * @param renderer WebGL renderer
-   * @param screenPixels How many pixels the body subtends on screen
+   * @param screenPixels How many pixels the body subtends in the largest view that sees it
+   * @param views Additional views (an instrument view) that select their own terrain and imagery detail
    */
-  updateTerrain(camera: THREE.Camera, renderer: THREE.WebGLRenderer, screenPixels: number, labelObstacles: readonly ScreenRect[] | null = []): void {
+  updateTerrain(camera: THREE.Camera, renderer: THREE.WebGLRenderer, screenPixels: number, labelObstacles: readonly ScreenRect[] | null = [],
+    views: readonly TerrainView[] = []): void {
     const tm = this.terrainManager;
     if (!tm) return;
 
@@ -2215,7 +2245,7 @@ export class BodyMesh extends THREE.Object3D {
     tm.group.updateMatrixWorld(true);
     // Update tile LOD — pass body center position so the coverage camera
     // can ensure tiles load even when the main camera faces away.
-    tm.update(camera, renderer, this.position, labelObstacles);
+    tm.update(camera, renderer, this.position, labelObstacles, views);
 
     if (screenPixels < tm.showAtPixels) {
       // Pre-load zone: tiles fetch while the sphere stays visible.
@@ -2722,24 +2752,30 @@ export class BodyMesh extends THREE.Object3D {
    * Note: overlay groups live in a separate tileScene (not parented to this
    * BodyMesh), so we must set position explicitly.
    */
-  updateSurfaceTiles(camera: THREE.Camera, renderer: THREE.WebGLRenderer, screenPixels: number): void {
+  updateSurfaceTiles(camera: THREE.PerspectiveCamera, renderer: THREE.WebGLRenderer, screenPixels: number,
+    views: readonly (SurfaceTileView & { screenPx: number })[] = []): void {
     if (this.surfaceOverlays.length === 0) return;
 
     // Show surface tiles earlier than terrain — start loading tiles when the body
     // is at least 20 px on screen so they're ready by the time the user zooms in.
-    const visible = screenPixels >= 20;
+    const near = [{ camera, screenPx: screenPixels }, ...views].filter(view => view.screenPx >= 20);
     for (const overlay of this.surfaceOverlays) {
-      overlay.group.visible = visible && overlay.visibleFrom(camera.position, this.position, this.mesh.quaternion, this.scaleFactor);
-      if (!overlay.group.visible) continue;
-
-      // One fixed body transform for streaming, CRR, eviction and recovery.
-      overlay.group.position.copy(this.position);
-      overlay.group.quaternion.copy(this.mesh.quaternion);
-      overlay.group.scale.setScalar(this.scaleFactor);
-      overlay.group.updateMatrixWorld(true);
-
-      overlay.update(camera, renderer);
+      const seeing = near.filter(view => overlay.visibleFrom(view.camera.position, this.position, this.mesh.quaternion, this.scaleFactor));
+      if (seeing.length) {
+        // One fixed body transform for streaming, CRR, eviction and recovery.
+        overlay.group.position.copy(this.position);
+        overlay.group.quaternion.copy(this.mesh.quaternion);
+        overlay.group.scale.setScalar(this.scaleFactor);
+        overlay.group.updateMatrixWorld(true);
+      }
+      overlay.update(seeing, renderer);
     }
+    this.showSurfaceTilesFor(camera);
+  }
+
+  /** Each camera draws only the sites on its own side of the body. */
+  private showSurfaceTilesFor(camera: THREE.Camera): void {
+    for (const overlay of this.surfaceOverlays) overlay.group.visible = overlay.seenBy(camera);
   }
 
   /** Restore fixed world transforms after CRR, including for visual occlusion. */

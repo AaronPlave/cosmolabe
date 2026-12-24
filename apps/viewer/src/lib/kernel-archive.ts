@@ -60,10 +60,14 @@ export function residencyArchive(
   // Older manifests list a file's objects and one coverage for all of them.
   const merged = (ids: readonly number[] | undefined, coverage: Windows | undefined) =>
     ids && new Map(ids.map((id) => [id, coverage?.length ? coverage : undefined]));
-  const exact = (objects: readonly (readonly [number, Windows])[]) => {
-    const byObject = new Map<number, Windows>();
-    // One body can have several centers or frames in a file.
-    for (const [id, windows] of objects) byObject.set(id, [...(byObject.get(id) ?? []), ...windows].sort((a, b) => a[0] - b[0]));
+  const exact = (objects: readonly (readonly [number, Windows | undefined])[]) => {
+    const byObject = new Map<number, Windows | undefined>();
+    // One body can have several centers or frames in a file. An entry without
+    // windows leaves that object's coverage in this file unknown.
+    for (const [id, windows] of objects) {
+      const known = byObject.has(id) ? byObject.get(id) : [];
+      byObject.set(id, known && windows ? [...known, ...windows].sort((a, b) => a[0] - b[0]) : undefined);
+    }
     return byObject;
   };
   // Exact windows for each object win over the merged ones wherever a kernel has both.

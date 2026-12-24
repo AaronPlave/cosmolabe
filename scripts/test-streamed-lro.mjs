@@ -123,7 +123,7 @@ try {
     if (response.url().endsWith('lro.json') || response.url().endsWith('coverage.json')) console.log(response.status(), response.url());
   });
   const waitAttitude = (et) => page.waitForFunction((target) =>
-    window.kernelStreaming?.residency.readiness(target).status === 'ready', et, { timeout: 40_000 });
+    window.kernelStreaming?.attitudeReadiness(target, ['LRO_LROCNACL', 'LRO_SC_BUS']) === 'ready', et, { timeout: 40_000 });
   const read = (et) => page.evaluate((target) => {
     const { universe } = window.renderer;
     const spice = universe.spiceInstance;
@@ -189,11 +189,11 @@ try {
     const receipt = await cosmo.runEventQuery('lro-minima', { timeoutMs: 45_000 });
     r.renderFrame();
     const results = cosmo.getEventResultPage('lro-minima');
-    return { status: receipt.status, count: results.total, minima: results.items.map(({ event }) => event.et),
+    return { status: receipt.status, error: receipt.error, count: results.total, minima: results.items.map(({ event }) => event.et),
       trail: r.trajectoryDurations('LRO'), drawn: r.trajectoryDrawnExtents('LRO') };
   }, epochs[2]);
   const expectedMinima = eagerSpice.gfdist('301', 'NONE', '-85', 'LOCMIN', 0, 60, epochs[2], epochs[2] + 4 * 3600);
-  assert.equal(search.status, 'complete');
+  assert.equal(search.status, 'complete', search.error ?? undefined);
   assert.ok(search.count > 0 && search.count === expectedMinima.length);
   const maxEventDeltaSec = Math.max(...search.minima.map((et, i) => Math.abs(et - expectedMinima[i][0])));
   assert.ok(maxEventDeltaSec < 1e-5);
@@ -212,13 +212,27 @@ try {
   const warmMs = performance.now() - warm;
   // Playwright routing disables the HTTP cache for requests in that context.
   // This is a warm-process reload timing; the browser cache hit rate is separate.
-  await page.route('**/*2025031_2025060*.gz', (route) =>
-    route.continue({ url: new URL('__missing__.bsp.gz', route.request().url()).href }));
-  await page.evaluate((et) => { window.cosmo.setPlaying(false); window.renderer.timeController.setTime(et); }, epochs[2]);
-  await page.waitForFunction((et) => {
+  const failurePage = await browser.newPage();
+  const withheld = [];
+  await failurePage.route('**/*2025031_2025060*.gz', route => {
+    withheld.push(route.request().url());
+    return route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' } });
+  });
+  await failurePage.goto(url, { waitUntil: 'commit' });
+  await failurePage.waitForFunction(() => window.kernelStreaming && window.renderer, null, { timeout: 80_000 });
+  await failurePage.evaluate((et) => { window.cosmo.setPlaying(false); window.renderer.timeController.setTime(et); }, epochs[2]);
+  await failurePage.waitForFunction((et) => {
     const stream = window.kernelStreaming;
-    return stream.isReady(et) && stream.residency.readiness(et).status === 'failed';
-  }, epochs[2]);
+    return stream.isReady(et) && stream.attitudeReadiness(et, ['LRO_LROCNACL', 'LRO_SC_BUS']) === 'failed';
+  }, epochs[2]).catch(async error => {
+    console.error({ withheld, state: await failurePage.evaluate(et => {
+      const s = window.kernelStreaming;
+      const frames = ['LRO_LROCNACL', 'LRO_SC_BUS'];
+      return { ready: s.isReady(et), pointing: s.attitudeReadiness(et, frames), plan: s.residency.current,
+        laterCk: s.residency.state('lrolc_2025031_2025060_v01.bc'), et: window.renderer.timeController.et };
+    }, epochs[2]) });
+    throw error;
+  });
   assert.ok(!logs.slice(before).some(({ path }) => /^\/naif(?:-prepared)?\//.test(path)));
   console.log(JSON.stringify({ coldMs, positionMs, readyMs, warmMs, search, maxEventDeltaSec, missingAttitude: 'failed with position ready',
     eagerComparison: 'three epochs within 1e-9' }, null, 2));

@@ -230,7 +230,38 @@ export class CubeSphereGridSource {
    */
   radiusAtLevel(latDeg: number, lonDeg: number, level: number): number | null {
     const coordinate = this.sampler.faceCoordinate(latDeg, lonDeg);
-    const address = addressAt(coordinate, Math.min(level, this.availableAt(coordinate).level));
+    const tile = this.tileAtLevel(coordinate, Math.min(level, this.availableAt(coordinate).level));
+    return tile ? this.datumRadiusKm(latDeg, lonDeg) + latticeOffsetKm(tile, coordinate) : null;
+  }
+
+  /**
+   * `radiusAtLevel` along a body-fixed direction, for a consumer that reads many neighbouring points: the tile and
+   * the product's depth there are looked up once per tile, not per point. Writes the radius (NaN until the tile is
+   * resident) and the deepest product level into `out`. Spherical datums only.
+   */
+  radiusAlong(direction: readonly [number, number, number], level: number, out: { radiusKm: number; availableLevel: number }): void {
+    const c = directionToCubeFace(direction), last = this.lastAlong;
+    const inside = (a: Address | null) => {
+      if (!a || a.face !== c.face) return false;
+      const n = 2 ** a.level;
+      return Math.min(n - 1, Math.floor((c.u + 1) * 0.5 * n)) === a.x && Math.min(n - 1, Math.floor((c.v + 1) * 0.5 * n)) === a.y;
+    };
+    // The deepest level is the same throughout the child cell of the deepest tile that has no such child.
+    if (!inside(last.cell)) {
+      last.available = this.availableAt(c).level;
+      last.cell = addressAt(c, last.available + 1);
+      last.tile = null;
+    }
+    const use = Math.min(level, last.available);
+    if (!last.tile || last.tile.level !== use || !inside(last.tile)) last.tile = this.tileAtLevel(c, use);
+    out.availableLevel = last.available;
+    out.radiusKm = last.tile ? this.datumRadiusKm(0, 0) + latticeOffsetKm(last.tile, c) : NaN;
+  }
+  private readonly lastAlong: { cell: Address | null; available: number; tile: CubeHeightTile | null } = { cell: null, available: 0, tile: null };
+
+  /** The tile at one level, marked recently used, or null after requesting it. */
+  private tileAtLevel(coordinate: CubeFaceCoordinate, level: number): CubeHeightTile | null {
+    const address = addressAt(coordinate, level);
     const id = cubeTileId(address);
     const tile = this.sampler.getTile(address);
     if (!tile) {
@@ -238,20 +269,16 @@ export class CubeSphereGridSource {
       return null;
     }
     if (this.detail.has(id)) { this.detail.delete(id); this.detail.set(id, true); }
-    const count = 2 ** address.level;
-    const localU = (coordinate.u + 1) * 0.5 * count - address.x, localV = (coordinate.v + 1) * 0.5 * count - address.y;
-    const px = localU * (tile.width - 1), py = localV * (tile.height - 1);
-    const x0 = Math.max(0, Math.min(tile.width - 2, Math.floor(px))), y0 = Math.max(0, Math.min(tile.height - 2, Math.floor(py)));
-    const tx = Math.min(1, px - x0), ty = Math.min(1, py - y0), at = (x: number, y: number) => tile.elevationsKm[y * tile.width + x];
-    const h00 = at(x0, y0), h11 = at(x0 + 1, y0 + 1);
-    const offset = tx >= ty ? h00 + tx * (at(x0 + 1, y0) - h00) + ty * (h11 - at(x0 + 1, y0))
-      : h00 + ty * (at(x0, y0 + 1) - h00) + tx * (h11 - at(x0, y0 + 1));
+    return tile;
+  }
+
+  /** Radius the payload's offsets are measured from. */
+  private datumRadiusKm(latDeg: number, lonDeg: number): number {
     const geometry = this.manifest.geometry;
-    if (geometry) return geometry.referenceRadiusKm + offset;
+    if (geometry) return geometry.referenceRadiusKm;
     // Datum-height payload: a height above the datum surface along the point's own direction.
     const datum = this.manifest.datum.referenceShape;
-    const base = datum.kind === 'sphere' ? datum.radiusKm : Math.hypot(...Object.values(geodeticToBodyFixed({ latDeg, lonDeg: wrapLon(lonDeg), heightKm: 0 }, this.manifest.datum)));
-    return base + offset;
+    return datum.kind === 'sphere' ? datum.radiusKm : Math.hypot(...Object.values(geodeticToBodyFixed({ latDeg, lonDeg: wrapLon(lonDeg), heightKm: 0 }, this.manifest.datum)));
   }
 
   requestCoordinate(coordinate: CubeFaceCoordinate): Promise<void> {
@@ -317,6 +344,17 @@ export class CubeSphereGridSource {
     this.inFlight.set(id, job);
     return job;
   }
+}
+
+/** Stored offset, km, on the lattice triangle of `tile` under a point inside it. */
+function latticeOffsetKm(tile: CubeHeightTile, coordinate: CubeFaceCoordinate): number {
+  const count = 2 ** tile.level, w = tile.width, h = tile.elevationsKm;
+  const px = ((coordinate.u + 1) * 0.5 * count - tile.x) * (w - 1), py = ((coordinate.v + 1) * 0.5 * count - tile.y) * (tile.height - 1);
+  const x0 = Math.max(0, Math.min(w - 2, Math.floor(px))), y0 = Math.max(0, Math.min(tile.height - 2, Math.floor(py)));
+  const tx = Math.min(1, px - x0), ty = Math.min(1, py - y0), i = y0 * w + x0;
+  const h00 = h[i], h11 = h[i + w + 1];
+  return tx >= ty ? h00 + tx * (h[i + 1] - h00) + ty * (h11 - h[i + 1])
+    : h00 + ty * (h[i + w] - h00) + tx * (h11 - h[i + w]);
 }
 
 function addressAt(coordinate: CubeFaceCoordinate, level: number): Address {

@@ -12,6 +12,9 @@ export { SURFACE_TILE_HOLDOUT_LAYER } from './SurfaceTileHoldout.js';
 
 const _tmpVec = /* @__PURE__ */ new THREE.Vector3();
 
+/** A camera that draws the tiles; `height` is its image height in device pixels (omitted: the renderer's). */
+export interface SurfaceTileView { camera: THREE.PerspectiveCamera; height?: number }
+
 /**
  * Positions a local-frame 3D tileset on a planetary body's surface.
  *
@@ -145,33 +148,41 @@ export class SurfaceTileOverlay {
    * ratio (up to 10^16 when close to a body surface) creates degenerate frustum
    * planes that cause TilesRenderer to incorrectly frustum-cull tiles.
    */
-  update(camera: THREE.Camera, renderer: THREE.WebGLRenderer): void {
+  update(views: readonly SurfaceTileView[], renderer: THREE.WebGLRenderer): void {
     if (this.disposed) return;
-
-    const cam = camera as THREE.PerspectiveCamera;
+    for (const camera of this.viewers) if (!views.some(view => view.camera === camera)) this.tiles.deleteCamera(camera);
+    this.viewers = new Set(views.map(view => view.camera));
+    if (!views.length) return;
 
     // Save and override near/far for TilesRenderer LOD computation.
     // The main scene's dynamic near/far can be 1e-11..1e6 (ratio 10^16) which
     // creates numerically degenerate frustum planes. Use a tight range that
     // covers the surface tile's bounding volume without precision issues.
-    const savedNear = cam.near;
-    const savedFar = cam.far;
-    cam.near = 1e-8;   // ~10 meters in scene units
-    cam.far = 1e-1;    // ~100,000 km in scene units
-    cam.updateProjectionMatrix();
-
+    const saved = views.map(({ camera }) => ({ camera, near: camera.near, far: camera.far }));
     try {
-      this.tiles.setCamera(cam);
-      this.tiles.setResolutionFromRenderer(cam, renderer);
+      for (const { camera, height } of views) {
+        camera.near = 1e-8;   // ~10 meters in scene units
+        camera.far = 1e-1;    // ~100,000 km in scene units
+        camera.updateProjectionMatrix();
+        this.tiles.setCamera(camera);
+        if (height === undefined) this.tiles.setResolutionFromRenderer(camera, renderer);
+        else this.tiles.setResolution(camera, Math.max(1, height * camera.aspect), Math.max(1, height));
+      }
       this.tiles.update();
     } catch (e) {
       console.error('[Cosmolabe] Surface tiles update crashed:', e);
     } finally {
-      cam.near = savedNear;
-      cam.far = savedFar;
-      cam.updateProjectionMatrix();
+      for (const { camera, near, far } of saved) {
+        camera.near = near;
+        camera.far = far;
+        camera.updateProjectionMatrix();
+      }
     }
   }
+
+  /** Cameras that selected tiles in the last update. */
+  private viewers = new Set<THREE.Camera>();
+  seenBy(camera: THREE.Camera): boolean { return this.viewers.has(camera); }
 
   /**
    * Set camera-relative transform for the surface tile render pass.

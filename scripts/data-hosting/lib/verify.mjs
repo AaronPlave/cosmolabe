@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import { joinUrl } from './datasets.mjs';
 import { mapLimit } from './publish.mjs';
 import { hasMagic } from './cube.mjs';
+import { segmentIndexes } from './streamed-kernels.mjs';
 
 const QM_HEADER_BYTES = 88;
 
@@ -142,7 +143,8 @@ export async function verifyBuild({
       if (!res.headers.get('etag')) bad(`${key}: missing ETag`);
     };
     // CDNs can compress JSON in transit. Check the stored representation explicitly.
-    const coverage = await get('coverage.json', { ...withOrigin, 'Accept-Encoding': 'identity' });
+    const storedHeaders = { ...withOrigin, 'Accept-Encoding': 'identity' };
+    const coverage = await get('coverage.json', storedHeaders);
     if (coverage.status !== 200) bad(`coverage.json: HTTP ${coverage.status}`);
     else {
       checkStatic(coverage, 'coverage.json');
@@ -150,14 +152,16 @@ export async function verifyBuild({
       if (createHash('sha256').update(bytes).digest('hex') !== manifest.coverage?.sha256) bad('coverage.json digest mismatch');
       const index = JSON.parse(bytes);
       const sizes = new Map(manifest.files.map((file) => [file.path, file.size]));
-      if (sizes.size !== index.kernels.length || index.kernels.some((k) => sizes.get(k.url) !== k.transferBytes)) {
+      const indexes = segmentIndexes(index);
+      if (sizes.size !== index.kernels.length + indexes.length || index.kernels.some((k) => sizes.get(k.url) !== k.transferBytes) ||
+          indexes.some((ref) => sizes.get(ref.url) !== ref.bytes)) {
         bad('coverage.json and publisher inventory disagree');
       }
     }
     const files = manifest.files;
     const samples = [...new Set([files[0], files[Math.floor(files.length / 2)], files.at(-1)])];
     await mapLimit(deepKernels ? files : samples, deepKernels ? Math.min(4, concurrency) : concurrency, async (f) => {
-      const res = await fetchImpl(url(f.path), { method: deepKernels ? 'GET' : 'HEAD', headers: withOrigin });
+      const res = await fetchImpl(url(f.path), { method: deepKernels ? 'GET' : 'HEAD', headers: storedHeaders });
       if (res.status !== 200) return bad(`${f.path}: HTTP ${res.status}`);
       checkStatic(res, f.path);
       if (!/^(application\/gzip|application\/octet-stream)/i.test(res.headers.get('content-type') ?? '') && f.gzip) {

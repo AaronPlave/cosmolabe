@@ -7,10 +7,11 @@ import numpy as np
 import spiceypy as spice
 from spiceypy.utils.exceptions import NotFoundError
 
+from ck_thinning import angular_error, interpolate, thin_interval  # noqa: F401 (shared with every mission)
+
 BUS = -64000
 DISPLAY_BUS = -64980
 CLOCK = -64
-ARCSEC = 180 * 3600 / np.pi
 
 
 def bus_segments(source):
@@ -35,62 +36,6 @@ def bus_segments(source):
             yield bounds, ticks, records, np.r_[starts, count]
     finally:
         spice.dafcls(handle)
-
-
-def interpolate(left, right, t):
-    a, b = left[..., :4], right[..., :4]
-    dot = np.sum(a * b, axis=-1)
-    b = np.where((dot < 0)[..., None], -b, b)
-    angle = np.arccos(np.minimum(1, abs(dot)))
-    t = t[..., None]
-    angle = angle[..., None]
-    q = (1 - t) * np.sinc((1 - t) * angle / np.pi) * a + t * np.sinc(t * angle / np.pi) * b
-    q /= np.linalg.norm(q, axis=-1, keepdims=True)
-    return q, left[..., 4:] + t * (right[..., 4:] - left[..., 4:])
-
-
-def angular_error(q, actual):
-    # Chord length between unit quaternions with the closer sign.
-    diff = np.where((np.sum(q * actual, axis=-1) < 0)[..., None], q + actual, q - actual)
-    return 4 * np.arcsin(np.minimum(1, np.linalg.norm(diff, axis=-1) / 2)) * ARCSEC
-
-
-def thin_interval(ticks, records, tolerance, rate_tolerance, protected):
-    if len(ticks) < 3:
-        return np.arange(len(ticks))
-    keep = np.zeros(len(ticks), dtype=bool)
-    keep[[0, -1]] = True
-    # Bound each fitting span before testing every archived record and every
-    # half-step between records. Preserve raw records near catalog exposures.
-    keep[::4096] = True
-    for start, end in protected:
-        if start <= ticks[-1] and end >= ticks[0]:
-            a = max(0, np.searchsorted(ticks, start) - 1)
-            b = min(len(keep), np.searchsorted(ticks, end, side="right") + 1)
-            keep[a:b] = True
-    middle_ticks = (ticks[:-1] + ticks[1:]) / 2
-    middle_q, _ = interpolate(records[:-1], records[1:], (middle_ticks - ticks[:-1]) / np.diff(ticks))
-
-    def fit(a, b):
-        if b <= a + 1:
-            return
-        dt = ticks[b] - ticks[a]
-        q, rates = interpolate(records[a], records[b], (ticks[a + 1:b] - ticks[a]) / dt)
-        error = angular_error(q, records[a + 1:b, :4])
-        rate_error = np.linalg.norm(rates - records[a + 1:b, 4:], axis=-1)
-        if np.max(error) <= tolerance and np.max(rate_error) <= rate_tolerance:
-            q, _ = interpolate(records[a], records[b], (middle_ticks[a:b] - ticks[a]) / dt)
-            if np.max(angular_error(q, middle_q[a:b])) <= tolerance:
-                return
-        mid = (a + b) // 2
-        keep[mid] = True
-        fit(a, mid)
-        fit(mid, b)
-
-    bounds = np.flatnonzero(keep)
-    for a, b in zip(bounds[:-1], bounds[1:]):
-        fit(a, b)
-    return np.flatnonzero(keep)
 
 
 def write_bus(handle, source, tolerance, rate_tolerance, protected, output_id=DISPLAY_BUS):

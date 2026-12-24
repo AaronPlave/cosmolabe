@@ -1,4 +1,11 @@
 export type TimeListener = (et: number) => void;
+/**
+ * Why the clock was asked to move: a deliberate `seek` (setTime, step), a
+ * `playback` tick (or playback retrying a held epoch), or a `retry` of a held
+ * request once the gate may have opened.
+ */
+export type TimeRequestSource = 'seek' | 'playback' | 'retry';
+export type TimeRequestListener = (et: number, source: TimeRequestSource) => void;
 
 /** Preset rate tiers for cycling through with faster()/slower() */
 const RATE_TIERS = [
@@ -46,7 +53,7 @@ export class TimeController {
   private _rate = 1;
   private _playing = false;
   private _listeners = new Set<TimeListener>();
-  private _requestListeners = new Set<TimeListener>();
+  private _requestListeners = new Set<TimeRequestListener>();
   /** Where navigation or playback asked the clock to be; differs from et only while a gate holds it. */
   private _requestedEt: number;
   private _gate: ((et: number) => boolean) | null = null;
@@ -88,18 +95,18 @@ export class TimeController {
   /** Move to the held requested epoch if the gate now lets it through. */
   releaseHold(): boolean {
     if (!this.holding) return false;
-    return this.move(this._requestedEt);
+    return this.move(this._requestedEt, 'retry');
   }
 
-  /** Every request, held or not (e.g. to start loading what it needs). */
-  onRequest(listener: TimeListener): () => void {
+  /** Every request, held or not (e.g. to start loading what it needs), with why it was made. */
+  onRequest(listener: TimeRequestListener): () => void {
     this._requestListeners.add(listener);
     return () => this._requestListeners.delete(listener);
   }
 
-  private move(et: number): boolean {
+  private move(et: number, source: TimeRequestSource = 'seek'): boolean {
     this._requestedEt = et;
-    for (const fn of this._requestListeners) fn(et);
+    for (const fn of this._requestListeners) fn(et, source);
     if (this._gate && et !== this._et && !this._gate(et)) return false;
     this._et = et;
     this._requestedEt = et;
@@ -208,13 +215,13 @@ export class TimeController {
     // the held request rather than replace it, and resume playing from there
     // once it lands. Wall time spent waiting is not owed to the clock.
     if (this.holding) {
-      this.move(this._requestedEt);
+      this.move(this._requestedEt, 'playback');
       this._animFrameId = requestAnimationFrame(this.tick);
       return;
     }
     const unclamped = this._et + wallDt * this._rate;
     const newEt = this.clamp(unclamped);
-    if (!this.move(newEt)) {
+    if (!this.move(newEt, 'playback')) {
       this._animFrameId = requestAnimationFrame(this.tick);
       return;
     }

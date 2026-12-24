@@ -168,7 +168,7 @@ describe('TerrainManager with cube-sphere CPU grids', () => {
   it('draws only the tiles the main camera can see, and restores them before the next update', async () => {
     serve();
     const tm = make();
-    const internals = tm as unknown as { tiles: { visibleTiles: Set<unknown> }; mainView: unknown; cullToMainView(): void };
+    const internals = tm as unknown as { tiles: { visibleTiles: Set<unknown> }; mainView: unknown; recullToMainView(): void };
     // Tile-set metres; the camera 3 radii out on +z, a 30° view of the body centre, no near/far planes.
     const r = R * 1000;
     const cam = new THREE.PerspectiveCamera(30, 1, 1, 10);
@@ -189,13 +189,13 @@ describe('TerrainManager with cube-sphere CPU grids', () => {
     for (const t of [front, beside, farSide, fadingOut]) internals.tiles.visibleTiles.add(t);
 
     // Before the CPU-grid manifest gives a validated lower surface bound, only the frustum culls.
-    internals.cullToMainView();
+    internals.recullToMainView();
     expect(beside.engineData.scene.visible).toBe(false);
     expect(farSide.engineData.scene.visible).toBe(true);
     tm.showCulledTiles();
     await vi.waitFor(() => expect(tm.cubeStats?.residentTiles).toBe(6));
 
-    internals.cullToMainView();
+    internals.recullToMainView();
     expect(front.engineData.scene.visible).toBe(true);
     expect(beside.engineData.scene.visible).toBe(false); // outside the main frustum
     expect(farSide.engineData.scene.visible).toBe(false); // in it, but behind the body
@@ -206,7 +206,7 @@ describe('TerrainManager with cube-sphere CPU grids', () => {
     expect(farSide.engineData.scene.visible).toBe(true);
     expect(fadingOut.engineData.scene.visible).toBe(false);
     // Turned off, the cull leaves everything drawn.
-    internals.cullToMainView();
+    internals.recullToMainView();
     tm.setDrawCulling(false);
     expect(beside.engineData.scene.visible).toBe(true);
     tm.dispose();

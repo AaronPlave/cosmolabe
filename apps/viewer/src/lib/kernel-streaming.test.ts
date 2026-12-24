@@ -133,9 +133,9 @@ function scene(tc: TimeController, calls: Calls): StreamingScene {
   };
 }
 
-async function primed(log: string[] = [], spiceOpts: Parameters<typeof fakeSpice>[1] = {}, trailDays = 0) {
+async function primed(log: string[] = [], spiceOpts: Parameters<typeof fakeSpice>[1] = {}, trailDays = 0, coverage = manifest()) {
   const net = controlledFetch();
-  const stream = new KernelStreaming(fakeSpice(log, spiceOpts), manifest(), {
+  const stream = new KernelStreaming(fakeSpice(log, spiceOpts), coverage, {
     manifestUrl: 'http://x/m.json', trajectoryWindows: trailDays ? [{ before: trailDays * DAY, after: 0 }] : [],
   });
   const ready = stream.prime(50 * DAY, () => {});
@@ -270,6 +270,34 @@ describe('KernelStreaming driving a gated clock', () => {
     await settle();
     expect(tc.et).toBe(target);
     expect(validate).not.toHaveBeenCalled();
+  });
+
+  it('loads the replay instrument CK with no live consumer and skips unrelated CKs', async () => {
+    const base = manifest();
+    const kernels = base.kernels.map(kernel => kernel.kind === 'CK'
+      ? { ...kernel, ck: [{ id: kernel.name === 'late.bc' ? -85000 : -85020, refs: [1] }] }
+      : kernel);
+    const { net, stream, tc } = await primed([], {}, 0, { ...base, kernels });
+    vi.spyOn(stream, 'structuresFor').mockReturnValue(new Set([-85000]));
+    const target = 1050 * DAY;
+    const initial = tc.et;
+    const validate = vi.fn(() => {
+      expect(tc.et).toBe(initial);
+      expect(stream.residency.loaded).toContain('late.bc');
+    });
+    try {
+      const replay = stream.prepareReplay(target, new AbortController().signal, validate, ['CAMERA']);
+      net.release('late.bsp');
+      await settle();
+      expect(validate).not.toHaveBeenCalled();
+      expect(net.requested).not.toContain('late-overlap.bc');
+      net.release('late.bc');
+      await replay;
+      expect(tc.et).toBe(target);
+      expect(validate).toHaveBeenCalledOnce();
+    } finally {
+      stream.dispose();
+    }
   });
 
   it('does not roll back a newer replay when an old caller cancels', async () => {
@@ -547,5 +575,113 @@ describe('prepared (gzipped) kernels', () => {
     const { held, stream } = await fetchOne(new Uint8Array(gzipSync(new Uint8Array([1, 2, 3, 4]))), { sha256: '0'.repeat(64) });
     expect(held.has('k.bsp')).toBe(false);
     expect(stream.residency.state('k.bsp')).toBe('failed');
+  });
+});
+
+// ── A cold instrument-boresight viewpoint (#486 review) ──
+
+import { viewpointAttitudeFrames, viewpointReadiness } from './streamed-attitude';
+
+describe('a cold instrument-boresight viewpoint', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const fk = [
+    'KPL/FK', '\\begindata',
+    "FRAME_LRO_SC_BUS = -85000", 'FRAME_-85000_NAME = \'LRO_SC_BUS\'', 'FRAME_-85000_CLASS = 3', 'FRAME_-85000_CLASS_ID = -85000',
+    "FRAME_LRO_LROCNACL = -85600", 'FRAME_-85600_NAME = \'LRO_LROCNACL\'', 'FRAME_-85600_CLASS = 3', 'FRAME_-85600_CLASS_ID = -85600',
+    '\\begintext', '',
+  ].join('\n');
+
+  async function lro() {
+    const kernel = (order: number, name: string, kind: ManifestKernel['kind'], residency: ManifestKernel['residency'], extra: Partial<ManifestKernel> = {}): ManifestKernel =>
+      ({ order, name, url: name, kind, residency, bytes: 4, ...extra });
+    const coverage = parseKernelManifest({
+      schema: KERNEL_MANIFEST_SCHEMA, catalog: 'lro.json',
+      kernels: [
+        kernel(0, 'naif.tls', 'LSK', 'baseline'),
+        kernel(1, 'lro.tf', 'FK', 'baseline', { bytes: new TextEncoder().encode(fk).byteLength }),
+        kernel(2, 'lro.bsp', 'SPK', 'temporal', { coverage: [[0, 100 * DAY]] }),
+        kernel(3, 'bus.bc', 'CK', 'temporal', { coverage: [[0, 100 * DAY]], ck: [{ id: -85000, refs: [1] }] }),
+        kernel(4, 'nac.bc', 'CK', 'temporal', { coverage: [[0, 100 * DAY]], ck: [{ id: -85600, refs: [-85000] }] }),
+      ],
+    });
+    const net = controlledFetch();
+    const attitude = { frames: ['LRO_SC_BUS'], framePrefixes: ['LRO_'], bodies: ['LRO'] };
+    const stream = new KernelStreaming(fakeSpice([]), coverage, { manifestUrl: 'http://x/m.json', trajectoryWindows: [], attitude });
+    const ready = stream.prime(50 * DAY, () => {});
+    await settle();
+    net.release('naif.tls');
+    net.release('lro.tf', new Response(fk));
+    net.release('lro.bsp');
+    await ready;
+    const tc = new TimeController(50 * DAY);
+    stream.attach(scene(tc, { bakes: [], hidden: [] }));
+    return { net, stream, attitude };
+  }
+
+  it('resolves the boresight frames and waits for, and plans, their own CKs rather than only the bus', async () => {
+    const { net, stream, attitude } = await lro();
+    try {
+      const boresight = { name: 'LROC NAC: along the boresight', center: 'LRO', distance: 0.012,
+        from: { kind: 'axis', axis: '-Z', frame: 'LRO_LROCNACL' }, up: { kind: 'axis', axis: '-Y', frame: 'LRO_LROCNACL' } } as const;
+      const frames = viewpointAttitudeFrames(attitude, boresight);
+      expect(frames).toEqual(['LRO_LROCNACL']);
+      // Cold: nothing has asked for any attitude, so no CK is planned or loaded.
+      expect(net.requested.filter(n => n.endsWith('.bc'))).toEqual([]);
+      expect(viewpointReadiness(stream, 50 * DAY, frames)).toBe('pending');
+      await settle();
+      // Asking planned the camera's CK and the bus CK its segments are relative to.
+      expect(net.requested).toEqual(expect.arrayContaining(['nac.bc', 'bus.bc']));
+      net.release('bus.bc');
+      await settle();
+      // The bus alone does not make the boresight view ready.
+      expect(viewpointReadiness(stream, 50 * DAY, frames)).toBe('pending');
+      net.release('nac.bc');
+      await settle();
+      expect(viewpointReadiness(stream, 50 * DAY, frames)).toBe('ready');
+    } finally {
+      stream.dispose();
+    }
+  });
+
+  it('would report ready on the bus alone, with the camera CK never requested (the old check)', async () => {
+    const { net, stream, attitude } = await lro();
+    try {
+      expect(viewpointReadiness(stream, 50 * DAY, attitude.frames)).toBe('pending');
+      await settle();
+      net.release('bus.bc');
+      await settle();
+      expect(viewpointReadiness(stream, 50 * DAY, attitude.frames)).toBe('ready');
+      expect(net.requested).not.toContain('nac.bc');
+    } finally {
+      stream.dispose();
+    }
+  });
+
+  it('keeps a manifest without CK structure records (older Cassini publications) on every CK', async () => {
+    const { net, stream, tc } = await primed();
+    try {
+      tc.setTime(1050 * DAY);
+      await settle();
+      net.release('late.bsp');
+      await settle();
+      expect(stream.structuresFor(['CASSINI_ISS_NAC'])).toBeNull();
+      expect(viewpointReadiness(stream, 1050 * DAY, ['CASSINI_ISS_NAC'])).toBe('pending');
+      net.release('late.bc');
+      net.release('late-overlap.bc');
+      await settle();
+      expect(viewpointReadiness(stream, 1050 * DAY, ['CASSINI_ISS_NAC'])).toBe('ready');
+      expect(stream.residency.loaded).toEqual(expect.arrayContaining(['late.bc', 'late-overlap.bc']));
+    } finally {
+      stream.dispose();
+    }
+  });
+
+  it('keeps body-fixed views on the configured frames and inertial views free of attitude', () => {
+    const attitude = { frames: ['LRO_SC_BUS'], framePrefixes: ['LRO_'], bodies: ['LRO'] };
+    expect(viewpointAttitudeFrames(attitude, { name: 'Track LRO', center: 'LRO', distance: 500 })).toEqual(['LRO_SC_BUS']);
+    expect(viewpointAttitudeFrames(attitude, { name: 'Inertial', center: 'LRO', frame: 'J2000', distance: 1 })).toBeNull();
+    expect(viewpointAttitudeFrames(attitude, { name: 'Moon', center: 'Moon', distance: 6000 })).toBeNull();
+    expect(viewpointAttitudeFrames({ frames: [], framePrefixes: [], bodies: ['LRO'] }, { name: 'Body-fixed', center: 'LRO', distance: 1 })).toEqual([]);
   });
 });

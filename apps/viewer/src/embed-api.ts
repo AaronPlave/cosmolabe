@@ -104,6 +104,13 @@ export interface ObservationArchiveDetails {
   availability?: ObservationArchiveAvailability;
   /** What a drawn image's registration rests on (detector, pointing, surface), and its known limits. */
   registration?: readonly string[];
+  /**
+   * Geometry checks beyond what the details' actions need (e.g. coverage across
+   * an exposure, native-precision comparison), run only when asked and never
+   * holding back replay. Resolves to the complete provenance notes, which it
+   * also records in `availability.projectionReason`.
+   */
+  refine?(signal: AbortSignal): Promise<string>;
 }
 
 export interface ObservationArchiveProvider {
