@@ -337,10 +337,11 @@ describe('which demo catalogs cannot search at all', () => {
     'atmosphere-saturn-shadow.json',
     'atmosphere-titan.json',
     // Streams its kernels with the clock (#440): the catalog itself furnishes
-    // none, and a streamed scene starts no event-search worker.
+    // none. Its searches choose kernels from the manifest (streamed-analysis.ts).
     'cassini-mission.json',
     'earth-gibs-daily.json',
     'earth-moon.json',
+    'europa-clipper.json', // streamed too (#410)
     'geographic-vectors-earth-countries.json',
     'geographic-vectors-earth-overlay-comparison.json',
     'geographic-vectors-gpu-bench.json',

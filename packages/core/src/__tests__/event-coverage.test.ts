@@ -146,59 +146,50 @@ describe('assessEventCoverage', () => {
     expect(result.windows[0]!.end).toBe(997);
   });
 
-  it('finds a corrected window even when the two SPK spans do not overlap at one epoch', () => {
+  // SPICE's light-time iteration starts from the target's geometric state at
+  // the observer epoch itself (SPKLTC calls SPKGEO at ET before correcting),
+  // so a corrected state needs the target at `t` as well as at `t ∓ lt`. Two
+  // spans that never overlap at one epoch therefore have no usable window,
+  // however the light time would line them up.
+  it('refuses a corrected window when the target has no state at the observer epoch', () => {
     const segments = [seg('MOON', 'SSB', 0, 100), seg('SC', 'SSB', 101, 200)];
     const vector = { target: 'MOON', observer: 'SC', abcorr: 'LT' };
-    const valid = (t: number) => t >= 101 && t <= 200 && t - 10 >= 0 && t - 10 <= 100;
     const result = assessEventCoverage({ vectors: [vector] }, source(segments, {
-      correctedLightTime: (_v, t) => {
-        if (!valid(t)) throw new Error('SPICE(SPKINSUFFDATA)');
-        return 10;
-      },
+      correctedLightTime: () => { throw new Error('SPICE(SPKINSUFFDATA)'); },
       observerEpochFor: (_v, tau) => tau + 10,
-      probe: (_deps, t) => {
-        if (!valid(t)) throw new Error('SPICE(SPKINSUFFDATA)');
-      },
+      probe: () => { throw new Error('SPICE(SPKINSUFFDATA)'); },
     }));
-
-    expect(result.windows).toEqual([{ start: 104, end: 107 }]);
-    expect(result.exact).toBe(true);
+    expect(result.status).toBe('none');
+    expect(result.windows).toEqual([]);
   });
 
-  it('keeps a shifted overlap in the sampled estimate fallback', () => {
-    const result = assessEventCoverage(
+  it('refuses the same in the sampled estimate fallback, and for transmission corrections', () => {
+    const sampled = assessEventCoverage(
       { vectors: [{ target: 'MOON', observer: 'SC', abcorr: 'LT' }] },
-      source([seg('MOON', 'SSB', 0, 100), seg('SC', 'SSB', 101, 200)], {
-        lightTime: () => 10,
-        probe: (_deps, t) => {
-          if (t < 101 || t > 110) throw new Error('SPICE(SPKINSUFFDATA)');
-        },
+      source([seg('MOON', 'SSB', 0, 100), seg('SC', 'SSB', 101, 200)], { lightTime: () => 10 }),
+    );
+    expect(sampled.windows).toEqual([]);
+    const transmission = assessEventCoverage(
+      { vectors: [{ target: 'MOON', observer: 'SC', abcorr: 'XLT' }] },
+      source([seg('MOON', 'SSB', 100, 200), seg('SC', 'SSB', 0, 99)], {
+        correctedLightTime: () => 10,
+        observerEpochFor: (_v, tau) => tau - 10,
       }),
     );
-
-    expect(result.status).toBe('available');
-    expect(result.windows[0]!.start).toBe(104);
-    expect(result.windows[0]!.end).toBeGreaterThan(104);
-    expect(result.exact).toBe(false);
+    expect(transmission.windows).toEqual([]);
   });
 
-  it('finds the shifted overlap for transmission corrections too', () => {
-    const segments = [seg('MOON', 'SSB', 100, 200), seg('SC', 'SSB', 0, 99)];
-    const vector = { target: 'MOON', observer: 'SC', abcorr: 'XLT' };
-    const valid = (t: number) => t >= 0 && t <= 99 && t + 10 >= 100 && t + 10 <= 200;
+  it('takes the later of the two constraints at each edge of an overlap', () => {
+    // Target 0–100, observer 50–200, reception with lt = 10: the target is
+    // read at t - 10, so the start is the observer's own (50); the end is the
+    // target's same-epoch end (100), not its shifted one (110).
+    const segments = [seg('MOON', 'SSB', 0, 100), seg('SC', 'SSB', 50, 200)];
+    const vector = { target: 'MOON', observer: 'SC', abcorr: 'LT' };
     const result = assessEventCoverage({ vectors: [vector] }, source(segments, {
-      correctedLightTime: (_v, t) => {
-        if (!valid(t)) throw new Error('SPICE(SPKINSUFFDATA)');
-        return 10;
-      },
-      observerEpochFor: (_v, tau) => tau - 10,
-      probe: (_deps, t) => {
-        if (!valid(t)) throw new Error('SPICE(SPKINSUFFDATA)');
-      },
-    }));
-
-    expect(result.windows).toEqual([{ start: 93, end: 96 }]);
-    expect(result.exact).toBe(true);
+      correctedLightTime: () => 10,
+      observerEpochFor: (_v, tau) => tau + 10,
+    }), { edgeMargin: 0 });
+    expect(result.windows).toEqual([{ start: 50, end: 100 }]);
   });
 
   it('solves light-time edges exactly where sampling would underestimate them', () => {

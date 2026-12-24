@@ -20,16 +20,24 @@
  * Bytes come from the same URLs playback fetches, so a kernel the browser has
  * already fetched is served from its HTTP cache; nothing here claims it was.
  */
-import type { EtInterval, GeometryFinderProvider } from '@cosmolabe/core';
+import { windowOutsideCoverage, type CoverageAssessment, type EtInterval, type EventGeometryDependencies, type GeometryFinderProvider } from '@cosmolabe/core';
 import type { GeometrySearch, GeometrySearchScope, KernelSource } from '@cosmolabe/three';
 import { KERNEL_WINDOW_PAD_SECONDS, kernelSetKey, type KernelWindow } from './geometry-kernels';
 import type { KernelManifest, ManifestKernel } from './kernel-residency';
 
 const MB = 1024 * 1024;
 
+/**
+ * Which attitude (CK) kernels a working set includes: none, all, or only
+ * those covering these structures (e.g. the CK a site's body-fixed frame is
+ * defined through, #471), so one frame's dependency does not bring in a whole
+ * mission's attitude history.
+ */
+export type AttitudeScope = boolean | { readonly structures: readonly number[] };
+
 export interface StreamedScope extends GeometrySearchScope {
   readonly window: KernelWindow;
-  readonly attitude: boolean;
+  readonly attitude: AttitudeScope;
   readonly pool?: AlternatePool;
 }
 
@@ -59,7 +67,7 @@ export class StreamedAnalysisPlan {
 
   constructor(
     readonly manifest: KernelManifest,
-    private readonly manifestUrl: string,
+    readonly manifestUrl: string,
     opts: StreamedAnalysisOptions = {},
   ) {
     this.budgetBytes = opts.budgetBytes ?? 400 * MB;
@@ -67,21 +75,25 @@ export class StreamedAnalysisPlan {
   }
 
   /** Every kernel analysis over `window` can reach, in canonical order. */
-  kernelsFor(window: KernelWindow, attitude = false): ManifestKernel[] {
+  kernelsFor(window: KernelWindow, attitude: AttitudeScope = false): ManifestKernel[] {
     const start = window.start - this.pad;
     const end = window.end + this.pad;
     return this.manifest.kernels.filter((k) => {
       if (k.residency !== 'temporal') return true;
-      if (k.kind === 'CK' && !attitude) return false;
+      if (k.kind === 'CK') {
+        if (!attitude || (attitude !== true && attitude.structures.length === 0)) return false;
+        // A CK that does not say which structures it holds could hold any of them.
+        if (attitude !== true && k.structures && !k.structures.some((id) => attitude.structures.includes(id))) return false;
+      }
       return (k.coverage ?? []).some(([s, e]) => e >= start && s <= end);
     });
   }
 
-  temporalBytes(window: KernelWindow, attitude = false): number {
+  temporalBytes(window: KernelWindow, attitude: AttitudeScope = false): number {
     return this.kernelsFor(window, attitude).reduce((s, k) => s + (k.residency === 'temporal' ? k.bytes ?? 0 : 0), 0);
   }
 
-  scope(window: KernelWindow, attitude = false, pool?: AlternatePool): StreamedScope {
+  scope(window: KernelWindow, attitude: AttitudeScope = false, pool?: AlternatePool): StreamedScope {
     if (pool) {
       const names = [...this.poolBaseline(pool).map((k) => k.name), ...pool.kernels.map((k) => k.name)];
       return { key: `${pool.id}|${kernelSetKey(names)}`, window, attitude, pool };
@@ -107,7 +119,7 @@ export class StreamedAnalysisPlan {
    * `minSpan`, so a single huge kernel still yields a chunk -- over budget, and
    * said so by {@link temporalBytes}, rather than an endless split.
    */
-  chunks(window: KernelWindow, attitude = false, minSpan = 86_400): KernelWindow[] {
+  chunks(window: KernelWindow, attitude: AttitudeScope = false, minSpan = 86_400): KernelWindow[] {
     if (window.start === window.end) return [window];
     const out: KernelWindow[] = [];
     let start = window.start;
@@ -178,6 +190,25 @@ function confine(cnfine: readonly EtInterval[], start: number, end: number): EtI
   return cnfine.map((w) => ({ start: Math.max(w.start, start), end: Math.min(w.end, end) })).filter((w) => w.end > w.start);
 }
 
+/** A chunk's own working set cannot evaluate the search over part of the chunk. */
+export class StreamedCoverageGap extends Error {
+  constructor(message: string, readonly outside: readonly EtInterval[]) {
+    super(message);
+    this.name = 'StreamedCoverageGap';
+  }
+}
+
+export interface ChunkedCoverageCheck {
+  /**
+   * The search's geometry in SPICE names, read when the first chunk is
+   * searched (the query is resolved after the provider is made). Null skips
+   * the check.
+   */
+  readonly dependencies: () => EventGeometryDependencies | null | undefined;
+  /** How a refusal names an epoch. */
+  readonly formatEt?: (et: number) => string;
+}
+
 export class ChunkedSearchUnsupported extends Error {
   constructor(message: string) {
     super(message);
@@ -193,21 +224,52 @@ export class ChunkedSearchUnsupported extends Error {
  * to the chunk and merged across seams: exactly the eager answer as long as
  * the pad exceeds the search step (an extremum within a step of a seam is
  * inside the padded chunk either way). A global extremum (ABSMIN/ABSMAX) is
- * only combined for distance with no adjustment, by comparing each chunk's
- * extremum's range; anything else that cannot be combined is refused, never
- * answered from one chunk.
+ * combined for distance and point-shape separation with no adjustment, by
+ * comparing each chunk's extremum's measured range or angle; anything else
+ * that cannot be combined is refused, never answered from one chunk.
+ *
+ * With `coverage`, each chunk first asks its own worker where its working set
+ * can evaluate the search's geometry (the same assessment the eager path makes
+ * on the playback pool), and refuses the search when any of the chunk's
+ * confinement falls outside it. A gap GF could step over (shorter than the
+ * search step) is refused rather than sampled across.
  */
 export function chunkedProvider(
   plan: StreamedAnalysisPlan,
   search: (scope: StreamedScope) => GeometrySearch,
   window: KernelWindow,
   onProgress?: (fraction: number) => void,
+  coverage?: ChunkedCoverageCheck,
 ): { provider: GeometryFinderProvider; cancel(): void; readonly cancelled: boolean; chunks: number } {
   const chunks = plan.chunks(window);
   let cancelled = false;
   let active: GeometrySearch | null = null;
   /** The padded window each chunk was last searched over, so lookups reuse its worker. */
   const searched = new Map<number, KernelWindow>();
+  /** Coverage per working set: a scope's key names its kernels, so equal keys assess the same. */
+  const assessed = new Map<string, CoverageAssessment>();
+
+  async function requireCoverage(scope: StreamedScope, s: GeometrySearch, cn: readonly EtInterval[]): Promise<void> {
+    const dependencies = coverage?.dependencies();
+    if (!dependencies) return;
+    let assessment = assessed.get(scope.key);
+    if (!assessment) {
+      assessment = await s.coverage(dependencies);
+      assessed.set(scope.key, assessment);
+    }
+    // Nothing could be listed: SPICE's own error from the search says more.
+    if (assessment.status === 'unknown') return;
+    const outside = cn.flatMap((w) => windowOutsideCoverage(w, assessment.windows));
+    if (outside.length === 0) return;
+    const format = coverage?.formatEt ?? ((et: number) => `ET ${et.toFixed(3)}`);
+    const spans = outside.slice(0, 3).map((w) => `${format(w.start)} to ${format(w.end)}`).join(', ');
+    const more = outside.length > 3 ? ` and ${outside.length - 3} more` : '';
+    const why = assessment.problems[0] ? ` ${assessment.problems[0]}` : '';
+    throw new StreamedCoverageGap(
+      `The mission's kernels cannot evaluate this search from ${spans}${more}.${why} Choose a window inside the covered range.`,
+      outside,
+    );
+  }
 
   async function perChunk<T>(
     cnfine: readonly EtInterval[],
@@ -223,8 +285,11 @@ export function chunkedProvider(
       searched.set(i, padded);
       const cn = confine(cnfine, padded.start, padded.end);
       if (cn.length === 0) continue;
-      active = search(plan.scope(padded));
+      const scope = plan.scope(padded);
+      active = search(scope);
       try {
+        await requireCoverage(scope, active, cn);
+        if (cancelled) throw new Error('Geometry search cancelled');
         const result = await run(active.provider, cn, active);
         if (cancelled) throw new Error('Geometry search cancelled');
         out.push({ chunk: c, result, last: i === chunks.length - 1 });
@@ -317,8 +382,16 @@ export function chunkedProvider(
     // This pilot has no dependency closure for those yet.
     gfsep: (t1, s1, f1, t2, s2, f2, abcorr, observer, relate, refval, adjust, step, cnfine) =>
       s1.toUpperCase() === 'POINT' && s2.toUpperCase() === 'POINT'
-        ? serial(() => run(relate, step, adjust, cnfine, (p, cn) => p.gfsep(t1, s1, f1, t2, s2, f2, abcorr, observer, relate, refval, adjust, step, cn)))
+        ? serial(() => run(relate, step, adjust, cnfine, (p, cn) => p.gfsep(t1, s1, f1, t2, s2, f2, abcorr, observer, relate, refval, adjust, step, cn),
+          // A global extremum is combined across working sets by the angle
+          // GFSEP itself compares: point directions from the observer.
+          (p, et) => p.angle!({ quantity: 'separation', target: t1, secondary: t2, observer, abcorr }, et)))
         : unsupported(),
+    // Phase is read from body positions only, like distance, so it chunks the
+    // same way; a global extremum is combined by the phase each candidate has.
+    gfpa: (target, illuminator, abcorr, observer, relate, refval, adjust, step, cnfine) =>
+      serial(() => run(relate, step, adjust, cnfine, (p, cn) => p.gfpa!(target, illuminator, abcorr, observer, relate, refval, adjust, step, cn),
+        (p, et) => p.angle!({ quantity: 'phase', target, illuminator, observer, abcorr }, et))),
     gfoclt: unsupported,
     gfposc: (target, frame, abcorr, observer, crdsys, coord, relate, refval, adjust, step, cnfine) =>
       inertial(frame)
@@ -328,6 +401,7 @@ export function chunkedProvider(
     // them, as it was searched, so a lookup after a search reuses its worker.
     range: (target, abcorr, observer, et) => lookup(et, (p) => p.range!(target, abcorr, observer, et)),
     altitude: (target, abcorr, observer, et) => lookup(et, (p) => p.altitude!(target, abcorr, observer, et)),
+    angle: (measurement, et) => lookup(et, (p) => p.angle!(measurement, et)),
   };
 
   return {

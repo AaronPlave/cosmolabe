@@ -1,12 +1,16 @@
 import { describe, it, expect } from 'vitest';
-import { closestApproachKind, distanceRangeKind, builtinEventKinds, type ConfiguredEventQuery, type EventKind, type GeometryEvent } from '@cosmolabe/core';
+import { closestApproachKind, distanceRangeKind, phaseAngleKind, builtinEventKinds, type ConfiguredEventQuery, type EventKind, type GeometryEvent } from '@cosmolabe/core';
 import {
   buildQuery,
   activeEventAtTime,
   activeEventsAtTime,
   eventContainsTime,
   eventFraction,
+  eventLaneRelation,
   eventLaneTitle,
+  eventQueryKindLabel,
+  metricSeekEt,
+  metricSeekTitle,
   eventTimelineFractions,
   headlineMetric,
   sortEvents,
@@ -46,6 +50,52 @@ describe('event lane titles', () => {
   });
 });
 
+describe('angular lane labels', () => {
+  const sep = (params: Record<string, unknown>, bodies: Record<string, string> = { observer: 'Sun', target: 'Earth', secondary: 'Cassini' }) => ({
+    id: 's', label: '', visible: true, query: { kind: 'angular-separation', bodies, params },
+  }) as unknown as ConfiguredEventQuery;
+  const phase = (params: Record<string, unknown>, bodies: Record<string, string>) => ({
+    id: 'p', label: '', visible: true, query: { kind: 'phase-angle', bodies, params },
+  }) as unknown as ConfiguredEventQuery;
+
+  it('names all three bodies by role: the pair, then the vertex', () => {
+    expect(eventLaneRelation(sep({}).query)).toBe('Earth–Cassini from Sun');
+    expect(eventLaneRelation(phase({}, { observer: 'Cassini', target: 'Saturn', illuminator: 'Sun' }).query)).toBe('Saturn from Cassini');
+    expect(eventLaneRelation(phase({}, { observer: 'Cassini', target: 'Saturn', illuminator: 'Sun' }).query, true)).toBe('Saturn from Cassini, lit by Sun');
+    expect(eventLaneRelation(phase({}, { observer: 'Cassini', target: 'Titan', illuminator: 'Saturn' }).query)).toBe('Titan from Cassini, lit by Saturn');
+  });
+
+  it('tells otherwise-identical saved searches apart by their condition', () => {
+    const titles = [
+      sep({ relation: '<', angleDeg: 5 }), sep({ relation: '>', angleDeg: 179.5 }), sep({ relation: 'ABSMAX' }), sep({ relation: 'LOCMIN' }),
+    ].map((item) => {
+      item.label = `${eventQueryKindLabel(item.query, 'Angular separation')}: ${eventLaneRelation(item.query)}`;
+      return eventLaneTitle(item, 'Angular separation');
+    });
+    expect(titles).toEqual(['Separation < 5°', 'Separation > 179.5°', 'Separation largest', 'Separation minima']);
+    const p = phase({ relation: '=', angleDeg: 90 }, { observer: 'Cassini', target: 'Saturn', illuminator: 'SUN' });
+    p.label = `${eventQueryKindLabel(p.query, 'Phase angle')}: ${eventLaneRelation(p.query)}`;
+    expect(eventLaneTitle(p, 'Phase angle')).toBe('Phase = 90°');
+  });
+
+  it('names the seek a metric with its own instant offers', () => {
+    expect(metricSeekTitle({ key: 'maxSeparation', label: 'Max separation', value: 1, et: 5 })).toBe('Go to maximum separation');
+    expect(metricSeekTitle({ key: 'minPhase', label: 'Min phase', value: 1, et: 5 })).toBe('Go to minimum phase');
+    expect(metricSeekTitle({ key: 'threshold', label: 'Threshold', value: 1 })).toBeUndefined();
+    const window = { id: 'w', queryId: 'q', kind: 'phase-angle', temporality: 'interval' as const, start: 100, end: 900, bodies: {}, label: 'w' };
+    expect(metricSeekEt(window, { key: 'minPhase', label: 'Min phase', value: 1, et: 250 })).toBe(250);
+    // Held inside the event it belongs to.
+    expect(metricSeekEt(window, { key: 'minPhase', label: 'Min phase', value: 1, et: 950 })).toBe(900);
+    expect(metricSeekEt(window, { key: 'threshold', label: 'Threshold', value: 1 })).toBeUndefined();
+  });
+
+  it('keeps an authored label', () => {
+    const item = sep({ relation: '<', angleDeg: 5 });
+    item.label = 'Cassini conjunction';
+    expect(eventLaneTitle(item, 'Angular separation')).toBe('Cassini conjunction');
+  });
+});
+
 describe('form construction', () => {
   it('seeds a form from the kind defaults and the catalog window', () => {
     const form = formForKind(closest, WINDOW);
@@ -71,6 +121,19 @@ describe('form construction', () => {
     // `relation` and `distanceKm` are this kind's own, so they come from its
     // defaults rather than from a form that never had them.
     expect(after.params).toEqual({ relation: '<', distanceKm: '1000000' });
+  });
+
+  it('lands a role\'s SPICE default on the catalog\'s own entry for that body', () => {
+    const phase = phaseAngleKind as unknown as EventKind<never>;
+    expect(formForKind(phase, WINDOW, undefined, ['Earth', 'Sun', 'Mars']).bodies).toEqual({ illuminator: 'Sun' });
+    // A catalog without the body keeps the SPICE name, which SPICE resolves.
+    expect(formForKind(phase, WINDOW, undefined, ['Earth']).bodies).toEqual({ illuminator: 'SUN' });
+    // The threshold only applies to threshold relations, and is dropped from extrema queries.
+    const form = formForKind(phase, WINDOW);
+    form.bodies = { observer: 'Earth', target: 'Mars', illuminator: 'Sun' };
+    expect(buildQuery(phase, form, 'q').params).toEqual({ relation: '<', angleDeg: 30 });
+    form.params.relation = 'LOCMIN';
+    expect(buildQuery(phase, form, 'q').params).toEqual({ relation: 'LOCMIN' });
   });
 
   it('lists the roles a search is still missing', () => {

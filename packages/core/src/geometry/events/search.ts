@@ -19,6 +19,7 @@ import {
 
 export interface EventSearchOptions {
   trajectoryAnalysis?: import('./registry.js').EventKindContext['trajectoryAnalysis'];
+  siteAnalysis?: import('./registry.js').EventKindContext['siteAnalysis'];
   registry: EventKindRegistry;
   provider: GeometryFinderProvider;
   /** Whole-search progress, available only when the provider reports it. */
@@ -52,12 +53,14 @@ export function eventGeometry<P>(
 
 export class EventSearch {
   private readonly trajectoryAnalysis?: EventSearchOptions['trajectoryAnalysis'];
+  private readonly siteAnalysis?: EventSearchOptions['siteAnalysis'];
   private readonly registry: EventKindRegistry;
   private readonly provider: GeometryFinderProvider;
   private readonly onProgress?: (fraction: number) => void;
 
   constructor(options: EventSearchOptions) {
     this.trajectoryAnalysis = options.trajectoryAnalysis;
+    this.siteAnalysis = options.siteAnalysis;
     this.registry = options.registry;
     this.provider = options.provider;
     this.onProgress = options.onProgress;
@@ -80,6 +83,9 @@ export class EventSearch {
     const shared = validateShared(query, kind);
     if (shared) return this.fault(query, shared);
 
+    const fixed = fixedAbcorrFault(query, kind);
+    if (fixed) return this.fault(query, fixed);
+
     const resolved = resolveQuery(query, kind);
 
     const specific = (kind as unknown as EventKind<P>).validate?.(resolved as EventQuery<P>);
@@ -89,6 +95,7 @@ export class EventSearch {
     const faults: EventSearchFault[] = [];
     const ctx = {
       trajectoryAnalysis: this.trajectoryAnalysis,
+      siteAnalysis: this.siteAnalysis,
       sourceCoverage,
       reportFault: (fault: EventSearchFault) => faults.push(fault),
       provider: this.provider,
@@ -116,11 +123,17 @@ export class EventSearch {
       const provider = this.onProgress ? {
         ...(this.provider.range ? { range: this.provider.range.bind(this.provider) } : {}),
         ...(this.provider.altitude ? { altitude: this.provider.altitude.bind(this.provider) } : {}),
+        ...(this.provider.angle ? { angle: this.provider.angle.bind(this.provider) } : {}),
         gfdist: track(this.provider.gfdist),
         gfsep: track(this.provider.gfsep),
+        ...(this.provider.gfpa ? { gfpa: track(this.provider.gfpa) } : {}),
         gfoclt: track(this.provider.gfoclt),
         gfposc: track(this.provider.gfposc),
       } : this.provider;
+      // Only kinds with a preflight wait for one: others start the provider call in the same tick.
+      const preflight = (kind as unknown as EventKind<P>).preflight;
+      const refused = preflight ? await preflight(resolved, ctx) : undefined;
+      if (refused) return this.fault(query, refused);
       events = await (kind as unknown as EventKind<P>).run(resolved, { ...ctx, provider });
       if (reported) this.onProgress?.(1);
     } catch (cause) {
@@ -143,7 +156,11 @@ export class EventSearch {
       const hint = [kind.resultNotice,...faults.map(f => f.message)].filter(Boolean).join(' ');
       return { ok: true, queryId: query.id, events: stamped.sort(compareEvents), ...(faults.length ? { faults } : {}), ...(hint ? { hint } : {}) };
     }
-    if (faults.length) return this.fault(query, faults[0]);
+    // Nothing matched where the window could be searched, and part of it
+    // could not be: an answer that says so, not a failure. Only a window
+    // nothing could search (or a fault with no stretch) fails the search.
+    if (faults.length && !partlySearched(query.window, faults)) return this.fault(query, faults[0]);
+    if (faults.length) return { ok: true, queryId: query.id, events: [], faults };
 
     // "Nothing matched" is an answer, and some kinds can say why. The
     // explanation is strictly a bonus: one that throws leaves the empty result
@@ -168,6 +185,18 @@ export class EventSearch {
 }
 
 /** Shared checks every kind gets for free. */
+/** Whether `faults` are all unsearched stretches that leave some of `window` searched. */
+function partlySearched(window: { start: number; end: number }, faults: readonly EventSearchFault[]): boolean {
+  if (!faults.every(f => f.window)) return false;
+  const spans = faults.map(f => f.window!).sort((a, b) => a.start - b.start);
+  let covered = 0, reach = window.start;
+  for (const s of spans) {
+    const start = Math.max(s.start, reach), end = Math.min(s.end, window.end);
+    if (end > start) { covered += end - start; reach = end; }
+  }
+  return covered < (window.end - window.start) * (1 - 1e-9);
+}
+
 function validateShared(query: EventQuery<any>, kind: EventKind<never>): EventSearchFault | undefined {
   const { start, end } = query.window;
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
@@ -203,6 +232,20 @@ function validateShared(query: EventQuery<any>, kind: EventKind<never>): EventSe
   return undefined;
 }
 
+/** Whether an aberration correction names `fixed` (case and spacing ignored). */
+function sameAbcorr(a: string, b: string): boolean {
+  return a.replace(/\s+/g, '').toUpperCase() === b.replace(/\s+/g, '').toUpperCase();
+}
+
+/** Rejects a correction a fixed-correction kind does not compute with. */
+function fixedAbcorrFault(query: EventQuery<any>, kind: EventKind<never>): EventSearchFault | undefined {
+  if (!kind.fixedAbcorr || query.abcorr === undefined || sameAbcorr(query.abcorr, kind.fixedAbcorr)) return undefined;
+  return {
+    code: 'invalid-params',
+    message: `${kind.label} is computed with ${kind.fixedAbcorr === 'NONE' ? 'geometric (NONE) positions' : kind.fixedAbcorr} only; ${query.abcorr} is not supported.`,
+  };
+}
+
 /** A query with the kind's role, param, step and correction defaults applied. */
 export function resolveQuery<P>(query: EventQuery<P>, kind: EventKind<never>): ResolvedEventQuery<P> {
   const bodies: EventParticipants = { ...query.bodies };
@@ -222,6 +265,6 @@ export function resolveQuery<P>(query: EventQuery<P>, kind: EventKind<never>): R
     bodies,
     params,
     step: query.step ?? kind.defaultStep,
-    abcorr: query.abcorr ?? kind.defaultAbcorr ?? 'NONE',
+    abcorr: kind.fixedAbcorr ?? query.abcorr ?? kind.defaultAbcorr ?? 'NONE',
   };
 }

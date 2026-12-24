@@ -15,7 +15,7 @@ import * as placeActions from '../places';
 import * as viewerState from '../viewer-state.svelte';
 import { CameraModeName, type UniverseRenderer } from '@cosmolabe/three';
 import * as THREE from 'three';
-import { selectEvent } from '../event-finder.svelte';
+import { seekToMetric, selectEvent } from '../event-finder.svelte';
 import { activityEvent } from '../mission-activities';
 import { createViewerControl } from '../viewer-control';
 import { closeTool, isToolOpen } from '../shell.svelte';
@@ -318,7 +318,7 @@ function bind(objects = OBJECTS, catalogOnly: string[] = []) {
     viewpoints: [{ name: 'SOI (2004-07-01)' }],
     geographicLayers: { layers: [], loads: [] },
     events: { on: () => () => {} },
-    getTimeRange: () => null,
+    getTimelineExtent: () => undefined,
     getAllBodies: () => all.map((name) => ({ name, classification: undefined, parentName: undefined })),
   } as unknown as Universe;
   bindRenderer(renderer as unknown as UniverseRenderer, universe);
@@ -1215,6 +1215,28 @@ describe('shared activity host and script operations', () => {
     expect(vs.selectedBodyName).toBe(selectedBody);
     expect(renderer.calls).toEqual(calls);
   });
+  it('moves the playhead to an angular window\'s measured extremum, and selecting the card afterwards goes to its start', () => {
+    const max = { key: 'maxSeparation', label: 'Max separation', value: 179.503, unit: 'deg', et: 1_300 };
+    const window = {
+      id: 'w0', queryId: 'separation-query', kind: 'angular-separation', temporality: 'interval' as const,
+      start: 1_000, end: 3_000, bodies: { observer: 'Sun', target: 'Titan', secondary: 'Cassini' }, label: 'Separation',
+      metrics: [{ key: 'threshold', label: 'Threshold', value: 179, unit: 'deg' }, max],
+    };
+    renderer.timeController.setTime(5_000);
+    // The readout's own control: the playhead lands on the extremum, not the
+    // window's start (1,000) or middle (2,000), and stays there.
+    expect(seekToMetric(window, max)).toBe(1_300);
+    expect(renderer.timeController.et).toBe(1_300);
+    expect(renderer.calls.filter((c) => c.startsWith('setTime(')).at(-1)).toBe('setTime(1300)');
+    // The card's selection button is a separate control with its own seek.
+    selectEvent(window);
+    expect(renderer.timeController.et).toBe(1_000);
+    expect(seekToMetric(window, max)).toBe(1_300);
+    expect(renderer.timeController.et).toBe(1_300);
+    // A metric with no instant of its own leaves the playhead alone.
+    expect(seekToMetric(window, window.metrics[0])).toBe(false);
+    expect(renderer.timeController.et).toBe(1_300);
+  });
   it.each([['Ingenuity', ingenuityCatalog, 72], ['MoonFall', moonfallCatalog, 24], ['Curiosity', curiosityCatalog, 2]] as const)('reads and navigates real %s metadata independently of trajectories', async (_name, catalog, count) => {
     vs.activities = parseMissionActivities(catalog.activities);
     const host = createViewerControl();
@@ -1991,6 +2013,15 @@ describe('shared continuous timeline profiles (#359)', () => {
     expect(exact.ok && exact.data).toEqual(point);
     expect({ time: c.getTime(), camera: c.getCamera(), selected: c.getSelected(), tracked: c.getTracked(), window: c.getTimelineWindow(), definitions: c.listProfiles() }).toEqual(before);
     tools.dispose();
+  });
+  it('says machine-readably that direct reads are unsupported in a streamed catalog', () => {
+    const c = profileScene(); c.upsertProfile(def);
+    viewerState.vs.kernelBuffer = {} as never;
+    try {
+      expect(c.sampleProfileData(def.id, { start: 0, end: 10 })).toMatchObject({ status: 'unsupported', unsupported: { reason: 'streamed-catalog' }, samples: [] });
+      expect(c.getProfileValue(def.id, 4)).toMatchObject({ status: 'unsupported', unsupported: { reason: 'streamed-catalog' } });
+    } finally { viewerState.vs.kernelBuffer = null; }
+    expect(c.sampleProfileData(def.id, { start: 0, end: 10 })).toMatchObject({ unsupported: null });
   });
   it('retains actual position gaps, clips explicit windows and compares only finite samples', () => {
     const c = profileScene();

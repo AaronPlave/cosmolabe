@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fetch every kernel a fresh clone needs to run the bundled demos.
 #
-# Why: large SPICE kernels (de440s.bsp, mar099s.bsp, ref_trj_scpse.bsp, etc.)
+# Why: large SPICE kernels (de440s.bsp, mar099s.bsp, etc.)
 # live behind fetch scripts instead of in git so the repo stays thin. CI
 # runs this only for deployment / demo setup, never for the normal test suite.
 #

@@ -46,6 +46,16 @@ export interface SensorClipSummary {
   maxRangeKm: number;
 }
 
+/** A cone shortened to its viewer is this fraction of the camera's distance, so it stays inside the view around its instrument. */
+export const ADAPTIVE_LENGTH = 0.5;
+
+/** `geometry.displayLength`: how far the cone is drawn, in km, or `'adaptive'` for a share of the camera's distance. */
+export function parseDisplayLength(value: unknown): number | 'adaptive' | undefined {
+  if (value === 'adaptive') return value;
+  const km = parseRange(value);
+  return km !== undefined && Number.isFinite(km) && km > 0 ? km : undefined;
+}
+
 // Reusable temp objects for per-frame orientation (avoids GC pressure)
 const _dir = new THREE.Vector3();
 const _camZ = new THREE.Vector3();
@@ -150,6 +160,9 @@ export class SensorFrustum extends THREE.Object3D {
   private readonly hFov: number; // full angle in radians
   private readonly vFov: number; // full angle in radians
   private readonly fixedLength: number | undefined;
+  /** How far the cone is drawn; the field of view, its clipping and `perimeter` never depend on it. */
+  readonly displayLength: number | 'adaptive' | undefined;
+  private _drawnLengthKm = 0;
   private readonly shape: 'elliptical' | 'rectangular';
   private readonly sensorOrientation: THREE.Quaternion;
   private _userVisible = true;
@@ -197,6 +210,7 @@ export class SensorFrustum extends THREE.Object3D {
     // never a substitute for the physical surface intersection.
     const rangeKm = options.length ?? parseRange(geo?.range);
     this.fixedLength = rangeKm;
+    this.displayLength = parseDisplayLength(geo?.displayLength);
 
     // Sensor orientation quaternion (body-frame relative)
     const orient = geo?.orientation as number[] | undefined;
@@ -265,6 +279,9 @@ export class SensorFrustum extends THREE.Object3D {
   /** Perimeter drawn by the last update: world-frame unit directions + endpoint distances (km). */
   get perimeter(): readonly FovPerimeterSample[] { return this._perimeter; }
 
+  /** The longest edge drawn by the last update (km): how the cone looks, never what the instrument reaches. */
+  get drawnLengthKm(): number { return this._drawnLengthKm; }
+
   /** Summary of the last update's clipping, or null before the first update. */
   get clipSummary(): SensorClipSummary | null { return this._clipSummary; }
 
@@ -275,10 +292,12 @@ export class SensorFrustum extends THREE.Object3D {
    *   When provided, the frustum is oriented using real SPICE pointing data.
    * @param clip Optional physical-surface clipper. Without it every ray is drawn
    *   to the maximum visualization range.
+   * @param cameraDistanceKm How far the viewer is from the sensor. It bounds the
+   *   cone as drawn (see `drawnLength`); without it only the range does.
    */
   update(
     et: number, scaleFactor: number, targetBody?: Body, resolvePos?: PositionResolver,
-    spiceRotation?: number[], clip?: SensorFovClipper,
+    spiceRotation?: number[], clip?: SensorFovClipper, cameraDistanceKm = Infinity,
   ): void {
     const pos = resolvePos
       ? resolvePos(this.body.name, et)
@@ -359,18 +378,36 @@ export class SensorFrustum extends THREE.Object3D {
       : baseParams.map(t => ({ t, direction: directionAt(t), distanceKm: maxRangeKm, hit: null, base: true }));
     this._perimeter = perimeter;
     this._clipSummary = summarize(perimeter, !!clip, maxRangeKm);
-    this.rebuildGeometry(perimeter, scaleFactor, boundary.kind === 'elliptical' ? null : boundary.vertices.length);
+    const lengths = this.drawnLengths(perimeter, cameraDistanceKm);
+    this._drawnLengthKm = lengths.reduce((a, b) => Math.max(a, b), 0);
+    this.rebuildGeometry(perimeter, lengths, scaleFactor, boundary.kind === 'elliptical' ? null : boundary.vertices.length);
 
     // Label at the top-left of the far boundary.
     const labelT = labelParam(boundary);
-    let label: FovPerimeterSample | undefined;
-    for (const s of perimeter) {
-      if (s.base && (!label || cyclicDistance(s.t, labelT) < cyclicDistance(label.t, labelT))) label = s;
-    }
+    let label: FovPerimeterSample | undefined, labelLength = 0;
+    perimeter.forEach((s, i) => {
+      if (s.base && (!label || cyclicDistance(s.t, labelT) < cyclicDistance(label.t, labelT))) { label = s; labelLength = lengths[i]!; }
+    });
     if (label) {
-      const k = label.distanceKm * scaleFactor;
+      const k = labelLength * scaleFactor;
       this.labelSprite.position.set(label.direction[0] * k, label.direction[1] * k, label.direction[2] * k);
     }
+  }
+
+  /**
+   * How far each perimeter ray is drawn. A ray that lands on a body is drawn to
+   * it, unless `displayLength` stops it sooner. One that lands on nothing has no
+   * end to show: beside rays that do land it goes as far as the farthest of
+   * them, and otherwise to its display length, by default a share of the
+   * camera's distance. The ground outline is always drawn where it is.
+   */
+  private drawnLengths(perimeter: readonly FovPerimeterSample[], cameraDistanceKm: number): number[] {
+    const adaptive = cameraDistanceKm * ADAPTIVE_LENGTH;
+    const chosen = this.displayLength === 'adaptive' ? adaptive : this.displayLength ?? Infinity;
+    let reach = 0;
+    for (const s of perimeter) if (s.hit) reach = Math.max(reach, s.distanceKm);
+    const open = reach || (this.displayLength === undefined ? adaptive : Infinity);
+    return perimeter.map(s => Math.min(s.distanceKm, chosen, s.hit ? Infinity : open));
   }
 
   /**
@@ -378,11 +415,11 @@ export class SensorFrustum extends THREE.Object3D {
    * loop, and side lines at stable base samples (corners only for polygons).
    * No end cap: the physical body, not a plane through it, terminates the FOV.
    */
-  private rebuildGeometry(perimeter: readonly FovPerimeterSample[], scaleFactor: number, polygonVertices: number | null): void {
+  private rebuildGeometry(perimeter: readonly FovPerimeterSample[], lengths: readonly number[], scaleFactor: number, polygonVertices: number | null): void {
     const n = perimeter.length;
     const ends = new Float32Array(n * 3);
     perimeter.forEach((s, i) => {
-      const k = s.distanceKm * scaleFactor;
+      const k = lengths[i]! * scaleFactor;
       ends[i * 3] = s.direction[0] * k;
       ends[i * 3 + 1] = s.direction[1] * k;
       ends[i * 3 + 2] = s.direction[2] * k;

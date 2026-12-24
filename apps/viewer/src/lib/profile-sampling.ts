@@ -13,7 +13,7 @@
  * Framework-free on purpose: the timeline rows are the Svelte side, and this
  * is what they, and the tests, share.
  */
-import type { EtInterval } from '@cosmolabe/core';
+import { surfacePointTargetGeometry, type EtInterval, type SurfacePointEndpoint, type Universe } from '@cosmolabe/core';
 import { formatKm } from './event-query';
 
 /** Absolute position lookup, in km. `Universe.absolutePositionOf` in the app. */
@@ -27,7 +27,17 @@ export interface ProfileBodies {
   illuminator?: string;
 }
 
-export type ProfileQuantityId = 'range' | 'relative-speed' | 'range-rate' | 'phase-angle';
+export type ProfileQuantityId = 'range' | 'relative-speed' | 'range-rate' | 'phase-angle' | 'site-elevation';
+
+/**
+ * What a site-relative quantity is measured from (#217): the scene and a
+ * fixed surface site. Not a measurement direction scalar: the local frame is
+ * the Point Probe's explicit one.
+ */
+export interface ProfileSiteContext {
+  universe: Universe;
+  site: SurfacePointEndpoint;
+}
 
 export interface ProfileQuantitySpec {
   id: ProfileQuantityId;
@@ -41,6 +51,8 @@ export interface ProfileQuantitySpec {
   /** Plotted around zero rather than fitted to [min, max]. */
   symmetric: boolean;
   format: (value: number) => string;
+  /** Measured from a fixed surface site (`profile.site`) rather than between two bodies. */
+  site?: boolean;
 }
 
 /** Relative-speed vocabulary, shared by speed and range rate. */
@@ -70,6 +82,7 @@ export const PROFILE_QUANTITIES: readonly ProfileQuantitySpec[] = [
   { id: 'relative-speed', label: 'Rel. speed', unit: 'km/s', symmetric: false, format: formatSpeed },
   { id: 'range-rate', label: 'Range rate', unit: 'km/s', symmetric: true, format: formatRangeRate },
   { id: 'phase-angle', label: 'Phase angle', unit: '°', symmetric: false, format: formatAngle },
+  { id: 'site-elevation', label: 'Site elevation', unit: '°', symmetric: true, site: true, format: (deg: number) => `${deg >= 0 ? '+' : '−'}${Math.abs(deg).toFixed(2)}°` },
 ];
 
 export function profileQuantity(id: string): ProfileQuantitySpec | undefined {
@@ -100,8 +113,16 @@ export function quantityAt(
   bodies: ProfileBodies,
   et: number,
   positionOf: PositionOf,
+  site?: ProfileSiteContext,
 ): number | null {
   if (!bodies.observer || !bodies.target || bodies.observer === bodies.target) return null;
+  if (quantity === 'site-elevation') {
+    // Geometric target-center elevation above the site's reference tangent
+    // plane, exactly as the Point Probe readout computes it.
+    if (!site) return null;
+    const g = surfacePointTargetGeometry(site.universe, site.site, bodies.target, et);
+    return g.available ? g.elevationDeg : null;
+  }
   try {
     const r = relative(positionOf, bodies, et);
     if (!r) return null;
@@ -160,6 +181,7 @@ export function sampleProfile(
   count: number,
   positionOf: PositionOf,
   limit?: EtInterval,
+  site?: ProfileSiteContext,
 ): ProfileSeries {
   const n = Math.max(2, Math.floor(count));
   const span = window.end - window.start;
@@ -170,7 +192,7 @@ export function sampleProfile(
     const et = window.start + (span * i) / (n - 1);
     ets.push(et);
     const inside = !limit || (et >= limit.start && et <= limit.end);
-    values.push(inside ? quantityAt(quantity.id, bodies, et, positionOf) : null);
+    values.push(inside ? quantityAt(quantity.id, bodies, et, positionOf, site) : null);
   }
   return { ets, values, ...plotBounds(values, quantity.symmetric) };
 }

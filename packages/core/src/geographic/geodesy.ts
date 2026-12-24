@@ -1,5 +1,6 @@
 import { wrapLon, type BodyFixedPosition, type TerrainDatum } from './coordinates.js';
 import { geographicProjection } from './projection.js';
+import * as geographiclib from 'geographiclib-geodesic';
 
 /**
  * Geodesics and measurements on a layer's reference shape (sphere or oblate
@@ -56,39 +57,29 @@ export function geodesicDirect(from: BodyFixedPosition, azimuthDeg: number, dist
  * formula on an ellipsoid; where it does not converge (nearly antipodal
  * points), the sphere of the mean radius.
  */
+/**
+ * Shortest distance (km) between two points on the reference shape: great
+ * circle on a sphere; on a spheroid, Karney's inverse geodesic (GeographicLib),
+ * which converges everywhere, the near-antipodal case included, to round-off.
+ */
 export function geodesicDistanceKm(p: BodyFixedPosition, q: BodyFixedPosition, datum: TerrainDatum): number {
-  const { a, b, f } = radii(datum);
-  const haversine = (r: number) => {
+  const { a, f } = radii(datum);
+  if (f === 0) {
     const dLat = (q.latDeg - p.latDeg) * DEG, dLon = wrapLon(q.lonDeg - p.lonDeg) * DEG;
     const h = Math.sin(dLat / 2) ** 2 + Math.cos(p.latDeg * DEG) * Math.cos(q.latDeg * DEG) * Math.sin(dLon / 2) ** 2;
-    return 2 * r * Math.asin(Math.min(1, Math.sqrt(h)));
-  };
-  if (f === 0) return haversine(a);
-  const L = wrapLon(q.lonDeg - p.lonDeg) * DEG;
-  const U1 = Math.atan((1 - f) * Math.tan(p.latDeg * DEG)), U2 = Math.atan((1 - f) * Math.tan(q.latDeg * DEG));
-  const sinU1 = Math.sin(U1), cosU1 = Math.cos(U1), sinU2 = Math.sin(U2), cosU2 = Math.cos(U2);
-  let lambda = L, lambdaP = 0, iter = 0;
-  let sinSigma = 0, cosSigma = 0, sigma = 0, cos2Alpha = 0, cos2SigmaM = 0;
-  do {
-    const sinLambda = Math.sin(lambda), cosLambda = Math.cos(lambda);
-    sinSigma = Math.sqrt((cosU2 * sinLambda) ** 2 + (cosU1 * sinU2 - sinU1 * cosU2 * cosLambda) ** 2);
-    if (sinSigma === 0) return 0;
-    cosSigma = sinU1 * sinU2 + cosU1 * cosU2 * cosLambda;
-    sigma = Math.atan2(sinSigma, cosSigma);
-    const sinAlpha = cosU1 * cosU2 * sinLambda / sinSigma;
-    cos2Alpha = 1 - sinAlpha * sinAlpha;
-    cos2SigmaM = cos2Alpha !== 0 ? cosSigma - 2 * sinU1 * sinU2 / cos2Alpha : 0;
-    const C = f / 16 * cos2Alpha * (4 + f * (4 - 3 * cos2Alpha));
-    lambdaP = lambda;
-    lambda = L + (1 - C) * f * sinAlpha * (sigma + C * sinSigma * (cos2SigmaM + C * cosSigma * (-1 + 2 * cos2SigmaM ** 2)));
-  } while (Math.abs(lambda - lambdaP) > 1e-12 && ++iter < 200);
-  if (iter >= 200) return haversine((2 * a + b) / 3);
-  const u2 = cos2Alpha * (a * a - b * b) / (b * b);
-  const A = 1 + u2 / 16384 * (4096 + u2 * (-768 + u2 * (320 - 175 * u2)));
-  const B = u2 / 1024 * (256 + u2 * (-128 + u2 * (74 - 47 * u2)));
-  const deltaSigma = B * sinSigma * (cos2SigmaM + B / 4 * (cosSigma * (-1 + 2 * cos2SigmaM ** 2)
-    - B / 6 * cos2SigmaM * (-3 + 4 * sinSigma ** 2) * (-3 + 4 * cos2SigmaM ** 2)));
-  return b * A * (sigma - deltaSigma);
+    return 2 * a * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+  return spheroid(a, f).Inverse(p.latDeg, p.lonDeg, q.latDeg, q.lonDeg, geodesicLib.Geodesic.DISTANCE).s12!;
+}
+
+// GeographicLib ships as CommonJS: Node exposes it as the default export, bundlers as either.
+const geodesicLib = ((geographiclib as unknown as { default?: typeof geographiclib }).default ?? geographiclib);
+const spheroids = new Map<string, InstanceType<typeof geographiclib.Geodesic.Geodesic>>();
+function spheroid(a: number, f: number) {
+  const key = `${a}:${f}`;
+  let g = spheroids.get(key);
+  if (!g) { g = new geodesicLib.Geodesic.Geodesic(a, f); spheroids.set(key, g); }
+  return g;
 }
 
 /** Drawn edges are followed in steps of at most this many degrees (and at least 8 per edge). */
