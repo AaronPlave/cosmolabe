@@ -131,6 +131,7 @@ User names, query strings and fragments are removed from every address, so signe
 - Instrument pictures are **synthetic and geometric**. They have no radiometry, noise or detector electronics. They use the Instrument View's drawing, so the Sun's disc and glare are missing ([#194](https://github.com/AaronPlave/cosmolabe/issues/194)).
 - `LT` and `LT+S` place the target only. Other bodies are drawn where they were at the exposure.
 - Bodies are drawn as meshes. A globe has 128 × 96 facets, so its limb is up to about 0.05 % of its radius inside the true one.
+- Every machine draws with the full [device budget](device-budget.md), also one with little memory. If the browser runs out, the command fails with exit code 5.
 - The same request repeats closely on the same machine. Other graphics hardware will not match pixel for pixel.
 - Pictures are at most 8192 px on a side, and no larger than the browser can draw.
 - Drawing on the CPU makes detailed ground slow, because terrain shadows and site meshes are prepared a little per frame. With SwiftShader, a low exposure over the shadowed Moon took 85 s and one close above the Dingo Gap mesh 178 s. Raise `--timeout` or `timeoutS` for these.

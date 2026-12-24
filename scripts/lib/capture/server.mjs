@@ -118,7 +118,8 @@ export async function startCaptureServer({ pageDir, catalogPath, env = process.e
   const filesUrl = `${origin}/${token}/files/`;
   return {
     origin, token, missing, hashes,
-    pageUrl: `${origin}/${token}/app/capture.html`,
+    // Otherwise a machine with 4 GiB or less gets a phone's limits, and with them another picture (docs/device-budget.md).
+    pageUrl: `${origin}/${token}/app/capture.html?deviceBudget=standard`,
     catalogUrl: catalog && filesUrl + relative(root, catalog).split(sep).map(encodeURIComponent).join('/'),
     /** The path a served address stands for, or null for any other address. */
     pathOf: url => (url.startsWith(filesUrl) ? decodeURIComponent(url.slice(filesUrl.length).split(/[?#]/)[0]) : null),
