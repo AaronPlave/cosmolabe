@@ -119,7 +119,7 @@ export function viewGaps(renderer: UniverseRenderer, mode: 'scene' | 'instrument
       if (!site.group.visible) continue;
       const tiles = site.tiles as unknown as { stats?: Record<string, number>; root?: unknown };
       const { queued = 0, downloading = 0, parsing = 0, failed = 0 } = tiles.stats ?? {};
-      if (queued + downloading + parsing > 0 || !tiles.root && !failed) add('terrain', `${body}/${site.name}`, 'Site tiles are still loading.', false);
+      if (queued + downloading + parsing > 0 || !tiles.root && !failed) add('terrain', `${body}/${site.name}`, `Site tiles are still loading (${queued} queued, ${downloading} downloading, ${parsing} parsing).`, false);
       else if (failed) add('terrain', `${body}/${site.name}`, `${failed} site tiles failed.`, true);
     }
   }
