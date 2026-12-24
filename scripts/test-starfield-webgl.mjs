@@ -218,9 +218,20 @@ try {
       field.setLinearFluxScale(scale); renderer.render(scene, camera);
       screenshots.push({ scale, png: renderer.domElement.toDataURL() });
     }
+    // Exposure sweep under physical flux: the catalog appears as the exposure opens up.
+    const sweep = [];
+    for (const stops of [0, 10, 14, 18]) {
+      field.setPhysicalExposure(2 ** stops); renderer.render(scene, camera);
+      const pixels = new Uint8Array(1280 * 720 * 4);
+      gl.readPixels(0, 0, 1280, 720, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      let lit = 0; for (let i = 0; i < pixels.length; i += 4) lit += Math.max(pixels[i], pixels[i + 1], pixels[i + 2]) > 7;
+      sweep.push({ stops, lit });
+      screenshots.push({ scale: `physical-${stops}-stops`, png: renderer.domElement.toDataURL() });
+    }
+    field.setPhysicalExposure(null);
     const translationInvariant = baseline.every((value, i) => value === translated[i]);
     field.dispose(); renderer.dispose();
-    return { gpu, defaultFluxScale, physical, linear, display, translationInvariant, behind, occlusion, catalog, screenshots };
+    return { gpu, defaultFluxScale, sweep, physical, linear, display, translationInvariant, behind, occlusion, catalog, screenshots };
   });
   const { screenshots, ...metrics } = result;
   await writeFile(`${output}/readback.json`, JSON.stringify({ browser: browser.version(), ...metrics, errors }, null, 2));
@@ -232,6 +243,8 @@ try {
     assert.ok(Math.abs(row.flux / 10 ** (-0.4 * row.mag) - 1) < 0.001, JSON.stringify(row));
     assert.ok(Math.abs(row.centroid - (row.size / 2 + row.phase)) < 0.03, JSON.stringify(row));
   }
+  assert.equal(result.sweep[0].lit, 0, 'at the exposure of a sunlit surface no star is visible');
+  result.sweep.forEach((row, i, all) => assert.ok(!i || row.lit > all[i - 1].lit, `star sweep: ${JSON.stringify(all)}`));
   for (const row of result.physical) assert.ok(Math.abs(row.ratio - 1) < 0.01, JSON.stringify(row));
   for (const row of result.display) assert.ok(row.maxReferenceError <= 1, JSON.stringify(row));
   // Visible-output guard for the production default, not just Gaussian math.
@@ -250,6 +263,7 @@ try {
   assert.equal(result.behind.flux, 0);
   assert.deepEqual(result.occlusion, [0, 0]);
   assert.equal(result.catalog.state, 'ready');
+  console.log('physical-flux sweep, pixels above level 7:', JSON.stringify(result.sweep));
   console.log(`physical flux: ${result.physical.length} samples, worst ratio error ${Math.max(...result.physical.map(r => Math.abs(r.ratio - 1))).toExponential(2)}`);
   console.log(JSON.stringify({ output, gpu: result.gpu, linearSamples: result.linear.length,
     displaySamples: result.display.length, catalog: result.catalog, occlusion: result.occlusion,
