@@ -111,11 +111,12 @@ The IAU column compares the crater that defines the longitude system (Archinal e
 - **Scenes.** `europa-clipper.json` requires Europa, Ganymede, Callisto and Io (534 KB with the catalogs) and shows Europa's labels. `cassini-mission.json` and `cassini-soi.json` require the six Saturn moons (514 KB) and show Titan's.
 - **Not added.** `solar-system.json` has none of these moons. The shared base moon catalogs would make every ordinary Solar System load download about 1 MB of names it does not show. `io-volcanos.json` already draws Loki, Pele, Prometheus and Tvashtar as its own bodies.
 - **Titan archive.** It contains two `.prj` members with the same name, one for Titan (2575 km) and one for **Titania** (788.9 km). The one whose datum names Titan is used; none of the 304 points is a Titania name.
-- **Not checked yet.** The Gazetteer feature pages and the control network USGS states for each body: `planetarynames.wr.usgs.gov` was not reachable from the build environment.
+- **Feature pages.** All 30 acceptance points (three per body: the defining crater or a major feature, the name nearest 180°, and the name nearest a pole) match their Gazetteer pages within the pages' 0.01° rounding, with east = −west. The pages show west longitudes, 0–360, and call the latitude planetographic; [USGS states](https://planetarynames.wr.usgs.gov/GIS_Downloads) that these bodies are treated as spheres, so it equals planetocentric.
+- **Control network, as USGS states it.** Io: Voyager/Galileo SSI. Every other body here: Unknown. So USGS does not say which longitude solution the Enceladus or Rhea points follow. Loki Patera's page also lists an older record (308.80° W, 12.97° N); the archive carries the newer one.
 
 ### Dione is held back
 
-Three of Dione's 98 placemarks repeat a feature ID. Haemon (14805) is an exact copy, but Arpi Fossae (14380) is at both 47.47° N 130.8° W and 52° N 119° W, and Eurotas Chasmata (14378) at both 4.94° N 58.65° E and 18° N 90° E, with different diameters. The converter would keep whichever comes first. No Dione file ships until the current record is known.
+Three of Dione's 98 placemarks repeat a feature ID. Haemon (14805) is an exact copy, but Arpi Fossae (14380) is at both 47.47° N 130.8° W and 52° N 119° W, and Eurotas Chasmata (14378) at both 4.94° N 58.65° E and 18° N 90° E, with different diameters. The converter would keep whichever comes first. The feature pages list both records of [Arpi Fossae](https://planetarynames.wr.usgs.gov/Feature/14380) and [Eurotas Chasmata](https://planetarynames.wr.usgs.gov/Feature/14378) without saying which is current, so no Dione file ships until one is chosen.
 
 ### Enceladus: Gazetteer points on the drawn map
 

@@ -18,14 +18,13 @@ Chromium with software WebGL, 2026-12-24, dev server with hosted kernels. Frame 
 - **Fly and Jump also reach** Rhea (Obatala), Ganymede, Callisto, Io, Iapetus, Tethys and Mimas.
 - **Places panel search** finds and selects Pwyll, Xanadu and Salih on their own bodies.
 - **Label stability.** Sweeping the view 10° at 3,000 km, no name on Europa or Titan disappeared and came back.
+- **Coordinates.** All 30 acceptance points match their USGS feature pages within 0.01°.
 - **Not covered:** hardware rendering.
 
 Enceladus craters, drawn map minus Gazetteer point:
 
 | Crater | Diameter, km | Gazetteer E, N | Drawn E, N | Δ lon, ° | Δ lat, ° | East, km | North, km |
 |---|---:|---|---|---:|---:|---:|---:|
-|lon|<90               n= 5 dlon -0.49 sd 0.29 median -0.54 | east km -1.78 sd 0.99 se 0.44 | north km +0.80 sd 1.90 dlat +0.18 | best rotation -0.52 deg | rms total 2.74 km, max 3.42
-|lon|>=90              n=15 dlon -0.14 sd 0.28 median -0.17 | east km -0.64 sd 1.03 se 0.27 | north km +1.33 sd 0.59 dlat +0.30 | best rotation -0.19 deg | rms total 1.87 km, max 3.19
 | Rayya | 9.5 | -178.88, -32.41 | -178.79, -32.15 | +0.09 | +0.26 | +0.3 | +1.2 |
 | Al-Kuz | 10.2 | -178.66, -18.88 | -178.59, -18.70 | +0.07 | +0.18 | +0.3 | +0.8 |
 | Otbah | 10.0 | -159.80, -40.03 | -160.02, -39.78 | -0.22 | +0.25 | -0.7 | +1.1 |
