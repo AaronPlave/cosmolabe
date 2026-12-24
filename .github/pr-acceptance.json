@@ -45,7 +45,8 @@
       "Surface build executor",
       "Embeddable workspace and reference host",
       "Targeted StarField WebGL and viewer",
-      "Targeted geographic viewer smoke"
+      "Targeted geographic viewer smoke",
+      "Streamed site analysis on the hosted Cassini mission"
     ],
     "expected": [
       {
