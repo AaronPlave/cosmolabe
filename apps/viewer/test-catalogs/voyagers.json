@@ -6,7 +6,13 @@
   "require": [
     "base/sun.json",
     "base/inner-planets.json",
-    "base/outer-planets.json"
+    "base/outer-planets.json",
+    "places/triton.json",
+    "places/miranda.json",
+    "places/ariel.json",
+    "places/umbriel.json",
+    "places/titania.json",
+    "places/oberon.json"
   ],
   "spiceKernels": [
     "kernels/voyager/vg1_v02.tf",

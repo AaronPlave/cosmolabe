@@ -1,0 +1,31 @@
+{
+  "name": "Oberon nomenclature (OBERON_nomenclature_center_pts)",
+  "geographicCoordinates": {
+    "latitude": "planetocentric",
+    "longitudeDirection": "east",
+    "longitudeDomain": "-180..180",
+    "referenceShape": {
+      "kind": "sphere",
+      "radiusKm": 761.4
+    }
+  },
+  "geographicLayers": [
+    {
+      "id": "oberon:usgs:places:001",
+      "name": "Oberon places (1/1)",
+      "body": "Oberon",
+      "source": "oberon-001.geojson",
+      "display": {
+        "visible": false
+      },
+      "provenance": {
+        "attribution": "USGS/IAU Gazetteer of Planetary Nomenclature",
+        "sourceUrl": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/OBERON_nomenclature_center_pts.kmz",
+        "sourceFile": "OBERON_nomenclature_center_pts.kmz",
+        "sourceSha256": "152f81644b7e9f59dca10561db4ee69227f4e561b6a2bf3af2a052a3a7557c4c",
+        "converter": "cosmolabe:191:v2",
+        "geometrySemantics": "point-anchor-not-feature-boundary"
+      }
+    }
+  ]
+}

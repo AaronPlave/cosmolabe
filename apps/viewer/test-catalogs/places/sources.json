@@ -852,5 +852,786 @@
         "diameter": "40.0"
       }
     ]
+  },
+  {
+    "body": "Mercury",
+    "source": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/MERCURY_nomenclature_center_pts.kmz",
+    "sourceFile": "MERCURY_nomenclature_center_pts.kmz",
+    "retrieved": "2026-12-24",
+    "sha256": "86976e9975e3d098280fa579653d33dd7b1de155006613aed42dfb8f3f8a4b58",
+    "archiveBytes": 836111,
+    "members": [
+      {
+        "name": "MERCURY_nomenclature_center_pts.kml",
+        "bytes": 800211,
+        "compression": 0
+      },
+      {
+        "name": "MERCURY_nomenclature_center_pts.prj",
+        "bytes": 166,
+        "compression": 0
+      },
+      {
+        "name": "metadata_nomenclature_points_MERCURY.xml",
+        "bytes": 35264,
+        "compression": 0
+      }
+    ],
+    "features": 615,
+    "chunks": 1,
+    "skipped": {
+      "unnamed": 0,
+      "non_point_or_invalid_coordinate": 0,
+      "duplicate": 8,
+      "longitude_domain_mismatch": 0
+    },
+    "catalog": "mercury.json",
+    "geojsonBytes": 482836,
+    "files": [
+      {
+        "file": "mercury-001.geojson",
+        "bytes": 482836,
+        "sha256": "b8ee95f98f3f97481592655fb685fbeb66728c57e757d62f1c1733a044cade2e"
+      }
+    ],
+    "acceptance": [
+      {
+        "name": "Hun Kal",
+        "id": "gazetteer:2584",
+        "coordinates": [
+          -20.0089,
+          -0.4551
+        ],
+        "diameter": "1.1289999"
+      },
+      {
+        "name": "Solitudo Helii",
+        "id": "gazetteer:5631",
+        "coordinates": [
+          -179.9999,
+          -10.0
+        ],
+        "diameter": "0.0"
+      },
+      {
+        "name": "Tryggvadóttir",
+        "id": "gazetteer:15026",
+        "coordinates": [
+          -171.5579,
+          89.5513
+        ],
+        "diameter": "31.0"
+      }
+    ]
+  },
+  {
+    "body": "Venus",
+    "source": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/VENUS_nomenclature_center_pts.kmz",
+    "sourceFile": "VENUS_nomenclature_center_pts.kmz",
+    "retrieved": "2026-12-24",
+    "sha256": "d9335ee0c21abd6f98a7d1b3de3ecfa9972fb6201f6a627010d19860513dd463",
+    "archiveBytes": 2481621,
+    "members": [
+      {
+        "name": "VENUS_nomenclature_center_pts.kml",
+        "bytes": 2445753,
+        "compression": 0
+      },
+      {
+        "name": "VENUS_nomenclature_center_pts.prj",
+        "bytes": 160,
+        "compression": 0
+      },
+      {
+        "name": "metadata_nomenclature_points_VENUS.xml",
+        "bytes": 35250,
+        "compression": 0
+      }
+    ],
+    "features": 1985,
+    "chunks": 1,
+    "skipped": {
+      "unnamed": 0,
+      "non_point_or_invalid_coordinate": 0,
+      "duplicate": 0,
+      "longitude_domain_mismatch": 0
+    },
+    "catalog": "venus.json",
+    "geojsonBytes": 1465405,
+    "files": [
+      {
+        "file": "venus-001.geojson",
+        "bytes": 1465405,
+        "sha256": "bef10d694fea6caad4738afcb7b1fc06afc5134b4d6320dde6fc65e7fcc839e1"
+      }
+    ],
+    "acceptance": [
+      {
+        "name": "Ariadne",
+        "id": "gazetteer:374",
+        "coordinates": [
+          0.0,
+          43.9
+        ],
+        "diameter": "23.6"
+      },
+      {
+        "name": "Romi-Kumi Corona",
+        "id": "gazetteer:5177",
+        "coordinates": [
+          180.0,
+          -81.2
+        ],
+        "diameter": "150.0"
+      },
+      {
+        "name": "Janice",
+        "id": "gazetteer:2796",
+        "coordinates": [
+          -98.1,
+          87.3
+        ],
+        "diameter": "10.0"
+      }
+    ]
+  },
+  {
+    "body": "Ceres",
+    "source": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/CERES_nomenclature_center_pts.kmz",
+    "sourceFile": "CERES_nomenclature_center_pts.kmz",
+    "retrieved": "2026-12-24",
+    "sha256": "e90f5207c3d8a9a42845ea8531d1a0e48085c846fb31cd2f145333b5922975c6",
+    "archiveBytes": 213125,
+    "members": [
+      {
+        "name": "CERES_nomenclature_center_pts.kml",
+        "bytes": 177263,
+        "compression": 0
+      },
+      {
+        "name": "CERES_nomenclature_center_pts.prj",
+        "bytes": 149,
+        "compression": 0
+      },
+      {
+        "name": "metadata_nomenclature_points_CERES.xml",
+        "bytes": 35255,
+        "compression": 0
+      }
+    ],
+    "features": 149,
+    "chunks": 1,
+    "skipped": {
+      "unnamed": 0,
+      "non_point_or_invalid_coordinate": 0,
+      "duplicate": 0,
+      "longitude_domain_mismatch": 0
+    },
+    "catalog": "ceres.json",
+    "geojsonBytes": 111354,
+    "files": [
+      {
+        "file": "ceres-001.geojson",
+        "bytes": 111354,
+        "sha256": "6c302ddf7964439a62eb9b08e5c7d555730ddd6dd026f811dad80389bac2be65"
+      }
+    ],
+    "acceptance": [
+      {
+        "name": "Kait",
+        "id": "gazetteer:15361",
+        "coordinates": [
+          0.0,
+          -2.1
+        ],
+        "diameter": "0.4"
+      },
+      {
+        "name": "Kumitoga",
+        "id": "gazetteer:15406",
+        "coordinates": [
+          178.8311,
+          -10.0854
+        ],
+        "diameter": "96.0"
+      },
+      {
+        "name": "Binayo",
+        "id": "gazetteer:15642",
+        "coordinates": [
+          145.2,
+          86.4
+        ],
+        "diameter": "16.0"
+      }
+    ]
+  },
+  {
+    "body": "Pluto",
+    "source": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/PLUTO_nomenclature_center_pts.kmz",
+    "sourceFile": "PLUTO_nomenclature_center_pts.kmz",
+    "retrieved": "2026-12-24",
+    "sha256": "5bee8ccd743e4c558647796c401f156cd88e614331bbae928f676d0ce546cce5",
+    "archiveBytes": 128553,
+    "members": [
+      {
+        "name": "PLUTO_nomenclature_center_pts.kml",
+        "bytes": 92685,
+        "compression": 0
+      },
+      {
+        "name": "PLUTO_nomenclature_center_pts.prj",
+        "bytes": 160,
+        "compression": 0
+      },
+      {
+        "name": "metadata_nomenclature_points_PLUTO.xml",
+        "bytes": 35250,
+        "compression": 0
+      }
+    ],
+    "features": 73,
+    "chunks": 1,
+    "skipped": {
+      "unnamed": 0,
+      "non_point_or_invalid_coordinate": 0,
+      "duplicate": 0,
+      "longitude_domain_mismatch": 0
+    },
+    "catalog": "pluto.json",
+    "geojsonBytes": 59685,
+    "files": [
+      {
+        "file": "pluto-001.geojson",
+        "bytes": 59685,
+        "sha256": "1998df65f9d94d8344c052e285b81b87cc91b361a682b0b7cad784c589828905"
+      }
+    ],
+    "acceptance": [
+      {
+        "name": "Elliot",
+        "id": "gazetteer:15681",
+        "coordinates": [
+          138.86,
+          12.04
+        ],
+        "diameter": "96.0"
+      },
+      {
+        "name": "Farinella",
+        "id": "gazetteer:16343",
+        "coordinates": [
+          179.24,
+          50.87
+        ],
+        "diameter": "20.0"
+      },
+      {
+        "name": "Lemminkäinen Vallis",
+        "id": "gazetteer:16083",
+        "coordinates": [
+          -121.27,
+          87.42
+        ],
+        "diameter": "726.0"
+      }
+    ]
+  },
+  {
+    "body": "Charon",
+    "source": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/CHARON_nomenclature_center_pts.kmz",
+    "sourceFile": "CHARON_nomenclature_center_pts.kmz",
+    "retrieved": "2026-12-24",
+    "sha256": "2661d274cae8e820c2b7f70a0f63cab4d1d79ecf60041099969c91da41a3cea5",
+    "archiveBytes": 56861,
+    "members": [
+      {
+        "name": "CHARON_nomenclature_center_pts.kml",
+        "bytes": 20982,
+        "compression": 0
+      },
+      {
+        "name": "CHARON_nomenclature_center_pts.prj",
+        "bytes": 162,
+        "compression": 0
+      },
+      {
+        "name": "metadata_nomenclature_points_CHARON.xml",
+        "bytes": 35253,
+        "compression": 0
+      }
+    ],
+    "features": 15,
+    "chunks": 1,
+    "skipped": {
+      "unnamed": 0,
+      "non_point_or_invalid_coordinate": 0,
+      "duplicate": 0,
+      "longitude_domain_mismatch": 0
+    },
+    "catalog": "charon.json",
+    "geojsonBytes": 13102,
+    "files": [
+      {
+        "file": "charon-001.geojson",
+        "bytes": 13102,
+        "sha256": "1019c091957a12d48e03f7099736e201a32007eb43622e7952493dbe327e4c34"
+      }
+    ],
+    "acceptance": [
+      {
+        "name": "Dorothy",
+        "id": "gazetteer:15738",
+        "coordinates": [
+          40.58,
+          58.53
+        ],
+        "diameter": "261.0"
+      },
+      {
+        "name": "Caleuche Chasma",
+        "id": "gazetteer:15732",
+        "coordinates": [
+          -118.2,
+          72.5
+        ],
+        "diameter": "400.0"
+      },
+      {
+        "name": "Neverland Regio",
+        "id": "gazetteer:16443",
+        "coordinates": [
+          60.0,
+          85.0
+        ],
+        "diameter": "465.0"
+      }
+    ]
+  },
+  {
+    "body": "Triton",
+    "source": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/TRITON_nomenclature_center_pts.kmz",
+    "sourceFile": "TRITON_nomenclature_center_pts.kmz",
+    "retrieved": "2026-12-24",
+    "sha256": "f942c52bb4f567f03251ca169c7b8d574abd5d50e9fb9eb88cfff8f1554d17e0",
+    "archiveBytes": 108104,
+    "members": [
+      {
+        "name": "TRITON_nomenclature_center_pts.kml",
+        "bytes": 72219,
+        "compression": 0
+      },
+      {
+        "name": "TRITON_nomenclature_center_pts.prj",
+        "bytes": 163,
+        "compression": 0
+      },
+      {
+        "name": "metadata_nomenclature_points_TRITON.xml",
+        "bytes": 35258,
+        "compression": 0
+      }
+    ],
+    "features": 63,
+    "chunks": 1,
+    "skipped": {
+      "unnamed": 0,
+      "non_point_or_invalid_coordinate": 0,
+      "duplicate": 0,
+      "longitude_domain_mismatch": 0
+    },
+    "catalog": "triton.json",
+    "geojsonBytes": 43443,
+    "files": [
+      {
+        "file": "triton-001.geojson",
+        "bytes": 43443,
+        "sha256": "628cc84eb8c5d9d9e92548a43abf73d06db59464d2288b096e748f7d6a7350b1"
+      }
+    ],
+    "acceptance": [
+      {
+        "name": "Leviathan Patera",
+        "id": "gazetteer:3368",
+        "coordinates": [
+          28.5,
+          17.0
+        ],
+        "diameter": "0.0"
+      },
+      {
+        "name": "Awib Dorsa",
+        "id": "gazetteer:514",
+        "coordinates": [
+          80.0,
+          -7.0
+        ],
+        "diameter": "0.0"
+      },
+      {
+        "name": "Hili",
+        "id": "gazetteer:2504",
+        "coordinates": [
+          35.0,
+          -57.0
+        ],
+        "diameter": "0.0"
+      }
+    ]
+  },
+  {
+    "body": "Miranda",
+    "source": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/MIRANDA_nomenclature_center_pts.kmz",
+    "sourceFile": "MIRANDA_nomenclature_center_pts.kmz",
+    "retrieved": "2026-12-24",
+    "sha256": "5c0bd40c5902ac54985fa08db7bc731456e878b3e9be24a73d10a3c327ea03f1",
+    "archiveBytes": 57790,
+    "members": [
+      {
+        "name": "MIRANDA_nomenclature_center_pts.kml",
+        "bytes": 21895,
+        "compression": 0
+      },
+      {
+        "name": "MIRANDA_nomenclature_center_pts.prj",
+        "bytes": 165,
+        "compression": 0
+      },
+      {
+        "name": "metadata_nomenclature_points_MIRANDA.xml",
+        "bytes": 35260,
+        "compression": 0
+      }
+    ],
+    "features": 18,
+    "chunks": 1,
+    "skipped": {
+      "unnamed": 0,
+      "non_point_or_invalid_coordinate": 0,
+      "duplicate": 0,
+      "longitude_domain_mismatch": 0
+    },
+    "catalog": "miranda.json",
+    "geojsonBytes": 12735,
+    "files": [
+      {
+        "file": "miranda-001.geojson",
+        "bytes": 12735,
+        "sha256": "def841bf1fa37bb23dcd8e3cf9af495d19de37fd6d131e4c6c25471cf5b77aef"
+      }
+    ],
+    "acceptance": [
+      {
+        "name": "Inverness Corona",
+        "id": "gazetteer:2704",
+        "coordinates": [
+          -34.3,
+          -66.9
+        ],
+        "diameter": "234.0"
+      },
+      {
+        "name": "Mantua Regio",
+        "id": "gazetteer:3642",
+        "coordinates": [
+          -179.8,
+          -39.6
+        ],
+        "diameter": "399.0"
+      },
+      {
+        "name": "Francisco",
+        "id": "gazetteer:2011",
+        "coordinates": [
+          -124.0,
+          -73.2
+        ],
+        "diameter": "14.0"
+      }
+    ]
+  },
+  {
+    "body": "Ariel",
+    "source": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/ARIEL_nomenclature_center_pts.kmz",
+    "sourceFile": "ARIEL_nomenclature_center_pts.kmz",
+    "retrieved": "2026-12-24",
+    "sha256": "e072d72ed184e20432ac5ec25bf8c32461d8bd951840fd042ac157c5257b4646",
+    "archiveBytes": 66589,
+    "members": [
+      {
+        "name": "ARIEL_nomenclature_center_pts.kml",
+        "bytes": 30724,
+        "compression": 0
+      },
+      {
+        "name": "ARIEL_nomenclature_center_pts.prj",
+        "bytes": 159,
+        "compression": 0
+      },
+      {
+        "name": "metadata_nomenclature_points_ARIEL.xml",
+        "bytes": 35248,
+        "compression": 0
+      }
+    ],
+    "features": 26,
+    "chunks": 1,
+    "skipped": {
+      "unnamed": 0,
+      "non_point_or_invalid_coordinate": 0,
+      "duplicate": 0,
+      "longitude_domain_mismatch": 0
+    },
+    "catalog": "ariel.json",
+    "geojsonBytes": 18211,
+    "files": [
+      {
+        "file": "ariel-001.geojson",
+        "bytes": 18211,
+        "sha256": "957e945dd7cb2a485ae721521e528ccd62b8d641772c19d64c2704e4b25f9a1d"
+      }
+    ],
+    "acceptance": [
+      {
+        "name": "Domovoy",
+        "id": "gazetteer:1570",
+        "coordinates": [
+          -20.3,
+          -71.5
+        ],
+        "diameter": "71.0"
+      },
+      {
+        "name": "Ataksak",
+        "id": "gazetteer:446",
+        "coordinates": [
+          -135.7,
+          -53.1
+        ],
+        "diameter": "22.0"
+      },
+      {
+        "name": "Gwyn",
+        "id": "gazetteer:2297",
+        "coordinates": [
+          22.5,
+          -77.5
+        ],
+        "diameter": "34.0"
+      }
+    ]
+  },
+  {
+    "body": "Umbriel",
+    "source": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/UMBRIEL_nomenclature_center_pts.kmz",
+    "sourceFile": "UMBRIEL_nomenclature_center_pts.kmz",
+    "retrieved": "2026-12-24",
+    "sha256": "407435da6b320843e30a0a882bbd68f5728df98f721694ba140b4c7365cc29a1",
+    "archiveBytes": 51601,
+    "members": [
+      {
+        "name": "UMBRIEL_nomenclature_center_pts.kml",
+        "bytes": 15706,
+        "compression": 0
+      },
+      {
+        "name": "UMBRIEL_nomenclature_center_pts.prj",
+        "bytes": 165,
+        "compression": 0
+      },
+      {
+        "name": "metadata_nomenclature_points_UMBRIEL.xml",
+        "bytes": 35260,
+        "compression": 0
+      }
+    ],
+    "features": 13,
+    "chunks": 1,
+    "skipped": {
+      "unnamed": 0,
+      "non_point_or_invalid_coordinate": 0,
+      "duplicate": 0,
+      "longitude_domain_mismatch": 0
+    },
+    "catalog": "umbriel.json",
+    "geojsonBytes": 8959,
+    "files": [
+      {
+        "file": "umbriel-001.geojson",
+        "bytes": 8959,
+        "sha256": "8ca2366503264b3aff05fc3b00302708f573a196048b95b42c37788fa0f31566"
+      }
+    ],
+    "acceptance": [
+      {
+        "name": "Wunda",
+        "id": "gazetteer:6587",
+        "coordinates": [
+          -86.4,
+          -7.9
+        ],
+        "diameter": "131.0"
+      },
+      {
+        "name": "Vuver",
+        "id": "gazetteer:6460",
+        "coordinates": [
+          -48.4,
+          -4.7
+        ],
+        "diameter": "98.0"
+      },
+      {
+        "name": "Minepa",
+        "id": "gazetteer:3909",
+        "coordinates": [
+          8.2,
+          -42.7
+        ],
+        "diameter": "58.0"
+      }
+    ]
+  },
+  {
+    "body": "Titania",
+    "source": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/TITANIA_nomenclature_center_pts.kmz",
+    "sourceFile": "TITANIA_nomenclature_center_pts.kmz",
+    "retrieved": "2026-12-24",
+    "sha256": "4f60eb1f43bc8d8b95a1de5942edc9d9d30532cd168bec5c939992a3abb3e43d",
+    "archiveBytes": 57573,
+    "members": [
+      {
+        "name": "TITANIA_nomenclature_center_pts.kml",
+        "bytes": 21679,
+        "compression": 0
+      },
+      {
+        "name": "TITANIA_nomenclature_center_pts.prj",
+        "bytes": 165,
+        "compression": 0
+      },
+      {
+        "name": "metadata_nomenclature_points_TITANIA.xml",
+        "bytes": 35259,
+        "compression": 0
+      }
+    ],
+    "features": 18,
+    "chunks": 1,
+    "skipped": {
+      "unnamed": 0,
+      "non_point_or_invalid_coordinate": 0,
+      "duplicate": 0,
+      "longitude_domain_mismatch": 0
+    },
+    "catalog": "titania.json",
+    "geojsonBytes": 12637,
+    "files": [
+      {
+        "file": "titania-001.geojson",
+        "bytes": 12637,
+        "sha256": "db00fd6374368435f07119f75b8684f53350a565ab8707cf39f6d5daba738640"
+      }
+    ],
+    "acceptance": [
+      {
+        "name": "Ursula",
+        "id": "gazetteer:6245",
+        "coordinates": [
+          45.2,
+          -12.4
+        ],
+        "diameter": "135.0"
+      },
+      {
+        "name": "Lucetta",
+        "id": "gazetteer:3501",
+        "coordinates": [
+          -82.9,
+          -14.7
+        ],
+        "diameter": "58.0"
+      },
+      {
+        "name": "Bona",
+        "id": "gazetteer:809",
+        "coordinates": [
+          -8.80000000000001,
+          -55.8
+        ],
+        "diameter": "51.0"
+      }
+    ]
+  },
+  {
+    "body": "Oberon",
+    "source": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/OBERON_nomenclature_center_pts.kmz",
+    "sourceFile": "OBERON_nomenclature_center_pts.kmz",
+    "retrieved": "2026-12-24",
+    "sha256": "152f81644b7e9f59dca10561db4ee69227f4e561b6a2bf3af2a052a3a7557c4c",
+    "archiveBytes": 48272,
+    "members": [
+      {
+        "name": "OBERON_nomenclature_center_pts.kml",
+        "bytes": 12392,
+        "compression": 0
+      },
+      {
+        "name": "OBERON_nomenclature_center_pts.prj",
+        "bytes": 162,
+        "compression": 0
+      },
+      {
+        "name": "metadata_nomenclature_points_OBERON.xml",
+        "bytes": 35254,
+        "compression": 0
+      }
+    ],
+    "features": 10,
+    "chunks": 1,
+    "skipped": {
+      "unnamed": 0,
+      "non_point_or_invalid_coordinate": 0,
+      "duplicate": 0,
+      "longitude_domain_mismatch": 0
+    },
+    "catalog": "oberon.json",
+    "geojsonBytes": 6921,
+    "files": [
+      {
+        "file": "oberon-001.geojson",
+        "bytes": 6921,
+        "sha256": "c605cc043af7623772e46c18cf3b449eb698ae3e9eecbdb1cbc483a32c7e0b1a"
+      }
+    ],
+    "acceptance": [
+      {
+        "name": "Hamlet",
+        "id": "gazetteer:2340",
+        "coordinates": [
+          44.4,
+          -46.1
+        ],
+        "diameter": "206.0"
+      },
+      {
+        "name": "Macbeth",
+        "id": "gazetteer:3552",
+        "coordinates": [
+          112.5,
+          -58.4
+        ],
+        "diameter": "203.0"
+      },
+      {
+        "name": "Othello",
+        "id": "gazetteer:4521",
+        "coordinates": [
+          42.9,
+          -66.0
+        ],
+        "diameter": "114.0"
+      }
+    ]
   }
 ]

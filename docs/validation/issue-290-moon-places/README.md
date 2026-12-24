@@ -21,6 +21,21 @@ Chromium with software WebGL, 2026-12-24, dev server with hosted kernels. Frame 
 - **Coordinates.** All 30 acceptance points match their USGS feature pages within 0.01°.
 - **Not covered:** hardware rendering.
 
+## Other planets and moons
+
+Fly and Jump landed on the source point for every body tried:
+
+| Scene | Places |
+|---|---|
+| `solar-system-places` | Debussy (Mercury), Cleopatra (Venus), Gale (Mars), Elliot (Pluto), Dorothy (Charon), Ruach Planitia (Triton), Occator (Ceres), Pwyll, Tros, Kraken Mare, Dunyazad, Obatala, Almeric |
+| `voyagers` | Leviathan Patera (Triton), Arden Corona (Miranda), Yangoor (Ariel), Wunda (Umbriel), Ursula (Titania), Hamlet (Oberon) |
+| `iss` | Sydney, Cairo (labels on the drawn surface) |
+
+No page errors. Labels for Dorothy and Occator were hidden inside the globe. Many views were on the night side, so the feature itself was seen in the browser only on Mercury, Pluto, Charon and Ceres; the rest were compared with the map files. Cmd-K, limb hiding and label motion were not repeated here.
+
+![Occator, Ceres](ceres-occator.jpg)
+![Elliot, Pluto](pluto-elliot.jpg)
+
 Enceladus craters, drawn map minus Gazetteer point:
 
 | Crater | Diameter, km | Gazetteer E, N | Drawn E, N | Δ lon, ° | Δ lat, ° | East, km | North, km |

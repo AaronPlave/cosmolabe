@@ -1,0 +1,31 @@
+{
+  "name": "Umbriel nomenclature (UMBRIEL_nomenclature_center_pts)",
+  "geographicCoordinates": {
+    "latitude": "planetocentric",
+    "longitudeDirection": "east",
+    "longitudeDomain": "-180..180",
+    "referenceShape": {
+      "kind": "sphere",
+      "radiusKm": 584.7
+    }
+  },
+  "geographicLayers": [
+    {
+      "id": "umbriel:usgs:places:001",
+      "name": "Umbriel places (1/1)",
+      "body": "Umbriel",
+      "source": "umbriel-001.geojson",
+      "display": {
+        "visible": false
+      },
+      "provenance": {
+        "attribution": "USGS/IAU Gazetteer of Planetary Nomenclature",
+        "sourceUrl": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/UMBRIEL_nomenclature_center_pts.kmz",
+        "sourceFile": "UMBRIEL_nomenclature_center_pts.kmz",
+        "sourceSha256": "407435da6b320843e30a0a882bbd68f5728df98f721694ba140b4c7365cc29a1",
+        "converter": "cosmolabe:191:v2",
+        "geometrySemantics": "point-anchor-not-feature-boundary"
+      }
+    }
+  ]
+}

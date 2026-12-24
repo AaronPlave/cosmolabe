@@ -109,7 +109,7 @@ Per-body center-point archives from the same USGS bucket, retrieved **2026-12-24
 The IAU column compares the crater that defines the longitude system (Archinal et al. 2011, Table 2 notes) with the Gazetteer point; the km are along the parallel. Points are not moved to the definitions.
 
 - **Scenes.** `europa-clipper.json` requires Europa, Ganymede, Callisto and Io (534 KB with the catalogs) and shows Europa's labels. `cassini-mission.json` and `cassini-soi.json` require the six Saturn moons (514 KB) and show Titan's.
-- **Not added.** `solar-system.json` has none of these moons. The shared base moon catalogs would make every ordinary Solar System load download about 1 MB of names it does not show. `io-volcanos.json` already draws Loki, Pele, Prometheus and Tvashtar as its own bodies.
+- **Not added.** `solar-system.json` has none of these moons. The shared base moon catalogs would make every ordinary Solar System load download about 1 MB of names it does not show; `solar-system-places.json` (below) carries them instead. `io-volcanos.json` already draws Loki, Pele, Prometheus and Tvashtar as its own bodies.
 - **Titan archive.** It contains two `.prj` members with the same name, one for Titan (2575 km) and one for **Titania** (788.9 km). The one whose datum names Titan is used; none of the 304 points is a Titania name.
 - **Feature pages.** All 30 acceptance points (three per body: the defining crater or a major feature, the name nearest 180°, and the name nearest a pole) match their Gazetteer pages within the pages' 0.01° rounding, with east = −west. The pages show west longitudes, 0–360, and call the latitude planetographic; [USGS states](https://planetarynames.wr.usgs.gov/GIS_Downloads) that these bodies are treated as spheres, so it equals planetocentric.
 - **Control network, as USGS states it.** Io: Voyager/Galileo SSI. Every other body here: Unknown. So USGS does not say which longitude solution the Enceladus or Rhea points follow. Loki Patera's page also lists an older record (308.80° W, 12.97° N); the archive carries the newer one.
@@ -144,15 +144,46 @@ These are in the label engine, which this work does not change. Search, copied c
 - **Callisto, Io, and parts of Mimas.** Heightless names sit on the Gazetteer sphere. Where that lies inside the drawn globe, the globe hides them.
 - Every label on these moons is on the reference shape (`data-anchor="reference-shape"`), none on the drawn surface.
 
+## Planets, dwarf planets, and the moons of Uranus and Neptune (#290)
+
+Same source, date, converter and options as above.
+
+| Body | Names | `.prj` sphere, km | GeoJSON bytes | Defining crater: IAU 2009 / Gazetteer | Control network (USGS) | Labels drawn |
+|---|---:|---:|---:|---|---|---|
+| Mercury | 615 | 2439.7 | 482,836 | Hun Kal 20° W / 20.009° W: 0.009°, 0.4 km | MESSENGER Team | yes |
+| Venus | 1,985 | 6051.8 | 1,465,405 | Ariadne 0 / 0 | Unknown | yes |
+| Ceres | 149 | 470 | 111,354 | Kait 0 / 0 | Unknown | **hidden** at Occator (sphere partly inside the triaxial globe) |
+| Pluto | 73 | 1195 | 59,685 | none | Unknown | yes |
+| Charon | 15 | 605 | 13,102 | none | Unknown | **hidden** (sphere inside the globe) |
+| Triton | 63 | 1352.6 | 43,443 | none | Unknown | yes |
+| Miranda | 18 | 235.8 | 12,735 | none | Unknown | yes |
+| Ariel | 26 | 578.9 | 18,211 | none | Unknown | yes |
+| Umbriel | 13 | 584.7 | 8,959 | none | Unknown | yes |
+| Titania | 18 | 788.9 | 12,637 | none | Unknown | yes |
+| Oberon | 10 | 761.4 | 6,921 | none | Unknown | yes |
+
+- **Feature pages.** All 33 acceptance points match their pages within 0.01°. Mercury's pages show west longitudes, like the Jupiter and Saturn moons; all the others show **east**.
+- **Drawn maps.** One to five named features per body, 47 in all, were overlaid on the base map the viewer uses, with circles of the listed diameter where there is one. All are on the right hemisphere and on their feature where the map shows it. Parts of the Uranian maps are blank, because Voyager 2 did not see them.
+- **Mercury repeats eight features** (Kunisada, Lange, Matabei, Matisse, Michelangelo, Milton, Mirni Rupes, Discovery Rupes). The two positions are at most 0.17° (7 km) apart and the pages list both, so the first record is kept. Dione's repeats are tens of degrees apart, which is why Dione is treated differently.
+- **Rotation.** Triton, Charon, Ceres and the five Uranian moons had no rotation in the shared catalogs, and Fly and Jump refuse a body without one. They now use the standard IAU rotation (`"type": "Builtin"`). This also turns their maps to the correct orientation in the ordinary Solar System and Voyager scenes.
+- **Scenes.** `voyagers.json` requires Triton and the five Uranian moons (103 KB of GeoJSON), labels off. The new `solar-system-places.json`, in the developer index, adds all 22 official bodies outside the Moon to the Solar System library (about 5 MB). The ordinary Solar System scene downloads none of it. The Moon's 7 MB would exceed the loader's 8 MiB limit for one scene.
+- **Unknown sizes.** Some features, including 59 of Triton's 63, have a listed diameter of 0, meaning unknown. Fly and Jump then stop about 1 km above the surface; choose a Custom range for a wider view.
+
+### Earth
+
+The Gazetteer does not cover Earth. `iss.json` instead requires 243 cities from [Natural Earth](https://www.naturalearthdata.com/) 1:110m populated places 5.1.1 (public domain, 97 KB), converted by `scripts/prepare-natural-earth-places.py` from a pinned file. Coordinates are WGS84 geodetic, not planetocentric. Labels are off by default. The app has only two origins, official nomenclature and mission/user, so cities are shown as "Mission / user site". They have no diameter, so Fly and Jump stop 3–6 km up.
+
 ### Deferred bodies
 
 | Body | Reason |
 |---|---|
 | Dione | Conflicting duplicate records, above |
+| 67P | USGS publishes no 67P archive, and ESA's region names are areas on an irregular shape, not points with stated coordinates. Needs an authoritative point list in the shape model's frame, and labels that work on DSK bodies |
+| Steins, Lutetia (Rosetta) | Irregular DSK shapes. Steins has no `.prj`; Lutetia's `.prj` says 52.5 km and its metadata 49 km. Nothing ties USGS longitudes to the scene's `STEINS_FIXED` and `ROS_LUTETIA` frames |
+| Bennu, Ryugu | Their archives have no `.prj`, so no reference radius, and DSK labels are misplaced |
 | Hyperion | Chaotic rotation; the catalogs have no rotation model for it |
-| Phoebe | Drawn as a mesh, which has no coordinate reference |
-| Mercury, Venus, Earth, Pluto, Charon, Triton | P2 of #290 |
-| 67P | Irregular shape; needs its own frame and anchoring, #107 |
+| Phoebe, Vesta, Eros, Itokawa, Phobos, Deimos | Drawn as meshes, which have no coordinate reference |
+| Other small moons and asteroids | No scene draws them as a named, mapped body |
 
 Archive SHA-256:
 
@@ -167,6 +198,17 @@ Rhea      0279f716da6d9fab3c62c197db022894829ae55fe75fb2b74cc45d9b2c5c9b0d
 Iapetus   1e45661b178414204d8973d9788160d47db786d8854b7bc8746ac06ded5bb645
 Tethys    a9daade951e0d7ce3bce01318b72030d8161cc3d1a5bf2ee06a4c69d7f890a6d
 Mimas     ac2e37d6717e9f6a1c0a0cbfa02b5e9c1d51555a183f858d27469978ee4c3d11
+Mercury   86976e9975e3d098280fa579653d33dd7b1de155006613aed42dfb8f3f8a4b58
+Venus     d9335ee0c21abd6f98a7d1b3de3ecfa9972fb6201f6a627010d19860513dd463
+Ceres     e90f5207c3d8a9a42845ea8531d1a0e48085c846fb31cd2f145333b5922975c6
+Pluto     5bee8ccd743e4c558647796c401f156cd88e614331bbae928f676d0ce546cce5
+Charon    2661d274cae8e820c2b7f70a0f63cab4d1d79ecf60041099969c91da41a3cea5
+Triton    f942c52bb4f567f03251ca169c7b8d574abd5d50e9fb9eb88cfff8f1554d17e0
+Miranda   5c0bd40c5902ac54985fa08db7bc731456e878b3e9be24a73d10a3c327ea03f1
+Ariel     e072d72ed184e20432ac5ec25bf8c32461d8bd951840fd042ac157c5257b4646
+Umbriel   407435da6b320843e30a0a882bbd68f5728df98f721694ba140b4c7365cc29a1
+Titania   4f60eb1f43bc8d8b95a1de5942edc9d9d30532cd168bec5c939992a3abb3e43d
+Oberon    152f81644b7e9f59dca10561db4ee69227f4e561b6a2bf3af2a052a3a7557c4c
 ```
 
 ## Optional offline converter

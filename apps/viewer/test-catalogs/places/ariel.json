@@ -1,0 +1,31 @@
+{
+  "name": "Ariel nomenclature (ARIEL_nomenclature_center_pts)",
+  "geographicCoordinates": {
+    "latitude": "planetocentric",
+    "longitudeDirection": "east",
+    "longitudeDomain": "-180..180",
+    "referenceShape": {
+      "kind": "sphere",
+      "radiusKm": 578.9
+    }
+  },
+  "geographicLayers": [
+    {
+      "id": "ariel:usgs:places:001",
+      "name": "Ariel places (1/1)",
+      "body": "Ariel",
+      "source": "ariel-001.geojson",
+      "display": {
+        "visible": false
+      },
+      "provenance": {
+        "attribution": "USGS/IAU Gazetteer of Planetary Nomenclature",
+        "sourceUrl": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/ARIEL_nomenclature_center_pts.kmz",
+        "sourceFile": "ARIEL_nomenclature_center_pts.kmz",
+        "sourceSha256": "e072d72ed184e20432ac5ec25bf8c32461d8bd951840fd042ac157c5257b4646",
+        "converter": "cosmolabe:191:v2",
+        "geometrySemantics": "point-anchor-not-feature-boundary"
+      }
+    }
+  ]
+}
