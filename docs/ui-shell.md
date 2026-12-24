@@ -94,10 +94,25 @@ height and which track has focus; the components only draw what it returns.
   track plots; the rail holds the range control and the clock, each in a
   fixed slot, so a new duration, unit or time never moves the axis. No
   second row, and the playhead crosses the ruler and lanes, never a control.
-- **Speed.** One button shows the direction (a light arrow) and the whole
-  rate, in a slot wide enough for every supported rate. Its menu sets
-  Forward or Reverse and lists the clock's own rates to pick from directly,
-  the current one checked; Up and Down still step the rate and R reverses.
+- **Speed.** One button shows the whole rate, plain forward (`1 day/s`)
+  and with a minus in reverse (`−1 day/s`), in a slot wide enough for every
+  supported rate; the play glyph points backward in reverse. Its menu has a
+  Playback speed heading, a labelled Forward / Reverse selector, the clock's
+  own rates to pick from directly (the current one checked) and the keys
+  (↑ ↓ step the rate, R reverses); it fits its content within the viewport
+  and scrolls at short heights. Choosing a speed or a direction never starts
+  or stops playback.
+- **Toolbar controls.** Speed, Tracks, the range control and the date
+  display share one control style (`.tl-control`): height, spacing, hover,
+  focus and open state, no persistent outline, UI sans with tabular digits
+  (monospace stays for timestamps). Playback (step, play, step, speed) is
+  one group; Tracks ends the label gutter apart from it, icon-only when the
+  gutter is narrow.
+- **One playhead.** Expanded, the dock draws one playhead through the ruler
+  and every row, with a forgiving grab target along its whole length:
+  grabbing it anywhere scrubs, with data ready or a seek pending. The ruler
+  draws no playhead of its own there. Collapsed, the mission strip under the
+  ruler is passive context (where the window sits), never a drag target.
 - **One gesture contract.** The ruler and every track plot share one
   interaction plane (`timelineSurface`): a click seeks (snapped to a nearby
   event), a background drag pans the window, a drag from the playhead (a
@@ -133,10 +148,13 @@ height and which track has focus; the components only draw what it returns.
 - **Semantic zoom.** Lanes aggregate by pixels, not by fixed tiers
   (`timeline-aggregate.ts`): marks too narrow to tell apart where they touch
   become one counted cluster; a mark wide enough to read stays itself; the
-  selected record never folds into a cluster. A cluster click zooms the
-  window onto its members while that separates them and otherwise offers
-  them as a choice — never a silent pick of one member. Activity lanes keep
-  their own density bins and cluster menu. Every counted cluster, in every
+  selected record never folds into a cluster. One rule for every cluster
+  (`clusterClick`), in activity, observation, plugin and event lanes and on
+  the ruler: a click zooms one step onto its members while that can
+  separate them, and offers them as a choice when they share an epoch or
+  further zoom can't, never a silent pick of one member; Shift- or
+  Alt-click offers the choice at once. Picking a member seeks; zooming
+  never moves the clock. Activity lanes keep their own density bins. Every counted cluster, in every
   lane, the activity lanes and the ruler, uses one primitive (`.tl-cluster`
   in `app.css`): the same capsule, count type, contrast and states, at the
   aggregation's computed box with no lane's own transform, fade or radius;
@@ -151,6 +169,22 @@ height and which track has focus; the components only draw what it returns.
   fits whole, else beside it (after or before, where the row has room),
   else nowhere: hover, focus and selection name it. Overview phase labels
   follow the same rule.
+- **Profiles.** A profile draws and hovers only events between its own
+  bodies (a mission activity's body counts, so Cassini's Jupiter flyby is on
+  the Cassini to Jupiter distance plot), an interval only as its two dashed
+  edges, never a fill; hovering the trace reads a value at any time, not the
+  card of a phase it sits in. Phase emphasis stays in the phase lane.
+- **Rows.** The whole left cell of a row selects its track (a second click
+  clears it); its menus, chevrons and legend stay their own targets.
+- **Callouts and timestamps.** Event, phase, coverage and date callouts sit
+  above the whole dock when there is room, clamped to the viewport; a
+  profile's value stays beside its line. One callout at a time. A bare time
+  (the ruler's ghost label, the overview's date tip, a drag's requested
+  time) uses one timestamp text and monospace style (`timelineTimestamp`).
+- **Overview events.** An event's tick and label on the mission overview
+  have hover and focus, and a click or Enter seeks to the record's exact
+  time; dragging its playhead shows the requested time while the clock
+  waits for data.
 - **Choosing a record.** A deliberate click on an identifiable mark (an
   activity, an event, an observation or plugin interval, in a lane or on
   the overview strip) focuses its track, selects the record and moves the
@@ -271,13 +305,24 @@ height and which track has focus; the components only draw what it returns.
   answer says Not loaded, not Loading, until a request is out (the
   `not-loaded` reason, apart from `pending`). A composite model (Cassini's arcs from the Sun to Saturn)
   composes its arcs' inventories, each with its own active centre, so the
-  rows follow the arcs rather than one static parent. Statuses are plain:
-  Available, Not loaded, Loading, No data, Coverage unknown, Load failed,
-  plus Declared only and Analytic where they apply, drawn as quiet solid
-  fills (no periodic patterns that read as ruler ticks). The row always
-  names its body, and its details say which time they answer for (the
-  pointer's or the playhead's). Rows asking about the same body at the
-  same time share one exact read (`ExactCache`).
+  rows follow the arcs rather than one static parent. Statuses are plain
+  and the same on bands, legend and readouts: Loaded, Not loaded, Loading,
+  No data, Expected coverage (a declared range not verified as loaded),
+  Coverage unknown, Load failed, plus Analytic where it applies, drawn as
+  quiet solid fills (no periodic patterns that read as ruler ticks). Loaded
+  data whose centre at that time has none is its own state, Centre missing,
+  naming the centre and its own state (not loaded, loading, failed, no
+  data). A streamed source's spans follow its index's own readiness,
+  split at every indexed kernel's start and end (`ArchiveIndex.boundaries`),
+  so a file inside one union window still shows. A composite trajectory
+  answers with its active arc's reason, and a dependency names the body in
+  the placement chain that fails. A rotation shown in its fallback frame
+  says so in the band and the readout. A C-kernel that lands on its own
+  refreshes the rows. The row reads "Data coverage" then its body, with a
+  Tracked tag before the name of a tracked-entity row; readouts are quieter
+  than names, exceptional states emphasized. Its details say which time they
+  answer for (the pointer's or the playhead's). Rows asking about the same
+  body at the same time share one exact read (`ExactCache`).
   The readout at the inspected time comes from the universe's own
   availability answer (`stateAvailability`), not from geometry sampling;
   click it for the per-channel detail and declared provenance ("source not
