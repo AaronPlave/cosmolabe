@@ -111,6 +111,7 @@ import { BloomEffect, type BloomConfig } from './BloomEffect.js';
 import type { RendererPlugin } from './plugins/RendererPlugin.js';
 import type { RendererContext } from './plugins/RendererContext.js';
 import type { BodyVisualizer } from './plugins/BodyVisualizer.js';
+import { bodyFocusPixels, detectorFocusPixels } from './observation-focus.js';
 import { ObservationsVisualizer, type ObservationSelection } from './plugins/ObservationsVisualizer.js';
 import type { AttachedVisual, AttachOptions } from './plugins/AttachedVisual.js';
 import type { RendererEventMap } from './events/RendererEventMap.js';
@@ -672,17 +673,19 @@ export class UniverseRenderer {
     const radii = body.body.radii;
     if (projection?.pose.frame === body.bodyFixedFrame && (source === 'dsk' || body.body.geometryType === 'Globe' && radii)) {
       const reference = source === 'ellipsoid' && radii ? new ReferenceEllipsoidSurface(target, body.bodyFixedFrame, radii) : null;
-      const { widthPx, heightPx } = projection.camera;
-      const points: Vec3[] = [];
-      // Use the registered detector centre and edges, including edge midpoints
-      // when corners miss the limb. All rays share the frozen acquisition pose.
-      for (const [x, y] of [[.5, .5], [0, 0], [.5, 0], [1, 0], [1, .5], [1, 1], [.5, 1], [0, 1], [0, .5]]) {
-        const { originKm: [xKm, yKm, zKm], direction } = pixelRayInTarget(projection, x * widthPx, y * heightPx);
+      const registeredProjection = projection;
+      const intercepts = (pixels: [number, number][]) => pixels.flatMap(([x, y]): Vec3[] => {
+        const { originKm: [xKm, yKm, zKm], direction } = pixelRayInTarget(registeredProjection, x, y);
         const ray = { origin: { xKm, yKm, zKm }, direction, nearKm: 0, farKm: Math.hypot(xKm, yKm, zKm) * 2 };
         const options = { maxMeshErrorKm: 0.001 };
         const hit = reference ? reference.intersectRay(ray, options) : body.intersectDskRay(ray, options);
-        if (hit?.kind === 'hit') points.push([hit.position.xKm, hit.position.yKm, hit.position.zKm]);
-      }
+        return hit?.kind === 'hit' ? [[hit.position.xKm, hit.position.yKm, hit.position.zKm]] : [];
+      });
+      // Use the registered detector centre and edges, including edge midpoints
+      // when corners miss the limb. All rays share the frozen acquisition pose.
+      let points = intercepts(detectorFocusPixels(projection));
+      // A whole body can sit between them.
+      if (points.length < 2 && radii) points = intercepts(bodyFocusPixels(projection, Math.max(...radii)));
       const focus = points.length > 1 ? extent(points[0], points, source) : null;
       if (focus) {
         this.observationImageFocus.set(selection, focus);

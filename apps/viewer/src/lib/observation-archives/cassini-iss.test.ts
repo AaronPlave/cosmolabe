@@ -180,7 +180,7 @@ describe('Cassini archive projection eligibility', () => {
       const outside = refinedSetup(() => Response.json(source), false);
       const details = await outside.provider.inspect(enceladus, signal);
       expect(outside.pools).toHaveLength(1);
-      expect(details.registration?.[1]).toMatch(/^Pointing: reconstructed Cassini attitude, not ground-controlled; close-range images can be offset by tens of pixels or more\.$/);
+      expect(details.registration?.[1]).toMatch(/^Pointing: reconstructed Cassini attitude, not ground-controlled; images can be offset by tens of pixels, much of the width of a small or distant body\.$/);
       const { observation } = await outside.provider.load!(enceladus, details, signal);
       expect(observation.groups[0]?.image?.acquisition).toMatchObject({ cameraToTarget: [1, 0, 0, 0] });
     });

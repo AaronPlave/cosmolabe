@@ -85,7 +85,7 @@ function registrationNotes(target: string, surface: RegistrationSurface, refined
   return [
     'Detector: USGS ISS calibration (focal length, lens distortion).',
     refined ? `Pointing: bundle-adjusted (${refined}), solved from its published kernels. Its body frame is taken as the scene’s; their rotation models differ by up to 0.4°.`
-      : `Pointing: reconstructed Cassini attitude, not ground-controlled; close-range images can be offset by tens of pixels or more.${
+      : `Pointing: reconstructed Cassini attitude, not ground-controlled; images can be offset by tens of pixels, much of the width of a small or distant body.${
         refinedFailure ? ` Refined pointing could not be loaded (${refinedFailure}).` : ''}`,
     surface.kind === 'shape' ? `Surface: ${target} shape model${surface.source ? ` (${surface.source})` : ''}; terrain finer than its resolution is not modelled.`
       : surface.kind === 'relief' ? `Surface: ${target} relief at kilometre scale; finer terrain is not modelled.`
