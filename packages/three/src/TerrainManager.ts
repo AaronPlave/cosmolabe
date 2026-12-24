@@ -30,7 +30,7 @@ import { directionToCubeFace, type CubeFace } from './surface/CubeSphere.js';
 import { fetchWithRetry, fetchCompleteResponse } from './fetchWithRetry.js';
 import { dayNumber, parseTimeExtent, resolveImageryTime, ImageryTimeFollower, type ImageryAvailability, type ImageryLayerTime, type ImageryTemporalConfig, type ImageryTimePolicy, type ResolvedImageryTime } from './ImageryTime.js';
 import { linkedSamplerUnits, materialTextureUnits, planTerrainTextures, WEBGL2_MIN_TEXTURE_UNITS, type TerrainTextureLimit, type TerrainTexturePlan } from './TerrainTextureBudget.js';
-import { SOLAR_SHADOW_SAMPLERS, SolarShadowClipmap, SolarShadowTextureSizeError, injectSolarShadowIntoShader, type ClipmapLevelConfig, type ClipmapSource, type SolarShadowConfig, type SolarShadowFrame, type SolarShadowQuality, type SolarShadowStatus, type SolarShadowDebugMode, type SolarShadowUniforms } from './SolarShadowClipmap.js';
+import { SOLAR_SHADOW_SAMPLERS, SolarShadowClipmap, SolarShadowTextureSizeError, injectSolarShadowIntoShader, bindSolarShadowUniforms, type ClipmapLevelConfig, type ClipmapSource, type SolarShadowConfig, type SolarShadowFrame, type SolarShadowQuality, type SolarShadowStatus, type SolarShadowDebugMode, type SolarShadowUniforms } from './SolarShadowClipmap.js';
 import { CUBE_IMAGERY_SAMPLERS, CubeImageryLayer, type CubeImageryConfig, type CubeImageryStats } from './CubeImageryLayer.js';
 import { needsNearSurfaceDetail, radialCellRadius, radialCubeCoordinates, renderedCubeRadius, type NearSurfaceDetail } from './surface/CubeNavigation.js';
 
@@ -1096,31 +1096,45 @@ export class TerrainManager {
     granted &&= this.solarShadow !== null;
     this.baseOverBudget = baseOver;
     const featureKey = this.tileFeatureKey();
-    if (granted !== this.solarShadowGranted || featureKey !== this.compiledFeatureKey) {
+    const bound = this.boundTileUniforms;
+    const rebind = bound[0] !== this.shadowUniforms || bound[1] !== this.aerialPerspectiveUniforms || bound[2] !== this.solarMaterialUniforms;
+    if (rebind || granted !== this.solarShadowGranted || featureKey !== this.compiledFeatureKey) {
       // A grant change, or a feature attached, replaced or changed later (a ring map arriving, say): loaded tiles
       // recompile with what they hold now, and the program key says so.
       this.compiledFeatureKey = featureKey;
+      this.boundTileUniforms = [this.shadowUniforms, this.aerialPerspectiveUniforms, this.solarMaterialUniforms];
       if (granted !== this.solarShadowGranted) {
         this.solarShadowGranted = granted;
         this.setSolarShadowActive();
       }
-      this.refreshTileMaterials();
+      this.refreshTileMaterials(rebind);
     }
     this.trimOverlays();
   }
   /** The feature key loaded tile programs were last told to compile with. */
   private compiledFeatureKey: string | null = null;
+  /** The feature uniform objects loaded tile programs were bound to: eclipse shadows, aerial perspective, #205 shadows. */
+  private boundTileUniforms: [unknown, unknown, unknown] = [null, null, undefined];
   /** The tile program's base alone is over the device's units: the stream counts as failed (`hasStreamFailed`). */
   private baseOverBudget = false;
 
   /**
    * Recompile every material of the loaded tiles (its shader chain reads the current features): those customized here
    * and the copies cube imagery makes of them, which share their hooks.
+   *
+   * three.js keeps each material's programs by key and, on returning to a key it has compiled, reuses that program with
+   * the uniforms of whichever variant compiled last, without running `onBeforeCompile`. Every variant therefore binds
+   * the same feature uniform objects, injected or not (`bindSolarShadowUniforms`), which keeps such a return correct.
+   * When those objects are replaced (`release`), the cached programs would keep the old ones: the materials release
+   * their programs (`dispose`, after which three.js sets them up afresh on their next draw) and compile with the new.
    */
-  private refreshTileMaterials(): void {
+  private refreshTileMaterials(release = false): void {
     for (const scene of this.residentModels) scene.traverse((child) => {
       if (!isMesh(child) || !child.material) return;
-      for (const mat of Array.isArray(child.material) ? child.material : [child.material]) mat.needsUpdate = true;
+      for (const mat of Array.isArray(child.material) ? child.material : [child.material]) {
+        if (release) mat.dispose();
+        mat.needsUpdate = true;
+      }
     });
   }
 
@@ -1268,7 +1282,7 @@ export class TerrainManager {
   private shadowUniforms: ShadowUniforms | null = null;
   private aerialPerspectiveUniforms: AerialPerspectiveUniforms | null = null;
   /** Global equirectangular normal map derived from heightmap. Applied per-tile with UV transforms. */
-  private normalMap: THREE.CanvasTexture | null = null;
+  private normalMap: THREE.Texture | null = null;
   private debugPlugin: DebugTilesPlugin | null = null;
   private debugMode: TerrainDebugMode = 'none';
   private showBounds = false;
@@ -3664,13 +3678,9 @@ export class TerrainManager {
         i.src = url;
       });
 
-      this.normalMap = this.generateNormalMap(img, strength);
-      console.log(`[Cosmolabe] Generated terrain normal map from heightmap (${this.normalMap.image.width}x${this.normalMap.image.height})`);
-
-      // Retroactively apply to tiles that loaded before the normal map was ready
-      this.tiles.forEachLoadedModel((scene: THREE.Object3D, tile: any) => {
-        this.applyNormalMap(scene, tile);
-      });
+      const normalMap = this.generateNormalMap(img, strength);
+      console.log(`[Cosmolabe] Generated terrain normal map from heightmap (${normalMap.image.width}x${normalMap.image.height})`);
+      this.attachNormalMap(normalMap);
     } catch (e) {
       console.warn('[Cosmolabe] Failed to load terrain normal map source:', e);
     }
@@ -3757,15 +3767,12 @@ export class TerrainManager {
 
   /** Enable eclipse shadow receiving on all current and future terrain tiles. */
   enableShadowReceiving(uniforms: ShadowUniforms): void {
-    // New uniform objects under the same program key: loaded tiles must recompile to bind them.
-    if (uniforms !== this.shadowUniforms) this.compiledFeatureKey = null;
-    this.shadowUniforms = uniforms;
+    this.shadowUniforms = uniforms; // new objects under the same key are rebound (`reconcileTextureBudget`)
     this.reconcileTextureBudget();
   }
 
   /** Enable aerial-perspective compositing on all current and future terrain tiles. */
   enableAerialPerspective(uniforms: AerialPerspectiveUniforms): void {
-    if (uniforms !== this.aerialPerspectiveUniforms) this.compiledFeatureKey = null;
     this.aerialPerspectiveUniforms = uniforms;
     this.reconcileTextureBudget();
   }
@@ -3880,6 +3887,7 @@ export class TerrainManager {
           // #205 shadows only while the texture budget grants them and this program has room (#428).
           const solar = this.tileSolarUniforms(mat);
           if (solar) injectSolarShadowIntoShader(shader, solar);
+          else if (this.solarMaterialUniforms) bindSolarShadowUniforms(shader, this.solarMaterialUniforms);
           if (su) injectShadowIntoShader(shader, su);
           if (apu) injectAerialPerspectiveIntoShader(shader, apu as unknown as Record<string, { value: unknown }>);
         };
@@ -3937,6 +3945,7 @@ export class TerrainManager {
           const su = this.shadowUniforms, apu = this.aerialPerspectiveUniforms;
           const solar = this.tileSolarUniforms(mat);
           if (solar) injectSolarShadowIntoShader(shader, solar);
+          else if (this.solarMaterialUniforms) bindSolarShadowUniforms(shader, this.solarMaterialUniforms);
           if (su) injectShadowIntoShader(shader, su);
           if (apu) injectAerialPerspectiveIntoShader(shader, apu as unknown as Record<string, { value: unknown }>);
         };
@@ -4073,6 +4082,19 @@ export class TerrainManager {
    * Uses the tile's bounding volume region (EPSG:4326 radians) to compute the
    * transform from tile-local UVs to global equirectangular coordinates.
    */
+  /**
+   * Give tiles already loaded the normal map, then budget it before they draw again (#428): a tile already at the limit
+   * (a richer variant beside a full overlay stack) gains a sampler, so overlays make room now, not a frame late.
+   */
+  private attachNormalMap(normalMap: THREE.Texture): void {
+    this.normalMap = normalMap;
+    this.tiles.forEachLoadedModel((scene: THREE.Object3D, tile: any) => {
+      this.applyNormalMap(scene, tile);
+    });
+    this.tileVariantsDirty = true;
+    this.reconcileTextureBudget();
+  }
+
   private applyNormalMap(scene: THREE.Object3D, tile: any): void {
     if (!this.normalMap) return;
 

@@ -14,6 +14,9 @@
  *  (4) a late feature (a ring map) recompiles loaded tiles without shadows, within the limit, and they come back when it
  *      goes;
  *  (5) a tile variant with more maps than the estimate compiles without shadows and lowers the plan for the others;
+ *  (7)(8) feature transitions, drawn: shadows on, off and on again restore the first pixels (three.js returns to the
+ *      cached shadowed program), and aerial perspective replaced by new uniform objects under the same program key
+ *      changes the picture as the new values say;
  *  (6) streamed end to end: a quantized-mesh terrain with ten imagery layers through the real ImageOverlayPlugin, on a
  *      limit that fits plain tiles, their shadows (or none) and all ten exactly. Richer tiles then stream in: the overlays
  *      they leave no room for are switched off before they compile, shadows stay, and no program linked at any point,
@@ -119,6 +122,8 @@ try {
         return mesh;
       };
       const draw = () => { renderer.setRenderTarget(target); renderer.render(scene, camera); renderer.setRenderTarget(null); };
+      // The centre pixel of the last draw (the tile fills the view's centre), as 0..255 RGB.
+      const sample = () => { const px = new Uint8Array(4); renderer.readRenderTargetPixels(target, 16, 16, 1, 1, px); return [px[0], px[1], px[2]]; };
       const read = (mesh) => {
         const program = renderer.properties.get(mesh.material).currentProgram?.program;
         const linked = program ? linkedSamplerUnits(gl, program) : null;
@@ -126,11 +131,11 @@ try {
         const shadow = linked.names.filter(n => n.startsWith('uSs')).length;
         return { linked: true, units: linked.units, base: linked.units - shadow, shadow, names: linked.names };
       };
-      return { tm, tile, draw, read };
+      return { tm, tile, draw, read, sample };
     };
     const snapshot = (t, mesh) => ({ ...t.read(mesh), budget: t.tm.baseTextureUnits, limit: t.tm.solarShadowLimit, mode: t.tm.solarShadowMode });
 
-    const out = { gpuUnits, variants: [], constrained: null, late: [], ringInPlace: [], lateAtmosphere: [], rich: null };
+    const out = { gpuUnits, variants: [], constrained: null, late: [], ringInPlace: [], lateAtmosphere: [], rich: null, shadowCycle: [], apReplaced: [] };
     // (1)(2) Variants on the GPU's own limit.
     const variants = {
       plain: () => {},
@@ -193,6 +198,32 @@ try {
       t.tm.enableAerialPerspective(atmosphere());
       t.draw();
       out.lateAtmosphere.push({ step: 'attached', ...snapshot(t, mesh) });
+    }
+    // (7) Shadows on, off, on, drawn: three.js returns to the material's cached shadowed program on the way back, with
+    // the uniforms of the variant compiled last. Debug view 5 shades by the shadow's own uniforms (gray from the Sun's
+    // angle alone, no terrain data needed), so the restored pixel equals the first only if they are bound.
+    {
+      const t = make(gpuUnits);
+      const mesh = t.tile();
+      const showShadow = () => { const u = t.tm.solarMaterialUniforms; u.enabled.value = 1; u.debug.value = 5; };
+      for (const [step, mode] of [['on', null], ['off', 'off'], ['on again', null]]) {
+        t.tm.applySolarShadowMode(mode);
+        if (mode === null) showShadow();
+        t.draw();
+        out.shadowCycle.push({ step, pixel: t.sample(), ...snapshot(t, mesh) });
+      }
+    }
+    // (8) Aerial perspective replaced by new uniform objects under the same program key: one with the Sun's direct
+    // light weighted 0, then one with it at 1 again. The pixel follows only if the new objects are bound.
+    {
+      const sunWeighted = (w) => { const u = atmosphere(); u.uAPLightingTerms.value.set(w, 1); return u; };
+      const t = make(gpuUnits, tm => tm.enableAerialPerspective(sunWeighted(1)));
+      const mesh = t.tile();
+      for (const [step, w] of [['sun 1', 1], ['sun 0, new objects', 0], ['sun 1, new objects', 1]]) {
+        if (step !== 'sun 1') t.tm.enableAerialPerspective(sunWeighted(w));
+        t.draw();
+        out.apReplaced.push({ step, pixel: t.sample(), key: mesh.material.customProgramCacheKey(), ...snapshot(t, mesh) });
+      }
     }
     // (5) A variant with two more maps than the plain tile, on a limit that fits plain tiles with shadows exactly.
     {
@@ -351,6 +382,16 @@ try {
   assert.ok(noAtm.linked && !hasAtlas(noAtm) && withAtm.linked && hasAtlas(withAtm) && withAtm.shadow === 3,
     `aerial perspective attached late: ${JSON.stringify(result.lateAtmosphere)}`);
   assert.equal(withAtm.base - noAtm.base, 1, 'late aerial perspective adds its atlas to tiles already loaded');
+  const near = (a, b, tol) => a.every((v, i) => Math.abs(v - b[i]) <= tol);
+  const [sOn, sOff, sAgain] = result.shadowCycle;
+  for (const v of result.shadowCycle) assert.ok(v.linked, `shadow cycle, ${v.step}: did not link`);
+  assert.deepEqual(result.shadowCycle.map(v => v.shadow), [3, 0, 3], 'shadow cycle: the shadow samplers come and go with the grant');
+  assert.ok(!near(sOn.pixel, sOff.pixel, 8), `shadow cycle: the shadow's debug view should change the pixel (${sOn.pixel} vs ${sOff.pixel})`);
+  assert.ok(near(sAgain.pixel, sOn.pixel, 2), `shadow cycle: shadows back on should draw as before (${sAgain.pixel} vs ${sOn.pixel})`);
+  const [ap1, ap0, apBack] = result.apReplaced;
+  assert.ok(ap1.key === ap0.key && ap0.key === apBack.key, 'aerial perspective replaced: the program key stays the same');
+  assert.ok(ap0.pixel[0] < ap1.pixel[0] - 8, `aerial perspective replaced: no direct Sun should darken the pixel (${ap1.pixel} → ${ap0.pixel})`);
+  assert.ok(near(apBack.pixel, ap1.pixel, 2), `aerial perspective replaced: the Sun back should draw as before (${apBack.pixel} vs ${ap1.pixel})`);
   const r = result.rich;
   assert.ok(r.before.linked && r.before.shadow === 3, `rich, plain tile first: ${JSON.stringify(r.before)}`);
   assert.ok(r.rich.linked && r.rich.shadow === 0 && r.rich.units <= r.limitUnits, `rich tile: ${JSON.stringify(r.rich)}`);

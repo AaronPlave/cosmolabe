@@ -1178,6 +1178,15 @@ function shaderUniforms(u: SolarShadowUniforms): Record<string, { value: unknown
   };
 }
 
+/**
+ * Put the shadow's uniforms in a program's uniforms without its code (#428): a tile variant compiled without shadows
+ * still carries the same uniform objects, so if three.js later returns to the cached shadowed program of that material
+ * (which keeps the uniforms of the variant compiled last), the shadow's samplers and values are still bound.
+ */
+export function bindSolarShadowUniforms(shader: { uniforms?: Record<string, unknown> }, u: SolarShadowUniforms): void {
+  if (shader.uniforms) Object.assign(shader.uniforms, shaderUniforms(u));
+}
+
 /** Apply Sun visibility to direct lighting and expose it to the separate baked-imagery gate. */
 export function injectSolarShadowIntoShader(
   shader: { fragmentShader: string; uniforms?: Record<string, unknown> },

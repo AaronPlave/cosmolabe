@@ -176,13 +176,55 @@ describe('TerrainManager texture budget (#428)', () => {
     expect([tm.baseTextureUnits, compile(material).key]).toEqual([4, plainKey]);
   });
 
-  it('recompiles loaded tiles for new uniforms under the same program key', () => {
+  it('releases loaded tiles\' programs for new uniforms under the same program key, and only then', () => {
     const tm = terrain(16);
-    tm.enableAerialPerspective(atmosphere());
+    const ap = atmosphere();
+    tm.enableAerialPerspective(ap);
     const material = loadTile(tm);
+    let released = 0;
+    material.addEventListener('dispose', () => released++);
+    ap.uRingMap.value = new THREE.Texture(); // same objects, new key: a recompile is enough
+    (tm as unknown as Internals).reconcileTextureBudget();
+    tm.applySolarShadowMode('off'); // the grant changes: same objects again
+    tm.applySolarShadowMode(null);
+    expect(released).toBe(0);
     const version = material.version;
-    tm.enableAerialPerspective(atmosphere());
+    tm.enableAerialPerspective(atmosphere({ ring: true })); // same key as now, new objects: cached programs must go
+    expect(released).toBe(1);
     expect(material.version).toBeGreaterThan(version);
+  });
+
+  it('binds the shadow uniforms in variants compiled without shadows, so a cached shadowed program keeps them', () => {
+    const tm = terrain(16);
+    const material = loadTile(tm);
+    tm.applySolarShadowMode('off');
+    const lib = THREE.ShaderLib.standard;
+    const shader = { uniforms: THREE.UniformsUtils.clone(lib.uniforms), vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader };
+    material.onBeforeCompile(shader as never, undefined as never);
+    expect(shader.fragmentShader).not.toContain('solarShadowVisibility');
+    const solar = (tm as unknown as { solarMaterialUniforms: { debug: unknown; heights: unknown } }).solarMaterialUniforms;
+    expect((shader.uniforms as Record<string, unknown>).uSsDebug).toBe(solar.debug);
+    expect((shader.uniforms as Record<string, unknown>).uSsHeights).toBe(solar.heights);
+  });
+
+  it('budgets a normal map that arrives after a richer tile, before the next draw, with a full overlay stack', () => {
+    // Shadows off, 8 units: imagery map, dfgLUT and the Sun's shadow map leave 5 for overlays.
+    const tm = terrain(8, false);
+    const t = () => new THREE.Texture();
+    // Its own map, roughness and metalness: 5 base units, room for 3 overlays.
+    const rich = loadTile(tm, new THREE.MeshStandardMaterial({ map: t(), roughnessMap: t(), metalnessMap: t() }));
+    const internals = tm as unknown as Internals & { activeOverlays: Map<string, object>; attachNormalMap(texture: THREE.Texture): void;
+      tiles: { forEachLoadedModel(cb: (scene: THREE.Object3D, tile: unknown) => void): void } };
+    for (const id of ['a', 'b', 'c']) internals.activeOverlays.set(id, {});
+    internals.reconcileTextureBudget();
+    expect([tm.baseTextureUnits, internals.activeOverlays.size]).toEqual([5, 3]); // exactly at the limit
+    internals.tiles.forEachLoadedModel = (cb) => {
+      for (const scene of internals.residentModels) cb(scene, { boundingVolume: { region: [0, 0, 0.1, 0.1, 0, 0] } });
+    };
+    internals.attachNormalMap(t());
+    expect((rich as THREE.MeshStandardMaterial).normalMap).not.toBeNull();
+    // No frame in between: one more sampler, one overlay fewer.
+    expect([tm.baseTextureUnits, internals.activeOverlays.size, [...internals.activeOverlays.keys()]]).toEqual([6, 2, ['a', 'b']]);
   });
 
   it('turns shadows on later, from the viewer, only when they fit', () => {
