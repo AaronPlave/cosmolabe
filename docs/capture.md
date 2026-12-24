@@ -133,7 +133,7 @@ User names, query strings and fragments are removed from every address, so signe
 - Bodies are drawn as meshes. A globe has 128 × 96 facets, so its limb is up to about 0.05 % of its radius inside the true one.
 - The same request repeats closely on the same machine. Other graphics hardware will not match pixel for pixel.
 - Pictures are at most 8192 px on a side, and no larger than the browser can draw.
-- Drawing on the CPU makes detailed ground slow, because terrain shadows and site meshes are prepared a little per frame. With SwiftShader, a low exposure over the shadowed Moon took 85 s and one inside the Dingo Gap mesh 178 s. Raise `--timeout` or `timeoutS` for these.
+- Drawing on the CPU makes detailed ground slow, because terrain shadows and site meshes are prepared a little per frame. With SwiftShader, a low exposure over the shadowed Moon took 85 s and one close above the Dingo Gap mesh 178 s. Raise `--timeout` or `timeoutS` for these.
 - Surface exploration and other cameras a view state cannot carry are not supported.
 
 ## Checks
