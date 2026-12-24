@@ -26,6 +26,10 @@ It needs Node 24. Set `CL_CHROMIUM` to use another Chromium than Playwright's. A
 | `--allow-missing imagery` | Accept a gap: `imagery`, `terrain` or `assets`. Repeatable |
 | `--overwrite` | Replace an existing picture and its JSON |
 
+| A scene | A synthetic exposure | A Cassini exposure of Titan |
+|---|---|---|
+| ![Earth and the Moon's orbit](images/capture/scene.webp) | ![Coloured spheres at known places](images/capture/exposure.webp) | ![Titan through the Cassini narrow-angle camera](images/capture/cassini.webp) |
+
 ## Catalogs
 
 A catalog is a file path or an `http(s)` address. Files are served to the browser on a private port of this machine for as long as the command runs. A catalog inside this repository can refer to anything in the repository, and managed data that is not here comes from its [published build](data-hosting.md), as in the development server (`DEV_DATA_MODE=local` turns that off). A catalog elsewhere can refer to files in its own directory and below. An address must allow cross-origin requests.
@@ -85,7 +89,7 @@ These are refused, never guessed: a missing position or attitude, a sensor that 
 
 ## When a picture is written
 
-By default everything the view needs must finish: catalog, kernels, models, textures, terrain at the catalog's target detail, and imagery. Bodies outside the picture do not count. If something fails, there is no picture. With `--allow-missing`, a gap of that kind is accepted once it has failed for good, or when time runs out. The result is then `degraded` and `missing` lists the gaps. Missing kernels are never accepted.
+By default everything the view needs must finish: catalog, kernels, models, textures, terrain at the catalog's target detail, and imagery. Bodies outside the picture, or smaller than a pixel in it, do not count. If something fails, there is no picture. With `--allow-missing`, a gap of that kind is accepted once it has failed for good, or when time runs out. The result is then `degraded` and `missing` lists the gaps. Missing kernels are never accepted.
 
 The picture is written to a temporary file and renamed, and the JSON is put in place last. **If the JSON is there, the picture is complete.**
 

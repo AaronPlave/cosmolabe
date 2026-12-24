@@ -118,7 +118,7 @@ export async function capture(request, { out, overwrite, signal, log: write, onP
     page.on('crash', () => stop.abort(new CaptureError('draw-failed', 'The browser page crashed.')));
     page.on('pageerror', err => log(`page error: ${err.message}`));
     page.on('console', message => {
-      if (['warning', 'error'].includes(message.type()) && !message.text().startsWith('[.WebGL')) log(`page: ${message.text()}`);
+      if (['warning', 'error'].includes(message.type()) && !message.text().startsWith('[.WebGL')) log(`page: ${message.text().split('\n')[0]}`);
     });
     watch = watchRemote(page, server);
     await until(page.exposeFunction('captureProgress', text => log(text)));
@@ -192,7 +192,8 @@ async function explain(err, { page, server, watch }) {
     const status = page.evaluate(() => globalThis.cosmolabeCapture.status()).catch(() => null);
     failure.missing = (await Promise.race([status, new Promise(done => setTimeout(done, 1000))]))?.missing ?? [];
   }
-  if (failure.code === 'unavailable' || failure.code === 'timed-out') {
+  // Files that were not served explain a missing asset, not a misspelt viewpoint.
+  if (failure.code === 'unavailable' && failure.missing.some(m => !['viewpoint', 'body', 'pose'].includes(m.kind)) || failure.code === 'timed-out') {
     const files = [...server?.missing ?? [], ...watch?.failed ?? []].slice(0, 20);
     failure.missing = [...failure.missing, ...files.map(([name, message]) => ({ kind: 'file', name, message }))];
   }

@@ -445,6 +445,15 @@ describe('scripts/capture.mjs', { concurrency: 2 }, () => {
       assert.ok(stdev > 2, `flat picture (${stdev})`);
     });
 
+    it('waits for streamed mission kernels at the requested time, not the viewpoint’s own', async () => {
+      // This viewpoint seeks to 2009-08-11 itself, while the kernels of the requested time are still loading.
+      for (const utc of ['2009-09-20T06:00:00.000Z', '1998-12-05T00:00:00.000Z']) {
+        const { sidecar } = await succeed(`kernels-${utc.slice(0, 4)}`, ['scene', '--catalog', 'apps/viewer/test-catalogs/cassini-mission.json', '--utc', utc,
+          '--viewpoint', 'Saturn equinox (2009-08-11)', '--size', '800x500', '--timeout', '120', '--allow-missing', 'assets']);
+        assert.equal(sidecar.epoch.actual.utc, utc);
+      }
+    });
+
     describe('imagery tiles from a slow server', { concurrency: 2 }, () => {
       let site;
       before(async () => { site = await tileSite(); });

@@ -15,10 +15,11 @@ import { ViewStateError, type ScriptCamera } from '@cosmolabe/control';
 import { sensorCameraPose, type UniverseRenderer } from '@cosmolabe/three';
 import type { CosmolabeViewer } from '../embed-api';
 import { mountCosmolabe } from '../embed';
-import { getLoadReport, setInitialAssetTimeout, streamedEpochStatus } from '../lib/loader';
+import { getLoadReport, getSpice, setInitialAssetTimeout, streamedEpochStatus } from '../lib/loader';
 import { restoreView } from '../lib/view-link';
+import { resolveEpoch } from '../lib/viewer-control';
 import type { ViewerViewState } from '../lib/view-state-url';
-import { etToUtcString, getRenderer } from '../lib/viewer-state.svelte';
+import { etToUtcString, getRenderer, setTime } from '../lib/viewer-state.svelte';
 import { bodyInView, sceneBodies, viewGaps, type GapKind, type ViewGap } from './view-readiness';
 
 type Time = { utc: string } | { et: number };
@@ -76,28 +77,26 @@ function refuseLoadProblems(): void {
 
 /** Pause the clock at the requested epoch, waiting for a streamed scene's kernels there. */
 async function seek(time: Time, deadline: number): Promise<void> {
-  const { control } = viewer;
-  control.setPlaying(false);
-  if (!control.setTime('utc' in time ? { kind: 'calendar', text: time.utc } : { kind: 'et', et: time.et })) {
-    throw new CaptureFailure('invalid-request', `The time ${JSON.stringify(time)} cannot be read.`);
-  }
-  const tc = scene().timeController;
-  et = tc.requestedEt;
+  const asked = resolveEpoch('utc' in time ? { kind: 'calendar', text: time.utc } : { kind: 'et', et: time.et }, getSpice());
+  if (asked === null) throw new CaptureFailure('invalid-request', `The time ${JSON.stringify(time)} cannot be read.`);
+  et = asked;
   for (;;) {
+    holdClock();
+    const { timeController: tc } = scene();
+    if (tc.requestedEt !== et) throw new CaptureFailure('unavailable', 'The scene cannot show the requested time.', [{ kind: 'epoch', name: String(et), message: `The clock stops at ET ${tc.requestedEt}.` }]);
     const status = streamedEpochStatus();
     if (status?.failed.length) {
       throw new CaptureFailure('unavailable', 'Kernels for the requested time could not be loaded.',
         status.failed.map(name => ({ kind: 'kernels', name, message: 'The kernel could not be loaded.' })));
     }
-    if (!status?.pending.length) break;
+    if (!status?.pending.length && atEpoch()) break;
     if (performance.now() > deadline) {
       throw new CaptureFailure('timed-out', 'Kernels for the requested time were still loading.',
-        status.pending.map(name => ({ kind: 'kernels', name, message: 'The kernel is still loading.' })));
+        (status?.pending ?? []).map(name => ({ kind: 'kernels', name, message: 'The kernel is still loading.' })));
     }
     await sleep(50);
   }
   scene().renderFrame();
-  if (tc.et !== et) throw new CaptureFailure('unavailable', 'The scene cannot show the requested time.', [{ kind: 'epoch', name: String(et), message: `The clock is at ET ${tc.et}.` }]);
 }
 
 function requireBody(name: string, kind: 'body' | 'pose' = 'body'): void {
@@ -217,13 +216,24 @@ async function prepare(next: CapturePlan) {
   return { et, utc: utcOf(et), loadMs, catalogs: [...getLoadReport().catalogs], ...placed };
 }
 
-const utcOf = (t: number) => `${etToUtcString(t, true).replace(' UTC', '').replace(' ', 'T')}Z`;
+/** SPICE's own conversion where a scene has it: the viewer's readout ignores the ±2 ms between TDB and TT. */
+const utcOf = (t: number) => {
+  const spice = getSpice();
+  if (spice) try { return `${spice.et2utc(t, 'ISOC', 3)}Z`; } catch { /* no leap seconds loaded */ }
+  return `${etToUtcString(t, true).replace(' UTC', '').replace(' ', 'T')}Z`;
+};
 
 /** Hold the clock where the request put it, whatever has moved it since. */
 function holdClock(): void {
   const tc = scene().timeController;
   if (tc.playing) tc.pause();
-  if (tc.et !== et) tc.setTime(et);
+  if (tc.requestedEt !== et) setTime(et);
+}
+
+/** Shown and asked for alike: while a streamed scene loads kernels it still shows the previous epoch. */
+function atEpoch(): boolean {
+  const tc = scene().timeController;
+  return tc.et === et && tc.requestedEt === et;
 }
 
 /**
@@ -298,7 +308,7 @@ async function draw() {
   const started = performance.now();
   holdClock();
   r.renderFrame();
-  if (r.timeController.et !== et) throw new CaptureFailure('draw-failed', 'The clock is not at the requested time.');
+  if (!atEpoch()) throw new CaptureFailure('draw-failed', 'The clock is not at the requested time.');
   if (r.renderer.getContext().isContextLost()) throw new CaptureFailure('draw-failed', 'The graphics context was lost.');
   const lapsed = viewGaps(r, plan.mode).filter(g => !accepted.some(a => a.kind === g.kind && a.name === g.name));
   if (lapsed.length) throw new CaptureFailure('draw-failed', `The view changed while it was drawn: ${lapsed[0].message}`, lapsed.map(plain));

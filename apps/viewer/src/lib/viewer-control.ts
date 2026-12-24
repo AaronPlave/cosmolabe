@@ -143,7 +143,7 @@ const availabilityOf = (a: StateAvailability): ScriptAvailability => ({
  * would silently move the scene there. `BottomBar`'s go-to-time field does the
  * lesser version of this today and lands on *today* when SPICE is absent.
  */
-function resolveEpoch(when: ScriptTime, spice: HeritageSpice | null): number | null {
+export function resolveEpoch(when: ScriptTime, spice: HeritageSpice | null): number | null {
   if (when.kind === 'et') return Number.isFinite(when.et) ? when.et : null;
   if (spice) {
     try {

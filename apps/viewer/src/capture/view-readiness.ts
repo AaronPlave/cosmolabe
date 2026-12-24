@@ -29,14 +29,15 @@ const frustum = new THREE.Frustum();
 const sphere = new THREE.Sphere();
 const projection = new THREE.Matrix4();
 
-/** Whether any of the body's bounding sphere is inside the main camera's view. */
+/** Whether the body's bounding sphere is inside the main camera's view and at least a pixel across. */
 export function bodyInView(renderer: UniverseRenderer, bm: BodyMesh): boolean {
   if (!bm.visible) return false;
   const { camera } = renderer;
   frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
   sphere.center.copy(bm.position);
   sphere.radius = Math.max(bm.displayRadius, bm.dskNavigationLimitKm) * renderer.scaleFactor;
-  return frustum.intersectsSphere(sphere);
+  const diameterPx = sphere.radius * camera.projectionMatrix.elements[5] * renderer.renderer.domElement.height / camera.position.distanceTo(bm.position);
+  return diameterPx >= 1 && frustum.intersectsSphere(sphere);
 }
 
 export function sceneBodies(renderer: UniverseRenderer): BodyMesh[] {
