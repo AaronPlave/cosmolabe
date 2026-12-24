@@ -18,6 +18,7 @@
   import { edits, setDrawTool } from '../lib/geographic-editing.svelte';
   import { cancelMeasurementPick } from '../lib/spatial-measurements.svelte';
   import { cancelAppearancePick } from '../lib/surface-appearance-pick.svelte';
+  import { cancelSitePick } from '../lib/site-picking.svelte';
   import { claimRegionPick, releaseRegionPick, type RegionPickMode } from '../lib/observation-region-pick';
   import { flyToBody, getRenderer, inspectObservationPhoto, setProbeActive, setTime, vs } from '../lib/viewer-state.svelte';
 
@@ -269,6 +270,7 @@
     stopPicking?.();
     if (edits.tool) setDrawTool(null);
     cancelAppearancePick();
+    cancelSitePick();
     setProbeActive(false);
     cancelMeasurementPick();
     const body = selectedTarget;

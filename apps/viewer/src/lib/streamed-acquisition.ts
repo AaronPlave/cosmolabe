@@ -101,7 +101,7 @@ export function streamedAcquisitionGeometry(
       const maxKernelBytes = plan.budgetBytes;
       // Only the CKs the instrument's frame chain needs (null: every CK).
       const structures = stream.structuresFor([query.request.acquisition.instrumentFrame, query.request.frame]);
-      const scope = plan.scope(window, structures ?? true, pool);
+      const scope = plan.scope(window, structures ? { structures: [...structures] } : true, pool);
       if (plan.sourcesFor(scope).reduce((bytes, k) => bytes + (typeof k !== 'string' && 'bytes' in k ? k.bytes ?? 0 : 0), 0) > maxKernelBytes) {
         throw new Error('The acquisition kernel set exceeds the historical geometry memory limit.');
       }

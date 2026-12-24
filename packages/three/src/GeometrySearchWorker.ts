@@ -412,6 +412,8 @@ export class GeometrySearchWorker {
 
       states: (target: string, observer: string, ets: readonly number[]) =>
         held(async () => (await delegate()).states(target, observer, ets)),
+      rotations: (from: string, to: string, ets: readonly number[]) =>
+        held(async () => (await delegate()).rotations(from, to, ets)),
       acquisition: query => held(async () => (await delegate()).acquisition(query)),
       stateTransform: (from, to, et) =>
         held(async () => (await delegate()).stateTransform(from, to, et)),

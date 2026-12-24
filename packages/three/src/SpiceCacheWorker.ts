@@ -91,6 +91,11 @@ export interface WorkerGeometrySearch {
    * numbers per epoch, NaN where the furnished kernels have no state.
    */
   states(target: string, observer: string, ets: readonly number[]): Promise<Float64Array>;
+  /**
+   * Row-major `from` → `to` rotations (SPICE `pxform`), nine numbers per
+   * epoch, NaN where the furnished kernels cannot orient the frame.
+   */
+  rotations(from: string, to: string, ets: readonly number[]): Promise<Float64Array>;
   /** Row-major 6×6 SPICE frame transform at a specified acquisition epoch. */
   acquisition(query: AcquisitionGeometryQuery): Promise<AcquisitionGeometryResult>;
   stateTransform(from: string, to: string, et: number): Promise<number[]>;
@@ -167,6 +172,8 @@ export class SpiceCacheWorker {
       this.readyResolve = resolve;
       this.readyReject = reject;
     });
+    // Disposal rejects a start nobody may be waiting on; that is not an error.
+    this.readyPromise.catch(() => {});
 
     this.worker.onmessage = (event) => this.handleMessage(event.data);
     this.worker.onerror = (event) => {
@@ -406,6 +413,8 @@ export class SpiceCacheWorker {
 
       states: async (target: string, observer: string, ets: readonly number[]) =>
         (await call('states', [target, observer, [...ets]])) as Float64Array,
+      rotations: async (from: string, to: string, ets: readonly number[]) =>
+        (await call('rotations', [from, to, [...ets]])) as Float64Array,
       acquisition: async query => (await call('acquisition', [query])) as AcquisitionGeometryResult,
       stateTransform: async (from, to, et) =>
         (await call('stateTransform', [from, to, et])) as number[],
@@ -462,6 +471,9 @@ export class SpiceCacheWorker {
     if (this.disposed) return;
     this.disposed = true;
     this.worker.terminate();
+    // A worker disposed while starting (a search cancelled before its worker
+    // was ready) must not leave whoever awaits its start waiting forever.
+    this.readyReject(new Error('Worker disposed'));
     for (const [, { reject }] of this.pendingRequests) {
       reject(new Error('Worker disposed'));
     }

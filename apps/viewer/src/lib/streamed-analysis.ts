@@ -26,11 +26,17 @@ import { KERNEL_WINDOW_PAD_SECONDS, kernelSetKey, type KernelWindow } from './ge
 import type { KernelManifest, ManifestKernel } from './kernel-residency';
 import { ckKernelWanted } from './frame-dependencies';
 
-/** Attitude a working set includes: none, every CK, or the CKs carrying these structures. */
-export type AttitudeScope = boolean | ReadonlySet<number>;
-const attitudeKey = (attitude: AttitudeScope) => typeof attitude === 'boolean' ? '' : `|ck:${[...attitude].sort((a, b) => a - b).join(',')}`;
 
 const MB = 1024 * 1024;
+
+/**
+ * Which attitude (CK) kernels a working set includes: none, all, or only
+ * those covering these structures (e.g. the CK a site's body-fixed frame is
+ * defined through, #471), so one frame's dependency does not bring in a whole
+ * mission's attitude history.
+ */
+export type AttitudeScope = boolean | { readonly structures: readonly number[] };
+const attitudeKey = (attitude: AttitudeScope) => typeof attitude === 'boolean' ? '' : `|ck:${[...attitude.structures].sort((a, b) => a - b).join(',')}`;
 
 export interface StreamedScope extends GeometrySearchScope {
   readonly window: KernelWindow;
@@ -65,7 +71,7 @@ export class StreamedAnalysisPlan {
 
   constructor(
     readonly manifest: KernelManifest,
-    private readonly manifestUrl: string,
+    readonly manifestUrl: string,
     opts: StreamedAnalysisOptions = {},
   ) {
     this.budgetBytes = opts.budgetBytes ?? 400 * MB;
@@ -78,7 +84,13 @@ export class StreamedAnalysisPlan {
     const end = window.end + this.pad;
     return this.manifest.kernels.filter((k) => {
       if (k.residency !== 'temporal') return true;
-      if (k.kind === 'CK' && (!attitude || (attitude !== true && !ckKernelWanted(k, attitude)))) return false;
+      if (k.kind === 'CK') {
+        if (!attitude || (attitude !== true && attitude.structures.length === 0)) return false;
+        // Per-structure windows (`ck`) say exactly which structures a CK holds; `structures` lists them.
+        // A CK that says neither could hold any of them.
+        if (attitude !== true && !ckKernelWanted(k, new Set(attitude.structures))) return false;
+        if (attitude !== true && k.structures && !k.structures.some((id) => attitude.structures.includes(id))) return false;
+      }
       return (k.coverage ?? []).some(([s, e]) => e >= start && s <= end);
     });
   }

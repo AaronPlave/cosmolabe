@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "license": "Apache-2.0",
-  "description": "Universe model \u2014 zero rendering dependencies. Catalog loader, trajectories (SPICE/TLE/Keplerian), rotations, frames, geometry calculator.",
+  "description": "Universe model — zero rendering dependencies. Catalog loader, trajectories (SPICE/TLE/Keplerian), rotations, frames, geometry calculator.",
   "author": "Aaron Plave",
   "homepage": "https://github.com/AaronPlave/cosmolabe#readme",
   "bugs": "https://github.com/AaronPlave/cosmolabe/issues",
@@ -53,6 +53,7 @@
   },
   "dependencies": {
     "@cosmolabe/interop": "*",
+    "geographiclib-geodesic": "^2.2.0",
     "polygon-clipping": "^0.15.7",
     "satellite.js": "^6.0.2"
   },

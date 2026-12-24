@@ -37,7 +37,13 @@ export interface ScriptProfileInfo {
   status: 'available' | 'partial' | 'unavailable' | 'missing-profile' | 'scene-reloaded';
   definition: ScriptProfileDefinition | null;
   resolved: ContinuousProfileConfiguration | null;
-  timeline: { present: boolean; traceVisible: boolean; window: { start: number; end: number }; samples: number; missing: number };
+  /**
+   * The native timeline row as last drawn. `missing` counts every null sample,
+   * including those still being computed (`pending`). `gaps` are runs of
+   * settled missing samples with a drawn sample on each side, by those two
+   * samples' epochs: where the trace breaks, not certified coverage intervals.
+   */
+  timeline: { present: boolean; traceVisible: boolean; window: { start: number; end: number }; samples: number; missing: number; pending: number; gaps: { start: number; end: number }[] };
   limitations: string[];
 }
 /** Exact evaluations of the existing display quantity; never interpolated. */
@@ -46,7 +52,14 @@ export interface ScriptProfileSampleRequest { start: number; end: number; count?
 export interface ScriptProfileData {
   scene: number | null;
   id: string;
-  status: ScriptProfileInfo['status'];
+  /** `unsupported`: this read cannot be made here at all; `unsupported` says why. */
+  status: ScriptProfileInfo['status'] | 'unsupported';
+  /**
+   * Why the read is unsupported, or null: `streamed-catalog` (direct reads
+   * are not made in a streamed catalog; the timeline samples in a worker) or
+   * `site-frame` (the profile's site frame does not turn with its body).
+   */
+  unsupported?: { reason: 'streamed-catalog' | 'site-frame'; message: string } | null;
   quantity: string | null;
   unit: string | null;
   bodies: ContinuousProfileConfiguration['bodies'] | null;
@@ -1131,6 +1144,13 @@ export interface ScriptEventResultPage {
   total: number; offset: number; nextOffset: number | null;
   items: { reference: ScriptEventReference; event: GeometryEvent }[];
   query: ScriptEventQueryInfo;
+  /**
+   * Whether the search that produced these results examined its whole
+   * window. `complete: false` lists the stretches it could not search (a
+   * coverage gap, a spent evaluation budget): the results are then only
+   * those in the searched stretches, however the search otherwise ended.
+   */
+  searched?: { complete: boolean; gaps: { code: string; message: string; window?: { start: number; end: number } }[] } | null;
 }
 export interface ScriptEventVisualization {
   presentation?: { tracked: string | null; reference: string | null; participants: { object: string; ndc: readonly number[]; inView: boolean; drawEnabled: boolean }[] };

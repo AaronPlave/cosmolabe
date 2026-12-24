@@ -45,6 +45,9 @@ export type {
   OccultationParams,
   OccultationState,
   PhaseAngleParams,
+  SiteClosestApproachParams,
+  SiteHorizonParams,
+  SiteRangeParams,
 } from './kinds/index.js';
 export {
   BUILTIN_EVENT_KINDS,
@@ -59,6 +62,10 @@ export {
   rangeExtremum,
   rangeMetric,
   registerBuiltinEventKinds,
+  siteClosestApproachKind,
+  siteHorizonKind,
+  siteRangeKind,
+  siteSurveyBudgetFault,
 } from './kinds/index.js';
 
 export type { EventSearchOptions } from './search.js';

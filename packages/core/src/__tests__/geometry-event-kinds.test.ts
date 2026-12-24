@@ -88,6 +88,9 @@ describe('built-in event kinds', () => {
       'angular-separation',
       'phase-angle',
       'trajectory-extremum',
+      'site-horizon',
+      'site-closest-approach',
+      'site-range',
     ]);
     expect(registry.get('closest-approach')?.label).toBe('Closest approach');
   });

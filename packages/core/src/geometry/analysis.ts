@@ -82,6 +82,12 @@ export interface ContinuousProfileConfiguration {
   abcorr?: string;
   /** Requested sample spacing in seconds, when the sampler supports it. */
   step?: EtSeconds;
+  /**
+   * The fixed surface site a site-relative quantity (`site-elevation`, #217)
+   * is measured from. Its local frame is the Point Probe's: reference-shape
+   * up, ENU, geometric target center.
+   */
+  site?: import('./surface-point.js').SurfacePointEndpoint;
 }
 
 export interface ConfiguredContinuousProfile extends ConfiguredAnalysisItemBase {
@@ -103,13 +109,15 @@ export interface ResolvedContinuousProfile extends ContinuousProfileConfiguratio
 export function resolveEventQuery<P>(
   item: ConfiguredEventQuery<P>,
   context: AnalysisContext,
+  /** The item's kind, when known: a kind with a fixed correction never inherits the context's. */
+  kind?: { readonly fixedAbcorr?: string },
 ): EventQuery<P> {
   return {
     ...item.query,
     id: item.id,
     bodies: { ...context.bodies, ...item.query.bodies },
     window: item.query.window ? { ...item.query.window } : { ...context.window },
-    abcorr: item.query.abcorr ?? context.reference.abcorr,
+    abcorr: item.query.abcorr ?? kind?.fixedAbcorr ?? context.reference.abcorr,
   };
 }
 
