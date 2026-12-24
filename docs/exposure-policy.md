@@ -87,7 +87,7 @@ There is no auto-exposure, smoothing or histogram.
 
 | Part | In `fixed-reference` |
 | --- | --- |
-| Sunlit surfaces, terrain, surface tiles, sunlit models | Sunlight, sky light and the ambient fill are dimmed by `(1 AU / d)²`, then exposed. |
+| Sunlit surfaces, terrain, sunlit models | Sunlight, sky light and the ambient fill are dimmed by `(1 AU / d)²`, then exposed. |
 | Sky and haze | The same factor, so the sky-to-ground ratio is unchanged. |
 | Rings and cloud shells | The same factor, on their whole sunlit colour. |
 | Eclipses, terrain and ring shadows | Fractions of the light, unaffected. |
@@ -97,7 +97,7 @@ There is no auto-exposure, smoothing or histogram.
 | Local lights added by a plugin | Follow the multiplier only. |
 | Sun disk, unresolved core | Radiance does not fall with distance, so only the multiplier applies. |
 | Stars | Physical flux (below). |
-| Annotations, as-is photographs | Unchanged. |
+| Annotations, as-is photographs, mission-site `surfaceTiles` | Unchanged. The site tiles are photogrammetry with its light baked in. |
 
 ### Stars
 
@@ -130,7 +130,7 @@ appear about 10 stops up. Sky brightness still fades stars by one scalar
 
 | Path | Light | Display |
 | --- | --- | --- |
-| Globes, terrain, DSK, surface tiles, models | Three.js materials in the scene unit | Shared response and dither |
+| Globes, terrain, DSK, models | Three.js materials in the scene unit | Shared response and dither |
 | `AerialPerspective` | Adds linear haze to transmitted surface light in the same shader | With its surface |
 | `AtmosphereMesh` | `2 / E` conversion at its body | Shared response and dither, blended as `src + dst × transmittance` |
 | `RingMesh` | Sunlit colour | Shared response and dither |
@@ -139,6 +139,7 @@ appear about 10 stops up. Sky brightness still fades stars by one scalar
 | `SunGlareEffect`, `BloomEffect` | Linear half-float sources | Shared response, added in display space (exception) |
 | `InstrumentView`, window or full screen | Same materials, renderer and exposure | Same response |
 | Lines, labels, grids, axes, contours, vectors, sprites, frustums, markers, coverage | Authored display colours | `toneMapped: false` |
+| Mission-site `surfaceTiles` | Baked photogrammetry under a full ambient light | `toneMapped: false`: no exposure, response or dither |
 | Photographs and rasters shown as-is | Source pixels | Kept apart from scene light, then composed over it |
 
 ## Exceptions and limits

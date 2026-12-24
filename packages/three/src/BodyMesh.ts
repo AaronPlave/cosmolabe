@@ -1856,13 +1856,13 @@ export class BodyMesh extends THREE.Object3D {
   }
   /** Sun fraction this body's terrain leaves a scene point (a vehicle), this frame; 1 without terrain shadows. */
   solarSunFractionAt(scenePos: THREE.Vector3): number { return this.terrainManager?.solarSunFractionAt(scenePos) ?? 1; }
-  /** Dim this body's (model's) sunlight by the fraction of the Sun terrain leaves it (#205). */
   /** Sunlight on this body relative to 1 AU, as drawn: see `solarIlluminance`. */
   setSolarIlluminance(value: number): void {
     this.shadowUniforms.uSolarIlluminance.value = value;
     if (this.dskTiles) this.dskTiles.solarIlluminance.value = value;
   }
 
+  /** Dim this body's (model's) sunlight by the fraction of the Sun terrain leaves it (#205). */
   setTerrainSunVisibility(fraction: number): void { this.shadowUniforms.uTerrainSunVisibility.value = fraction; }
   get hasSolarShadow(): boolean { return this.terrainManager?.hasSolarShadow ?? false; }
   get solarShadowStatus(): SolarShadowStatus | null { return this.terrainManager?.solarShadowStatus ?? null; }
