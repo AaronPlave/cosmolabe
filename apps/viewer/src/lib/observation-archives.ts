@@ -122,7 +122,7 @@ export function normalizeArchiveRecord(renderer: UniverseRenderer, listed: Archi
   const focus = input.coverage.kind === 'footprint' && radius
     ? footprintFocus(input.coverage.polygonLonLat, radius) : undefined;
   return {
-    ...input, sourceUrl: https(details.sourceUrl), projectionNote: details.availability?.projectionReason,
+    ...input, ...(sensor ? { sensor } : {}), sourceUrl: https(details.sourceUrl), projectionNote: details.availability?.projectionReason,
     coverage: focus && input.coverage.kind === 'footprint' ? { ...input.coverage, focus } : input.coverage,
     groups: [{ ...input.groups[0]!, recordId: record.id, intendedTarget: record.archiveTarget ?? target,
       ...(record.archiveTarget ? { archiveTarget: record.archiveTarget } : {}),

@@ -25,6 +25,12 @@ import { createHeritageSpice, kernelNameFromUrl, SpiceSearchCancelled, type Heri
 import cspiceWasmUrl from 'cspice-wasm/wasm/cspice.wasm?url';
 import { queryAcquisitionGeometry, type AcquisitionGeometryQuery } from '../acquisition-geometry.js';
 import { spiceAltitude } from '../spice-altitude.js';
+import { spiceAngle } from '../spice-angle.js';
+import type { AngleMeasurement, EventGeometryDependencies } from '@cosmolabe/core';
+// The coverage module alone, by its own entry: it imports nothing at runtime,
+// so the worker does not take on core's module graph to assess its kernels.
+import { assessEventCoverage } from '@cosmolabe/core/coverage';
+import { spiceCoverageSource } from '../spice-coverage-source.js';
 import { TrajectoryCache, type TrajectoryCacheConfig, type CoverageWindow } from '../TrajectoryCache.js';
 
 let spice: HeritageSpice | null = null;
@@ -51,9 +57,16 @@ const cancelled = new Set<string>();
 const MAX_REMEMBERED_CANCELLATIONS = 64;
 
 /** The geometry calls a `geometry` message may name. */
-type GeometryCall = 'gfdist' | 'gfsep' | 'gfoclt' | 'gfposc' | 'range' | 'altitude' | 'states' | 'stateTransform' | 'acquisition';
+type GeometryCall = 'gfdist' | 'gfsep' | 'gfpa' | 'gfoclt' | 'gfposc' | 'range' | 'altitude' | 'angle' | 'coverage' | 'states' | 'rotations' | 'stateTransform' | 'acquisition';
 
-const GEOMETRY_CALLS: readonly GeometryCall[] = ['gfdist', 'gfsep', 'gfoclt', 'gfposc', 'range', 'altitude', 'states', 'stateTransform', 'acquisition'];
+const GEOMETRY_CALLS: readonly GeometryCall[] = ['gfdist', 'gfsep', 'gfpa', 'gfoclt', 'gfposc', 'range', 'altitude', 'angle', 'coverage', 'states', 'rotations', 'stateTransform', 'acquisition'];
+
+/**
+ * SPICE errors that mean "the furnished kernels do not orient this frame at
+ * this epoch" (a PCK or CK gap, a frame chain with no data): a gap, reported
+ * as NaN. Anything else (an unknown frame, a malformed kernel) fails the batch.
+ */
+const ORIENTATION_GAPS = new Set(['SPICE(NOFRAMECONNECT)', 'SPICE(FRAMEDATANOTFOUND)', 'SPICE(PCKINSUFFDATA)', 'SPICE(CKINSUFFDATA)', 'SPICE(SPKINSUFFDATA)']);
 
 /** The adapter's own aberration-correction type, without importing cspice-wasm. */
 type Abcorr = Parameters<HeritageSpice['spkpos']>[3];
@@ -88,7 +101,12 @@ interface GeometryReportRequest {
  * single position lookup has no progress to report and nothing to interrupt.
  * `altitude` is its surface counterpart, `subpnt` against the target's
  * ellipsoid through the same `spiceAltitude` the main thread uses, and likewise
- * takes no report.
+ * takes no report. `angle` is the angular kinds' measurement, through the same
+ * `spiceAngle` (`phaseq`, or two `spkpos` directions). `coverage` assesses
+ * where this worker's own furnished kernels can evaluate a search's geometry,
+ * with the same coverage source the main thread uses on the playback pool: a
+ * streamed catalog's working set is separate from that pool, so only it can
+ * say what it covers.
  */
 function runGeometryCall(
   s: HeritageSpice,
@@ -104,6 +122,8 @@ function runGeometryCall(
       return s.gfdist(...(gfArgs as Parameters<HeritageSpice['gfdist']>));
     case 'gfsep':
       return s.gfsep(...(gfArgs as Parameters<HeritageSpice['gfsep']>));
+    case 'gfpa':
+      return s.gfpa(...(gfArgs as Parameters<HeritageSpice['gfpa']>));
     case 'gfoclt':
       return s.gfoclt(...(gfArgs as Parameters<HeritageSpice['gfoclt']>));
     case 'gfposc':
@@ -116,6 +136,12 @@ function runGeometryCall(
       const [target, abcorr, observer, et] = args as [string, string, string, number];
       return spiceAltitude(s, target, abcorr, observer, et);
     }
+    case 'angle': {
+      const [measurement, et] = args as [AngleMeasurement, number];
+      return spiceAngle(s, measurement, et);
+    }
+    case 'coverage':
+      return assessEventCoverage(args[0] as EventGeometryDependencies, spiceCoverageSource(s));
     case 'acquisition':
       return queryAcquisitionGeometry(s, args[0] as AcquisitionGeometryQuery);
     case 'stateTransform':
@@ -133,6 +159,21 @@ function runGeometryCall(
           // Missing ephemeris is a gap in an otherwise valid loaded scope.
           // Unexpected errors fail the batch so profiles can offer a retry.
           if (!(err instanceof Error && 'shortMessage' in err && err.shortMessage === 'SPICE(SPKINSUFFDATA)')) throw err;
+        }
+      }
+      return out;
+    }
+    case 'rotations': {
+      // Row-major `from` → `to` rotations (pxform), nine numbers per epoch;
+      // NaN where the furnished kernels cannot orient the frame (a gap).
+      const [from, to, ets] = args as [string, string, number[]];
+      const out = new Float64Array(ets.length * 9).fill(NaN);
+      for (let i = 0; i < ets.length; i++) {
+        try {
+          const m = s.pxform(from, to, ets[i]);
+          for (let j = 0; j < 9; j++) out[i * 9 + j] = m[j];
+        } catch (err) {
+          if (!(err instanceof Error && 'shortMessage' in err && ORIENTATION_GAPS.has(String((err as { shortMessage: unknown }).shortMessage)))) throw err;
         }
       }
       return out;

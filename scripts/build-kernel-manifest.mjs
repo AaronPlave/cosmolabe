@@ -45,6 +45,7 @@ import { parseArgs } from 'node:util';
 import { performance } from 'node:perf_hooks';
 import { createSpiceBindings } from 'cspice-wasm';
 import { loadCatalogFromUrl } from '@cosmolabe/core';
+import { readDaf } from './prepare-streamed-kernels.mjs';
 
 export const MANIFEST_SCHEMA = 'cosmolabe.kernel-manifest/1';
 
@@ -123,29 +124,39 @@ function kernelName(url) {
  * and unloaded on its own, so one file's coverage can never be answered from a
  * namesake.
  */
-export async function buildManifest(catalogPath, { baseline = [], measure = false, root } = {}) {
+export async function buildManifest(catalogPath, { root, ...options } = {}) {
   const entryUrl = pathToFileURL(resolve(catalogPath)).href;
   const graph = await loadCatalogFromUrl(entryUrl, async (url) => JSON.parse(readFileSync(fileURLToPath(url), 'utf8')));
   const base = root ?? resolve(fileURLToPath(entryUrl), '..');
+  return indexKernels(graph.kernels.map((k) => k.url), { ...options, base, catalog: relative(base, fileURLToPath(entryUrl)).split('\\').join('/') });
+}
 
+/** The manifest of an explicit kernel list: file URLs in furnish order, written relative to `base`. */
+/**
+ * `ckRefs`: record each CK structure's segment reference frames (`ck[].refs`), which the viewer's
+ * frame-dependency planning reads. Off only for a committed manifest built before they existed.
+ */
+export async function indexKernels(urls, { base, catalog, baseline = [], measure = false, ckRefs = true }) {
   const spice = await createSpiceBindings();
   const entries = [];
   const texts = new Map();
 
-  for (const [order, ref] of graph.kernels.entries()) {
-    const name = kernelName(ref.url);
-    const served = relative(base, fileURLToPath(ref.url)).split('\\').join('/');
-    const read = readKernel(ref.url);
+  for (const [order, url] of urls.entries()) {
+    const name = kernelName(url);
+    const served = relative(base, fileURLToPath(url)).split('\\').join('/');
+    const read = readKernel(url);
     if (!read) {
       console.warn(`[manifest] missing ${served}: recorded unindexed (eager)`);
       entries.push({ order, name, url: served, kind: kernelKind(new Uint8Array(0), name), residency: 'unindexed' });
       continue;
     }
     const kind = kernelKind(read.bytes, name);
+    const binary = kind === 'SPK' || kind === 'CK' || kind === 'BPCK' || kind === 'DSK';
     entries.push({
       order, name, url: served, kind,
       bytes: read.bytes.byteLength, transferBytes: read.transferBytes, sha256: sha256(read.bytes),
-      _bytes: read.bytes,
+      // Binaries are read again when indexed: a mission archive need not fit in memory at once.
+      ...(binary && !measure ? { _url: url } : { _bytes: read.bytes }),
     });
     if (TEXT_KINDS.has(`KPL/${kind}`) && kind !== 'MK') texts.set(name, Buffer.from(read.bytes).toString('latin1'));
   }
@@ -163,6 +174,7 @@ export async function buildManifest(catalogPath, { baseline = [], measure = fals
   const byName = new Map(entries.map((e) => [e.name, e]));
 
   for (const e of entries) {
+    if (e._url) e._bytes = readKernel(e._url).bytes;
     if (!e._bytes) continue;
     if (e.kind === 'SPK') {
       spice.furnsh(e.name, e._bytes);
@@ -186,10 +198,13 @@ export async function buildManifest(catalogPath, { baseline = [], measure = fals
       try {
         const ids = spice.ckObjects(e.name);
         const clocks = new Set();
+        // Each structure's segment reference frames: what its frame depends on (frame-dependencies.ts).
+        const refs = new Map();
+        if (ckRefs) for (const seg of readDaf(e._bytes).segments) refs.set(seg.ic[0], new Set([...(refs.get(seg.ic[0]) ?? []), seg.ic[1]]));
         e.ck = ids.map((id) => {
           const clock = ckClock.get(id) ?? Math.trunc(id / 1000);
           clocks.add(clock);
-          return { id, clock, windows: spice.ckCoverage(e.name, id, { level: 'INTERVAL', timeSystem: 'TDB' }) };
+          return { id, clock, ...(ckRefs && { refs: [...(refs.get(id) ?? [])].sort((a, b) => a - b) }), windows: spice.ckCoverage(e.name, id, { level: 'INTERVAL', timeSystem: 'TDB' }) };
         });
         e.coverage = mergeWindows(e.ck.flatMap((c) => c.windows));
         // The ET coverage is only as valid as the clock it was converted through.
@@ -205,6 +220,8 @@ export async function buildManifest(catalogPath, { baseline = [], measure = fals
         spice.unload(e.name);
       }
     }
+    // A mission archive's binaries need not all fit in memory at once.
+    if (!measure && (e.kind === 'SPK' || e.kind === 'CK' || e.kind === 'BPCK' || e.kind === 'DSK')) delete e._bytes;
   }
 
   // Residency classes.
@@ -221,10 +238,13 @@ export async function buildManifest(catalogPath, { baseline = [], measure = fals
 
   if (measure) await measureEager(entries);
 
-  for (const e of entries) delete e._bytes;
+  for (const e of entries) {
+    delete e._bytes;
+    delete e._url;
+  }
   return {
     schema: MANIFEST_SCHEMA,
-    catalog: relative(base, fileURLToPath(entryUrl)).split('\\').join('/'),
+    catalog,
     toolkit: spice.tkvrsn(),
     timeSystem: 'TDB seconds past J2000',
     kernels: entries,

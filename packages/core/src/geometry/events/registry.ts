@@ -18,6 +18,8 @@ export interface EventKindContext {
   /** Known source coverage for this query geometry, before search margins or clipping. */
   sourceCoverage?: readonly EtInterval[];
   trajectoryAnalysis?: (query: EventQuery) => Promise<import('@cosmolabe/interop').TrajectoryExtremaResponse>;
+  /** Surface-site geometry for `engine: 'site-analysis'` kinds (#217). */
+  siteAnalysis?: import('../site-geometry.js').SiteAnalysisHost;
   reportFault?(fault: EventSearchFault): void;
   provider: GeometryFinderProvider;
   /**
@@ -42,7 +44,7 @@ export interface EventKind<P = Record<string, unknown>> {
   resultNotice?: string;
   /** Numerical trajectories use the catalog/state/physical-surface service,
    * independent of SPICE GF kernel availability. */
-  engine?: 'trajectory-analysis';
+  engine?: 'trajectory-analysis' | 'site-analysis';
   /** Stable identifier used in `EventQuery.kind`. */
   kind: string;
   /** Human label for pickers and result grouping. */
@@ -80,11 +82,24 @@ export interface EventKind<P = Record<string, unknown>> {
   /** Default aberration correction, used when the query omits one. */
   defaultAbcorr?: string;
   /**
+   * The only aberration correction this kind computes with. A query that
+   * omits one resolves to it (never to an analysis context's reference), and
+   * a query that names another is rejected rather than run under a
+   * correction its provenance would misreport.
+   */
+  fixedAbcorr?: string;
+  /**
    * Kind-specific validation of `query.params`, beyond the shared checks the
    * search service already applies (known kind, required roles, sane window
    * and step). Return a fault to reject the query.
    */
   validate?(query: EventQuery<P>): EventSearchFault | undefined;
+  /**
+   * Checks that need the host's geometry, run after `validate` and before
+   * `run` (e.g. that a site's frame belongs to its body). Return a fault to
+   * reject the query; a throw is a provider error.
+   */
+  preflight?(query: ResolvedEventQuery<P>, ctx: EventKindContext): Promise<EventSearchFault | undefined>;
   /**
    * What the search's SPICE calculation reads: the observer→target states,
    * with their corrections, plus any body-fixed frames and radii. Declared so

@@ -31,7 +31,8 @@ apps/viewer/test-catalogs/kernels/codes_300ast_20100725.bsp
 apps/viewer/test-catalogs/kernels/mar099s.bsp
 apps/viewer/test-catalogs/kernels/jup348.bsp
 apps/viewer/test-catalogs/kernels/sat459.bsp
-apps/viewer/test-catalogs/kernels/europa-clipper/ref_trj_scpse.bsp
+apps/viewer/test-catalogs/kernels/europa-clipper/*.bsp
+apps/viewer/test-catalogs/kernels/europa-clipper/*.bc
 apps/viewer/test-catalogs/kernels/msl/mar099s.bsp
 apps/viewer/test-catalogs/kernels/psyche/
 apps/viewer/test-catalogs/kernels/voyager/
@@ -148,3 +149,7 @@ apps/viewer/test-catalogs/data/earth-bluemarble-cube/
 apps/viewer/.naif-cache/
 apps/viewer/.naif-prepared/
 apps/viewer/.naif-publication/
+apps/viewer/.naif-sources/
+
+# The full Europa Clipper stack as an eager catalog, made to compare against (#410)
+apps/viewer/test-catalogs/europa-clipper-eager.json

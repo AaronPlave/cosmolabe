@@ -737,6 +737,11 @@ export class ObservationProjectionLayer {
     this.renderSurfaces(renderer, camera, bodies, false, new THREE.Vector3(), true);
   }
 
+  /** The instrument's drape on mission-site tiles, in the tile pass (after `renderInstrument`), inside its viewport. */
+  renderInstrumentOverlay(renderer: THREE.WebGLRenderer, camera: THREE.Camera, bodies: Iterable<ProjectionSurfaceBody>, origin: THREE.Vector3): void {
+    this.renderSurfaces(renderer, camera, bodies, true, origin, true);
+  }
+
   private renderSurfaces(renderer: THREE.WebGLRenderer, camera: THREE.Camera, bodies: Iterable<ProjectionSurfaceBody>,
     overlays: boolean, origin: THREE.Vector3, instrument: boolean): void {
     if (!this.items.size) return;
@@ -759,7 +764,7 @@ export class ObservationProjectionLayer {
       list.push(item);
       wanted.set(bm, list);
     }
-    if (overlays) this.renderOverlay(renderer, camera, wanted, origin);
+    if (overlays) this.renderOverlay(renderer, camera, wanted, origin, instrument);
     else this.renderMain(renderer, camera, wanted, instrument);
   }
 
@@ -1066,7 +1071,8 @@ export class ObservationProjectionLayer {
   }
 
   /** Overlay pass: drape site tiles (camera-relative, scene origin `origin`) against the same maps. */
-  private renderOverlay(renderer: THREE.WebGLRenderer, camera: THREE.Camera, wanted: Map<ProjectionSurfaceBody, Item[]>, origin: THREE.Vector3): void {
+  private renderOverlay(renderer: THREE.WebGLRenderer, camera: THREE.Camera, wanted: Map<ProjectionSurfaceBody, Item[]>, origin: THREE.Vector3,
+    instrument = false): void {
     for (const [bm, items] of wanted) {
       if (bm.body.geometryType !== 'Globe') continue;
       const ready = items.filter(i => i.mapCurrent && this.usedThisFrame.has(i.entry.projection.id));
@@ -1083,8 +1089,8 @@ export class ObservationProjectionLayer {
         const { bodyToCamera4 } = poseMatrices(p);
         // Site tiles are double-sided display meshes of either winding; the shader orients normals itself.
         const mine = draws.filter(d => sphereInView(p, d.sphere, bodyToCamera4));
-        this.drawDrape(renderer, camera, item, mine, anchor, THREE.DoubleSide);
-        if (p.id === this.highlighted) outline = () => this.drawDrape(renderer, camera, item, mine, anchor, THREE.DoubleSide, false, true);
+        this.drawDrape(renderer, camera, item, mine, anchor, THREE.DoubleSide, false, false, instrument);
+        if (p.id === this.highlighted) outline = () => this.drawDrape(renderer, camera, item, mine, anchor, THREE.DoubleSide, false, true, instrument);
       }
       outline?.();
     }

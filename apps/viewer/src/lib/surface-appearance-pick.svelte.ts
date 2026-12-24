@@ -4,6 +4,7 @@ import { cancelMeasurementPick } from './spatial-measurements.svelte';
 import { applySurfaceAppearance } from './appearance-control';
 import { cancelRegionPick } from './observation-region-pick';
 import { resettable } from './session.svelte';
+import { cancelSitePick } from './site-picking.svelte';
 
 let owner: UniverseRenderer | null = null;
 excludeFromProbe(() => cancelAppearancePick());
@@ -19,6 +20,7 @@ resettable(appearancePick);
 export function startAppearancePick(bodyName: string, bound: 'minKm' | 'maxKm'): void {
   cancelAppearancePick();
   cancelRegionPick();
+  cancelSitePick();
   setProbeActive(false);
   cancelMeasurementPick();
   owner = getRenderer();

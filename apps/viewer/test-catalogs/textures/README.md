@@ -44,6 +44,7 @@ was a 1.1 MiB download and 230 MiB on the GPU).
 | `moon-displacement-16k.jpg` | 16384×8192 | JPG (grey) | 9.4 | 683 | NASA SVS CGI Moon Kit (2019) `ldem_64`, from EXIF | **nothing** (LFS object kept alive only by this tree) |
 | `moon-displacement-2k.jpg` | 2048×1024 | JPG (grey) | 0.3 | 11 | NASA SVS CGI Moon Kit (2019) `ldem_64`, from EXIF | base/earth-system, lro-moon, moonfall-shackleton |
 | `moon-normal-16k.jpg` | 16384×8192 | JPG | 5.3 | 683 | unknown | base/earth-system, lro-moon, moonfall-shackleton |
+| `moon-normal-4k.jpg` | 4096×2048 | JPG | 0.6 | 43 | `moon-normal-16k.jpg` averaged over 4×4 blocks as unit vectors and renormalized (#88) | constrained-device variant (`textureVariants`) in base/earth-system, lro-moon, moonfall-shackleton |
 | `neptune.jpg` | 1024×512 | JPG | 0.01 | 3 | Cosmographia `data/textures/neptune.jpg` | base/neptune-system, voyagers |
 | `oberon.dds` | 2048×1024 | DXT1 + 12 mips | 1.3 | 1 | Cosmographia `data/textures/oberon.dds`, rotated 180° ([Orientation](#orientation)) | base/uranus-system |
 | `pluto.jpg` | 4096×2048 | JPG | 1.4 | 43 | **USGS New Horizons global mosaic** + **PDS MVIC colour**, see [below](#plutojpg) | base/pluto-system |

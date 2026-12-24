@@ -19,9 +19,9 @@ describe('atmosphere planet frame', () => {
     const instrumentCamera = new THREE.PerspectiveCamera();
     let brightness = 0;
     const setSkyBrightness = vi.fn((value: number) => { brightness = value; });
-    const updateDskDisplay = vi.fn();
+    const beginSurfaceView = vi.fn(), endSurfaceView = vi.fn();
     const state = {
-      bodyMeshes: new Map([['Bennu', { updateDskDisplay }]]),
+      bodyMeshes: new Map([['Bennu', { beginSurfaceView, endSurfaceView }]]),
       camera, starField: { setSkyBrightness }, renderer: {}, scene: {},
       updateAtmospheres: vi.fn((observer: THREE.Camera) => observer === camera ? 0 : 0.8),
       instrumentView: { camera: instrumentCamera, render: vi.fn(() => {
@@ -33,7 +33,8 @@ describe('atmosphere planet frame', () => {
     if (throws) expect(() => draw.call(state)).toThrow('instrument draw failed');
     else draw.call(state);
     expect(state.updateAtmospheres.mock.calls).toEqual([[instrumentCamera], [camera, false]]);
-    expect(updateDskDisplay.mock.calls).toEqual([[instrumentCamera], [camera]]);
+    expect(beginSurfaceView.mock.calls).toEqual([[instrumentCamera]]);
+    expect(endSurfaceView.mock.calls).toEqual([[camera]]);
     expect(brightness).toBe(0);
     expect(setSkyBrightness).toHaveBeenLastCalledWith(0);
   });

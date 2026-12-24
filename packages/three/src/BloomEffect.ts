@@ -24,6 +24,13 @@ export interface BloomConfig {
   /** Luminance threshold below which fragments don't bloom. Default 0.5 — only the brightest
    *  parts of emissive objects glow, leaving the disk gradient visible. */
   threshold?: number;
+  /**
+   * Bloom target resolution as a fraction of the drawing buffer, in (0, 1].
+   * Default 1. Bloom is a blur, so a constrained device can render it at half
+   * resolution and composite it with linear filtering for a quarter of the
+   * half-float target memory (#88).
+   */
+  resolutionScale?: number;
 }
 
 /**
@@ -54,6 +61,8 @@ export class BloomEffect {
   private readonly forcedVisibleMeshes: THREE.Mesh[] = [];
   private readonly hiddenNonMesh: THREE.Object3D[] = [];
 
+  /** Composer size as a fraction of the drawing buffer. */
+  readonly resolutionScale: number;
   private readonly compositeScene: THREE.Scene;
   private readonly compositeCamera: THREE.OrthographicCamera;
   private readonly compositeMaterial: THREE.ShaderMaterial;
@@ -70,11 +79,14 @@ export class BloomEffect {
     this.renderer = renderer;
     this.scene = scene;
     this.enabled = config.enabled ?? true;
+    const scale = config.resolutionScale;
+    this.resolutionScale = typeof scale === 'number' && Number.isFinite(scale) && scale > 0 ? Math.min(1, scale) : 1;
 
     // The composer works in device pixels at ratio 1, sized from the renderer's
     // drawing buffer, so its targets always match the canvas it composites
     // onto — including a backing store fitted to the device-pixel box.
-    const { x: width, y: height } = renderer.getDrawingBufferSize(this.bufferSize);
+    renderer.getDrawingBufferSize(this.bufferSize);
+    const { width, height } = this.scaledSize(this.bufferSize.x, this.bufferSize.y);
     const renderTarget = new THREE.WebGLRenderTarget(width, height, {
       type: THREE.HalfFloatType,
       magFilter: THREE.LinearFilter,
@@ -140,7 +152,16 @@ export class BloomEffect {
     if (x === this.bufferSize.x && y === this.bufferSize.y) return;
     this.bufferSize.set(x, y);
     // Sizes both targets and every pass (the bloom mip chain) in device pixels.
-    this.bloomComposer.setSize(x, y);
+    const { width, height } = this.scaledSize(x, y);
+    this.bloomComposer.setSize(width, height);
+  }
+
+  /** The composer's size for a drawing buffer of this size. */
+  private scaledSize(x: number, y: number): { width: number; height: number } {
+    return {
+      width: Math.max(1, Math.round(x * this.resolutionScale)),
+      height: Math.max(1, Math.round(y * this.resolutionScale)),
+    };
   }
 
   setConfig(config: BloomConfig): void {

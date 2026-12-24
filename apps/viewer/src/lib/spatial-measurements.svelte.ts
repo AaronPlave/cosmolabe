@@ -8,6 +8,7 @@ import { Ruler, Crosshair, TriangleRight, Gauge, Axis3d } from 'lucide-svelte';
 import { openTool } from './shell.svelte';
 import type { UniverseRenderer } from '@cosmolabe/three';
 import { cancelAppearancePick } from './surface-appearance-pick.svelte';
+import { cancelSitePick } from './site-picking.svelte';
 import { cancelRegionPick } from './observation-region-pick';
 import { getCurrentRenderer, getUniverse } from './loader';
 import { excludeFromProbe, setProbeActive, vs, emit, onViewerEvent } from './viewer-state.svelte';
@@ -306,6 +307,7 @@ export function resetMeasurementDraft(preserveKind = false): void {
 }
 export function startMeasurementPick(slot: Slot, mode: 'object' | 'surface'): void {
   cancelAppearancePick();
+  cancelSitePick();
   cancelRegionPick();
   // One pointer mode at a time: an endpoint pick and the Point Probe would
   // both claim the next click.

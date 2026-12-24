@@ -118,6 +118,13 @@ export async function buildHostedCatalogs({ dist, baseUrl, datasets, strict = tr
       const [id, ds] = stream;
       if (!r.json.kernelStreaming?.manifest) throw new Error(`${rel}: missing kernelStreaming.manifest`);
       r.json.kernelStreaming.manifest = joinUrl(baseUrl, remotePrefix(ds) + COVERAGE_FILE);
+      const native = r.json.kernelStreaming.nativeArchive;
+      if (native) {
+        const mirror = ds.nativeArchiveMirror ?? native.mirror;
+        // Relative development proxies exist only in Vite.
+        if (/^https:\/\//.test(mirror)) native.mirror = mirror;
+        else delete r.json.kernelStreaming.nativeArchive;
+      }
       r.used.push(id);
       r.changed++;
     }

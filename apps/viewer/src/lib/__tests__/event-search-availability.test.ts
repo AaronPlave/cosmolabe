@@ -318,12 +318,10 @@ describe('the default window does not depend on role order', () => {
   });
 });
 
-describe('which demo catalogs cannot search at all', () => {
-  // Catalogs whose whole `require` graph declares no SPICE kernels: the finder
-  // refuses every search there. This is the catalog-level half of the policy
-  // only — a catalog with kernels can still carry bodies no SPK describes (Io
-  // in io-volcanos), and those are refused per body; see the real-kernel test
-  // in closest-approach-altitude.integration.test.ts.
+describe('which demo catalogs declare no SPICE source', () => {
+  // The finder needs eager kernels or a streamed kernel manifest. A catalog
+  // with either source can still contain bodies without SPK coverage, which
+  // the finder checks per body.
   const SPICE_FREE = [
     'arrokoth-dsk.json',
     'atmosphere-earth-dusk.json',
@@ -336,9 +334,6 @@ describe('which demo catalogs cannot search at all', () => {
     'atmosphere-mars.json',
     'atmosphere-saturn-shadow.json',
     'atmosphere-titan.json',
-    // Streams its kernels with the clock (#440): the catalog itself furnishes
-    // none, and a streamed scene starts no event-search worker.
-    'cassini-mission.json',
     'earth-gibs-daily.json',
     'earth-moon.json',
     'geographic-vectors-earth-countries.json',
@@ -359,7 +354,7 @@ describe('which demo catalogs cannot search at all', () => {
     'planetary-places.json',
   ];
 
-  it('is exactly the catalogs that furnish no kernels', async () => {
+  it('audits catalogs with neither eager kernels nor kernel streaming', async () => {
     const dir = new URL('../../../test-catalogs/', import.meta.url);
     const fetchJson = async (url: string) => JSON.parse(readFileSync(new URL(url), 'utf8'));
     const free: string[] = [];
@@ -369,7 +364,8 @@ describe('which demo catalogs cannot search at all', () => {
     // `*.kernels.json` are kernel manifests (#440), not catalogs.
     for (const name of tracked.trim().split('\n').filter(f => !f.includes('/') && !manifests.has(f) && !f.endsWith('.kernels.json')).sort()) {
       const graph = await loadCatalogFromUrl(new URL(name, dir).href, fetchJson);
-      if (graph.kernels.length === 0) free.push(name);
+      const entry = graph.catalogs.at(-1)?.json;
+      if (graph.kernels.length === 0 && !(entry && 'kernelStreaming' in entry)) free.push(name);
     }
     expect(free).toEqual(SPICE_FREE);
   });

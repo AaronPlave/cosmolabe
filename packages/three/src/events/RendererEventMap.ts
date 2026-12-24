@@ -57,4 +57,24 @@ export interface RendererEventMap extends UniverseEventMap {
    *  loaded or failed. This, not the constructor returning, is when the scene
    *  looks like itself. Assets that stream in later are not part of it. */
   'assets:ready': InitialAssetsSummary;
+  /**
+   * A large resource came or went after construction: a globe map decoded and
+   * uploaded, refused for its size, failed or released (#88). For diagnostics
+   * on constrained devices; `bytes` is an estimate of GPU residency (RGBA8 with
+   * mipmaps, or the compressed payload), not a measurement.
+   */
+  'resource:activity': ResourceActivity;
+}
+
+/** One entry of `resource:activity`. */
+export interface ResourceActivity {
+  kind: 'globe-map';
+  body: string;
+  role: string;
+  phase: 'uploaded' | 'refused' | 'failed' | 'released';
+  url?: string;
+  width?: number;
+  height?: number;
+  bytes?: number;
+  reason?: string;
 }

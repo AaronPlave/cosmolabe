@@ -20,29 +20,37 @@ import { serveStore, tmp, writeCubeProducts, writePyramid, writeKernels } from '
 const ORIGIN = 'https://pages.example.org';
 const quiet = () => {};
 
-it('verifies streamed coverage JSON on a CDN that compresses it by default', async () => {
+it('verifies streamed coverage and segment indexes on a CDN that compresses JSON by default', async () => {
   const path = 'objects/example.bsp.gz';
-  const coverage = JSON.stringify({ kernels: [{ url: path, transferBytes: 3 }] });
+  const kernel = Buffer.from([0, 1, 2]);
+  const segments = Buffer.from('{"segments":[]}');
+  const segmentIndex = { url: 'objects/example.segments.json', bytes: segments.length };
+  const coverage = JSON.stringify({ kernels: [{ url: path, transferBytes: kernel.length, derivedFrom: { segmentIndex } }] });
+  const sha256 = body => createHash('sha256').update(body).digest('hex');
   const manifest = {
     kind: 'streamed-kernels',
-    coverage: { sha256: createHash('sha256').update(coverage).digest('hex') },
-    files: [{ path, size: 3, gzip: true }],
+    coverage: { sha256: sha256(coverage) },
+    files: [
+      { path, size: kernel.length, gzip: true, sha256: sha256(kernel) },
+      { path: segmentIndex.url, size: segments.length, sha256: sha256(segments) },
+    ],
   };
   const headers = { 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=31536000, immutable', etag: '"example"' };
   const fetchImpl = async (url, { headers: requestHeaders, method }) => {
     if (url.endsWith('/manifest.json')) return Response.json(manifest, { headers });
-    if (url.endsWith('/coverage.json')) {
+    const jsonBody = url.endsWith('/coverage.json') ? coverage : url.endsWith(`/${segmentIndex.url}`) ? segments : null;
+    if (jsonBody !== null) {
       // Fetch decodes the response body while retaining the CDN's encoding header.
       const responseHeaders = requestHeaders['Accept-Encoding'] === 'identity' ? headers : { ...headers, 'content-encoding': 'br' };
-      return new Response(method === 'HEAD' ? null : coverage, { headers: responseHeaders });
+      return new Response(method === 'HEAD' ? null : jsonBody, { headers: responseHeaders });
     }
-    if (url.endsWith(`/${path}`) && method === 'HEAD') {
-      return new Response(null, { headers: { ...headers, 'content-length': '3', 'content-type': 'application/octet-stream' } });
+    if (url.endsWith(`/${path}`)) {
+      return new Response(method === 'HEAD' ? null : kernel, { headers: { ...headers, 'content-type': 'application/octet-stream' } });
     }
     return new Response(null, { status: 404 });
   };
   const result = await verifyBuild({ baseUrl: 'https://data.example.org', prefix: 'streamed-kernels/demo/v1/',
-    origins: [ORIGIN, 'http://localhost:5173'], fetchImpl });
+    origins: [ORIGIN, 'http://localhost:5173'], deepKernels: true, fetchImpl });
   expect(result.problems).toEqual([]);
   expect(result.ok).toBe(true);
 });
@@ -341,10 +349,37 @@ describe('kernel publishing', () => {
   });
 });
 
+/** A streamed set's index of local files. Not a catalog: hosted sites leave it out and read the published build. */
+const streamingIndexes = (datasets) => new Map(Object.values(datasets).filter((ds) => ds.kind === 'streamed-kernels')
+  .flatMap((ds) => (ds.devManifests ?? []).map((name) => [name, ds])));
+
 describe('upstream resolution from the real fetch scripts', () => {
+  it('knows where every kernel of a committed streaming index came from', () => {
+    const datasets = loadDatasets().datasets;
+    const tracked = new Set(execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' }).split('\n'));
+    const problems = [];
+    let checked = 0;
+    for (const [name, ds] of streamingIndexes(datasets)) {
+      if (!tracked.has(`${CATALOG_ROOT}/${name}`)) continue;
+      for (const k of JSON.parse(readFileSync(join(ROOT, CATALOG_ROOT, name), 'utf8')).kernels) {
+        // The others belong to a `kernels/` dataset, which the next test and the managed-path test cover.
+        const path = resolveLocalPath(k.url, name);
+        if (!path || matchDataset(path, datasets)) continue;
+        checked++;
+        const derived = ds.derivedKernels?.[k.name];
+        if (derived) for (const script of derived.scripts) expect(existsSync(join(ROOT, script)), script).toBe(true);
+        const known = derived?.sourceUrls.length || /^https:\/\/naif\.jpl\.nasa\.gov\/pub\/naif\//.test(k.sourceUrl ?? '') || tracked.has(`${CATALOG_ROOT}/${path}`);
+        if (!known || !/^[0-9a-f]{64}$/.test(k.sha256 ?? '')) problems.push(`${name}: ${k.name}`);
+      }
+    }
+    expect(problems).toEqual([]);
+    expect(checked).toBeGreaterThan(40);
+  });
+
   it('resolves each fetched kernel a catalog references, and the rest are tracked in git', () => {
     const datasets = loadDatasets().datasets;
     const tracked = new Set(execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' }).split('\n'));
+    const indexes = streamingIndexes(datasets);
     const catalogs = readdirSync(join(ROOT, CATALOG_ROOT)).filter((f) => f.endsWith('.json'));
     const problems = [];
     let resolved = 0;
@@ -352,6 +387,8 @@ describe('upstream resolution from the real fetch scripts', () => {
       const text = readFileSync(join(ROOT, CATALOG_ROOT, f), 'utf8');
       for (const [, set, file] of text.matchAll(/"kernels\/([a-z-]+)\/([^"/]+)"/g)) {
         const ds = datasets[`kernels/${set}`];
+        // Checked above, entry by entry.
+        if (!ds && indexes.has(f)) continue;
         const texts = ds.fetchScripts.map((s) => readFileSync(join(ROOT, s), 'utf8'));
         const url = resolveUpstream(file, texts);
         if (url) { resolved++; expect(url).toMatch(/^https:\/\/(naif\.jpl\.nasa\.gov\/pub\/naif|spiftp\.esac\.esa\.int\/data\/SPICE\/ROSETTA)\//); continue; }
@@ -374,7 +411,6 @@ describe('upstream resolution from the real fetch scripts', () => {
     for (const path of [
       'kernels/cassini/040629AP_SCPSE_04179_04185.bsp',
       'kernels/cassini/04183_04185ra.bc',
-      'kernels/europa-clipper/ref_trj_scpse.bsp',
       'kernels/msl/mar099s.bsp',
       'kernels/msl/msl_ls_ops120808_iau2000_v1.bsp',
       'kernels/msl/msl_surf_rover_loc_0000_2003_v1.bsp',
@@ -559,13 +595,14 @@ describe('the checked-in catalogs and datasets manifest', () => {
 
   it('every kernel and terrain path in the example catalogs belongs to exactly one managed dataset', () => {
     const datasets = loadDatasets().datasets;
+    const indexes = streamingIndexes(datasets);
     const unmanaged = [];
     const walk = (dir, rel = '') => {
       for (const e of readdirSync(join(dir, rel), { withFileTypes: true })) {
         const r = rel ? `${rel}/${e.name}` : e.name;
         if (e.isDirectory()) {
           if (!['kernels', 'data', 'models', 'textures', 'draco', 'ephemerides'].includes(e.name)) walk(dir, r);
-        } else if (e.name.endsWith('.json')) {
+        } else if (e.name.endsWith('.json') && !indexes.has(r)) {
           const visit = (v) => {
             if (typeof v === 'string') {
               const p = resolveLocalPath(v, r);
