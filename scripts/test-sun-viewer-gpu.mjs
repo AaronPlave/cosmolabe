@@ -175,12 +175,15 @@ try {
       let count = 0;
       for (let y=bottom;y<top;y++) for(let x=left;x<right;x++) {
         const i=(y*768+x)*4;
-        if (image[i+2]-baseline[i+2] > 8) count++;
+        // The disk shows at display white, so a blue overlay on it lowers red and green.
+        if ([0,1,2].some(c => Math.abs(image[i+c]-baseline[i+c]) > 8)) count++;
       }
       return count;
     };
     // Looking along +Z makes negative world X appear on the right of the canvas.
-    const frontLine = changed(withLine,395,438,253,260), behindLine = changed(withLine,330,375,253,260);
+    // Trails blend additively, so they cannot show on the disk centre, which is at display white.
+    // The darkened limb (outer half of the 75 px radius) has the headroom that shows depth order.
+    const frontLine = changed(withLine,420,456,253,260), behindLine = changed(withLine,312,348,253,260);
     trajectory.visible = false;
     const cone = new SensorFrustum(sun.body, { color: 0x0000ff, opacity: 0.8, length: 1 });
     // Production frustums now populate dynamic geometry on update.
@@ -237,7 +240,8 @@ try {
       const reference=read(false), extinction=read(true);
       for (let y=220;y<292;y++) for(let x=360;x<408;x++) {
         const i=(y*768+x)*4;
-        if (reference[i]>100) { compared++; if (Math.abs(reference[i]-extinction[i])>2)
+        // One antialiased limb pixel in 2683 moves 3 levels (2 before the disk reached display white).
+        if (reference[i]>100) { compared++; if (Math.abs(reference[i]-extinction[i])>3)
           throw new Error(`Reference atmosphere clipped a rendered solar ray at ${x},${y}`); }
         else if (extinction[i]>100) throw new Error('Sun escaped the rendered planet depth');
       }
@@ -327,7 +331,7 @@ try {
       }
       const a=[...v.atmosphereMeshes.values()][0].atm;
       results.push({au,...views,irradiance:a.material.uniforms.lightColor.value.x,
-        exposure:a.material.uniforms.uSolarExposure.value});
+        response:v.renderer.toneMappingExposure});
       v.dispose();
     }
     return results;
@@ -336,8 +340,8 @@ try {
   assert.ok(titan[1].front[0]>15,'Titan front haze must remain visible at Saturn distance');
   assert.ok(titan[1].back[0]>8,'Titan backlit limb must remain visible at Saturn distance');
   for(const view of ['front','back']) titan[0][view].forEach((v,i)=>
-    assert.ok(Math.abs(v-titan[1][view][i])<3,'shared exposure must preserve outer-system haze presentation'));
-  assert.ok(titan[0].irradiance/titan[1].irradiance>80,'physical irradiance must still dim with distance');
+    assert.ok(Math.abs(v-titan[1][view][i])<3,'normalized light must present a body alike at any Sun distance'));
+  assert.equal(titan[0].irradiance,titan[1].irradiance,'normalized atmosphere light must not depend on Sun distance');
   const points = await page.evaluate(async () => {
     const { Universe, UniverseRenderer } = await import('/bundle.js');
     const u = new Universe();

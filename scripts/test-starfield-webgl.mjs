@@ -19,7 +19,8 @@ server.middlewares.use(async (req, res, next) => {
   const html = await server.transformIndexHtml('/', `<link rel="icon" href="data:,"><canvas></canvas><script type="module">
     import * as THREE from 'three';
     import { StarField } from '/packages/three/src/StarField.ts';
-    window.starfieldTest = { THREE, StarField };
+    import { stellarIrradiance } from '/packages/three/src/SolarRadiometry.ts';
+    window.starfieldTest = { THREE, StarField, stellarIrradiance };
   </script>`);
   res.setHeader('Content-Type', 'text/html');
   res.end(html);
@@ -38,7 +39,7 @@ try {
   await page.goto(server.resolvedUrls.local[0]);
   await page.waitForFunction(() => window.starfieldTest);
   const result = await page.evaluate(async () => {
-    const { THREE, StarField } = window.starfieldTest;
+    const { THREE, StarField, stellarIrradiance } = window.starfieldTest;
     const renderer = new THREE.WebGLRenderer({ canvas: document.querySelector('canvas'),
       antialias: false, preserveDrawingBuffer: true, logarithmicDepthBuffer: true });
     const gl = renderer.getContext();
@@ -98,6 +99,43 @@ try {
       }
       renderer.setRenderTarget(null); target.dispose();
     }
+    // Physical flux: integrating drawn radiance over solid angle returns the star's
+    // irradiance times the exposure, at any viewport, DPR, FOV and off-axis angle.
+    // Exposures stay below the knee, where the response is the identity.
+    const physical = [];
+    for (const size of [128, 192]) for (const dpr of [1, 2]) {
+      renderer.setPixelRatio(dpr); renderer.setSize(size, size);
+      const n = size * dpr, pixels = new Float32Array(n * n * 4);
+      const target = new THREE.WebGLRenderTarget(n, n, { type: THREE.FloatType });
+      renderer.setRenderTarget(target);
+      for (const fov of [1, 20, 60, 100]) {
+        camera.fov = fov; camera.updateProjectionMatrix();
+        const half = Math.tan(fov * Math.PI / 360), pixel = 2 * half / n;
+        for (const mag of [0, 4]) {
+          await load(mag);
+          for (const offAxis of [0, 0.7]) {
+            const irradiance = stellarIrradiance(mag);
+            const sigma = 0.875 * dpr, peak = irradiance / (2 * Math.PI * sigma ** 2 * pixel ** 2);
+            const cosine = 1 / Math.hypot(1, offAxis * half);
+            for (const stops of [-3, 0]) {
+              const exposure = 0.2 * cosine ** 3 / peak * 2 ** stops;
+              field.setPhysicalExposure(exposure);
+              camera.rotation.y = Math.atan(offAxis * half);
+              renderer.render(scene, camera);
+              renderer.readRenderTargetPixels(target, 0, 0, n, n, pixels);
+              let sum = 0;
+              for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+                const x = (i + 0.5) * pixel - half, y = (j + 0.5) * pixel - half, k = 4 * (j * n + i);
+                sum += luminance(pixels[k], pixels[k + 1], pixels[k + 2]) * pixel ** 2 / (1 + x * x + y * y) ** 1.5;
+              }
+              physical.push({ size, dpr, fov, mag, offAxis, stops, ratio: sum / (irradiance * exposure) });
+            }
+          }
+        }
+      }
+      renderer.setRenderTarget(null); target.dispose();
+    }
+    field.setPhysicalExposure(null);
     // Compare fixed diagnostic scales in the actual 8-bit sRGB framebuffer.
     camera.fov = 60; camera.updateProjectionMatrix();
     const size = 128;
@@ -182,7 +220,7 @@ try {
     }
     const translationInvariant = baseline.every((value, i) => value === translated[i]);
     field.dispose(); renderer.dispose();
-    return { gpu, defaultFluxScale, linear, display, translationInvariant, behind, occlusion, catalog, screenshots };
+    return { gpu, defaultFluxScale, physical, linear, display, translationInvariant, behind, occlusion, catalog, screenshots };
   });
   const { screenshots, ...metrics } = result;
   await writeFile(`${output}/readback.json`, JSON.stringify({ browser: browser.version(), ...metrics, errors }, null, 2));
@@ -194,6 +232,7 @@ try {
     assert.ok(Math.abs(row.flux / 10 ** (-0.4 * row.mag) - 1) < 0.001, JSON.stringify(row));
     assert.ok(Math.abs(row.centroid - (row.size / 2 + row.phase)) < 0.03, JSON.stringify(row));
   }
+  for (const row of result.physical) assert.ok(Math.abs(row.ratio - 1) < 0.01, JSON.stringify(row));
   for (const row of result.display) assert.ok(row.maxReferenceError <= 1, JSON.stringify(row));
   // Visible-output guard for the production default, not just Gaussian math.
   // Magnitude 3 must be distinct on black; magnitude 4 must survive every
@@ -204,13 +243,14 @@ try {
   }
   for (const dpr of [1, 2]) {
     const sample = tone => result.display.find(row => row.scale === result.defaultFluxScale && row.dpr === dpr && row.tone === tone && row.mag === 0 && row.phase === 0);
-    assert.ok(sample('ACES').flux > 0 && sample('ACES').flux < sample('none').flux,
-      'Shared renderer tone mapping must affect the display signal');
+    assert.equal(sample('ACES').flux, sample('none').flux,
+      'Stars carry the shared response themselves, so renderer tone mapping must not be applied twice');
   }
   assert.equal(result.translationInvariant, true);
   assert.equal(result.behind.flux, 0);
   assert.deepEqual(result.occlusion, [0, 0]);
   assert.equal(result.catalog.state, 'ready');
+  console.log(`physical flux: ${result.physical.length} samples, worst ratio error ${Math.max(...result.physical.map(r => Math.abs(r.ratio - 1))).toExponential(2)}`);
   console.log(JSON.stringify({ output, gpu: result.gpu, linearSamples: result.linear.length,
     displaySamples: result.display.length, catalog: result.catalog, occlusion: result.occlusion,
     display: [0.06, 0.3, 0.6].flatMap(scale => [1, 2].flatMap(dpr => [-1.44, 0, 2.5, 3, 4, 5, 6.5].map(mag => {

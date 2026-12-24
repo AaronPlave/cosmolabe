@@ -18,7 +18,10 @@
  *    terrain visibility 0 removes only the direct Sun, eclipse removes both.
  *    A model 10 km up through sunset behind the planet: the direct Sun (eclipse
  *    penumbra × central-ray extinction) falls continuously and monotonically to 0.
- * 5. Reports LUT build time (synchronized) and the cost of the sky lookup on a
+ * 5. Displayed ratio (#212): draws the production shell and a lit albedo-0.25
+ *    ground to the canvas through the shared response, for bodies at their own
+ *    Sun distance, and checks that decoded sky/ground equals the physical ratio.
+ * 6. Reports LUT build time (synchronized) and the cost of the sky lookup on a
  *    1920x1080 target.
  *
  * CL_CHROMIUM=/usr/bin/chromium node scripts/test-sky-irradiance-webgl.mjs
@@ -42,7 +45,8 @@ server.middlewares.use(async (req, res, next) => {
   const html = await server.transformIndexHtml('/', `<link rel="icon" href="data:,"><canvas width="256" height="256"></canvas><script type="module">
     import * as THREE from 'three';
     import { normalizeAtmosphere, transmittanceToSpace } from '/packages/three/src/AtmosphereModel.ts';
-    import { getAtmospherePreset } from '/packages/three/src/AtmosphereMesh.ts';
+    import { AtmosphereMesh, getAtmospherePreset } from '/packages/three/src/AtmosphereMesh.ts';
+    import { applyDisplayResponse } from '/packages/three/src/DisplayResponse.ts';
     import { buildTransmittanceLUT } from '/packages/three/src/TransmittanceLUT.ts';
     import { buildMultiScatterLUT } from '/packages/three/src/MultiScatterLUT.ts';
     import * as SKY from '/packages/three/src/SkyIrradianceLUT.ts';
@@ -50,7 +54,7 @@ server.middlewares.use(async (req, res, next) => {
     import { makeAerialPerspectiveUniforms, injectAerialPerspectiveIntoShader, injectAtmosphericLightingIntoShader, setAtmosphereLightingTerms } from '/packages/three/src/AerialPerspective.ts';
     import { injectShadowIntoShader, makeShadowUniforms } from '/packages/three/src/EclipseShadow.ts';
     import { injectAsIsDisplayIntoShader, createSurfaceAsIsUniforms } from '/packages/three/src/SurfaceIllumination.ts';
-    window.skyTest = { THREE, normalizeAtmosphere, transmittanceToSpace, getAtmospherePreset, buildTransmittanceLUT, buildMultiScatterLUT,
+    window.skyTest = { THREE, AtmosphereMesh, applyDisplayResponse, normalizeAtmosphere, transmittanceToSpace, getAtmospherePreset, buildTransmittanceLUT, buildMultiScatterLUT,
       SKY, ATMOSPHERE_PROFILES_GLSL, makeAtmosphereProfileUniforms, makeAerialPerspectiveUniforms, injectAerialPerspectiveIntoShader,
       injectAtmosphericLightingIntoShader, setAtmosphereLightingTerms, injectShadowIntoShader, makeShadowUniforms,
       injectAsIsDisplayIntoShader, createSurfaceAsIsUniforms };
@@ -334,6 +338,55 @@ try {
     });
     out.render.penumbraDip = dip;
 
+    // ---- Displayed sky against displayed ground, through the canvas (Sun 30 deg) ----
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    T.applyDisplayResponse(renderer);
+    out.displayed = {};
+    for (const [name, au] of [['Earth', 1], ['Mars', 1.52], ['Titan', 9.58]]) {
+      const { model, radius, trans, ms, sky } = luts[name];
+      const shell = new T.AtmosphereMesh(radius, T.getAtmospherePreset(name), renderer);
+      shell.scale.setScalar(shell.shellRadius);
+      shell.updateMatrixWorld(true);
+      const e = 30 * Math.PI / 180, look5 = 5 * Math.PI / 180;
+      const sunAt = new THREE.Vector3(Math.cos(e), Math.sin(e), 0).multiplyScalar(au * 149597870);
+      const eye = new THREE.Vector3(0, radius + 0.002, 0);
+      const patch = (scene, camera) => {
+        renderer.setRenderTarget(null);
+        renderer.render(scene, camera);
+        const n = 64, px = new Uint8Array(n * n * 4), sum = [0, 0, 0];
+        gl.readPixels(96, 96, n, n, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        for (let i = 0; i < px.length; i++) if (i % 4 < 3) sum[i % 4] += THREE.MathUtils.clamp(new THREE.Color().setRGB(px[i] / 255, 0, 0, THREE.SRGBColorSpace).r, 0, 1);
+        return sum.map(v => v / (n * n));
+      };
+      const skyScene = new THREE.Scene(); skyScene.add(shell);
+      const skyCamera = new THREE.PerspectiveCamera(1, 1, 1e-3, 1e7);
+      skyCamera.position.copy(eye);
+      skyCamera.lookAt(eye.clone().add(new THREE.Vector3(0, Math.sin(look5), Math.cos(look5)))); // across the Sun's azimuth, 5 deg up
+      skyCamera.updateMatrixWorld();
+      shell.update(eye, sunAt, [], new THREE.Vector3(), 695000, shell.shellRadius);
+      const skyShown = patch(skyScene, skyCamera);
+
+      const u = T.makeAerialPerspectiveUniforms(model, radius, 1, trans.texture);
+      u.uAPMultiScatterLUT.value = ms; u.uAPSkyIrradianceLUT.value = sky.texture; u.uAPHasSkyIrradiance.value = true;
+      u.uAPPlanetRadius.value = radius; u.uAPShellRadius.value = radius + model.heightKm; u.uAPStrength.value = 1;
+      u.uAPSunWorldPos.value.copy(sunAt);
+      const material = new THREE.MeshLambertMaterial({ color: new THREE.Color(0.25, 0.25, 0.25) });
+      material.onBeforeCompile = shader => T.injectAerialPerspectiveIntoShader(shader, u);
+      const groundScene = new THREE.Scene();
+      const light = new THREE.DirectionalLight(0xffffff, 2);
+      light.position.copy(sunAt); light.target.position.copy(eye);
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
+      plane.position.copy(eye); plane.rotation.x = -Math.PI / 2;
+      groundScene.add(light, light.target, plane);
+      const down = new THREE.PerspectiveCamera(40, 1, 1e-5, 1);
+      down.position.copy(eye).y += 0.0006; down.up.set(0, 0, 1); down.lookAt(eye);
+      u.uAPCameraWorldPos.value.copy(down.position);
+      out.displayed[name] = { sky: skyShown, ground: patch(groundScene, down) };
+      shell.dispose(); material.dispose();
+    }
+    renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+    renderer.toneMapping = THREE.NoToneMapping;
+
     // ---- Cost: a 1920x1080 ground-like quad with and without the sky lookup ----
     const big = new THREE.WebGLRenderTarget(1920, 1080, { type: THREE.HalfFloatType });
     const material = new THREE.MeshStandardMaterial({ color: 0x808080, roughness: 1 });
@@ -388,15 +441,19 @@ try {
       `${r.altitudeKm.toFixed(0)} km ${r.horizontal.toExponential(2)}/${r.wall.toExponential(2)}`).join('  '));
   }
   // Lit ground of albedo 0.25 vs sky, physical (radiance per unit solar irradiance) and as displayed:
-  // sky through radianceToDisplay (Reinhard 0.94, exposure 1/E at the observer: x = L/E), ground through
-  // the Three.js Sun light of intensity 2 (outgoing = 2 * albedo/π * irradiance, no tone curve).
+  // measured on the canvas through the shared response, decoded from sRGB and averaged over the dither.
   console.log('\nGround-level sky radiance vs lit ground (green, sr^-1 per unit solar irradiance)');
   for (const [name, rows] of Object.entries(result.radiance)) for (const row of rows) {
     const ground = 0.25 * (row.directHorizontal[1] + row.skyHorizontal[1]) / Math.PI;
     const sky = row.horizonCross[1];
-    const shown = (0.94 * sky / (1 + sky)) / (2 * ground);
+    const measured = row.elevation === 30 ? result.displayed[name] : null;
+    const shown = measured && measured.sky[1] / measured.ground[1];
     console.log(`${name} Sun ${String(row.elevation).padStart(3)}°  zenith ${row.zenith[1].toExponential(2)}  horizon sun/cross/anti ${row.horizonSunward[1].toExponential(2)}/${sky.toExponential(2)}/${row.horizonAntiSun[1].toExponential(2)}`
-      + `  ground(0.25) ${ground.toExponential(2)}  cross-horizon sky/ground physical ${(sky / ground).toFixed(2)} displayed ${shown.toFixed(2)}`);
+      + `  ground(0.25) ${ground.toExponential(2)}  cross-horizon sky/ground physical ${(sky / ground).toFixed(2)}${shown ? ` displayed ${shown.toFixed(2)}` : ''}`);
+    if (shown) {
+      assert.ok(Math.abs(shown / (sky / ground) - 1) < 0.05, `${name}: displayed sky/ground ${shown} equals the physical ${sky / ground}`);
+      assert.ok(Math.abs(sky / ground / { Earth: 0.91, Mars: 1.23, Titan: 1.42 }[name] - 1) < 0.02, `${name}: physical ratio ${sky / ground} moved`);
+    }
   }
   console.log('\nrender', JSON.stringify(result.render));
   console.log('timing', JSON.stringify(result.timing), 'on', result.gpu);

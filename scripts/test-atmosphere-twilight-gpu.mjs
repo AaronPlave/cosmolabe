@@ -15,7 +15,8 @@ const bundle = await build({
       export * as THREE from 'three';
       export { AtmosphereMesh, getAtmospherePreset } from './packages/three/dist/AtmosphereMesh.js';
       export { SkyViewLUT } from './packages/three/dist/SkyViewLUT.js';
-      export { solarDisplayExposure, SOLAR_REFERENCE_DISTANCE_KM } from './packages/three/dist/SolarRadiometry.js';
+      export { SOLAR_REFERENCE_DISTANCE_KM } from './packages/three/dist/SolarRadiometry.js';
+      export { applyDisplayResponse, displayResponse } from './packages/three/dist/DisplayResponse.js';
     `,
     resolveDir: process.cwd(),
   },
@@ -34,12 +35,13 @@ try {
     : route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Atmosphere twilight test</title>' }));
   await page.goto('http://twilight.test/');
   const { gpu, samples, references, gradients, panels } = await page.evaluate(async capture => {
-    const { THREE, AtmosphereMesh, getAtmospherePreset, SkyViewLUT, solarDisplayExposure, SOLAR_REFERENCE_DISTANCE_KM } =
+    const { THREE, AtmosphereMesh, getAtmospherePreset, SkyViewLUT, SOLAR_REFERENCE_DISTANCE_KM, applyDisplayResponse, displayResponse } =
       await import('/bundle.js');
     const width = 360;
     const height = 201;
     const renderer = new THREE.WebGLRenderer({ preserveDrawingBuffer: capture });
     renderer.setSize(width, height);
+    applyDisplayResponse(renderer); // on the canvas only: float targets below stay scene-linear
     const gl = renderer.getContext();
     const debug = gl.getExtension('WEBGL_debug_renderer_info');
     const gpu = gl.getParameter(debug?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER);
@@ -93,9 +95,8 @@ try {
           const sun = new THREE.Vector3();
           const occluder = { pos: new THREE.Vector3(), radius: 100000 };
           const distance = distanceAU * SOLAR_REFERENCE_DISTANCE_KM;
-          const exposure = solarDisplayExposure(distance, sunRadius);
           const update = occluders => shell.update(camera.position, sun, occluders, origin,
-            sunRadius, shell.shellRadius, 'main', true, exposure);
+            sunRadius, shell.shellRadius);
 
           for (const [event, solarElevation, solarAzimuth] of [['sunrise', 1, 0], ['sunset', -1, 180]]) {
             camera.position.set(0, radius + 0.002, 0);
@@ -200,8 +201,10 @@ try {
       }
       // Displayed gradients at viewer resolution (#395 review). Measured on a
       // float target in 8-bit sRGB display levels, above the horizon only:
+      // (the float target is scene-linear; the CPU twin of the response is applied here)
       // upstream steps and kinks must stay below display quantization, Titan's
-      // lit sky must keep every channel, the canvas must add only rounding,
+      // lit sky must keep every channel, the canvas must add only rounding and
+      // dither, whose 8x8 averages must follow the unquantized sky (no contours),
       // and a 1 m camera move must not shift the sky by a visible level.
       const gradients = [];
       const W = 960;
@@ -238,8 +241,7 @@ try {
           const el = rad(viewElevation);
           view.lookAt(new THREE.Vector3(Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el)).add(position));
           view.updateMatrixWorld();
-          shell.update(view.position, sun, [], origin, sunRadius, shell.shellRadius, 'main', true,
-            solarDisplayExposure(distance, sunRadius));
+          shell.update(view.position, sun, [], origin, sunRadius, shell.shellRadius);
           renderer.setRenderTarget(display);
           renderer.render(scene, view);
           renderer.readRenderTargetPixels(display, 0, 0, W, H, pixels);
@@ -264,7 +266,25 @@ try {
             sky[y * W + x] = Math.asin(ray.y) > horizon + rad(1) ? 1 : 0;
           }
         }
-        const levels = Float32Array.from(linear, (v, i) => i % 4 === 3 ? 0 : level(v));
+        const shown = pixels => {
+          const result = new Float32Array(pixels.length);
+          for (let i = 0; i < pixels.length; i += 4) {
+            const rgb = displayResponse([pixels[i], pixels[i + 1], pixels[i + 2]]);
+            for (let c = 0; c < 3; c++) result[i + c] = level(rgb[c]);
+          }
+          return result;
+        };
+        const levels = shown(linear), movedLevels = shown(moved);
+        const tiles = [];
+        for (let y = 0; y + 8 <= H; y += 8) for (let x = 0; x + 8 <= W; x += 8) for (let c = 0; c < 3; c++) {
+          let sum = 0, inside = true;
+          for (let j = 0; j < 64 && inside; j++) {
+            const p = (y + (j >> 3)) * W + x + (j & 7);
+            inside = Boolean(sky[p]);
+            sum += canvas[4 * p + c] - levels[4 * p + c];
+          }
+          if (inside) tiles.push(Math.abs(sum / 64));
+        }
         const jumps = [];
         const kinks = [];
         let dark = 0;
@@ -278,7 +298,7 @@ try {
               const i = 4 * p + c;
               if (linear[i] <= 0) dark++;
               rounding = Math.max(rounding, Math.abs(canvas[i] - Math.round(levels[i])));
-              motion = Math.max(motion, Math.abs(level(moved[i]) - levels[i]));
+              motion = Math.max(motion, Math.abs(movedLevels[i] - levels[i]));
             }
             for (const step of [1, W]) {
               if (p + 2 * step >= W * H || x + 2 > W - 1 || !sky[p + step] || !sky[p + 2 * step]) continue;
@@ -295,7 +315,7 @@ try {
           }
         }
         gradients.push({ body, solarElevation, viewAzimuth, fov,
-          jump: percentile(jumps, 0.999), kink: percentile(kinks, 0.999), dark, rounding, motion });
+          jump: percentile(jumps, 0.999), kink: percentile(kinks, 0.999), contour: percentile(tiles, 0.99), dark, rounding, motion });
         scene.remove(shell);
         shell.dispose();
       }
@@ -345,12 +365,13 @@ try {
   for (const gradient of gradients) {
     // Real twilight gradients can be steep at FOV 120; a quantized table or
     // a horizon smear jumps by tens of levels. Display rounding is separate.
-    assert.ok(gradient.jump < 3 && gradient.kink < 2 && gradient.rounding <= 1 && gradient.motion < 1,
+    assert.ok(gradient.jump < 3 && gradient.kink < 2 && gradient.rounding <= 1 && gradient.motion < 1 && gradient.contour < 0.2,
       `Displayed sky gradient is not smooth: ${JSON.stringify(gradient)}`);
     if (gradient.body === 'Titan' && gradient.solarElevation > 0) {
       assert.equal(gradient.dark, 0, `Dark Titan sky pixels: ${JSON.stringify(gradient)}`);
     }
   }
+  console.table(gradients);
   const worst = Math.max(...references.map(({ relativeError }) => relativeError));
   console.log(`${gpu}\nEarth, Mars, and Titan twilight and limb probes pass for both atmosphere paths.`);
   console.log(`Sky-view LUT within ${(100 * worst).toFixed(2)}% of its 1024-step reference.`);
