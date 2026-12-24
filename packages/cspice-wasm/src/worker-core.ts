@@ -126,6 +126,11 @@ export async function dispatchSpice(
         req.stop,
         workerReport(req.report, postProgress),
       );
+    case 'gfpa':
+      return engine.gfpa(
+        req.target, req.illmn, req.abcorr, req.observer, req.relate, req.refval,
+        req.adjust, req.step, req.start, req.stop,
+      );
     case 'gfposc':
       return engine.gfposc(
         req.target,
@@ -184,6 +189,8 @@ export async function dispatchSpice(
         req.abcorr,
         req.observer,
       );
+    case 'phaseq':
+      return engine.phaseq(req.et, req.target, req.illuminator, req.observer, req.abcorr);
     case 'ilumin':
       return engine.ilumin(
         req.surfaceMethod,

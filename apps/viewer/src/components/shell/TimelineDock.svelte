@@ -122,7 +122,10 @@
         start: timelineFraction(r.start), end: timelineFraction(r.end), state: r.state,
         title: `${{ ready: 'Positions resident', loading: 'Positions loading', absent: 'Positions not resident', failed: 'Position kernels failed' }[r.state]} · ${etToUtcString(r.start)} – ${etToUtcString(r.end)}`,
       })),
-      attitudeGaps: src.attitudeGaps(vs.scrubMin, vs.scrubMax).map(([a, b]) => ({ start: timelineFraction(a), end: timelineFraction(b) })),
+      attitudeGaps: src.attitudeGaps(vs.scrubMin, vs.scrubMax).map(([a, b]) => ({
+        start: timelineFraction(a), end: timelineFraction(b),
+        title: `No pointing data for ${src.pointingOf ?? 'the spacecraft'} · ${etToUtcString(a)} – ${etToUtcString(b)}`,
+      })),
     };
   });
   const requestedFraction = $derived(vs.kernelRequestedEt == null ? null : timelineFraction(vs.kernelRequestedEt));
@@ -645,11 +648,11 @@
     handle.addEventListener('pointercancel', end);
   }
 
-  // The range control names what it is framing: the full mission and its
-  // span, or the zoomed span. Never a bare icon.
+  // The range control names what it is framing: the full mission (or, with no
+  // mission or after going outside it, the full range) and its span, or the zoomed span. Never a bare icon.
   const spanText = (seconds: number) => formatDuration(seconds).replace('~', '').replace(/([\d.])([a-z])/, '$1 $2');
   let rangeLabel = $derived(isZoomed ? spanText(currentRange) : spanText(baseRange));
-  let rangeContext = $derived(isZoomed ? '' : 'Full mission');
+  let rangeContext = $derived(isZoomed ? '' : vs.scrubBaseIsMission ? 'Full mission' : 'Full range');
 
   // ── Current time ──
   //

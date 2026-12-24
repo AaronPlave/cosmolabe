@@ -211,6 +211,20 @@ export interface HSpkSegment {
   end: number;
 }
 
+/** A loaded kernel and the windows it covers for one NAIF object. */
+export interface HKernelCoverage {
+  kernel: string;
+  coverage: HTimeWindow[];
+}
+
+/** A frame's definition (`frinfo`): see `HeritageSpice.frameInfo`. */
+export interface HFrameInfo {
+  id: number;
+  center: number;
+  frameClass: number;
+  classId: number;
+}
+
 /**
  * `ckcov` options. These are `ckcov_c`'s own arguments, forwarded unchanged --
  * the adapter adds no default CSPICE does not already have, and reinterprets
@@ -314,6 +328,8 @@ export interface HeritageSpice {
     observer: string,
     spoint: HVec3,
   ): HIlluminationAngles;
+  /** Phase angle (rad) at the target centre, illuminator→target→observer (CSPICE phaseq). */
+  phaseq(et: number, target: string, illuminator: string, observer: string, abcorr: AberrationCorrection): number;
   oscelt(state: HState, et: number, mu: number): HOrbitalElements;
   conics(elements: HOrbitalElements, et: number): HState;
   bodvcd(bodyId: number, item: string): number[];
@@ -341,6 +357,23 @@ export interface HeritageSpice {
     target2: string,
     shape2: string,
     frame2: string,
+    abcorr: string,
+    observer: string,
+    relate: string,
+    refval: number,
+    adjust: number,
+    step: number,
+    cnfine: HTimeWindow[],
+    report?: HGfReport,
+  ): HTimeWindow[];
+  /**
+   * Phase-angle windows (gfpa): illuminator→target→observer, vertex at the
+   * target, the angle `phaseq` evaluates. CSPICE's gfpa takes no progress or
+   * interrupt handlers, so `report` only learns when each window is done.
+   */
+  gfpa(
+    target: string,
+    illuminator: string,
     abcorr: string,
     observer: string,
     relate: string,
@@ -387,6 +420,26 @@ export interface HeritageSpice {
   ckcov(idcode: number, options?: CkCoverageOptions): HTimeWindow[];
   ckFileCoverage(filename: string, idcode: number, options?: CkCoverageOptions): HTimeWindow[];
   ckobj(filename: string): number[];
+  /**
+   * The loaded C-kernels carrying CK structure `idcode`, in load order, each
+   * with its own `ckcov` window list: which file is behind an attitude window,
+   * so a structured fault can name the kernel that would have supplied it.
+   * Satisfies core's `KernelSourceProvider`.
+   */
+  ckSources(idcode: number, options?: CkCoverageOptions): HKernelCoverage[];
+  /**
+   * A frame's definition as CSPICE holds it now (namfrm + frinfo): id, center,
+   * class (1 inertial, 2 PCK, 3 CK, 4 TK, 5 dynamic, 6 switch) and class id,
+   * which for a CK frame is its CK structure. Null when the frame is not
+   * defined in the pool. Satisfies core's `FrameMetadataProvider`.
+   */
+  frameInfo(name: string): HFrameInfo | null;
+  /**
+   * Every body in the loaded SP-kernels, from one pass over the segment table:
+   * body id to the files with segments for it, in load order, each with the
+   * merged windows of those segments. Satisfies core's `KernelSourceProvider`.
+   */
+  spkSourceIndex(): Map<number, HKernelCoverage[]>;
   getfov(instId: number, maxBounds?: number): HInstrumentFov;
   /**
    * Read a DSK's type-2 segments as one mesh. The bytes are read, not furnished:
@@ -599,6 +652,9 @@ export async function createHeritageSpice(options?: HeritageSpiceOptions): Promi
       });
       return { phaseAngle: r.phase, solarIncidence: r.incidence, emission: r.emission };
     },
+    phaseq(et, target, illuminator, observer, abcorr) {
+      return bindings.phaseq(et, target, illuminator, observer, abcorr);
+    },
     oscelt(state, et, mu) {
       return bindings.oscelt(
         {
@@ -651,6 +707,13 @@ export async function createHeritageSpice(options?: HeritageSpiceOptions): Promi
               abcorr as AberrationCorrection, observer, relate, refval, adjust, step, start, stop,
             ),
       );
+    },
+    gfpa(target, illuminator, abcorr, observer, relate, refval, adjust, step, cnfine, report) {
+      return overCnfine(cnfine, report, (start, stop, r) => {
+        const found = bindings.gfpa(target, illuminator, abcorr as AberrationCorrection, observer, relate, refval, adjust, step, start, stop);
+        r?.onProgress?.(1, 1);
+        return found;
+      });
     },
     gfoclt(occtyp, front, fshape, fframe, back, bshape, bframe, abcorr, observer, step, cnfine, report) {
       return overCnfine(cnfine, report, (start, stop, r) =>
@@ -741,6 +804,36 @@ export async function createHeritageSpice(options?: HeritageSpiceOptions): Promi
     /** The CK structure ids a furnished C-kernel carries (ckobj). */
     ckobj(filename) {
       return bindings.ckObjects(filename);
+    },
+
+    frameInfo(name) {
+      const id = bindings.namfrm(name);
+      if (id === 0) return null;
+      const info = bindings.frinfo(id);
+      return info ? { id, ...info } : null;
+    },
+
+    ckSources(idcode, options) {
+      return bindings.loadedCkSources(idcode, options).map(({ file, windows }) => ({
+        kernel: file,
+        coverage: windows.map(([start, end]) => ({ start, end })),
+      }));
+    },
+
+    spkSourceIndex() {
+      const byBody = new Map<number, Map<string, [number, number][]>>();
+      for (const seg of bindings.loadedSpkSegments()) {
+        let byFile = byBody.get(seg.body);
+        if (!byFile) byBody.set(seg.body, byFile = new Map());
+        const windows = byFile.get(seg.file) ?? [];
+        windows.push([seg.start, seg.end]);
+        byFile.set(seg.file, windows);
+      }
+      const index = new Map<number, HKernelCoverage[]>();
+      for (const [body, byFile] of byBody) {
+        index.set(body, [...byFile].map(([kernel, windows]) => ({ kernel, coverage: mergeWindows(windows) })));
+      }
+      return index;
     },
 
     getfov(instId, maxBounds = 20) {

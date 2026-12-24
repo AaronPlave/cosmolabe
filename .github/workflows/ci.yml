@@ -68,6 +68,19 @@ jobs:
       - name: Fetch LRO kernels
         run: bash scripts/fetch-lro-kernels.sh
 
+      # Required by scripts/europa-clipper-kernels.test.mjs, which holds the
+      # committed mission catalog to the NAIF files it names.
+      - name: Cache Europa Clipper kernels
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/viewer/test-catalogs/kernels/europa-clipper/*.bsp
+            apps/viewer/test-catalogs/kernels/europa-clipper/*.bc
+          key: europa-clipper-kernels-${{ hashFiles('scripts/fetch-europa-clipper-kernels.sh', 'docs/validation/europa-clipper/attitude.json') }}
+
+      - name: Fetch Europa Clipper kernels
+        run: bash scripts/fetch-europa-clipper-kernels.sh
+
       # Cosmographia's catalog is third-party test data, downloaded rather than
       # vendored. Both fixtures and the full Vitest suite stay on every PR.
       - name: Cache Cosmographia data
@@ -110,6 +123,7 @@ jobs:
       stars: ${{ steps.filter.outputs.stars }}
       geographic: ${{ steps.filter.outputs.geographic }}
       embed: ${{ steps.filter.outputs.embed }}
+      sitestream: ${{ steps.filter.outputs.sitestream }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -221,6 +235,22 @@ jobs:
               - 'packages/control/**'
               - 'examples/embed-host/**'
               - 'scripts/test-embed-*.mjs'
+            # Streamed surface-site analysis on the hosted Cassini mission (#471).
+            sitestream:
+              - '.github/workflows/ci.yml'
+              - 'scripts/ci/run-cassini-site-check.sh'
+              - 'scripts/check-cassini-site-analysis.mjs'
+              - 'packages/core/src/geometry/**'
+              - 'packages/three/src/workers/**'
+              - 'packages/three/src/GeometrySearchWorker.ts'
+              - 'packages/three/src/SpiceCacheWorker.ts'
+              - 'apps/viewer/src/lib/streamed-*.ts'
+              - 'apps/viewer/src/lib/event-finder.svelte.ts'
+              - 'apps/viewer/src/lib/frame-dependencies.ts'
+              - 'apps/viewer/src/lib/site-frame-gate.ts'
+              - 'apps/viewer/src/lib/profile-control.ts'
+              - 'apps/viewer/src/components/shell/ProfileRow.svelte'
+              - 'scripts/data-hosting/datasets.json'
             geographic:
               - 'apps/viewer/src/components/LoadingScreen.svelte'
               - 'scripts/test-loading-layout.mjs'
@@ -396,3 +426,29 @@ jobs:
             /tmp/viewer-smoke-vite.log
           if-no-files-found: ignore
           retention-days: 7
+
+  cassini-site:
+    name: Streamed site analysis on the hosted Cassini mission
+    needs: changes
+    if: needs.changes.outputs.sitestream == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      - uses: ./.github/actions/ci-setup
+      - name: Build packages
+        run: npm run build
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Bounded window across a real SPK gap and a working-set seam
+        run: bash scripts/ci/run-cassini-site-check.sh
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cassini-site-check
+          path: /tmp/cassini-site-check/
+          if-no-files-found: ignore
+          retention-days: 14

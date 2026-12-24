@@ -48,6 +48,27 @@ describe('cube-sphere CPU grid source', () => {
     expect(source.coverage(0, 0)).toMatchObject({ state: 'finest', availableLevel: 0 });
   });
 
+  for (const lattice of [false, true]) it(`reads the same radii along directions as by latitude and longitude (lattice=${lattice})`, async () => {
+    const data = manifest();
+    if (lattice) data.geometry = { kind: 'radial-lattice', referenceRadiusKm: R - 1 };
+    // Every vertex differs, so a wrong tile, cell or triangle shows. Tiles disagree along shared edges: sample beside those.
+    const source = new CubeSphereGridSource(data, async uri => {
+      const seed = [...uri].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 997, 7);
+      return Float32Array.from({ length: W * W }, (_, i) => 100 + (seed * (i + 3)) % 199).buffer;
+    }, { residentLevel: 2 });
+    await source.ready;
+    const out = { radiusKm: 0, availableLevel: -1 };
+    const check = (lat: number, lon: number, level: number) => {
+      const c = Math.cos(lat * Math.PI / 180), l = lon * Math.PI / 180;
+      source.radiusAlong([c * Math.cos(l), c * Math.sin(l), Math.sin(lat * Math.PI / 180)], level, out);
+      expect(out.radiusKm).toBeCloseTo(source.radiusAtLevel(lat, lon, level)!, 8);
+      expect(out.availableLevel).toBe(source.coverage(lat, lon).availableLevel);
+    };
+    // Neighbouring points, as a clipmap row reads them: across tile, level and face borders.
+    for (const level of [0, 1, 2]) for (let i = 0; i <= 200; i++) check(-89.93 + i * 0.7, 40.013 + i * 0.31, level);
+    for (let i = 0; i < 300; i++) check(((i * 53) % 179) - 89.17, ((i * 97) % 360) - 179.87, i % 3);
+  });
+
   for (const lattice of [false, true]) it(`reads resident annotation heights without requesting finer CPU grids (lattice=${lattice})`, async () => {
     const data = manifest();
     if (lattice) data.geometry = { kind: 'radial-lattice', referenceRadiusKm: R };

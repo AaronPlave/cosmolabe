@@ -15,15 +15,16 @@ import {
   type GeometryEvent,
   type ResolvedContinuousProfile,
   resolveContinuousProfile,
-  resolveEventQuery,
   type EventQuery,
+  type EventSearchFault,
+  type EtInterval,
 } from '@cosmolabe/core';
 import { untrack } from 'svelte';
 import { vs, emit, sceneId } from './viewer-state.svelte';
 import { resetTimeline } from './timeline.svelte';
 import { resettable } from './session.svelte';
 import { analysisResultGuards } from './trajectory-analysis-identity';
-import { eventQuerySignature } from './event-query-signature';
+import { eventQuerySignature, resolveViewerEventQuery } from './event-query-signature';
 
 export const analysis = $state({
   bodies: {} as AnalysisContext['bodies'],
@@ -31,7 +32,7 @@ export const analysis = $state({
   items: [] as ConfiguredAnalysisItem[],
   quantities: [] as AnalysisQuantity[],
   eventResults: {} as Record<string, GeometryEvent[]>,
-  eventResultRuns: {} as Record<string, { revision: number; scene: number; kernels: number | null; query: EventQuery; contextFrame: string; complete: boolean }>,
+  eventResultRuns: {} as Record<string, { revision: number; scene: number; kernels: number | null; query: EventQuery; contextFrame: string; complete: boolean; searched?: SearchedCompleteness }>,
   /** Catalog activity intervals, independent of computed event searches and
    * their optional 3D explanatory overlays. */
   catalogActivities: [] as GeometryEvent[],
@@ -57,7 +58,7 @@ export function currentEventResultRun(id: string) {
     && run.kernels === eventKernelRevision(run.query.kind)
     && (analysis.eventResults[id] ?? []).every(event => !event.trajectoryAnalysis || analysisResultGuards.get(`${id}/${event.id}`)?.())
     && run.contextFrame === analysis.reference.frame
-    && eventQuerySignature(run.query) === eventQuerySignature(resolveEventQuery(item, queryContext())) ? run : null;
+    && eventQuerySignature(run.query) === eventQuerySignature(resolveViewerEventQuery(item, queryContext())) ? run : null;
 }
 
 /** The live context consumed by event, timeline, measurement, and 3D surfaces. */
@@ -240,15 +241,37 @@ export function setConfiguredItemVisible(id: string, visible: boolean) {
   emit('events', {});
 }
 
-export function setEventResults(id: string, events: readonly GeometryEvent[], complete = true) {
+/**
+ * Whether a finished search covered its whole window. A search that ran to
+ * the end can still have left stretches unsearched (a coverage gap, a spent
+ * evaluation budget); those stay with its results, so reopening, inspecting
+ * or reading the results later still says the list is incomplete and why.
+ */
+export interface SearchedCompleteness {
+  complete: boolean;
+  gaps: { code: string; message: string; window?: EtInterval }[];
+}
+
+function completeness(faults: readonly EventSearchFault[] | undefined): SearchedCompleteness {
+  const gaps = (faults ?? []).map(f => ({ code: f.code, message: f.message, ...('window' in f && f.window ? { window: { start: f.window.start, end: f.window.end } } : {}) }));
+  return { complete: gaps.length === 0, gaps };
+}
+
+export function setEventResults(id: string, events: readonly GeometryEvent[], complete = true, faults?: readonly EventSearchFault[]) {
   analysis.eventResults[id] = [...events];
   const item = configuredItem(id);
   if (item?.type === 'event-query') analysis.eventResultRuns[id] = {
     revision: ++resultSequence, scene: sceneId(), kernels: eventKernelRevision(item.query.kind),
-    query: JSON.parse(JSON.stringify(resolveEventQuery(item, queryContext()))),
+    query: JSON.parse(JSON.stringify(resolveViewerEventQuery(item, queryContext()))),
     contextFrame: analysis.reference.frame ?? 'J2000', complete,
+    ...(complete ? { searched: completeness(faults) } : {}),
   };
   emit('events', {});
+}
+
+/** The searched-window completeness of a configured search's current results, if any. */
+export function eventResultCompleteness(id: string): SearchedCompleteness | null {
+  return currentEventResultRun(id)?.searched ?? null;
 }
 
 /** Events the timeline should draw; disabled and hidden items remain configured. */

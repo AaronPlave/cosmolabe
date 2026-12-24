@@ -29,7 +29,10 @@ describe('SpiceRotation outside CK coverage', () => {
       err = e;
     }
     expect(err).toBeInstanceOf(StateUnavailableError);
-    expect((err as StateUnavailableError).availability).toMatchObject({ available: false, reason: 'gap' });
+    // frinfo names the frame's CK structure, so the epoch (J2000, before the
+    // demo CK) is placed against its coverage rather than called a bare gap.
+    expect((err as StateUnavailableError).availability).toMatchObject({ available: false, reason: 'before-coverage' });
+    expect((err as StateUnavailableError).availability.kernels?.map(k => [k.kernel, k.relation])).toEqual([['cassini-demo.bc', 'next-after']]);
   });
 
   it('still throws a plain error for a frame SPICE does not know', () => {

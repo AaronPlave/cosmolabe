@@ -7,11 +7,17 @@
   import {
     coordinateDecimals, describeDatum, describeSource, formatHeight, formatLatitude, formatLongitude, surfacePointToText,
   } from '@cosmolabe/three';
-  import { Copy, Check, Ruler, Navigation, Maximize } from 'lucide-svelte';
+  import { Copy, Check, Ruler, Navigation, Maximize, MoveUpRight } from 'lucide-svelte';
+  import { formatLocalSolarTime, formatSpatialDistance, surfacePointEndpoint, surfacePointTargetGeometry, type SurfaceTargetResult } from '@cosmolabe/core';
   import { Button } from '$lib/components/ui/button';
-  import { vs, getRenderer, clearProbePin, navigateToSurfacePoint } from '../lib/viewer-state.svelte';
+  import { vs, getRenderer, clearProbePin, navigateToSurfacePoint, bodyChoices } from '../lib/viewer-state.svelte';
+  import { getUniverse } from '../lib/loader';
+  import { probeTarget, probeTargetChoices, effectiveProbeTarget, formatSignedDegrees, formatAzimuth, poleNote, probeStateKey } from '../lib/probe-target.svelte';
   import SurfaceScienceReadings from './SurfaceScienceReadings.svelte';
-  import { measureFromHere } from '../lib/spatial-measurements.svelte';
+  import { measureFromHere, showReference } from '../lib/spatial-measurements.svelte';
+  import { profileControl } from '../lib/profile-control';
+  import { siteAnalysisUnsupported, siteProfileId, siteProfileLabel } from '../lib/site-analysis-support';
+  import { TrendingUp } from 'lucide-svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
 
   interface Props {
@@ -55,6 +61,42 @@
     const world = r.surfacePointScenePosition(point);
     return world ? world.distanceTo(r.camera.position) / r.scaleFactor : null;
   });
+
+  // Point → target geometry (#217): one coherent epoch, from the physical
+  // site, never from the camera; recomputed as mission time moves.
+  const targetChoices = $derived(point ? probeTargetChoices(bodyChoices(), point.bodyName) : []);
+  const targetName = $derived(effectiveProbeTarget(targetChoices, probeTarget.name));
+  const target = $derived.by((): SurfaceTargetResult | null => {
+    // Kernels, mission state and streamed residency can change at a paused
+    // epoch; getUniverse() is not reactive, so key on their revisions.
+    void probeStateKey(vs);
+    const universe = getUniverse();
+    if (!point || !targetName || !universe) return null;
+    return surfacePointTargetGeometry(universe, point, targetName, vs.et);
+  });
+  const solar = $derived(target?.available && target.solar && 'localSolarTimeHours' in target.solar ? target.solar : null);
+  const solarUnavailable = $derived(target?.available && target.solar && 'unavailable' in target.solar ? target.solar.unavailable : null);
+  const pole = $derived(target?.available ? poleNote(target) : null);
+  const upLabels = { 'ellipsoid-normal': 'Ellipsoid normal (planetodetic)', 'sphere-radial': 'Sphere normal (radial)', 'radial-no-datum': 'Radial (no reference shape)' } as const;
+
+  /** Adds the point → target elevation profile to the analysis timeline (#217). */
+  let profileError = $state<string | null>(null);
+  // Streamed catalogs plot from the mission kernel manifest (#471); a body it cannot read is refused with the reason.
+  const siteStreamed = $derived(point && targetName ? siteAnalysisUnsupported([point.bodyName, targetName]) : null);
+  function plotElevation() {
+    if (!point || !targetName) return;
+    const site = surfacePointEndpoint(point, `${point.bodyName} probe point`);
+    try {
+      profileControl.upsertProfile({ id: siteProfileId(site, targetName), label: siteProfileLabel(site, targetName), enabled: true, visible: true,
+        profile: { quantity: 'site-elevation', bodies: { observer: point.bodyName, target: targetName }, site } });
+      profileError = null;
+    } catch (e) { profileError = e instanceof Error ? e.message : String(e); }
+  }
+
+  function showTargetDirection() {
+    if (!point || !targetName) return;
+    showReference({ kind: 'direction', from: surfacePointEndpoint(point, `${point.bodyName} probe point`), to: targetName });
+  }
 
   const datumShape = $derived.by(() => {
     if (!point?.altitude.datum) return 'No defined altitude datum';
@@ -124,6 +166,48 @@
       </div>
     {/if}
 
+    {#if targetChoices.length}
+      <div class="mt-2 border-t border-border pt-1.5" data-testid="probe-target">
+        <div class="row">
+          <label for="probe-target" class="k">Target</label>
+          <select id="probe-target" class="ui-control bg-surface-2 text-text-primary" value={targetName} onchange={(e) => (probeTarget.name = e.currentTarget.value)}>
+            {#each targetChoices as choice (choice.name)}<option value={choice.name}>{choice.name}</option>{/each}
+          </select>
+        </div>
+        {#if target?.available}
+          <div class="row">
+            <span class="k" title="Geometric elevation of the target's center above this point's reference tangent plane. 0° is the reference horizon, not visibility: no terrain, refraction or disc size.">Center elevation</span>
+            <span class="v">{formatSignedDegrees(target.elevationDeg)}</span>
+          </div>
+          <div class="row">
+            <span class="k" title="Degrees clockwise from local north toward east">Azimuth</span>
+            <span class="v">{target.azimuthDeg === null ? 'Undefined (zenith/nadir)' : `${formatAzimuth(target.azimuthDeg)}${target.azimuth === 'unstable' ? ' · unstable' : ''}`}</span>
+          </div>
+          <div class="row"><span class="k" title="Slant range from this physical point to the target's center">Range</span><span class="v">{formatSpatialDistance(target.rangeKm)}</span></div>
+          {#if solar}
+            <div class="row"><span class="k" title="Local true solar time: 12:00 when the Sun's center crosses the local meridian, 24 local hours per solar day">Local solar time</span><span class="v">{formatLocalSolarTime(solar.localSolarTimeHours)}</span></div>
+            <div class="row"><span class="k" title="Sun hour angle: 0° at local noon, positive in the afternoon">Hour angle</span><span class="v">{formatSignedDegrees(solar.hourAngleDeg)}</span></div>
+          {:else if solarUnavailable}
+            <div class="row"><span class="k">Local solar time</span><span class="v">Undefined</span></div>
+            <p class="ui-meta" role="status">{solarUnavailable}</p>
+          {/if}
+          <p class="ui-meta mt-0.5">
+            Geometric center vs. reference horizon — not visibility.{#if target.discStraddlesHorizon} {target.targetName}'s disc straddles the reference horizon{target.angularRadiusApproximate ? ' (approximate: mean-radius disc of a nonspherical body)' : ''}.{/if}{#if pole} {pole}{/if}
+          </p>
+          <Button variant="secondary" size="sm" class="ui-control w-full mt-1.5" onclick={showTargetDirection} title="Adds a saved direction measurement from this point to the target and opens Measure, where it can be removed. Not a visibility test.">
+            <MoveUpRight size={13} /> Save direction to {target.targetName}
+          </Button>
+          <Button variant="secondary" size="sm" class="ui-control w-full mt-1.5" onclick={plotElevation} data-testid="probe-plot-elevation" disabled={!!siteStreamed} title={siteStreamed ?? "Add this point's geometric center elevation of the target versus time to the analysis timeline"}>
+            <TrendingUp size={13} /> Plot elevation on timeline
+          </Button>
+          {#if profileError}<p class="ui-meta mt-0.5" role="alert">{profileError}</p>{/if}
+        {:else if target}
+          <div class="row"><span class="k">{target.targetName}</span><span class="v">Unavailable</span></div>
+          <p class="ui-meta mt-0.5" role="status">{target.message}</p>
+        {/if}
+      </div>
+    {/if}
+
     <SurfaceScienceReadings {point} />
 
     <!-- Camera navigation to the pinned point (#190): the same surface point,
@@ -164,6 +248,15 @@
         {#each ['X', 'Y', 'Z'] as axis, i (axis)}
           <div class="row"><span class="k">{axis} body-fixed</span><span class="v">{point.bodyFixedPositionKm[i].toFixed(4)} km</span></div>
         {/each}
+        {#if target?.available}
+          <div class="row"><span class="k" title="Local up defines the reference tangent plane; rendered terrain normals never do">Local up</span><span class="v">{upLabels[target.up]}</span></div>
+          <div class="row"><span class="k">Orientation</span><span class="v truncate" title={target.orientation.model ?? target.orientation.kind}>{target.orientation.frame} · {target.orientation.kind === 'spice' ? 'SPICE' : target.orientation.kind === 'catalog-model' ? `catalog ${target.orientation.model ?? 'model'}` : target.orientation.kind === 'analytic-model' ? `analytic ${target.orientation.model ?? 'model'} (no SPICE)` : 'declared frame'}</span></div>
+          <div class="row"><span class="k" title="No light-time or stellar aberration correction is applied">Correction</span><span class="v">Geometric (none)</span></div>
+          <div class="row"><span class="k">Light time</span><span class="v">{target.lightTimeS.toFixed(3)} s</span></div>
+          {#if target.angularRadiusDeg !== undefined}
+            <div class="row"><span class="k" title="Apparent angular radius of the target's mean sphere from this point">Angular radius</span><span class="v">{target.angularRadiusApproximate ? '≈' : ''}{target.angularRadiusDeg.toFixed(4)}°</span></div>
+          {/if}
+        {/if}
         {#if slantRangeKm != null}
           <div class="row"><span class="k">Camera range</span><span class="v">{fmtRange(slantRangeKm)}</span></div>
         {/if}

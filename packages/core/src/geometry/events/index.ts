@@ -27,32 +27,45 @@ export {
 } from './types.js';
 
 export type {
+  AngleMeasurement,
   Awaitable,
   CspiceWasmGeometryFinder,
   GeometryFinderProvider,
 } from './provider.js';
-export { cspiceWasmGeometryFinder } from './provider.js';
+export { angleBetween, cspiceWasmGeometryFinder } from './provider.js';
 
 export type { EventKind, EventKindContext, ResolvedEventQuery } from './registry.js';
 export { EventKindRegistry, defaultParams, requiredRoles } from './registry.js';
 
 export type {
+  AngleRelation,
+  AngularSeparationParams,
   ClosestApproachParams,
   DistanceRangeParams,
   OccultationParams,
   OccultationState,
+  PhaseAngleParams,
+  SiteClosestApproachParams,
+  SiteHorizonParams,
+  SiteRangeParams,
 } from './kinds/index.js';
 export {
   BUILTIN_EVENT_KINDS,
   altitudeAt,
+  angularSeparationKind,
   builtinEventKinds,
   closestApproachKind,
   distanceRangeKind,
   occultationKind,
+  phaseAngleKind,
   rangeAt,
   rangeExtremum,
   rangeMetric,
   registerBuiltinEventKinds,
+  siteClosestApproachKind,
+  siteHorizonKind,
+  siteRangeKind,
+  siteSurveyBudgetFault,
 } from './kinds/index.js';
 
 export type { EventSearchOptions } from './search.js';

@@ -70,7 +70,7 @@
   <label class="cfg-field">
     <span class="ui-label">Quantity</span>
     <select class={selectClass} bind:value={quantity}>
-      {#each PROFILE_QUANTITIES as q}
+      {#each PROFILE_QUANTITIES.filter(q => !q.site || initial.site) as q}
         <option value={q.id}>{q.label}</option>
       {/each}
     </select>
