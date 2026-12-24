@@ -137,5 +137,720 @@
         "diameter": "119.17538"
       }
     ]
+  },
+  {
+    "body": "Europa",
+    "source": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/EUROPA_nomenclature_center_pts.kmz",
+    "sourceFile": "EUROPA_nomenclature_center_pts.kmz",
+    "retrieved": "2026-12-24",
+    "sha256": "7c553f4d8648b0731b63ed2b93a80228f5054b8e9313d18936ae2601da29b6a8",
+    "archiveBytes": 185538,
+    "members": [
+      {
+        "name": "EUROPA_nomenclature_center_pts.kml",
+        "bytes": 149653,
+        "compression": 0
+      },
+      {
+        "name": "EUROPA_nomenclature_center_pts.prj",
+        "bytes": 163,
+        "compression": 0
+      },
+      {
+        "name": "metadata_nomenclature_points_EUROPA.xml",
+        "bytes": 35258,
+        "compression": 0
+      }
+    ],
+    "features": 129,
+    "chunks": 1,
+    "skipped": {
+      "unnamed": 0,
+      "non_point_or_invalid_coordinate": 0,
+      "duplicate": 0,
+      "longitude_domain_mismatch": 0
+    },
+    "catalog": "europa.json",
+    "geojsonBytes": 92134,
+    "files": [
+      {
+        "file": "europa-001.geojson",
+        "bytes": 92134,
+        "sha256": "17f14c298b4e650dd12cf30675f16fc4db6313d1c0245282814d67cc7e5e58ed"
+      }
+    ],
+    "acceptance": [
+      {
+        "name": "Cilix",
+        "id": "gazetteer:1216",
+        "coordinates": [
+          178.1,
+          2.6
+        ],
+        "diameter": "15.0"
+      },
+      {
+        "name": "Goirias Chaos",
+        "id": "gazetteer:16068",
+        "coordinates": [
+          179.25,
+          10.77
+        ],
+        "diameter": "470.0"
+      },
+      {
+        "name": "Ogma",
+        "id": "gazetteer:6974",
+        "coordinates": [
+          72.14,
+          87.45
+        ],
+        "diameter": "5.0"
+      }
+    ]
+  },
+  {
+    "body": "Ganymede",
+    "source": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/GANYMEDE_nomenclature_center_pts.kmz",
+    "sourceFile": "GANYMEDE_nomenclature_center_pts.kmz",
+    "retrieved": "2026-12-24",
+    "sha256": "9a75225e8f7b0248c661ce5c9789163edfd45bd6236e9b25d4323fe726203c89",
+    "archiveBytes": 265505,
+    "members": [
+      {
+        "name": "GANYMEDE_nomenclature_center_pts.kml",
+        "bytes": 229589,
+        "compression": 0
+      },
+      {
+        "name": "GANYMEDE_nomenclature_center_pts.prj",
+        "bytes": 169,
+        "compression": 0
+      },
+      {
+        "name": "metadata_nomenclature_points_GANYMEDE.xml",
+        "bytes": 35271,
+        "compression": 0
+      }
+    ],
+    "features": 196,
+    "chunks": 1,
+    "skipped": {
+      "unnamed": 0,
+      "non_point_or_invalid_coordinate": 0,
+      "duplicate": 0,
+      "longitude_domain_mismatch": 0
+    },
+    "catalog": "ganymede.json",
+    "geojsonBytes": 142244,
+    "files": [
+      {
+        "file": "ganymede-001.geojson",
+        "bytes": 142244,
+        "sha256": "5678525f99a6013d5d3a1019f8697ee8632346f4962276d09a9a2de2e9257594"
+      }
+    ],
+    "acceptance": [
+      {
+        "name": "Anat",
+        "id": "gazetteer:251",
+        "coordinates": [
+          -128.0,
+          -4.1
+        ],
+        "diameter": "2.9"
+      },
+      {
+        "name": "Mummu Sulci",
+        "id": "gazetteer:15156",
+        "coordinates": [
+          180.0,
+          -39.0
+        ],
+        "diameter": "2680.0"
+      },
+      {
+        "name": "Anubis",
+        "id": "gazetteer:303",
+        "coordinates": [
+          -128.6643,
+          -84.4409
+        ],
+        "diameter": "114.0"
+      }
+    ]
+  },
+  {
+    "body": "Callisto",
+    "source": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/CALLISTO_nomenclature_center_pts.kmz",
+    "sourceFile": "CALLISTO_nomenclature_center_pts.kmz",
+    "retrieved": "2026-12-24",
+    "sha256": "31e9002911d0c5345580c05ad44d7ec85e4c252ff809cd9c340a224df7c486aa",
+    "archiveBytes": 211122,
+    "members": [
+      {
+        "name": "CALLISTO_nomenclature_center_pts.kml",
+        "bytes": 175207,
+        "compression": 0
+      },
+      {
+        "name": "CALLISTO_nomenclature_center_pts.prj",
+        "bytes": 169,
+        "compression": 0
+      },
+      {
+        "name": "metadata_nomenclature_points_CALLISTO.xml",
+        "bytes": 35270,
+        "compression": 0
+      }
+    ],
+    "features": 154,
+    "chunks": 1,
+    "skipped": {
+      "unnamed": 0,
+      "non_point_or_invalid_coordinate": 0,
+      "duplicate": 0,
+      "longitude_domain_mismatch": 0
+    },
+    "catalog": "callisto.json",
+    "geojsonBytes": 106368,
+    "files": [
+      {
+        "file": "callisto-001.geojson",
+        "bytes": 106368,
+        "sha256": "c13189959a7e523060598a443a7d66235db794b0c6b225eb122b69aff4974566"
+      }
+    ],
+    "acceptance": [
+      {
+        "name": "Saga",
+        "id": "gazetteer:5274",
+        "coordinates": [
+          34.1,
+          0.6
+        ],
+        "diameter": "11.1"
+      },
+      {
+        "name": "Aziren",
+        "id": "gazetteer:523",
+        "coordinates": [
+          -178.2,
+          35.4
+        ],
+        "diameter": "55.599998"
+      },
+      {
+        "name": "Arcas",
+        "id": "gazetteer:349",
+        "coordinates": [
+          -67.5,
+          -85.6
+        ],
+        "diameter": "60.900002"
+      }
+    ]
+  },
+  {
+    "body": "Io",
+    "source": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/IO_nomenclature_center_pts.kmz",
+    "sourceFile": "IO_nomenclature_center_pts.kmz",
+    "retrieved": "2026-12-24",
+    "sha256": "f5b8a978224c1119404549b36857b8a365748a6fbc43af7fb4c2462d163ff332",
+    "archiveBytes": 339923,
+    "members": [
+      {
+        "name": "IO_nomenclature_center_pts.kml",
+        "bytes": 304098,
+        "compression": 0
+      },
+      {
+        "name": "IO_nomenclature_center_pts.prj",
+        "bytes": 151,
+        "compression": 0
+      },
+      {
+        "name": "metadata_nomenclature_points_IO.xml",
+        "bytes": 35234,
+        "compression": 0
+      }
+    ],
+    "features": 261,
+    "chunks": 1,
+    "skipped": {
+      "unnamed": 0,
+      "non_point_or_invalid_coordinate": 0,
+      "duplicate": 0,
+      "longitude_domain_mismatch": 0
+    },
+    "catalog": "io.json",
+    "geojsonBytes": 189834,
+    "files": [
+      {
+        "file": "io-001.geojson",
+        "bytes": 189834,
+        "sha256": "04ca23411fee1e7fcd2ac1e7250f562045a76c78b1806cddef11028cdfbe02c8"
+      }
+    ],
+    "acceptance": [
+      {
+        "name": "Loki Patera",
+        "id": "gazetteer:3459",
+        "coordinates": [
+          51.2136,
+          13.0083
+        ],
+        "diameter": "226.57471"
+      },
+      {
+        "name": "Wanajo Patera",
+        "id": "gazetteer:16216",
+        "coordinates": [
+          -178.87,
+          -58.75
+        ],
+        "diameter": "24.0"
+      },
+      {
+        "name": "Antenora Mons",
+        "id": "gazetteer:16369",
+        "coordinates": [
+          26.35,
+          84.9
+        ],
+        "diameter": "122.0"
+      }
+    ]
+  },
+  {
+    "body": "Titan",
+    "source": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/TITAN_nomenclature_center_pts.kmz",
+    "sourceFile": "TITAN_nomenclature_center_pts.kmz",
+    "retrieved": "2026-12-24",
+    "sha256": "ee78d3464f994c58542e53bf1b2eb3e0b731c2e19a44e78f15f603b505eba3d8",
+    "archiveBytes": 390712,
+    "members": [
+      {
+        "name": "TITAN_nomenclature_center_pts.kml",
+        "bytes": 354536,
+        "compression": 0
+      },
+      {
+        "name": "TITAN_nomenclature_center_pts.prj",
+        "bytes": 160,
+        "compression": 0
+      },
+      {
+        "name": "TITAN_nomenclature_center_pts.prj",
+        "bytes": 165,
+        "compression": 0
+      },
+      {
+        "name": "metadata_nomenclature_points_TITAN.xml",
+        "bytes": 35251,
+        "compression": 0
+      }
+    ],
+    "features": 304,
+    "chunks": 1,
+    "skipped": {
+      "unnamed": 0,
+      "non_point_or_invalid_coordinate": 0,
+      "duplicate": 0,
+      "longitude_domain_mismatch": 0
+    },
+    "catalog": "titan.json",
+    "geojsonBytes": 221602,
+    "files": [
+      {
+        "file": "titan-001.geojson",
+        "bytes": 221602,
+        "sha256": "847bbdecf55b17fc246e9581feddb2859028a5b2681d94d070cd681f2b19204d"
+      }
+    ],
+    "acceptance": [
+      {
+        "name": "Kraken Mare",
+        "id": "gazetteer:14399",
+        "coordinates": [
+          50.0,
+          68.0
+        ],
+        "diameter": "1170.0"
+      },
+      {
+        "name": "Tishtrya Virgae",
+        "id": "gazetteer:15352",
+        "coordinates": [
+          -179.755,
+          23.836
+        ],
+        "diameter": "276.0"
+      },
+      {
+        "name": "Kutch Lacuna",
+        "id": "gazetteer:15181",
+        "coordinates": [
+          143.0,
+          88.4
+        ],
+        "diameter": "175.0"
+      }
+    ]
+  },
+  {
+    "body": "Enceladus",
+    "source": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/ENCELADUS_nomenclature_center_pts.kmz",
+    "sourceFile": "ENCELADUS_nomenclature_center_pts.kmz",
+    "retrieved": "2026-12-24",
+    "sha256": "ab5edbbd7d898bc5960378df6b811f2ab164a953a734716d7cfa13d79fa9a2f9",
+    "archiveBytes": 141067,
+    "members": [
+      {
+        "name": "ENCELADUS_nomenclature_center_pts.kml",
+        "bytes": 105141,
+        "compression": 0
+      },
+      {
+        "name": "ENCELADUS_nomenclature_center_pts.prj",
+        "bytes": 171,
+        "compression": 0
+      },
+      {
+        "name": "metadata_nomenclature_points_ENCELADUS.xml",
+        "bytes": 35273,
+        "compression": 0
+      }
+    ],
+    "features": 87,
+    "chunks": 1,
+    "skipped": {
+      "unnamed": 0,
+      "non_point_or_invalid_coordinate": 0,
+      "duplicate": 0,
+      "longitude_domain_mismatch": 0
+    },
+    "catalog": "enceladus.json",
+    "geojsonBytes": 65175,
+    "files": [
+      {
+        "file": "enceladus-001.geojson",
+        "bytes": 65175,
+        "sha256": "c8c5997a50d14fb997e4c2bae9d54dbd98d37b490db0e7b2fa82ebf9ca03d29d"
+      }
+    ],
+    "acceptance": [
+      {
+        "name": "Salih",
+        "id": "gazetteer:5282",
+        "coordinates": [
+          -4.39779999999996,
+          -5.9921
+        ],
+        "diameter": "4.4060001"
+      },
+      {
+        "name": "Rayya",
+        "id": "gazetteer:14229",
+        "coordinates": [
+          -178.8807,
+          -32.4104
+        ],
+        "diameter": "9.5410004"
+      },
+      {
+        "name": "Baghdad Sulcus",
+        "id": "gazetteer:14248",
+        "coordinates": [
+          129.46,
+          -86.91
+        ],
+        "diameter": "176.0"
+      }
+    ]
+  },
+  {
+    "body": "Rhea",
+    "source": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/RHEA_nomenclature_center_pts.kmz",
+    "sourceFile": "RHEA_nomenclature_center_pts.kmz",
+    "retrieved": "2026-12-24",
+    "sha256": "0279f716da6d9fab3c62c197db022894829ae55fe75fb2b74cc45d9b2c5c9b0d",
+    "archiveBytes": 203051,
+    "members": [
+      {
+        "name": "RHEA_nomenclature_center_pts.kml",
+        "bytes": 167201,
+        "compression": 0
+      },
+      {
+        "name": "RHEA_nomenclature_center_pts.prj",
+        "bytes": 156,
+        "compression": 0
+      },
+      {
+        "name": "metadata_nomenclature_points_RHEA.xml",
+        "bytes": 35242,
+        "compression": 0
+      }
+    ],
+    "features": 144,
+    "chunks": 1,
+    "skipped": {
+      "unnamed": 0,
+      "non_point_or_invalid_coordinate": 0,
+      "duplicate": 0,
+      "longitude_domain_mismatch": 0
+    },
+    "catalog": "rhea.json",
+    "geojsonBytes": 104566,
+    "files": [
+      {
+        "file": "rhea-001.geojson",
+        "bytes": 104566,
+        "sha256": "bfd6073a5206a6ea52ab9cb5d69127c411d1c1c3c3d3b18855cd9092b74f443f"
+      }
+    ],
+    "acceptance": [
+      {
+        "name": "Tore",
+        "id": "gazetteer:6061",
+        "coordinates": [
+          20.0,
+          0.0
+        ],
+        "diameter": "0.0"
+      },
+      {
+        "name": "Fatu",
+        "id": "gazetteer:14665",
+        "coordinates": [
+          -176.1,
+          7.7
+        ],
+        "diameter": "88.0"
+      },
+      {
+        "name": "Uku",
+        "id": "gazetteer:6195",
+        "coordinates": [
+          -95.5,
+          78.7
+        ],
+        "diameter": "0.0"
+      }
+    ]
+  },
+  {
+    "body": "Iapetus",
+    "source": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/IAPETUS_nomenclature_center_pts.kmz",
+    "sourceFile": "IAPETUS_nomenclature_center_pts.kmz",
+    "retrieved": "2026-12-24",
+    "sha256": "1e45661b178414204d8973d9788160d47db786d8854b7bc8746ac06ded5bb645",
+    "archiveBytes": 118364,
+    "members": [
+      {
+        "name": "IAPETUS_nomenclature_center_pts.kml",
+        "bytes": 82469,
+        "compression": 0
+      },
+      {
+        "name": "IAPETUS_nomenclature_center_pts.prj",
+        "bytes": 165,
+        "compression": 0
+      },
+      {
+        "name": "metadata_nomenclature_points_IAPETUS.xml",
+        "bytes": 35260,
+        "compression": 0
+      }
+    ],
+    "features": 70,
+    "chunks": 1,
+    "skipped": {
+      "unnamed": 0,
+      "non_point_or_invalid_coordinate": 0,
+      "duplicate": 0,
+      "longitude_domain_mismatch": 0
+    },
+    "catalog": "iapetus.json",
+    "geojsonBytes": 50622,
+    "files": [
+      {
+        "file": "iapetus-001.geojson",
+        "bytes": 50622,
+        "sha256": "d7d7ff93ed0dc58551731f33fbcfa284265a0b080d16cfbe59ffc4305e1c52cf"
+      }
+    ],
+    "acceptance": [
+      {
+        "name": "Almeric",
+        "id": "gazetteer:198",
+        "coordinates": [
+          84.0,
+          53.4
+        ],
+        "diameter": "43.0"
+      },
+      {
+        "name": "Saragossa Terra",
+        "id": "gazetteer:14499",
+        "coordinates": [
+          180.0,
+          -45.0
+        ],
+        "diameter": "2300.0"
+      },
+      {
+        "name": "Besgun",
+        "id": "gazetteer:718",
+        "coordinates": [
+          50.2,
+          76.0
+        ],
+        "diameter": "56.0"
+      }
+    ]
+  },
+  {
+    "body": "Tethys",
+    "source": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/TETHYS_nomenclature_center_pts.kmz",
+    "sourceFile": "TETHYS_nomenclature_center_pts.kmz",
+    "retrieved": "2026-12-24",
+    "sha256": "a9daade951e0d7ce3bce01318b72030d8161cc3d1a5bf2ee06a4c69d7f890a6d",
+    "archiveBytes": 97316,
+    "members": [
+      {
+        "name": "TETHYS_nomenclature_center_pts.kml",
+        "bytes": 61436,
+        "compression": 0
+      },
+      {
+        "name": "TETHYS_nomenclature_center_pts.prj",
+        "bytes": 162,
+        "compression": 0
+      },
+      {
+        "name": "metadata_nomenclature_points_TETHYS.xml",
+        "bytes": 35254,
+        "compression": 0
+      }
+    ],
+    "features": 53,
+    "chunks": 1,
+    "skipped": {
+      "unnamed": 0,
+      "non_point_or_invalid_coordinate": 0,
+      "duplicate": 0,
+      "longitude_domain_mismatch": 0
+    },
+    "catalog": "tethys.json",
+    "geojsonBytes": 37081,
+    "files": [
+      {
+        "file": "tethys-001.geojson",
+        "bytes": 37081,
+        "sha256": "91d2eafc936b4062a7504336644c2391dba39773cb79a214632c71c70dead054"
+      }
+    ],
+    "acceptance": [
+      {
+        "name": "Arete",
+        "id": "gazetteer:359",
+        "coordinates": [
+          61.0,
+          -4.67
+        ],
+        "diameter": "13.0"
+      },
+      {
+        "name": "Philoetius",
+        "id": "gazetteer:14429",
+        "coordinates": [
+          175.29,
+          2.32
+        ],
+        "diameter": "28.3"
+      },
+      {
+        "name": "Nausicaa",
+        "id": "gazetteer:4168",
+        "coordinates": [
+          -5.0,
+          84.4
+        ],
+        "diameter": "69.0"
+      }
+    ]
+  },
+  {
+    "body": "Mimas",
+    "source": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/MIMAS_nomenclature_center_pts.kmz",
+    "sourceFile": "MIMAS_nomenclature_center_pts.kmz",
+    "retrieved": "2026-12-24",
+    "sha256": "ac2e37d6717e9f6a1c0a0cbfa02b5e9c1d51555a183f858d27469978ee4c3d11",
+    "archiveBytes": 85863,
+    "members": [
+      {
+        "name": "MIMAS_nomenclature_center_pts.kml",
+        "bytes": 49998,
+        "compression": 0
+      },
+      {
+        "name": "MIMAS_nomenclature_center_pts.prj",
+        "bytes": 159,
+        "compression": 0
+      },
+      {
+        "name": "metadata_nomenclature_points_MIMAS.xml",
+        "bytes": 35248,
+        "compression": 0
+      }
+    ],
+    "features": 42,
+    "chunks": 1,
+    "skipped": {
+      "unnamed": 0,
+      "non_point_or_invalid_coordinate": 0,
+      "duplicate": 0,
+      "longitude_domain_mismatch": 0
+    },
+    "catalog": "mimas.json",
+    "geojsonBytes": 30438,
+    "files": [
+      {
+        "file": "mimas-001.geojson",
+        "bytes": 30438,
+        "sha256": "4add7f84d75e4e93d08777006464c540bed671715b8ba3bd674d02b5cefe6fe5"
+      }
+    ],
+    "acceptance": [
+      {
+        "name": "Palomides",
+        "id": "gazetteer:4563",
+        "coordinates": [
+          -162.0,
+          3.39
+        ],
+        "diameter": "10.0"
+      },
+      {
+        "name": "Percivale",
+        "id": "gazetteer:4653",
+        "coordinates": [
+          -178.86,
+          -3.01
+        ],
+        "diameter": "20.0"
+      },
+      {
+        "name": "Melyodas",
+        "id": "gazetteer:14445",
+        "coordinates": [
+          -77.19,
+          -74.93
+        ],
+        "diameter": "40.0"
+      }
+    ]
   }
 ]

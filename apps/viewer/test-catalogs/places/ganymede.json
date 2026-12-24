@@ -1,0 +1,31 @@
+{
+  "name": "Ganymede nomenclature (GANYMEDE_nomenclature_center_pts)",
+  "geographicCoordinates": {
+    "latitude": "planetocentric",
+    "longitudeDirection": "east",
+    "longitudeDomain": "-180..180",
+    "referenceShape": {
+      "kind": "sphere",
+      "radiusKm": 2632.345
+    }
+  },
+  "geographicLayers": [
+    {
+      "id": "ganymede:usgs:places:001",
+      "name": "Ganymede places (1/1)",
+      "body": "Ganymede",
+      "source": "ganymede-001.geojson",
+      "display": {
+        "visible": false
+      },
+      "provenance": {
+        "attribution": "USGS/IAU Gazetteer of Planetary Nomenclature",
+        "sourceUrl": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/GANYMEDE_nomenclature_center_pts.kmz",
+        "sourceFile": "GANYMEDE_nomenclature_center_pts.kmz",
+        "sourceSha256": "9a75225e8f7b0248c661ce5c9789163edfd45bd6236e9b25d4323fe726203c89",
+        "converter": "cosmolabe:191:v2",
+        "geometrySemantics": "point-anchor-not-feature-boundary"
+      }
+    }
+  ]
+}

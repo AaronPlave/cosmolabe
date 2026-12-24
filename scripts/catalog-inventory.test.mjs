@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,6 +47,74 @@ describe('curated catalog discovery', () => {
     const entry = publicIndex.catalogs[0];
     for (const catalogs of [[entry, entry], [{ ...entry, catalog: './absent.json' }], [{ ...entry, catalog: './../package.json' }], [{ ...entry, group: '' }], [{ ...entry, script: './absent.cosmo' }]]) {
       expect(() => validateIndex({ version: 1, catalogs }, root)).toThrow();
+    }
+  });
+});
+
+describe('USGS place names (#290)', () => {
+  const sources = read('places/sources.json');
+  const features = source => source.files.flatMap(f => read(`places/${f.file}`).features);
+  const east = lonWest => ((180 - lonWest) % 360 + 360) % 360 - 180;
+
+  it.each(sources.map(s => [s.body, s]))('%s files match their recorded source', (body, source) => {
+    const catalog = read(`places/${source.catalog}`);
+    expect(catalog.geographicLayers.map(l => l.source)).toEqual(source.files.map(f => f.file));
+    for (const [i, { file, bytes, sha256 }] of source.files.entries()) {
+      const data = readFileSync(`${root}/places/${file}`);
+      expect([data.length, createHash('sha256').update(data).digest('hex')]).toEqual([bytes, sha256]);
+      expect(catalog.geographicLayers[i]).toMatchObject({ id: `${body.toLowerCase()}:usgs:places:${String(i + 1).padStart(3, '0')}`, body,
+        provenance: { sourceUrl: source.source, sourceSha256: source.sha256 } });
+    }
+    const all = features(source);
+    expect([all.length, new Set(all.map(f => f.id)).size, source.files.reduce((n, f) => n + f.bytes, 0)]).toEqual([source.features, source.features, source.geojsonBytes]);
+    for (const point of source.acceptance) {
+      expect(all.find(f => f.id === point.id)).toMatchObject({ geometry: { type: 'Point', coordinates: point.coordinates }, properties: { name: point.name, placeRef: `${body.toLowerCase()}:usgs:places/${point.id}` } });
+    }
+  });
+
+  // Radii as each archive's own .prj states them, not the catalogs' globe radii.
+  const moons = { Europa: 1562.09, Ganymede: 2632.345, Callisto: 2409.3, Io: 1821.46, Titan: 2575, Enceladus: 252.1, Rhea: 764.3, Iapetus: 735.6, Tethys: 533, Mimas: 198.2 };
+  it('declares each moon as an east-positive, planetocentric sphere, with no point skipped', () => {
+    expect(sources.map(s => s.body)).toEqual(['Mars', 'Moon', ...Object.keys(moons)]);
+    for (const source of sources.slice(2)) {
+      expect(read(`places/${source.catalog}`).geographicCoordinates).toEqual({ latitude: 'planetocentric', longitudeDirection: 'east', longitudeDomain: '-180..180', referenceShape: { kind: 'sphere', radiusKm: moons[source.body] } });
+      expect(Object.values(source.skipped)).toEqual([0, 0, 0, 0]);
+      expect(source.acceptance.length).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  // West longitudes that define the systems (IAU 2009 report, Archinal et al. 2011, Table 2 notes). The Gazetteer is close
+  // but not equal; a flipped sign or a wrong domain is tens of degrees out. Io has no such crater, so its sub-Jovian
+  // meridian is checked with Loki Patera (about 309 W); Titan has none, so with Kraken Mare (about 310 W).
+  it.each([['Europa', 'Cilix', 182], ['Ganymede', 'Anat', 128], ['Callisto', 'Saga', 326], ['Io', 'Loki Patera', 309], ['Titan', 'Kraken Mare', 310], ['Enceladus', 'Salih', 5],
+    ['Rhea', 'Tore', 340], ['Iapetus', 'Almeric', 276], ['Tethys', 'Arete', 299], ['Mimas', 'Palomides', 162]])('%s: %s is on the right side of the meridian', (body, name, west) => {
+    const [lon] = features(sources.find(s => s.body === body)).find(f => f.properties.name === name).geometry.coordinates;
+    expect(Math.abs(((lon - east(west) + 540) % 360) - 180)).toBeLessThan(1);
+  });
+
+  const saturn = ['titan', 'enceladus', 'rhea', 'iapetus', 'tethys', 'mimas'];
+  // Enceladus stays off by default: the label engine places names on DSK bodies in globe mesh axes, far from
+  // the feature (docs/planetary-nomenclature.md). Search, Fly and Jump are unaffected.
+  it.each([
+    ['europa-clipper.json', ['europa', 'ganymede', 'callisto', 'io'], ['Europa']],
+    ['cassini-mission.json', saturn, ['Titan']],
+    ['cassini-soi.json', saturn, ['Titan']],
+  ])('%s takes exactly the names of its own moons', (file, bodies, shown) => {
+    const catalog = read(file);
+    const places = catalog.require.filter(path => path.startsWith('places/'));
+    expect(places).toEqual(bodies.map(b => `places/${b}.json`));
+    expect(catalog.defaultGeographicNames).toEqual(shown);
+    const names = [];
+    (function walk(items) { for (const i of items ?? []) { names.push(i.name); walk(i.items); } })(catalog.items);
+    for (const path of places) for (const layer of read(path).geographicLayers) expect(names).toContain(layer.body);
+  });
+
+  it('gives no moon names to scenes that would not use them', () => {
+    const moon = new Set(sources.slice(2).map(s => `places/${s.catalog}`));
+    for (const file of [...readdirSync(root), ...readdirSync(join(root, 'base')).map(f => `base/${f}`)].filter(f => f.endsWith('.json'))) {
+      if (['europa-clipper.json', 'cassini-mission.json', 'cassini-soi.json'].includes(file)) continue;
+      const required = read(file).require;
+      if (Array.isArray(required)) expect(required.filter(path => typeof path === 'string' && moon.has(path.replace(/^(\.\.?\/)+/, ''))), file).toEqual([]);
     }
   });
 });

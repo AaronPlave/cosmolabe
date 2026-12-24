@@ -1,0 +1,31 @@
+{
+  "name": "Rhea nomenclature (RHEA_nomenclature_center_pts)",
+  "geographicCoordinates": {
+    "latitude": "planetocentric",
+    "longitudeDirection": "east",
+    "longitudeDomain": "-180..180",
+    "referenceShape": {
+      "kind": "sphere",
+      "radiusKm": 764.3
+    }
+  },
+  "geographicLayers": [
+    {
+      "id": "rhea:usgs:places:001",
+      "name": "Rhea places (1/1)",
+      "body": "Rhea",
+      "source": "rhea-001.geojson",
+      "display": {
+        "visible": false
+      },
+      "provenance": {
+        "attribution": "USGS/IAU Gazetteer of Planetary Nomenclature",
+        "sourceUrl": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/RHEA_nomenclature_center_pts.kmz",
+        "sourceFile": "RHEA_nomenclature_center_pts.kmz",
+        "sourceSha256": "0279f716da6d9fab3c62c197db022894829ae55fe75fb2b74cc45d9b2c5c9b0d",
+        "converter": "cosmolabe:191:v2",
+        "geometrySemantics": "point-anchor-not-feature-boundary"
+      }
+    }
+  ]
+}

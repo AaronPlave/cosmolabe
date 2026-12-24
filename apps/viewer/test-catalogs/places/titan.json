@@ -1,0 +1,31 @@
+{
+  "name": "Titan nomenclature (TITAN_nomenclature_center_pts)",
+  "geographicCoordinates": {
+    "latitude": "planetocentric",
+    "longitudeDirection": "east",
+    "longitudeDomain": "-180..180",
+    "referenceShape": {
+      "kind": "sphere",
+      "radiusKm": 2575.0
+    }
+  },
+  "geographicLayers": [
+    {
+      "id": "titan:usgs:places:001",
+      "name": "Titan places (1/1)",
+      "body": "Titan",
+      "source": "titan-001.geojson",
+      "display": {
+        "visible": false
+      },
+      "provenance": {
+        "attribution": "USGS/IAU Gazetteer of Planetary Nomenclature",
+        "sourceUrl": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/TITAN_nomenclature_center_pts.kmz",
+        "sourceFile": "TITAN_nomenclature_center_pts.kmz",
+        "sourceSha256": "ee78d3464f994c58542e53bf1b2eb3e0b731c2e19a44e78f15f603b505eba3d8",
+        "converter": "cosmolabe:191:v2",
+        "geometrySemantics": "point-anchor-not-feature-boundary"
+      }
+    }
+  ]
+}

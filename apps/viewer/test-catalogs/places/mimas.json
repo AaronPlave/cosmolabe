@@ -1,0 +1,31 @@
+{
+  "name": "Mimas nomenclature (MIMAS_nomenclature_center_pts)",
+  "geographicCoordinates": {
+    "latitude": "planetocentric",
+    "longitudeDirection": "east",
+    "longitudeDomain": "-180..180",
+    "referenceShape": {
+      "kind": "sphere",
+      "radiusKm": 198.2
+    }
+  },
+  "geographicLayers": [
+    {
+      "id": "mimas:usgs:places:001",
+      "name": "Mimas places (1/1)",
+      "body": "Mimas",
+      "source": "mimas-001.geojson",
+      "display": {
+        "visible": false
+      },
+      "provenance": {
+        "attribution": "USGS/IAU Gazetteer of Planetary Nomenclature",
+        "sourceUrl": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/MIMAS_nomenclature_center_pts.kmz",
+        "sourceFile": "MIMAS_nomenclature_center_pts.kmz",
+        "sourceSha256": "ac2e37d6717e9f6a1c0a0cbfa02b5e9c1d51555a183f858d27469978ee4c3d11",
+        "converter": "cosmolabe:191:v2",
+        "geometrySemantics": "point-anchor-not-feature-boundary"
+      }
+    }
+  ]
+}

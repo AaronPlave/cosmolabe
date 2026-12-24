@@ -89,6 +89,85 @@ in the PRJ describes shape; it does not identify the SPICE `IAU_MOON` attitude.
 No point, ID, source hash or source field changes. These approximate feature
 centers remain identification anchors, with no surveyed landing accuracy claim.
 
+## Moons of Jupiter and Saturn (#290)
+
+Per-body center-point archives from the same USGS bucket, retrieved **2026-12-24**, converted with `--latitude planetocentric --longitude-direction east --longitude-domain=-180..180 --layer-id {body}:usgs:places`. The sphere radius is the one in each archive's own `.prj`, not the scene's globe radius. Every KML point equals the archive's `center_lon`/`center_lat` fields after wrapping. No point was skipped in the ten bodies below. Hashes, sizes and acceptance points are in [`places/sources.json`](../apps/viewer/test-catalogs/places/sources.json).
+
+| Body | Names | `.prj` sphere, km | GeoJSON bytes | Defining crater, °W: IAU 2009 / Gazetteer | Labels drawn |
+|---|---:|---:|---:|---|---|
+| Europa | 129 | 1562.09 | 92,134 | Cilix 182 / 181.90: −0.10°, 2.7 km | yes |
+| Ganymede | 196 | 2632.34 | 142,244 | Anat 128 / 128.00: 0 | yes |
+| Callisto | 154 | 2409.3 | 106,368 | Saga 326 / 325.90: −0.10°, 4.2 km | **hidden** (sphere inside the globe) |
+| Io | 261 | 1821.46 | 189,834 | none (sub-Jovian meridian) | **hidden** (sphere inside the globe) |
+| Titan | 304 | 2575 | 221,602 | none found | yes |
+| Enceladus | 87 | 252.1 | 65,175 | Salih 5 / 4.398: −0.60°, 2.6 km | **misplaced** (DSK axes) |
+| Rhea | 144 | 764.3 | 104,566 | Tore 340 / 340.00: 0 | **misplaced** (DSK axes) |
+| Iapetus | 70 | 735.6 | 50,622 | Almeric 276 / 276.00: 0 | yes |
+| Tethys | 53 | 533 | 37,081 | Arete 299 / 299.00: 0 | yes |
+| Mimas | 42 | 198.2 | 30,438 | Palomides 162 / 162.00: 0 | partly (triaxial globe) |
+
+The IAU column compares the crater that defines the longitude system (Archinal et al. 2011, Table 2 notes) with the Gazetteer point; the km are along the parallel. Points are not moved to the definitions.
+
+- **Scenes.** `europa-clipper.json` requires Europa, Ganymede, Callisto and Io (534 KB with the catalogs) and shows Europa's labels. `cassini-mission.json` and `cassini-soi.json` require the six Saturn moons (514 KB) and show Titan's.
+- **Not added.** `solar-system.json` has none of these moons. The shared base moon catalogs would make every ordinary Solar System load download about 1 MB of names it does not show. `io-volcanos.json` already draws Loki, Pele, Prometheus and Tvashtar as its own bodies.
+- **Titan archive.** It contains two `.prj` members with the same name, one for Titan (2575 km) and one for **Titania** (788.9 km). The one whose datum names Titan is used; none of the 304 points is a Titania name.
+- **Not checked yet.** The Gazetteer feature pages and the control network USGS states for each body: `planetarynames.wr.usgs.gov` was not reachable from the build environment.
+
+### Dione is held back
+
+Three of Dione's 98 placemarks repeat a feature ID. Haemon (14805) is an exact copy, but Arpi Fossae (14380) is at both 47.47° N 130.8° W and 52° N 119° W, and Eurotas Chasmata (14378) at both 4.94° N 58.65° E and 18° N 90° E, with different diameters. The converter would keep whichever comes first. No Dione file ships until the current record is known.
+
+### Enceladus: Gazetteer points on the drawn map
+
+The scene orients Enceladus with `enceladus_ssd_250728_v2.tpc` under the unchanged name `IAU_ENCELADUS`, so the frame-name check cannot see a different longitude system. The base map is the Schenk mosaic tied to that frame (Schenk longitude = SSD longitude + 0.72°).
+
+Twenty craters were located on the drawn map: the center of radial symmetry in the Schenk DEM under the same tie, then the local DEM-to-image shift, each accepted by eye against the drawn rim. Drawn minus Gazetteer:
+
+| Set | Craters | East longitude | East, km | North, km |
+|---|---:|---:|---:|---:|
+| All | 20 | −0.23° ± 0.31° | −0.9 ± 1.1 | +1.2 ± 1.0 |
+| Within 90° of 0° E | 5 | −0.49° ± 0.29° | −1.8 ± 1.0 | +0.8 ± 1.9 |
+| Beyond 90° | 15 | −0.14° ± 0.28° | −0.6 ± 1.0 | +1.3 ± 0.6 |
+
+(± is one standard deviation between craters.) The points are off by 2.1 km rms, 3.4 km at most, in directions that vary by region. They match neither the SSD frame nor the Schenk grid, which would need −0.72° everywhere. A constant longitude shift of −0.27° would only reduce the total to 1.9 km rms, and −0.72° would increase it to 2.5 km. **The source points ship unchanged.** The offset is under a tenth of a large crater but more than half of Salih's 4.4 km. Jansha is an outlier, about 6.5 km from the nearest matching crater, and is not in the set.
+
+### Rhea
+
+A lighter check found twelve rims on the drawn SPC albedo map (Weirich 2025, `IAU_RHEA`, 2.3 km per texel). Drawn minus Gazetteer is −0.64° ± 0.32° in longitude (−8 ± 4 km) and +0.86° ± 0.66° in latitude (+12 ± 9 km), 17 km rms, 31 km at Nishanu. Most points are given to 0.1°. The points ship unchanged.
+
+### Known label limits
+
+These are in the label engine, which this work does not change. Search, copied coordinates, Fly and Jump are not affected.
+
+- **Enceladus and Rhea.** The label engine applies the globe mesh's axis order to every body. Shape-model (DSK) meshes use body-fixed axes, so names are drawn far from their features: Hamah Sulci was 154 px off with the whole moon in view. Both bodies' labels are off by default. Turning them on, or selecting a place, can still draw a name in the wrong spot.
+- **Callisto, Io, and parts of Mimas.** Heightless names sit on the Gazetteer sphere. Where that lies inside the drawn globe, the globe hides them.
+- Every label on these moons is on the reference shape (`data-anchor="reference-shape"`), none on the drawn surface.
+
+### Deferred bodies
+
+| Body | Reason |
+|---|---|
+| Dione | Conflicting duplicate records, above |
+| Hyperion | Chaotic rotation; the catalogs have no rotation model for it |
+| Phoebe | Drawn as a mesh, which has no coordinate reference |
+| Mercury, Venus, Earth, Pluto, Charon, Triton | P2 of #290 |
+| 67P | Irregular shape; needs its own frame and anchoring, #107 |
+
+Archive SHA-256:
+
+```text
+Europa    7c553f4d8648b0731b63ed2b93a80228f5054b8e9313d18936ae2601da29b6a8
+Ganymede  9a75225e8f7b0248c661ce5c9789163edfd45bd6236e9b25d4323fe726203c89
+Callisto  31e9002911d0c5345580c05ad44d7ec85e4c252ff809cd9c340a224df7c486aa
+Io        f5b8a978224c1119404549b36857b8a365748a6fbc43af7fb4c2462d163ff332
+Titan     ee78d3464f994c58542e53bf1b2eb3e0b731c2e19a44e78f15f603b505eba3d8
+Enceladus ab5edbbd7d898bc5960378df6b811f2ab164a953a734716d7cfa13d79fa9a2f9
+Rhea      0279f716da6d9fab3c62c197db022894829ae55fe75fb2b74cc45d9b2c5c9b0d
+Iapetus   1e45661b178414204d8973d9788160d47db786d8854b7bc8746ac06ded5bb645
+Tethys    a9daade951e0d7ce3bce01318b72030d8161cc3d1a5bf2ee06a4c69d7f890a6d
+Mimas     ac2e37d6717e9f6a1c0a0cbfa02b5e9c1d51555a183f858d27469978ee4c3d11
+```
+
 ## Optional offline converter
 
 Authors refreshing static data can download the exact per-body **center point** archive and run the standard-library converter. Direct runtime KMZ ingestion is deliberately omitted: static GeoJSON reuses existing load guards/workers and avoids shipping another archive/XML parser in the viewer. Broader interchange belongs to #201.

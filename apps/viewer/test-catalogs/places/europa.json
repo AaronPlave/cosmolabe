@@ -1,0 +1,31 @@
+{
+  "name": "Europa nomenclature (EUROPA_nomenclature_center_pts)",
+  "geographicCoordinates": {
+    "latitude": "planetocentric",
+    "longitudeDirection": "east",
+    "longitudeDomain": "-180..180",
+    "referenceShape": {
+      "kind": "sphere",
+      "radiusKm": 1562.09
+    }
+  },
+  "geographicLayers": [
+    {
+      "id": "europa:usgs:places:001",
+      "name": "Europa places (1/1)",
+      "body": "Europa",
+      "source": "europa-001.geojson",
+      "display": {
+        "visible": false
+      },
+      "provenance": {
+        "attribution": "USGS/IAU Gazetteer of Planetary Nomenclature",
+        "sourceUrl": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/EUROPA_nomenclature_center_pts.kmz",
+        "sourceFile": "EUROPA_nomenclature_center_pts.kmz",
+        "sourceSha256": "7c553f4d8648b0731b63ed2b93a80228f5054b8e9313d18936ae2601da29b6a8",
+        "converter": "cosmolabe:191:v2",
+        "geometrySemantics": "point-anchor-not-feature-boundary"
+      }
+    }
+  ]
+}

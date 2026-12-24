@@ -1,0 +1,31 @@
+{
+  "name": "Enceladus nomenclature (ENCELADUS_nomenclature_center_pts)",
+  "geographicCoordinates": {
+    "latitude": "planetocentric",
+    "longitudeDirection": "east",
+    "longitudeDomain": "-180..180",
+    "referenceShape": {
+      "kind": "sphere",
+      "radiusKm": 252.1
+    }
+  },
+  "geographicLayers": [
+    {
+      "id": "enceladus:usgs:places:001",
+      "name": "Enceladus places (1/1)",
+      "body": "Enceladus",
+      "source": "enceladus-001.geojson",
+      "display": {
+        "visible": false
+      },
+      "provenance": {
+        "attribution": "USGS/IAU Gazetteer of Planetary Nomenclature",
+        "sourceUrl": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/ENCELADUS_nomenclature_center_pts.kmz",
+        "sourceFile": "ENCELADUS_nomenclature_center_pts.kmz",
+        "sourceSha256": "ab5edbbd7d898bc5960378df6b811f2ab164a953a734716d7cfa13d79fa9a2f9",
+        "converter": "cosmolabe:191:v2",
+        "geometrySemantics": "point-anchor-not-feature-boundary"
+      }
+    }
+  ]
+}

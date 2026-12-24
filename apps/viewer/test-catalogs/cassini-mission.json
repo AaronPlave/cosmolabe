@@ -3,6 +3,8 @@
   "name": "Cassini Full Mission (streamed kernels)",
   "defaultTime": "2004-07-01T02:48:00Z",
   "defaultViewpoint": "Saturn Orbit Insertion (2004-07-01)",
+  "defaultGeographicNames": ["Titan"],
+  "require": ["places/titan.json", "places/enceladus.json", "places/rhea.json", "places/iapetus.json", "places/tethys.json", "places/mimas.json"],
   "kernelStreaming": {
     "manifest": "cassini-mission.prepared.kernels.json",
     "attitude": {
