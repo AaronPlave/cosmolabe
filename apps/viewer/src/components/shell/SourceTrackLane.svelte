@@ -111,6 +111,8 @@
   const whenLine = $derived(`At ${etToUtcString(et)} (${inspected != null ? 'the time under the pointer' : 'the playhead'})`);
   const combined = $derived(!body ? 'Nothing tracked' : !inventory ? 'No such body' : primaryText(exact?.position ?? null, exact ? exact.attitude : null));
   const fullDetail = $derived(!inventory ? [] : [`${body}`, whenLine, ...detailLines(exact?.position ?? null, exact ? exact.attitude : null, atP, atA)]);
+  /** A readout worth drawing the eye: anything but plain loaded or analytic data. */
+  const exceptional = (text: string) => /^(Load failed|Loading|Not loaded|Centre missing|No data|Coverage unknown|Fallback)/.test(text);
   const channelText = (ch: 'position' | 'attitude') => ch === 'attitude' && !inventory?.attitude ? 'No attitude model'
     : exactText(ch === 'position' ? exact?.position : exact?.attitude, ch === 'position' ? atP : atA);
   const channelLines = (ch: 'position' | 'attitude') => {
@@ -154,7 +156,7 @@
   <!-- A concise state; hover, focus or click opens the full readout. -->
   <div data-tl-no-axis class="tl-readout">
     <Popover.Root>
-      <Popover.Trigger class="cov-readout tl-num {inspected != null ? 'preview' : ''}" title={lines.join('\n')} aria-label="{heading}: {text}. Details">{text}</Popover.Trigger>
+      <Popover.Trigger class="cov-readout {inspected != null ? 'preview' : ''} {exceptional(text) ? 'exceptional' : ''}" title={lines.join('\n')} aria-label="{heading}: {text}. Details">{text}</Popover.Trigger>
       <Popover.Portal>
         <Popover.Content side="top" sideOffset={6} collisionPadding={8} class="cov-detail w-[min(320px,calc(100vw-16px))] p-3">
           <p class="cov-detail-head">{heading} · {etToUtcString(et)}</p>
@@ -180,8 +182,11 @@
         {#if expanded}<ChevronDown size={14} />{:else}<ChevronRight size={14} />{/if}
       </button>
       <button class="tl-label-main" onclick={() => toggleTrackFocus(track.id)} aria-pressed={focused}
-        oncontextmenu={e => menu?.contextMenu(e)} title="{label}: is there usable position and attitude data, and where it comes from">
-        <span class="tl-primary">{label}</span>
+        oncontextmenu={e => menu?.contextMenu(e)} title="{label}: is there usable position and attitude data, and where it comes from — {focused ? 'selected; click again to clear' : 'click to select this track'}">
+        <!-- The kind of row, then whose: a tracked-entity row says so before
+             the name, so the two kinds stay apart when the name truncates. -->
+        <span class="tl-primary">Data coverage</span>
+        <span class="tl-secondary src-entity">{#if follows}<span class="src-tracked">Tracked</span>{/if}{follows ? (body ?? 'none') : entity}</span>
       </button>
       </span>
       <span class="tl-label-controls">
@@ -279,7 +284,12 @@
   :global(.cov-legend) li { display: flex; align-items: center; gap: 8px; color: var(--color-text-secondary); }
   :global(.cov-legend) .cov-legend-head { margin: 0; color: var(--color-text-muted); }
   .swatch { position: relative; display: inline-block; width: 26px; height: 10px; flex: none; }
-  :global(.cov-readout) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 2px; border-radius: 3px; cursor: help; color: inherit; background: none; border: none; font: inherit; text-align: right; }
+  /* Readouts are quieter than the track names; an exceptional state (load
+     failed, loading, not loaded, centre missing) is emphasized. */
+  :global(.cov-readout) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 2px; border-radius: 3px; cursor: help; color: var(--color-text-muted); background: none; border: none; font-family: var(--font-sans); font-size: var(--text-metadata); text-align: right; }
+  :global(.cov-readout.exceptional) { color: var(--color-text-secondary); font-weight: 500; }
+  .src-entity { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .src-tracked { margin-right: 4px; padding: 0 3px; border-radius: 2px; background: rgb(255 255 255 / 8%); color: var(--color-text-secondary); font-size: 10px; }
   :global(.cov-readout:hover), :global(.cov-readout:focus-visible) { background: var(--color-control-hover); }
   :global(.cov-detail) { font-size: var(--text-label); }
   :global(.cov-detail) .cov-detail-head { margin: 0 0 4px; color: var(--color-text-muted); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }

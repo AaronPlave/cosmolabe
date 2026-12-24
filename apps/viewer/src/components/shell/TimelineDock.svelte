@@ -61,10 +61,10 @@
   import { coverageRevision } from '../../lib/scene-buffer.svelte';
   import { etFromDate, etToDate, type GeometryEvent, type MissionActivity } from '@cosmolabe/core';
   import ClusterChoice from './ClusterChoice.svelte';
-  import { aggregateSpans, clusterAction, clusterHint, type AggregatedMark } from '../../lib/timeline-aggregate';
+  import { aggregateSpans, clusterClick, clusterZoomWindow, clusterHint, type AggregatedMark } from '../../lib/timeline-aggregate';
   import { extentText } from '../../lib/timeline-range';
   import { catalogs } from '../../lib/catalogs.svelte';
-  import { profileQuantity } from '../../lib/profile-sampling';
+  import { profileQuantity, eventRelevantToProfile } from '../../lib/profile-sampling';
   import SelectedEventInspector from './SelectedEventInspector.svelte';
   import RangeControl, { type RangeControlProps } from '../RangeControl.svelte';
   import { shell, setTimelineDepth, isToolOpen } from '../../lib/shell.svelte';
@@ -522,8 +522,13 @@
     void clusterChoice?.open(anchor, members.map(m => ({ id: m.id, label: m.label, detail: etToUtcString(m.et) })));
   }
   /** Zoom onto a cluster while that separates it; else offer its members. */
-  function openCluster(start: number, end: number, members: { id: string; label: string; et: number }[], choose: (id: string) => void) {
-    if (clusterAction(start, end, vs.scrubMax - vs.scrubMin, MIN_WINDOW_SECONDS) === 'zoom') { fitSpan(start, end); return; }
+  function openCluster(start: number, end: number, members: { id: string; label: string; et: number }[], choose: (id: string) => void, e?: MouseEvent) {
+    if (clusterClick(start, end, vs.scrubMax - vs.scrubMin, MIN_WINDOW_SECONDS, e) === 'zoom') {
+      detachTimelineFollow();
+      const w = clusterZoomWindow(start, end);
+      setScrubberWindow(w.start, w.end);
+      return;
+    }
     offerMembers(members, choose);
   }
   const eventChoose = (event: GeometryEvent) => {
@@ -552,20 +557,29 @@
       display: mark.display,
       kind: first.kind,
       state: first.state,
-      participants: first.bodies,
+      participants: relevanceOf(first),
       previewed: false,
       count: n,
       band: families.length <= MAX_BANDS ? families.indexOf(first.queryId) : undefined,
       bands: families.length,
-      onSelect: () => openCluster(
+      onSelect: (e?: MouseEvent) => openCluster(
         Math.min(...mark.items.map(d => eventStart(d.event))), Math.max(...mark.items.map(d => eventEnd(d.event))),
         mark.items.map(d => ({ id: eventKey(d.event), label: d.event.label, et: eventStart(d.event) })),
         id => { const hit = mark.items.find(d => eventKey(d.event) === id); if (hit) eventChoose(hit.event); },
+        e,
       ),
       onPreview: () => {},
       onPreviewEnd: () => {},
     }];
   }));
+  // Who an event is about, for a profile's relevance: its roles, and for a
+  // mission activity its body too (Jupiter for Cassini's Jupiter flyby), so
+  // it shows on the Cassini to Jupiter distance plot (#344 re-review).
+  const activityBody = $derived(new Map(vs.activities.map(a => [a.id, a.body])));
+  function relevanceOf(event: GeometryEvent): Readonly<Record<string, string | undefined>> {
+    const body = event.kind === 'mission-activity' ? activityBody.get(event.id) : undefined;
+    return body ? { ...event.bodies, body } : event.bodies;
+  }
   let eventMarkers = $derived.by(() => {
     const { marks, families } = eventGeometry;
     const drawn = marks.flatMap(m => (m.kind === 'one' ? [m.item] : []));
@@ -580,7 +594,7 @@
       title: event.label,
       kind: event.kind,
       state: event.state,
-      participants: event.bodies,
+      participants: relevanceOf(event),
       previewed: timeline.previewEventId === eventKey(event),
       band: families.length <= MAX_BANDS ? families.indexOf(event.queryId) : undefined,
       bands: families.length,
@@ -630,12 +644,12 @@
     selected: mark.members.length === 1 && mark.row.selections.some(part => matchesObservation(vs.selectedObservation, part)),
     previewed: timeline.previewEventId === mark.id || (mark.members.length === 1 && mark.row.selections.some(part => matchesObservation(externalObservationPreview, part))),
     active: mark.members.some(m => vs.et >= m.record.startEt && vs.et <= m.record.endEt),
-    onSelect: () => {
+    onSelect: (e?: MouseEvent) => {
       if (mark.members.length > 1) {
         const start = Math.min(...mark.members.map(m => m.record.startEt));
         const end = Math.max(...mark.members.map(m => m.record.endEt));
         openCluster(start, end, mark.members.map(m => ({ id: observationKey(m.record.ref), label: m.record.label, et: m.record.acquisitionEt ?? m.record.startEt })),
-          id => { const row = mark.members.find(m => observationKey(m.record.ref) === id); if (row) chooseObservationRow(row); });
+          id => { const row = mark.members.find(m => observationKey(m.record.ref) === id); if (row) chooseObservationRow(row); }, e);
         return;
       }
       chooseObservationRow(mark.row);
@@ -684,7 +698,19 @@
   ])));
   const pluginTargets = $derived(new Map([...pluginMarks].map(([id, marks]) => [id, eventHoverTargets(marks)])));
   const NO_TARGETS: TimelineGestureOptions = { snapTargets: [] };
+  // A profile row snaps and previews only the marks it draws (its own
+  // bodies' events), never a span: hovering a trace reads a value at any
+  // time, not the card of a phase it happens to sit in (#344 re-review).
+  const profileTargets = $derived(new Map(profileItems.map(item => {
+    const r = resolveProfile(item).bodies;
+    const observer = r.observer ?? vs.trackedBodyName ?? '';
+    const target = r.target ?? '';
+    const shown = observer && target && observer !== target
+      ? profileTicks.filter(t => eventRelevantToProfile(t.participants, { observer, target })) : [];
+    return [`profile:${item.id}` as string, { snapTargets: eventHoverTargets(shown).snapTargets } as TimelineGestureOptions] as const;
+  })));
   function targetsFor(row: string | null): TimelineGestureOptions {
+    if (row?.startsWith('profile:')) return profileTargets.get(row) ?? NO_TARGETS;
     if (row?.startsWith('plugin:')) return pluginTargets.get(row) ?? NO_TARGETS;
     if (row?.startsWith('lane:')) return laneTargets.get(row.slice(5)) ?? NO_TARGETS;
     return allTargets;

@@ -19,7 +19,7 @@
   import { eventDuration } from '@cosmolabe/core';
   import { vs, setScrubberWindow, detachTimelineFollow, etToUtcString, MIN_WINDOW_SECONDS } from '../../lib/viewer-state.svelte';
   import ClusterChoice from './ClusterChoice.svelte';
-  import { aggregateSpans, clusterAction, clusterHint } from '../../lib/timeline-aggregate';
+  import { aggregateSpans, clusterClick, clusterZoomWindow, clusterHint } from '../../lib/timeline-aggregate';
   import { eventStart, eventEnd } from '@cosmolabe/core';
   import { analysis } from '../../lib/analysis.svelte';
   import {
@@ -91,10 +91,10 @@
   function openCluster(members: typeof marks, e: MouseEvent) {
     const start = Math.min(...members.map(m => eventStart(m.event)));
     const end = Math.max(...members.map(m => eventEnd(m.event)));
-    if (clusterAction(start, end, vs.scrubMax - vs.scrubMin, MIN_WINDOW_SECONDS) === 'zoom') {
+    if (clusterClick(start, end, vs.scrubMax - vs.scrubMin, MIN_WINDOW_SECONDS, e) === 'zoom') {
       detachTimelineFollow();
-      const pad = (end - start) * 0.08;
-      setScrubberWindow(start - pad, end + pad);
+      const w = clusterZoomWindow(start, end);
+      setScrubberWindow(w.start, w.end);
       focusTrack(trackId);
       return;
     }
@@ -144,7 +144,7 @@
       onclick={() => toggleTrackFocus(trackId)}
       oncontextmenu={e => menu?.contextMenu(e)}
       aria-pressed={focused}
-      title="{relation ? `${title} · ${eventLaneRelation(item.query, true)}` : title} — navigate this track"
+      title="{relation ? `${title} · ${eventLaneRelation(item.query, true)}` : title} — {focused ? 'selected; click again to clear' : 'click to select this track'}"
     >
       <span class="tl-primary">{title}</span>
       {#if relation}<span class="tl-secondary">{relation}</span>{/if}

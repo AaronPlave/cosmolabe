@@ -110,7 +110,7 @@
       boxFraction?: number;
       boxEndFraction?: number;
       display?: 'capsule' | 'density';
-      onSelect?: () => void;
+      onSelect?: (e?: MouseEvent) => void;
       onPreview?: () => void;
       onPreviewEnd?: () => void;
     }[];
@@ -252,7 +252,7 @@
               class:tl-cluster={(marker.count ?? 0) > 1}
               class:density={(marker.count ?? 0) > 1 && marker.display !== 'capsule'}
               title={(marker.count ?? 0) > 1 ? marker.title : undefined}
-              onclick={(event) => { event.stopPropagation(); marker.onSelect?.(); }}
+              onclick={(event) => { event.stopPropagation(); marker.onSelect?.(event); }}
             >{#if (marker.count ?? 0) > 1 && marker.display === 'capsule'}<span>{marker.count}</span>{/if}</button>
           {/each}
           {#if ghostLine && hoverFraction != null && !dragMode && hoverFraction >= 0 && hoverFraction <= 1}

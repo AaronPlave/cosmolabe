@@ -178,12 +178,13 @@
     return drawn == null ? null : yOf(drawn);
   });
 
-  // Events drawn behind this trace: by default only those between its own
-  // bodies, so a profile does not become a barcode of every family. A
-  // selected or previewed event shows on every profile.
-  const shownTicks = $derived(
-    ticks.filter((t) => t.selected || t.previewed || (bodies != null && eventRelevantToProfile(t.participants, bodies))),
-  );
+  // Events drawn behind this trace: only those between its own bodies, so a
+  // profile does not become a barcode of every family, and a hovered or
+  // selected phase elsewhere never floods the plot (#344 re-review). The
+  // dock's hover targets for this row are exactly these marks
+  // (`profileTickRelevant`), so hovering the trace reads a value, not an
+  // unrelated event's card.
+  const shownTicks = $derived(ticks.filter((t) => bodies != null && eventRelevantToProfile(t.participants, bodies)));
 
   let configOpen = $state(false);
 
@@ -269,14 +270,20 @@
              `shownTicks`. -->
         {#each shownTicks as tick (tick.id)}
           {#if tick.endFraction > tick.fraction}
-            <rect
-              class="event-span" class:emphasis={tick.selected || tick.previewed} class:active={tick.active}
-              data-ev-kind={tick.kind} data-ev-state={tick.state}
-              x={tick.fraction * W} width={(tick.endFraction - tick.fraction) * W} y="0" height={PH}
-            />
+            <!-- An interval is its two edges, never a fill: a long phase
+                 stays out of the way of the values being read. -->
+            {#each [tick.fraction, tick.endFraction] as f, k (k)}
+              {#if f >= 0 && f <= 1}
+                <line
+                  class="event-tick edge" class:emphasis={tick.selected} class:active={tick.active}
+                  data-ev-kind={tick.kind} data-ev-state={tick.state}
+                  x1={f * W} x2={f * W} y1="0" y2={PH}
+                />
+              {/if}
+            {/each}
           {:else}
             <line
-              class="event-tick" class:emphasis={tick.selected || tick.previewed} class:active={tick.active}
+              class="event-tick" class:emphasis={tick.selected} class:active={tick.active}
               data-ev-kind={tick.kind} data-ev-state={tick.state}
               x1={tick.fraction * W} x2={tick.fraction * W} y1="0" y2={PH}
             />
@@ -360,28 +367,23 @@
     pointer-events: none;
   }
   /* Events behind a profile: the vocabulary's colour, desaturated by
-     opacity. Selected, previewed and active raise it. */
+     opacity; an interval only as its two dashed edges. A selected relevant
+     event and the active one raise it. */
   .event-tick {
     stroke: var(--ev);
     stroke-width: 1;
     opacity: 0.4;
   }
-  .event-span {
-    fill: var(--ev);
-    opacity: 0.08;
+  .event-tick.edge {
+    stroke-dasharray: 2 3;
+    opacity: 0.3;
   }
   .event-tick.active {
     opacity: 0.6;
   }
-  .event-span.active {
-    opacity: 0.14;
-  }
   .event-tick.emphasis {
     stroke-width: 2;
     opacity: 0.95;
-  }
-  .event-span.emphasis {
-    opacity: 0.22;
   }
 
   .value-dot {

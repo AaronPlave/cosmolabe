@@ -12,6 +12,7 @@
   import type { MissionActivity } from '@cosmolabe/core';
   import { activityDuration, clusterPx, activityEvent, activityLayout, activityMarkLabel, laneColor, visibleActivityMarks } from '../../lib/mission-activities';
   import { bandPaint } from '../../lib/label-contrast';
+  import { clusterClick, clusterHint, clusterZoomWindow } from '../../lib/timeline-aggregate';
   import { selectActivity, seekActivity } from '../../lib/activity-control';
   import { previewEvent, isSelectedEvent } from '../../lib/event-finder.svelte';
   import { timeline, eventKey, setTimelineHover, focusTrack, toggleTrackFocus, chooseTimelineRecord } from '../../lib/timeline.svelte';
@@ -75,7 +76,8 @@
   }
   function zoomTo(start: number, end: number) {
     detachTimelineFollow();
-    setScrubberWindow(start, end);
+    const w = clusterZoomWindow(start, end);
+    setScrubberWindow(w.start, w.end);
     focusTrack(trackId);
   }
   const fraction = (et: number) => (et - vs.scrubMin) / (vs.scrubMax - vs.scrubMin) * 100;
@@ -94,7 +96,7 @@
     data-tl-row={`lane:activity:${items[0].vehicle}:${label}`}>
     <div class="activity-label" data-tl-no-axis>
       <button class="tl-label-main" onclick={() => toggleTrackFocus(trackId)} aria-pressed={focused} oncontextmenu={e => menu?.contextMenu(e)}
-        title={`${vehicleLabel} · ${heading}${selected ? ` · ${selected.name}` : ''} — navigate this track`}>
+        title={`${vehicleLabel} · ${heading}${selected ? ` · ${selected.name}` : ''} — ${focused ? 'selected; click again to clear' : 'click to select this track'}`}>
         <span class="tl-primary">{heading}</span>{#if showEntity && vehicleLabel}<span class="tl-secondary">{vehicleLabel}</span>{/if}
       </button>
       {#if track}<span class="tl-label-controls"><TrackMenu bind:this={menu} {track} size={11} /></span>{/if}
@@ -103,15 +105,15 @@
          rows, and the dock's track region scrolls. -->
     <div class="activity-axis" bind:clientWidth={axisWidth} style={`height: ${Math.max(height ?? fitHeight, fitHeight)}px`} data-tl-plot role="group" aria-label={`${vehicleLabel} ${heading} intervals`}>
         {#each marks as mark (mark.item.id)}
-          {@const { item, row, count, windowStart, windowEnd, members, zoom, labelRoom, labelLeft, labelSide, insideLabel, sliver, point, failed, left, width } = mark}
+          {@const { item, row, count, windowStart, windowEnd, members, labelRoom, labelLeft, labelSide, insideLabel, sliver, point, failed, left, width } = mark}
           <button class="activity-mark" class:point={point && count === 1} class:cluster={count > 1} class:tl-cluster={count > 1} class:failed={failed} class:sliver={sliver} class:active={vs.et >= (count > 1 ? windowStart : item.start) && vs.et <= (count > 1 ? windowEnd : item.end)}
             class:selected={members.some(a => a.id === selected?.id)} class:bounded={item.provenance.timing === 'bounded'}
             class:previewed={timeline.previewEventId === eventKey(activityEvent(item))}
             disabled={count === 1 && item.enabled === false} data-tl-event-mark data-ev-kind="mission-activity"
             style={`--ev: ${color}; --ev-fill: ${paint.dim.fill}; --ev-ink: ${paint.dim.ink}; --ev-fill-on: ${paint.on.fill}; --ev-ink-on: ${paint.on.ink}; top: ${row * 21 + 3}px; left: ${left}px; width: ${width}px`}
-            aria-label={activityMarkLabel(mark)} title={count > 1 ? zoom ? `Zoom into ${count} activities` : `${groupTitle(members)}\nClick to choose one` : description(item)}
-            onclick={event => count > 1 ? (zoom ? zoomTo(windowStart, windowEnd) : offer(members, event)) : select(item)} onfocus={() => { if (matchMedia('(hover: hover)').matches) previewEvent(count > 1 ? null : activityEvent(item)); }} onblur={() => previewEvent(null)}
-          >{#if count > 1}{#if width >= clusterPx(count)}<span class="count">{zoom && width >= clusterPx(count) + 60 ? `${count} activities` : count}</span>{/if}{:else if insideLabel}{#if item.outcome?.status === 'failed'}<CircleAlert size={10}/>{/if}<span>{item.name}</span>{/if}</button>
+            aria-label={activityMarkLabel(mark)} title={count > 1 ? `${groupTitle(members)}\n${clusterHint(windowStart, windowEnd, vs.scrubMax - vs.scrubMin, MIN_WINDOW_SECONDS)}` : description(item)}
+            onclick={event => count > 1 ? (clusterClick(windowStart, windowEnd, vs.scrubMax - vs.scrubMin, MIN_WINDOW_SECONDS, event) === 'zoom' ? zoomTo(windowStart, windowEnd) : offer(members, event)) : select(item)} onfocus={() => { if (matchMedia('(hover: hover)').matches) previewEvent(count > 1 ? null : activityEvent(item)); }} onblur={() => previewEvent(null)}
+          >{#if count > 1}{#if width >= clusterPx(count)}<span class="count">{count}</span>{/if}{:else if insideLabel}{#if item.outcome?.status === 'failed'}<CircleAlert size={10}/>{/if}<span>{item.name}</span>{/if}</button>
           {#if labelRoom}<span class="beside" class:end={labelSide === 'end'} class:failed={item.outcome?.status === 'failed'} style={`top: ${row * 21 + 3}px; left: ${labelLeft}px; max-width: ${labelRoom}px`} aria-hidden="true">{#if item.outcome?.status === 'failed'}<CircleAlert size={10}/>{/if}<span>{item.name}</span></span>{/if}
         {/each}
         {#if vs.et >= vs.scrubMin && vs.et <= vs.scrubMax}<span class="activity-playhead" style={`left: ${fraction(vs.et)}%`}></span>{/if}

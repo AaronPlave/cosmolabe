@@ -17,7 +17,7 @@
   import { observationUtc } from '../../lib/observation-control.svelte';
   import PlotCursor from './PlotCursor.svelte';
   import ClusterChoice from './ClusterChoice.svelte';
-  import { aggregateSpans, clusterAction, clusterHint } from '../../lib/timeline-aggregate';
+  import { aggregateSpans, clusterClick, clusterZoomWindow, clusterHint } from '../../lib/timeline-aggregate';
   import { setScrubberWindow, detachTimelineFollow, etToUtcString, MIN_WINDOW_SECONDS } from '../../lib/viewer-state.svelte';
   import TrackMenu from './TrackMenu.svelte';
   import type { TrackDescriptor } from '../../lib/timeline-tracks';
@@ -73,10 +73,10 @@
   function openCluster(members: typeof bars, event: MouseEvent) {
     const start = Math.min(...members.map(b => b.interval.startEt));
     const end = Math.max(...members.map(b => b.interval.endEt));
-    if (clusterAction(start, end, vs.scrubMax - vs.scrubMin, MIN_WINDOW_SECONDS) === 'zoom') {
+    if (clusterClick(start, end, vs.scrubMax - vs.scrubMin, MIN_WINDOW_SECONDS, event) === 'zoom') {
       detachTimelineFollow();
-      const pad = (end - start) * 0.08;
-      setScrubberWindow(start - pad, end + pad);
+      const w = clusterZoomWindow(start, end);
+      setScrubberWindow(w.start, w.end);
       focusTrack(trackId);
       return;
     }
@@ -112,7 +112,7 @@
   <div data-tl-no-axis class="tl-label">
     <button class="tl-label-main" onclick={() => toggleTrackFocus(trackId)} aria-pressed={focused}
       oncontextmenu={e => menu?.contextMenu(e)}
-      title="{resolved.track.label} — navigate this track">
+      title="{resolved.track.label} — {focused ? 'selected; click again to clear' : 'click to select this track'}">
       <span class="tl-primary">{resolved.track.label}</span>
     </button>
     {#if track}<span class="tl-label-controls"><TrackMenu bind:this={menu} {track} size={wide ? 11 : 13} /></span>{/if}

@@ -149,7 +149,28 @@ function binMarks<T>(marks: AggregatedMark<T>[], bins: number): AggregatedMark<T
  */
 /** What a click on the cluster will do, in words: the tooltip says only that. */
 export function clusterHint(startEt: number, endEt: number, windowSpan: number, minWindow: number): string {
-  return clusterAction(startEt, endEt, windowSpan, minWindow) === 'zoom' ? 'Click to zoom in to them' : 'Click to choose one';
+  return clusterAction(startEt, endEt, windowSpan, minWindow) === 'zoom' ? 'Click to zoom in to them, Shift-click to choose one' : 'Click to choose one';
+}
+
+/**
+ * The one cluster rule (#344 re-review), for activities, observations,
+ * Event Finder results and the ruler alike: a click zooms one useful step
+ * while that can separate the members, and offers them as a choice when they
+ * share an epoch or further zoom can't separate them. Shift- or Alt-click
+ * chooses at once. Picking a member seeks; zooming never moves the clock.
+ */
+export function clusterClick(
+  startEt: number, endEt: number, windowSpan: number, minWindow: number,
+  e?: { shiftKey?: boolean; altKey?: boolean } | null,
+): 'zoom' | 'choose' {
+  if (e?.shiftKey || e?.altKey) return 'choose';
+  return clusterAction(startEt, endEt, windowSpan, minWindow);
+}
+
+/** The window a cluster zooms to: its members with a margin either side. */
+export function clusterZoomWindow(startEt: number, endEt: number): { start: number; end: number } {
+  const pad = (endEt - startEt) * 0.08;
+  return { start: startEt - pad, end: endEt + pad };
 }
 
 export function clusterAction(startEt: number, endEt: number, windowSpan: number, minWindow: number): 'zoom' | 'choose' {

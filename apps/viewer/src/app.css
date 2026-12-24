@@ -525,6 +525,7 @@
      Profiles heading) uses the same token. */
   .tl-label {
     --tl-label-pad: 4px;
+    position: relative;
     display: flex;
     align-items: center;
     gap: 2px;
@@ -553,6 +554,17 @@
   button.tl-label-main {
     cursor: pointer;
   }
+  /* The whole left cell selects its track (#344 re-review), whitespace and
+     row height included: the name's button covers the cell, and the row's
+     own controls (menus, chevrons, legend) sit above it as their own
+     targets. Selection stays apart from collapse. */
+  button.tl-label-main::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+  }
+  .tl-label-controls { position: relative; z-index: 1; }
+  .tl-label:hover button.tl-label-main .tl-primary,
   button.tl-label-main:hover .tl-primary {
     color: var(--color-text-primary) !important;
   }
