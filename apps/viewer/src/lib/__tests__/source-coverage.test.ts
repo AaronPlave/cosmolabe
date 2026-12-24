@@ -41,9 +41,12 @@ describe('channelBands', () => {
     // Cruise relative to the Sun (always loaded), then Saturn (loaded from 12).
     const own = inv([{ start: 0, end: 10, state: 'usable', center: 'Sun' }, { start: 10, end: 20, state: 'usable', center: 'Saturn' }], 'complete');
     const b = channelBands(own, 0, 40, ctx);
-    expect(b.map(x => [x.start, x.end, x.state])).toEqual([[0, 10, 'usable'], [10, 12, 'declared'], [12, 20, 'usable'], [20, 30, 'gap'], [30, 40, 'gap']]);
+    // Saturn has no data before 12: a dependency, naming Saturn's own state (no data, its index is complete).
+    expect(b.map(x => [x.start, x.end, x.state])).toEqual([[0, 10, 'usable'], [10, 12, 'dependency'], [12, 20, 'usable'], [20, 30, 'gap'], [30, 40, 'gap']]);
+    expect(b[1]).toMatchObject({ centerState: 'gap' });
+    expect(b[1]!.message).toContain('Saturn, has no data');
     expect(exactAt(own, 5, ctx)?.state).toBe('usable');
-    expect(exactAt(own, 11, ctx)?.state).toBe('declared');
+    expect(exactAt(own, 11, ctx)?.state).toBe('dependency');
     expect(exactAt(own, 35, ctx)?.state).toBe('gap');
   });
 
@@ -71,7 +74,7 @@ describe('toPixels', () => {
 
 describe('readouts', () => {
   it('reads the exact answer in plain words, and the inventory as context', () => {
-    expect(bandText({ start: 0, end: 1, state: 'usable', classification: 'reconstructed' })).toBe('Available · reconstructed');
+    expect(bandText({ start: 0, end: 1, state: 'usable', classification: 'reconstructed' })).toBe('Loaded · reconstructed');
     expect(bandText({ start: 0, end: 1, state: 'undetermined' })).toBe('Coverage unknown');
     expect(bandDetail({ start: 0, end: 1, state: 'usable' }, 'attitude')).toMatch(/source not specified/);
     const ok = { available: true };
@@ -83,10 +86,16 @@ describe('readouts', () => {
     expect(primaryText({ available: false, reason: 'not-loaded' }, null)).toBe('Not loaded');
     expect(exactText({ available: false, reason: 'load-failed' })).toBe('Load failed');
     expect(primaryText(null, null)).toBe('Coverage unknown');
-    expect(exactText({ available: false, reason: 'dependency' })).toMatch(/centre or frame/);
+    expect(exactText({ available: false, reason: 'dependency' })).toBe('Centre missing');
+    // A dependency names the body that fails and its own state.
+    expect(exactText({ available: false, reason: 'dependency', dependency: { body: 'Saturn', answer: { available: false, reason: 'not-loaded' } } }))
+      .toBe('Centre missing: Saturn not loaded');
+    // An attitude shown only in a fallback frame says so, never a bare "Loaded".
+    expect(exactText({ available: true, fallbackFrame: 'J2000' })).toBe('Fallback frame J2000');
+    expect(exactText(ok, { start: 0, end: 1, state: 'analytic' })).toBe('Analytic, always available');
     // Statements about the scene come only from the exact answer.
     const lines = detailLines(ok, undefined, { start: 0, end: 1, state: 'undetermined' }, undefined).join(' ');
-    expect(lines).toMatch(/Position: Available/);
+    expect(lines).toMatch(/Position: Loaded/);
     expect(lines).toMatch(/no attitude model/);
     expect(lines).not.toMatch(/not placed/);
     expect(bandAt([{ start: 0, end: 5, state: 'gap' }], 3)?.state).toBe('gap');

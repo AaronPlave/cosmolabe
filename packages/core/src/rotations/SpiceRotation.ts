@@ -258,16 +258,20 @@ export class SpiceRotation implements RotationModel {
       const declared = this.coverage;
       const held = intersectCoverage(declared, loaded);
       const indexed = index ? intersectCoverage(declared, index.coverage) : undefined;
-      const known = archiveSpans(held, indexed, index?.requestedCoverage?.(), extra, index ? et => index.readinessAt(et) : undefined);
+      const known = archiveSpans(held, indexed, index?.requestedCoverage?.(), extra, index);
       const rest = subtractCoverage(declared, unionCoverage([...held, ...(indexed ?? [])]))
         .map(w => ({ start: w.start, end: w.end, state: 'declared' as const, sourceId: extra.sourceId }));
-      return { basis: 'declared', revision, spans: [...known, ...rest].sort((x, y) => x.start - y.start) };
+      return { basis: 'declared', revision, spans: [...known, ...rest].sort((x, y) => x.start - y.start), ...this.fallbackField() };
     }
     // An eager pool with a known CK structure: the loaded CKs are everything.
     const eager = !kernelArchiveOf(this.spice) && this.ckLookup === 'read';
-    if (!loaded.length && !index) return { basis: eager ? 'complete' : 'undetermined', revision, spans: [] };
-    const spans = archiveSpans(loaded, index?.coverage, index?.requestedCoverage?.(), extra, index ? et => index.readinessAt(et) : undefined);
-    return { basis: eager || index?.complete ? 'complete' : 'declared', revision, spans };
+    if (!loaded.length && !index) return { basis: eager ? 'complete' : 'undetermined', revision, spans: [], ...this.fallbackField() };
+    const spans = archiveSpans(loaded, index?.coverage, index?.requestedCoverage?.(), extra, index);
+    return { basis: eager || index?.complete ? 'complete' : 'declared', revision, spans, ...this.fallbackField() };
+  }
+
+  private fallbackField(): { fallbackFrame?: string } {
+    return this.fallbackFrame ? { fallbackFrame: this.fallbackFrame } : {};
   }
 
   rotationAt(et: number): Quaternion {

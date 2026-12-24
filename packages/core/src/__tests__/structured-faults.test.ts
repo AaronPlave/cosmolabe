@@ -43,6 +43,7 @@ function testIndex(
       return covering.some(k => k.residency === 'failed') ? 'failed' : 'resident';
     },
     requestedCoverage() { return unionCoverage(kernels().filter(k => k.residency === 'pending').flatMap(k => k.coverage)); },
+    boundaries() { return [...new Set(kernels().flatMap(k => k.coverage.flatMap(c => [c.start, c.end])))].sort((a, b) => a - b); },
     candidatesAt(et) { return kernelsAround(kernels(), et); },
   };
 }
@@ -197,6 +198,9 @@ describe.skipIf(!HAS_SOI_CK)('SPICE attitude and position faults (real Cassini k
     // A fallback frame still applies in a true gap, and not while data is loading.
     const withRest = new SpiceRotation(engine, 'CASSINI_SC_COORD', 'J2000', 'J2000');
     expect(withRest.availabilityAt(ckEnd + 5 * 86400)).toMatchObject({ available: true, fallbackFrame: 'J2000' });
+    // The timeline is told which frame the scene shows where the primary has none.
+    expect(withRest.coverageInventory().fallbackFrame).toBe('J2000');
+    expect(rotation.coverageInventory().fallbackFrame).toBeUndefined();
     expect(withRest.availabilityAt(later[0].start + 86400)).toMatchObject({ available: false, reason: 'load-failed' });
     setKernelArchive(engine, null);
   });

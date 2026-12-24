@@ -585,7 +585,10 @@ function attachStreaming(): void {
       r.renderer.domElement.style.visibility = hidden ? 'hidden' : '';
     },
     // CK structure and coverage are re-read; SPK coverage and trails are not.
-    framesChanged: () => u.invalidateFrameKernels(),
+    // Coverage rows are told too: a C-kernel that lands without an SPK
+    // (a CK-only commit) changes the attitude bands, and without a new
+    // revision they would keep showing it as loading (#344).
+    framesChanged: () => { u.invalidateFrameKernels(); kernelBufferChanged(); },
     formatEt: (et) => etToIso(et + 0.5).replace('T', ' ').replace(/\.\d+Z$/, ' UTC'),
   });
   // A viewpoint is resolved at its own epoch, and one that leans on attitude

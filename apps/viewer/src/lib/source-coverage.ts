@@ -14,16 +14,19 @@
  *   is shown beside it as context.
  *
  * Inventory states claim no more than metadata: loaded (the model holds
- * data; dependencies checked one level, against the centre active in that
- * span), declared (bounds only), not loaded, loading, failed, no data, and
- * unknown where metadata can't establish it.
+ * data), expected coverage (a range the catalog or the model declares,
+ * not verified as held), not loaded, loading, failed, no data, and unknown
+ * where metadata can't establish it. A body whose own data is loaded but
+ * whose centre at that time has none is a dependency state of its own,
+ * naming the centre and its state (checked one level, against the centre
+ * active in that span).
  *
  * Provenance is what the product declares (`classification`); a product that
  * declares none is "source not specified".
  */
 import type { CoverageInventory, CoverageSpan, Universe } from '@cosmolabe/core';
 
-export type CoverageState = 'usable' | 'analytic' | 'declared' | 'not-loaded' | 'loading' | 'problem' | 'gap' | 'undetermined';
+export type CoverageState = 'usable' | 'analytic' | 'declared' | 'dependency' | 'not-loaded' | 'loading' | 'problem' | 'gap' | 'undetermined';
 export type SourceChannel = 'position' | 'attitude';
 
 /** Follows the camera's tracked entity instead of naming one. */
@@ -43,18 +46,22 @@ export interface Band {
   merged?: boolean;
   /** The body positions are relative to here (a composite arc's centre). */
   center?: string;
+  /** For `dependency`: the centre's own state there. */
+  centerState?: CoverageState;
 }
 
 /**
- * Plain statuses (#344 re-review): Available, Not loaded (known data, not
- * asked for), Loading (an actual request), No data (a known gap), Coverage
- * unknown, Load failed. Analytic models and declared-only windows are named
- * for what they are.
+ * Plain statuses, the same words on bands, legend and readouts (#344
+ * re-review): Loaded, Not loaded (known data, not asked for), Loading (an
+ * actual request), No data (a known gap), Expected coverage (a declared
+ * range not verified as held), Coverage unknown, Load failed. Analytic
+ * models, and data whose centre is missing, are named for what they are.
  */
 export const STATE_LABELS: Record<CoverageState, string> = {
-  usable: 'Available',
+  usable: 'Loaded',
   analytic: 'Analytic, always available',
-  declared: 'Declared only',
+  declared: 'Expected coverage',
+  dependency: 'Centre missing',
   'not-loaded': 'Not loaded',
   loading: 'Loading',
   problem: 'Load failed',
@@ -118,20 +125,44 @@ export function exactAt(inv: CoverageInventory | null | undefined, et: number, c
   let hit: CoverageSpan | undefined = spans[lo] && spans[lo]!.start <= et ? spans[lo] : undefined;
   if (!hit && lo > 0 && spans[lo - 1]!.end === et) hit = spans[lo - 1];
   const band = hit ? fromSpan(hit, inv.basis) : { ...restOf(inv, ctx), start: et, end: et };
-  return withCenter(band, et, ctx);
+  return withFallback(withCenter(band, et, ctx), inv);
+}
+
+/** Where the model has no data but evaluates in a fallback frame, say what the scene shows there. */
+function withFallback(band: Band, inv: CoverageInventory): Band {
+  if (!inv.fallbackFrame || band.state !== 'gap') return band;
+  return { ...band, message: `No data here; the scene shows the fallback frame ${inv.fallbackFrame} instead.` };
 }
 
 /** The centre a band's positions are relative to: the span's own (the active arc's), else the parent. */
 const centerOf = (band: Band, ctx: CoverageContext) => band.center ?? ctx.center ?? null;
 
-/** Loaded data for a body whose active centre has none there is declared, not loaded. */
+/** The centre's own state at `et`, from its inventory: what a dependency band names. */
+function centerStateAt(inv: CoverageInventory, et: number): CoverageState {
+  const s = inv.spans.find(x => x.start <= et && et <= x.end);
+  if (s) return fromSpan(s, inv.basis).state;
+  return inv.basis === 'complete' ? 'gap' : 'undetermined';
+}
+
+const CENTER_WORDS: Partial<Record<CoverageState, string>> = {
+  'not-loaded': 'is not loaded', loading: 'is loading', problem: 'failed to load', gap: 'has no data', declared: 'is only expected, not loaded',
+};
+
+function dependencyBand(band: Band, name: string, state: CoverageState): Band {
+  return {
+    ...band, state: 'dependency', centerState: state,
+    message: `Loaded, but its centre here, ${name}, ${CENTER_WORDS[state] ?? 'has no data loaded'}.`,
+  };
+}
+
+/** Loaded data for a body whose active centre has none there is a dependency state, naming the centre and its state. */
 function withCenter(band: Band, et: number, ctx: CoverageContext): Band {
   const name = centerOf(band, ctx);
   if (band.state !== 'usable' || !name || !ctx.inventoryOf) return band;
   const inv = ctx.inventoryOf(name);
   if (!inv || inv.basis === 'continuous' || inv.basis === 'undetermined' || inv.basis === 'analytic') return band;
   if (inv.spans.some(s => (s.state === 'usable' || s.state === 'analytic') && s.start <= et && et <= s.end)) return band;
-  return { ...band, state: 'declared', message: `Its centre at this time, ${name}, has no data loaded here.` };
+  return dependencyBand(band, name, centerStateAt(inv, et));
 }
 
 /**
@@ -159,10 +190,10 @@ export function channelBands(inv: CoverageInventory | null | undefined, start: n
     at = Math.max(at, b.end);
   }
   if (end > at) out.push({ ...rest, start: at, end });
-  return clipExistence(splitByCenter(out, ctx), ctx, start, end);
+  return clipExistence(splitByCenter(out, ctx), ctx, start, end).map(b => withFallback(b, inv));
 }
 
-/** Loaded stretches whose active centre holds nothing are drawn as declared, as `exactAt` reads them. */
+/** Loaded stretches whose active centre holds nothing are drawn as a dependency, as `exactAt` reads them. */
 function splitByCenter(bands: Band[], ctx: CoverageContext): Band[] {
   if (!ctx.inventoryOf) return bands;
   const out: Band[] = [];
@@ -171,15 +202,25 @@ function splitByCenter(bands: Band[], ctx: CoverageContext): Band[] {
     const inv = b.state === 'usable' && name ? ctx.inventoryOf(name) : null;
     if (!inv || inv.basis === 'continuous' || inv.basis === 'undetermined' || inv.basis === 'analytic') { out.push(b); continue; }
     const held = inv.spans.filter(s => s.state === 'usable' || s.state === 'analytic');
-    const message = `Its centre at this time, ${name}, has no data loaded here.`;
+    // The missing stretch, split where the centre's own state changes, so a
+    // centre that is loading reads apart from one that is not loaded.
+    const missing = (from: number, to: number) => {
+      const cuts = [from, ...inv.spans.flatMap(s => [s.start, s.end]).filter(t => t > from && t < to), to];
+      for (let i = 0; i + 1 < cuts.length; i++) {
+        const piece = dependencyBand({ ...b, start: cuts[i]!, end: cuts[i + 1]! }, name!, centerStateAt(inv, (cuts[i]! + cuts[i + 1]!) / 2));
+        const last = out[out.length - 1];
+        if (last && last.state === 'dependency' && last.centerState === piece.centerState && last.end === piece.start) out[out.length - 1] = { ...last, end: piece.end };
+        else out.push(piece);
+      }
+    };
     let at = b.start;
     for (const h of held) {
       if (h.end <= at || h.start >= b.end) continue;
-      if (h.start > at) out.push({ ...b, start: at, end: h.start, state: 'declared', message });
+      if (h.start > at) missing(at, h.start);
       out.push({ ...b, start: Math.max(at, h.start), end: Math.min(b.end, h.end) });
       at = Math.min(b.end, h.end);
     }
-    if (at < b.end) out.push({ ...b, start: at, end: b.end, state: 'declared', message });
+    if (at < b.end) missing(at, b.end);
   }
   return out;
 }
@@ -198,7 +239,7 @@ function clipExistence(bands: Band[], ctx: CoverageContext, start: number, end: 
   return out;
 }
 
-const PRIORITY: Record<CoverageState, number> = { problem: 6, loading: 5, gap: 4, 'not-loaded': 3, undetermined: 2, declared: 1, usable: 0, analytic: 0 };
+const PRIORITY: Record<CoverageState, number> = { problem: 7, loading: 6, gap: 5, 'not-loaded': 4, dependency: 3, undetermined: 2, declared: 1, usable: 0, analytic: 0 };
 
 /**
  * Bands merged to the screen: runs of bands narrower than a pixel become
@@ -217,7 +258,7 @@ export function toPixels(bands: readonly Band[], start: number, end: number, wid
       const keep = PRIORITY[b.state] > PRIORITY[last.state] ? b : last;
       out[out.length - 1] = { ...keep, start: last.start, end: b.end, merged: true };
     } else if (last && !narrow && !last.merged && last.state === b.state && last.end === b.start && !!last.notMeasured === !!b.notMeasured
-      && last.classification === b.classification && last.sourceId === b.sourceId && last.center === b.center) {
+      && last.classification === b.classification && last.sourceId === b.sourceId && last.center === b.center && last.centerState === b.centerState) {
       out[out.length - 1] = { ...last, end: b.end };
     } else {
       out.push({ ...b });
@@ -270,8 +311,15 @@ export class ExactCache {
     let value: { position: ExactChannel; attitude?: ExactChannel } | null = null;
     try {
       const r = universe.stateAvailability(body, et);
-      const pick = (x: { available: boolean; reason?: string; message?: string; classification?: string } | undefined) =>
-        x ? { available: x.available, reason: x.reason, message: x.message, classification: x.classification } : undefined;
+      type Answer = { available: boolean; reason?: string; message?: string; classification?: string; fallbackFrame?: string; dependencies?: readonly { body: string; availability: Answer }[] };
+      const pick = (x: Answer | undefined): ExactChannel | undefined => {
+        if (!x) return undefined;
+        const out: ExactChannel = { available: x.available, reason: x.reason, message: x.message, classification: x.classification };
+        if (x.fallbackFrame) out.fallbackFrame = x.fallbackFrame;
+        const dep = x.dependencies?.[0];
+        if (dep) out.dependency = { body: dep.body, answer: pick(dep.availability)! };
+        return out;
+      };
       value = { position: pick(r.position)!, ...(r.attitude ? { attitude: pick(r.attitude) } : {}) };
     } catch { value = null; }
     this.entries.set(key, value);
@@ -288,12 +336,16 @@ export interface ExactChannel {
   reason?: string;
   message?: string;
   classification?: string;
+  /** Available only in the rotation's fallback frame (a rest pose), not the primary attitude. */
+  fallbackFrame?: string;
+  /** For `dependency`: the body that fails and its own answer. */
+  dependency?: { body: string; answer: ExactChannel };
 }
 
 /** The inventory state for one channel, in words, with the declared source when loaded. */
 export function bandText(b: Band | null): string {
   if (!b) return STATE_LABELS.undetermined;
-  if (b.state === 'usable') return b.classification ? `Available · ${CLASS_WORDS[b.classification] ?? b.classification}` : 'Available';
+  if (b.state === 'usable') return b.classification ? `Loaded · ${CLASS_WORDS[b.classification] ?? b.classification}` : 'Loaded';
   return STATE_LABELS[b.state];
 }
 
@@ -310,15 +362,18 @@ export function bandDetail(b: Band, channel: SourceChannel): string {
 }
 
 /** An exact channel answer in plain words. */
-export function exactText(x: ExactChannel | null | undefined): string {
+export function exactText(x: ExactChannel | null | undefined, band?: Band | null): string {
   if (!x) return 'Not checked';
-  if (x.available) return 'Available';
+  if (x.available) {
+    if (x.fallbackFrame) return `Fallback frame ${x.fallbackFrame}`;
+    return band?.state === 'analytic' ? STATE_LABELS.analytic : STATE_LABELS.usable;
+  }
   switch (x.reason) {
-    case 'pending': return 'Loading';
-    case 'not-loaded': return 'Not loaded';
-    case 'load-failed': case 'error': return 'Load failed';
-    case 'gap': case 'before-coverage': case 'after-coverage': return 'No data';
-    case 'dependency': return 'Unavailable (centre or frame)';
+    case 'pending': return STATE_LABELS.loading;
+    case 'not-loaded': return STATE_LABELS['not-loaded'];
+    case 'load-failed': case 'error': return STATE_LABELS.problem;
+    case 'gap': case 'before-coverage': case 'after-coverage': return STATE_LABELS.gap;
+    case 'dependency': return x.dependency ? `${STATE_LABELS.dependency}: ${x.dependency.body} ${exactText(x.dependency.answer).toLowerCase()}` : STATE_LABELS.dependency;
     default: return 'Unavailable';
   }
 }
@@ -333,8 +388,7 @@ export function primaryText(p: ExactChannel | null, a: ExactChannel | null | und
   if (p.available && a?.available) return 'Position + attitude';
   if (p.available) return a === undefined ? 'Position · no attitude model' : 'Position only';
   if (a?.available) return 'Attitude only';
-  const words = exactText(p);
-  return words === 'Unavailable (centre or frame)' ? 'Unavailable' : words;
+  return exactText(p);
 }
 
 /**
@@ -344,8 +398,8 @@ export function primaryText(p: ExactChannel | null, a: ExactChannel | null | und
  */
 export function detailLines(p: ExactChannel | null, a: ExactChannel | null | undefined, invP: Band | null, invA: Band | null | undefined): string[] {
   const lines: string[] = [];
-  lines.push(`Position: ${exactText(p)}${p?.message && !p.available ? ` (${p.message})` : ''}`);
-  lines.push(a === undefined ? 'Attitude: no attitude model for this body' : `Attitude: ${exactText(a)}${a?.message && !a.available ? ` (${a.message})` : ''}`);
+  lines.push(`Position: ${exactText(p, invP)}${p?.message && (!p.available || p.fallbackFrame) ? ` (${p.message})` : ''}`);
+  lines.push(a === undefined ? 'Attitude: no attitude model for this body' : `Attitude: ${exactText(a, invA)}${a?.message && (!a.available || a.fallbackFrame) ? ` (${a.message})` : ''}`);
   const cls = p?.classification ?? invP?.classification;
   lines.push(cls ? `Source declared ${CLASS_WORDS[cls] ?? cls}` : 'Source not specified by the product');
   if (invP) lines.push(bandDetail(invP, 'position'));

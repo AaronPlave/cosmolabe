@@ -84,6 +84,7 @@ function makeIndex(entries: readonly Entry[], complete: boolean, residency: (nam
   let reach = -Infinity;
   for (const w of windows) maxEnd.push(reach = Math.max(reach, w.end));
   const coverage = unionCoverage(windows);
+  const edges = [...new Set(windows.flatMap((w) => [w.start, w.end]))].sort((a, b) => a - b);
   const coverageOf = new Map(entries.map((e) => [e.name, e.coverage]));
   const byEnd = new Map<number, string[]>();
   for (const w of windows) byEnd.set(w.end, [...(byEnd.get(w.end) ?? []), w.name]);
@@ -121,6 +122,9 @@ function makeIndex(entries: readonly Entry[], complete: boolean, residency: (nam
       }
       // Loading only for an actual request; a kernel nobody asked for is not loaded.
       return !covered ? 'uncovered' : pending ? 'pending' : absent ? 'absent' : failed ? 'failed' : 'resident';
+    },
+    boundaries(): readonly number[] {
+      return edges;
     },
     requestedCoverage(): readonly CoverageInterval[] {
       // Only kernels actually asked for and on their way: never one nobody requested.

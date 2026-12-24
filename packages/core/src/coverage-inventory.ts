@@ -60,6 +60,12 @@ export interface CoverageInventory {
   readonly basis: 'declared' | 'complete' | 'bounds' | 'analytic' | 'continuous' | 'undetermined';
   /** Changes whenever the spans can have changed; equal revisions, equal spans. */
   readonly revision: string;
+  /**
+   * Where the model's own data has none, it evaluates in this fallback frame
+   * instead (a part's rest pose): the scene shows a deliberate attitude there
+   * that is not the primary one. Named so a timeline can say so.
+   */
+  readonly fallbackFrame?: string;
 }
 
 /** Spans that are all `usable`, from intervals, sorted and merged. */
@@ -176,20 +182,26 @@ export const ANALYTIC_INVENTORY: CoverageInventory = Object.freeze({ basis: 'ana
  * what its index covers but isn't held, what has actually been asked for
  * (loading) and what hasn't (not loaded).
  *
- * With the index's own `readiness`, the index decides wherever it covers,
- * exactly as the exact availability answer does (it never asks SPICE where
- * the index says a covering file is pending, absent or failed): so the
- * timeline and the readout can't disagree because the pool happens to hold
- * the same time from another file.
+ * With the index (its `readinessAt`, and its kernels' `boundaries` where it
+ * can give them), the index decides wherever it covers, exactly as the exact
+ * availability answer does (it never asks SPICE where the index says a
+ * covering file is pending, absent or failed): so the timeline and the
+ * readout can't disagree because the pool happens to hold the same time from
+ * another file. Every kernel's own start and end is a cut, so a file that
+ * starts and ends inside one union window still changes the spans there.
  */
 export function archiveSpans(
   held: readonly CoverageInterval[], indexed: readonly CoverageInterval[] | undefined,
   requested: readonly CoverageInterval[] | undefined, extra: Partial<CoverageSpan>,
-  readiness?: (et: number) => 'resident' | 'pending' | 'absent' | 'failed' | 'uncovered',
+  index?: {
+    readinessAt(et: number): 'resident' | 'pending' | 'absent' | 'failed' | 'uncovered';
+    boundaries?(): readonly number[];
+  },
 ): CoverageSpan[] {
   const tag = extra.sourceId ? { sourceId: extra.sourceId } : {};
+  const readiness = index ? (et: number) => index.readinessAt(et) : undefined;
   if (indexed && readiness) {
-    const cuts = new Set<number>();
+    const cuts = new Set<number>(index?.boundaries?.() ?? []);
     for (const list of [held, indexed, requested ?? []]) for (const w of list) { cuts.add(w.start); cuts.add(w.end); }
     const points = [...cuts].sort((x, y) => x - y);
     const inside = (list: readonly CoverageInterval[], et: number) => list.some(w => et >= w.start && et <= w.end);

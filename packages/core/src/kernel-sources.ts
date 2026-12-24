@@ -92,6 +92,13 @@ export interface ArchiveIndex {
    * can't say reports no requests, so nothing reads as loading.
    */
   requestedCoverage?(): readonly CoverageInterval[];
+  /**
+   * Every indexed kernel's window start and end, ascending: where readiness
+   * can change. Between two neighbours the set of covering kernels is fixed,
+   * so one readiness read describes the whole stretch. Optional: without it,
+   * spans can only split where the union, holdings or requests do.
+   */
+  boundaries?(): readonly number[];
   /** For a fault only: the kernels around `et`, with relation and residency. */
   candidatesAt(et: number): readonly KernelCandidate[];
 }

@@ -112,12 +112,12 @@
   const combined = $derived(!body ? 'Nothing tracked' : !inventory ? 'No such body' : primaryText(exact?.position ?? null, exact ? exact.attitude : null));
   const fullDetail = $derived(!inventory ? [] : [`${body}`, whenLine, ...detailLines(exact?.position ?? null, exact ? exact.attitude : null, atP, atA)]);
   const channelText = (ch: 'position' | 'attitude') => ch === 'attitude' && !inventory?.attitude ? 'No attitude model'
-    : exactText(ch === 'position' ? exact?.position : exact?.attitude);
+    : exactText(ch === 'position' ? exact?.position : exact?.attitude, ch === 'position' ? atP : atA);
   const channelLines = (ch: 'position' | 'attitude') => {
     if (ch === 'attitude' && !inventory?.attitude) return ['This body has no attitude model.'];
     const x = ch === 'position' ? exact?.position : exact?.attitude;
     const inv = ch === 'position' ? atP : atA;
-    return [whenLine, `${ch === 'position' ? 'Position' : 'Attitude'}: ${exactText(x)}${x?.message && !x.available ? ` (${x.message})` : ''}`, ...(inv ? [bandDetail(inv, ch)] : [])];
+    return [whenLine, `${ch === 'position' ? 'Position' : 'Attitude'}: ${exactText(x, inv)}${x?.message && (!x.available || x.fallbackFrame) ? ` (${x.message})` : ''}`, ...(inv ? [bandDetail(inv, ch)] : [])];
   };
 
   // The legend lists only what this row shows.
@@ -127,10 +127,11 @@
     return set;
   });
   const LEGEND: { key: string; cls: string; text: string }[] = [
-    { key: 'usable', cls: 's-usable', text: 'Available' },
-    { key: 'usable-hatched', cls: 's-usable hatched', text: 'Available, declared predicted or simulated' },
+    { key: 'usable', cls: 's-usable', text: 'Loaded' },
+    { key: 'usable-hatched', cls: 's-usable hatched', text: 'Loaded, declared predicted or simulated' },
     { key: 'analytic', cls: 's-analytic', text: 'Analytic model, always available' },
-    { key: 'declared', cls: 's-declared', text: 'Declared by the catalog only' },
+    { key: 'declared', cls: 's-declared', text: 'Expected coverage: a declared range, not verified as loaded' },
+    { key: 'dependency', cls: 's-dependency', text: 'Loaded, but the centre it is placed relative to is missing here' },
     { key: 'not-loaded', cls: 's-not-loaded', text: 'Not loaded (known data, not asked for)' },
     { key: 'loading', cls: 's-loading', text: 'Loading (requested)' },
     { key: 'problem', cls: 's-problem', text: 'Load failed' },
@@ -246,6 +247,7 @@
   .s-usable { background: color-mix(in srgb, var(--cov) 62%, transparent); }
   .s-usable.hatched { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--cov) 70%, transparent) 0 3px, transparent 3px 6px); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cov) 55%, transparent); }
   .s-declared { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cov) 60%, transparent); }
+  .s-dependency { background: color-mix(in srgb, var(--cov) 30%, transparent); box-shadow: inset 0 -2px 0 color-mix(in srgb, #e0b062 70%, transparent); }
   /* Quiet solid fills, no periodic patterns that read as ruler ticks. */
   .s-analytic { background: color-mix(in srgb, var(--cov) 38%, transparent); }
   .s-not-loaded { background: color-mix(in srgb, var(--cov) 20%, transparent); }

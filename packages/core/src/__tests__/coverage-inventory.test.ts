@@ -85,12 +85,27 @@ describe('model inventories', () => {
     const held = [{ start: 0, end: 50 }];
     const indexed = [{ start: 0, end: 100 }];
     const pending = (et: number) => (et < 50 ? 'pending' as const : 'failed' as const);
-    expect(archiveSpans(held, indexed, [{ start: 0, end: 50 }], {}, pending).map(s => [s.start, s.end, s.state]))
+    expect(archiveSpans(held, indexed, [{ start: 0, end: 50 }], {}, { readinessAt: pending }).map(s => [s.start, s.end, s.state]))
       .toEqual([[0, 50, 'loading'], [50, 100, 'failed']]);
     const absent = () => 'absent' as const;
-    expect(archiveSpans(held, indexed, undefined, {}, absent).map(s => s.state)).toEqual(['not-loaded']);
+    expect(archiveSpans(held, indexed, undefined, {}, { readinessAt: absent }).map(s => s.state)).toEqual(['not-loaded']);
     const resident = () => 'resident' as const;
-    expect(archiveSpans(held, indexed, undefined, {}, resident).map(s => [s.start, s.end, s.state])).toEqual([[0, 50, 'usable'], [50, 100, 'not-loaded']]);
+    expect(archiveSpans(held, indexed, undefined, {}, { readinessAt: resident }).map(s => [s.start, s.end, s.state])).toEqual([[0, 50, 'usable'], [50, 100, 'not-loaded']]);
+  });
+
+  it('keeps a kernel boundary that falls inside one union window', () => {
+    // A loaded file over [0, 100] and an absent file over [40, 60] that also
+    // covers that stretch: only [40, 60] is not loaded, not the whole window.
+    const files = [{ start: 0, end: 100, r: 'resident' as const }, { start: 40, end: 60, r: 'absent' as const }];
+    const index = {
+      readinessAt: (et: number) => (files.some(f => f.r === 'absent' && et >= f.start && et <= f.end) ? 'absent' as const : 'resident' as const),
+      boundaries: () => [0, 40, 60, 100],
+    };
+    expect(archiveSpans([{ start: 0, end: 100 }], [{ start: 0, end: 100 }], undefined, {}, index).map(s => [s.start, s.end, s.state]))
+      .toEqual([[0, 40, 'usable'], [40, 60, 'not-loaded'], [60, 100, 'usable']]);
+    // And an absent file at [10, 20] is never missed.
+    const small = { readinessAt: (et: number) => (et >= 10 && et <= 20 ? 'absent' as const : 'resident' as const), boundaries: () => [0, 10, 20, 100] };
+    expect(archiveSpans([{ start: 0, end: 100 }], [{ start: 0, end: 100 }], undefined, {}, small).map(s => s.state)).toEqual(['usable', 'not-loaded', 'usable']);
   });
 });
 

@@ -154,7 +154,7 @@ export class SpiceTrajectory implements Trajectory {
     if (!this._coverage.length && !index) return eager && this._idcode !== undefined ? { basis: 'complete', revision, spans: [] } : { basis: 'undetermined', revision, spans: [] };
     // Held data, and of what the index covers but isn't held, what has
     // actually been asked for (loading) apart from what hasn't (not loaded).
-    const spans = archiveSpans(this._coverage, index?.coverage, index?.requestedCoverage?.(), extra, index ? et => index.readinessAt(et) : undefined);
+    const spans = archiveSpans(this._coverage, index?.coverage, index?.requestedCoverage?.(), extra, index);
     return { basis: eager || index?.complete ? 'complete' : 'declared', revision, spans };
   }
 
