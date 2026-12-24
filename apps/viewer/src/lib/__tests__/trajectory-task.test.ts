@@ -348,6 +348,27 @@ describe('streamed discovery, preflight and coverage never read the playback poo
     expect(await analyzeTrajectoryExtrema(request,{signal:during.signal})).toMatchObject({status:'cancelled',started:false,response:null});
     expect(scopes.length).toBe(1);
   });
+  it('never starts or publishes a routine search in a catalog switched in while its preflight waits',async()=>{
+    await streamedScene();
+    const request={objects:['probe'],metric:'reference-sphere-height' as const,extremum:'maximum' as const,find:'above' as const,thresholdKm:2.2,scope:{kind:'activities' as const,activityKind:'flight'}};
+    // Hold the original catalog's coverage request open.
+    let requested!:()=>void, cancelled=false;
+    const asked=new Promise<void>(resolve=>{ requested=resolve; });
+    const search=(runtime.streamed as {search:{search:(a:unknown)=>Record<string,unknown>}}).search.search;
+    (runtime.streamed as {search:{search:unknown}}).search.search=(a:unknown)=>({...search(a),
+      coverage:()=>{ requested(); return new Promise(()=>{}); },cancel:()=>{ cancelled=true; }});
+    const pending=analyzeTrajectoryExtrema(request);
+    await asked;
+    // Switch to another catalog with the same body and vehicle names.
+    const next=await streamedScene();
+    const { emit } = await import('../viewer-state.svelte');
+    emit('unload',{}); emit('load',[]);
+    const r=await Promise.race([pending,new Promise(resolve=>setTimeout(()=>resolve('still waiting'),2000))]);
+    expect(r).toMatchObject({status:'stale',started:false,response:null,query:null});
+    expect(cancelled).toBe(true);
+    expect(next.scopes).toEqual([]);
+    expect(analysis.items.filter(item=>item.type==='event-query')).toEqual([]);
+  });
   it('keeps a known catalog lifetime gap partial when the SPK coverage is unknown',async()=>{
     const {DAY}=await streamedScene({lifetime:{existsFrom:10*86400,existsUntil:30*86400}});
     const search=(runtime.streamed as {search:{search:(a:unknown)=>Record<string,unknown>}}).search.search;

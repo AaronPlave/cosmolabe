@@ -18,6 +18,16 @@ import { heightMetrics, resolveExtremaTask, type StreamedPreflightFailure } from
  * lifetime bounds still come from the catalog. Catalog-native objects keep the
  * resident provider. Null when the scene is not streamed.
  */
+/** Settles with the work, or rejects as soon as the signal aborts, whether or not the work stops. */
+function untilCancelled<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work;
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(new Error('Analysis cancelled before execution.'));
+    if (signal.aborted) return stop();
+    signal.addEventListener('abort', stop, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+  });
+}
 export async function streamedAnalysisProvider(universe: import('@cosmolabe/core').Universe, revision: () => unknown, span: { start: number; end: number },
   objects: readonly string[], body: string, signal?: AbortSignal, frameName?: string): Promise<TrajectoryAnalysisProvider | null> {
   const streamed = getStreamedAnalysis();
@@ -41,7 +51,7 @@ export async function streamedAnalysisProvider(universe: import('@cosmolabe/core
     stopIfCancelled();
     const target = spiceName(object)!;
     const id = universe.getBody(object)?.naifId ?? (Number.isInteger(Number(target)) ? Number(target) : undefined);
-    known.set(target, (id !== undefined ? manifestObjectCoverage(streamed.plan, id) : undefined) ?? await states!.coverage(target));
+    known.set(target, (id !== undefined ? manifestObjectCoverage(streamed.plan, id) : undefined) ?? await untilCancelled(states!.coverage(target), signal));
   }
   stopIfCancelled();
   const resident = universeTrajectoryAnalysisProvider(universe, revision);
@@ -83,8 +93,15 @@ function cancelledBeforeExecution(request: ScriptExtremaRequest): ScriptExtremaR
     winnerId: null, candidateId: null, coverage: { assessed: false, incompleteIntervals: 0, maximumGapSeconds: 0 } };
 }
 
+function staleBeforeExecution(request: ScriptExtremaRequest): ScriptExtremaResult {
+  return { ...cancelledBeforeExecution(request), status: 'stale', message: 'The catalog changed before this analysis started; nothing ran in the new catalog. Ask again to search it.' };
+}
+
 export async function analyzeTrajectoryExtrema(request: ScriptExtremaRequest, options: TrajectoryAnalysisOptions = {}): Promise<ScriptExtremaResult> {
   const universe = getSceneUniverse();
+  // Bound to the catalog it started in: a catalog switch while preflight waits on
+  // the worker cancels that work, and the query never starts in the new catalog.
+  const scene = sceneId(), sameScene = () => sceneId() === scene && getSceneUniverse() === universe;
   // Streamed preflight reads coverage from the manifest working sets, never the playback pool.
   // Its failure (an over-budget working set, unreadable kernels) is the routine's answer.
   const streamedNow = !!(universe && getStreamedAnalysis());
@@ -104,14 +121,19 @@ export async function analyzeTrajectoryExtrema(request: ScriptExtremaRequest, op
       if (options.signal?.aborted) controller.abort();
       else options.signal?.addEventListener?.('abort', () => controller.abort());
       if (controller.signal.aborted) return cancelledBeforeExecution(request);
+      preflights.add(controller);
       try {
         const provider = await streamedAnalysisProvider(universe, () => universe, span, request.objects, body, controller.signal);
         streamed = provider ? { body, provider } : null;
       } catch (err) {
+        if (!sameScene()) return staleBeforeExecution(request);
         if (controller.signal.aborted || options.signal?.aborted) return cancelledBeforeExecution(request);
         streamed = err instanceof AnalysisBudgetError ? { failure: 'work-budget', message: `${err.message} Narrow the scope; no analysis ran.` }
           : { failure: 'data-unavailable', message: `The mission kernel working sets for this scope could not be read (${err instanceof Error ? err.message : String(err)}). No analysis ran.` };
+      } finally {
+        preflights.delete(controller);
       }
+      if (!sameScene()) return staleBeforeExecution(request);
       if (controller.signal.aborted || options.signal?.aborted) return cancelledBeforeExecution(request);
     }
   }
@@ -129,9 +151,10 @@ export async function analyzeTrajectoryExtrema(request: ScriptExtremaRequest, op
     : { failure: 'data-unavailable', message: `The mission kernel working sets were planned for ${streamed.body}, not ${body}. No analysis ran.` } : undefined);
   if (!result.query) return result;
   if (options.signal?.aborted) return { ...result, status: 'cancelled', message: 'Analysis cancelled before execution.' };
+  if (!sameScene()) return staleBeforeExecution(request);
   result.started = true;
   clearDirectResults();
-  const response = await runAnalysis(result.query, options);
+  const response = await runAnalysis(result.query, options, undefined, { scene, universe });
   result.response = response;
   result.status = response.status;
   if ((request.find ?? 'best') !== 'best') {
@@ -169,6 +192,9 @@ export async function analyzeTrajectoryExtrema(request: ScriptExtremaRequest, op
   return result;
 }
 let active: AbortController | null = null;
+/** Routine preflights waiting on the analysis worker; a catalog change cancels them. */
+const preflights = new Set<AbortController>();
+const cancelPreflights = () => { for (const controller of preflights) controller.abort(); preflights.clear(); };
 let sequence = 0;
 const stored = new Map<string, {
   event: import('@cosmolabe/core').GeometryEvent;
@@ -185,7 +211,8 @@ function clearDirectResults() {
       analysisResultGuards.delete(`${entry.event.queryId}/${id}`);
     }
 }
-onViewerEvent('load', () => { active?.abort(); stored.clear(); directItems.clear(); analysisResultGuards.clear(); });
+onViewerEvent('unload', cancelPreflights);
+onViewerEvent('load', () => { cancelPreflights(); active?.abort(); stored.clear(); directItems.clear(); analysisResultGuards.clear(); });
 export function findViewerTrajectoryExtrema(query: TrajectoryExtremaQuery, options: TrajectoryAnalysisOptions = {}): Promise<TrajectoryExtremaResponse> {
   const invalid = validateTrajectoryExtremaQuery(query);
   if (invalid)
@@ -193,7 +220,11 @@ export function findViewerTrajectoryExtrema(query: TrajectoryExtremaQuery, optio
   clearDirectResults();
   return runAnalysis(query, options);
 }
-async function runAnalysis(query: TrajectoryExtremaQuery, options: TrajectoryAnalysisOptions = {}, eventQuery?: import('@cosmolabe/core').EventQuery): Promise<TrajectoryExtremaResponse> {
+async function runAnalysis(query: TrajectoryExtremaQuery, options: TrajectoryAnalysisOptions = {}, eventQuery?: import('@cosmolabe/core').EventQuery,
+  /** The catalog a routine resolved this query in; it never runs in another. */
+  origin?: { scene: number; universe: import('@cosmolabe/core').Universe | null }): Promise<TrajectoryExtremaResponse> {
+  if (origin && (sceneId() !== origin.scene || getSceneUniverse() !== origin.universe))
+    return { status: 'stale', results: [], faults: [{ code: 'stale', message: 'The catalog changed before this analysis started.' }] };
   const invalid = validateTrajectoryExtremaQuery(query);
   if (invalid)
     return { status: 'unavailable', results: [], faults: [invalid] };
