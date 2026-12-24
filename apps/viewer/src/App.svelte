@@ -47,6 +47,7 @@
   } from './lib/catalog-nav';
   import { cancelMeasurementPick, measurements, selectMeasurement } from './lib/spatial-measurements.svelte';
   import { cancelAppearancePick } from './lib/surface-appearance-pick.svelte';
+  import { cancelSitePick } from './lib/site-picking.svelte';
   import { escapeRegionPick } from './lib/observation-region-pick';
   import { heldCameraBindingForCode, matchKeyBinding } from './lib/keymap';
   import { navigateTimeline } from './lib/timeline.svelte';
@@ -323,6 +324,7 @@
       case 'cam:escape':
         if (escapeRegionPick()) return;
         if (cancelAppearancePick()) return;
+        if (cancelSitePick()) return;
         if (cancelMeasurementPick()) return;
         if (shell.shortcutsOpen) shell.shortcutsOpen = false;
         else if (vs.flight) stopFlight();

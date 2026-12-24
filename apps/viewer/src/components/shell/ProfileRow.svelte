@@ -14,8 +14,11 @@
    * without turning into a dashboard. On a phone the row stacks its label,
    * value and controls in a header line over a full-width plot.
    */
+  import { siteAnalysisUnsupported } from '../../lib/site-analysis-support';
+  import { siteFrameIsBodyFrame, streamedSiteElevation, streamedSiteFrameProblem } from '../../lib/streamed-site-analysis';
+  import { SiteFrameGate, SITE_FRAME_VALID, identityOf } from '../../lib/site-frame-gate';
   import { observeProfileRow, profileSignature, profileControl } from '../../lib/profile-control';
-  import type { ConfiguredContinuousProfile, ContinuousProfileConfiguration } from '@cosmolabe/core';
+  import { siteFrameProblem, type ConfiguredContinuousProfile, type ContinuousProfileConfiguration } from '@cosmolabe/core';
   import { vs, getRenderer } from '../../lib/viewer-state.svelte';
   import { resolveProfile } from '../../lib/analysis.svelte';
   import {
@@ -29,7 +32,7 @@
   } from '../../lib/profile-sampling';
   import { inWindow } from '../../lib/scrubber-math';
   import { onDestroy } from 'svelte';
-  import { getStreamedProfileSampler } from '../../lib/loader';
+  import { getStreamedAnalysis, getStreamedProfileSampler } from '../../lib/loader';
   import { streamedSpiceName } from '../../lib/event-finder.svelte';
   import type { StreamedSeries } from '../../lib/streamed-profiles';
   import { ChevronsUpDown, ChevronsDownUp } from 'lucide-svelte';
@@ -108,17 +111,71 @@
     return observer && target && illuminator ? { observer, target, illuminator } : null;
   });
 
+  // A site elevation profile in a streamed catalog (#471): composed from the
+  // target's state and the site frame's orientation, both sampled in the
+  // analysis worker from the mission manifest, never the playback slice.
+  const siteStreamed = $derived.by(() => {
+    void vs.sceneLoaded;
+    if (!spec?.site || !vs.kernelBuffer) return null;
+    const why = siteAnalysisUnsupported([item.profile.site?.point.bodyName, bodies?.target]);
+    if (why) return { unavailable: why };
+    const universe = getRenderer()?.getContext().universe;
+    if (!universe || !item.profile.site || !bodies) return null;
+    return streamedSiteElevation(universe, item.profile.site, bodies.target, getStreamedAnalysis()?.plan);
+  });
   const streamedSeries = $derived.by((): StreamedSeries | null => {
     void vs.streamedProfileRevision;
     const sampler = getStreamedProfileSampler();
     if (!sampler || !streamedBodies || !shown || !spec || !(axisWidth > 0)) return null;
+    // Nothing plots, cached samples included, until the site's frame has passed its check for this view.
+    if (spec.site && (!siteStreamed || 'unavailable' in siteStreamed || siteFrameStatus.state !== 'valid')) return null;
     const limit = item.profile.window;
     const start = Math.max(vs.scrubMin, limit?.start ?? -Infinity);
     const end = Math.min(vs.scrubMax, limit?.end ?? Infinity);
     if (!(end > start)) return null;
-    return sampler.series(item.id, spec.id, streamedBodies, { start, end }, axisWidth);
+    return sampler.series(item.id, spec.id, streamedBodies, { start, end }, axisWidth, spec.site && siteStreamed && !('unavailable' in siteStreamed) ? siteStreamed : undefined);
   });
   onDestroy(() => getStreamedProfileSampler()?.release(item.id));
+
+  // A site-relative quantity (#217) is measured from the profile's surface
+  // site: on the scene itself, or in a streamed catalog through the worker.
+  // A site whose frame does not turn with its body is refused, not plotted (#471 review).
+  const siteFrameLocal = $derived.by(() => {
+    void vs.sceneLoaded;
+    const universe = getRenderer()?.getContext().universe;
+    if (!spec?.site || !item.profile.site || !universe || vs.kernelBuffer) return undefined;
+    return siteFrameProblem(universe, item.profile.site, { start: vs.scrubMin, end: vs.scrubMax });
+  });
+  // A streamed site's frame check, keyed to the scene, the site and the view's
+  // window. Pending means not yet checked, never valid (#471 review).
+  let siteFrameRevision = $state(0);
+  const siteFrameGate = new SiteFrameGate(() => siteFrameRevision++);
+  onDestroy(() => siteFrameGate.dispose());
+  const siteFrameKey = $derived.by(() => {
+    if (!(spec?.site && item.profile.site && vs.kernelBuffer && siteStreamed && !('unavailable' in siteStreamed))) return null;
+    const streamed = getStreamedAnalysis();
+    return JSON.stringify([identityOf(vs.kernelBuffer), identityOf(streamed?.plan), vs.sceneLoaded, item.profile.site, Math.round(vs.scrubMin), Math.round(vs.scrubMax)]);
+  });
+  $effect(() => {
+    const key = siteFrameKey;
+    const streamed = getStreamedAnalysis();
+    const universe = getRenderer()?.getContext().universe;
+    const site = item.profile.site;
+    if (!key || !streamed || !universe || !site) { siteFrameGate.request(null, null); return; }
+    const window = { start: vs.scrubMin, end: vs.scrubMax };
+    siteFrameGate.request(key, (signal) => streamedSiteFrameProblem(universe, site, streamed.plan, (scope) => streamed.profiles.search({ scope }),
+      window, (name) => streamedSpiceName(universe.getBody(name)), undefined, signal),
+      siteFrameIsBodyFrame(universe, site) ? SITE_FRAME_VALID : undefined);
+  });
+  const siteFrameStatus = $derived.by(() => { void siteFrameRevision; return siteFrameGate.statusFor(siteFrameKey); });
+  const siteFrameStreamed = $derived(siteFrameStatus.state === 'unavailable' ? siteFrameStatus.reason : undefined);
+  const siteFrameChecking = $derived(!!siteFrameKey && siteFrameStatus.state === 'pending');
+  const siteContext = $derived.by(() => {
+    void vs.sceneLoaded;
+    const universe = getRenderer()?.getContext().universe;
+    return spec?.site && item.profile.site && universe && !vs.kernelBuffer && !siteFrameLocal ? { universe, site: item.profile.site } : undefined;
+  });
+  const siteUnavailable = $derived(siteFrameLocal ?? siteFrameStreamed ?? (siteStreamed && 'unavailable' in siteStreamed ? siteStreamed.unavailable : null));
 
   const series = $derived.by(() => {
     if (vs.kernelBuffer) return streamedSeries;
@@ -130,7 +187,7 @@
     if (!shown || !spec || !bodies || !pos || !(axisWidth > 0)) return null;
     return sampleProfile(
       spec, bodies, { start: vs.scrubMin, end: vs.scrubMax },
-      sampleCountFor(axisWidth), pos, item.profile.window,
+      sampleCountFor(axisWidth), pos, item.profile.window, siteContext,
     );
   });
 
@@ -141,9 +198,32 @@
   const yOf = (value: number) => PAD + valueY(value, series!, IH);
   const path = $derived(series ? profilePath(series, W, IH, streamedSeries && series === streamedSeries ? timelineFraction : undefined) : '');
   const hasData = $derived(!!series && series.values.some((v) => v != null));
+  // What the control API reports of this row: still-computing samples apart
+  // from settled gaps, and each gap by the drawn samples either side of it.
+  const observed = $derived.by(() => {
+    const inWin = (t: number) => !item.profile.window || t >= item.profile.window.start && t <= item.profile.window.end;
+    const pendingOf = (i: number) => !!(streamedSeries && series === streamedSeries && streamedSeries.pending[i]);
+    let missing = 0, pending = 0;
+    const gaps: { start: number; end: number }[] = [];
+    let before: number | null = null, inGap = false;
+    series?.values.forEach((v, i) => {
+      const t = series!.ets[i];
+      if (!inWin(t)) return;
+      if (v === null) {
+        missing++;
+        if (pendingOf(i)) { pending++; inGap = false; before = null; return; }
+        if (before !== null) inGap = true;
+        return;
+      }
+      if (inGap && before !== null) gaps.push({ start: before, end: t });
+      inGap = false;
+      before = t;
+    });
+    return { missing, pending, gaps };
+  });
   $effect(() => observeProfileRow(item.id, {
     signature: profileSignature(item.id), samples: series?.values.length ?? 0,
-    missing: series?.values.filter((v, i) => v === null && (!item.profile.window || series!.ets[i] >= item.profile.window.start && series!.ets[i] <= item.profile.window.end)).length ?? 0,
+    missing: observed.missing, pending: observed.pending, gaps: observed.gaps,
     traceVisible: shown && hasData && axisWidth > 0 && path.includes('L'),
   }));
   const grid = $derived(tall && series && hasData ? gridValues(series) : []);
@@ -163,7 +243,7 @@
     // ready; elsewhere the readout comes from the exact samples around it.
     const buffer = vs.kernelBuffer;
     if (buffer) return streamedSeries ? { value: seriesValueAt(streamedSeries, at), approx: true } : null;
-    return { value: quantityAt(spec.id, bodies, at, pos), approx: false };
+    return { value: quantityAt(spec.id, bodies, at, pos, siteContext), approx: false };
   });
   const readout = $derived(readoutAt?.value ?? null);
   const readoutApprox = $derived(readoutAt?.approx ?? false);
@@ -194,7 +274,7 @@
     configOpen = false;
   }
 
-  const pair = $derived(bodies ? `${bodies.observer} → ${bodies.target}` : 'choose bodies');
+  const pair = $derived(bodies ? spec?.site && item.profile.site ? `${item.profile.site.label ?? `${bodies.observer} site`} → ${bodies.target}` : `${bodies.observer} → ${bodies.target}` : 'choose bodies');
   const rangeText = $derived(series && hasData && spec ? `${spec.format(series.min)} – ${spec.format(series.max)}` : '');
   const readoutText = $derived(readout != null && spec ? `${readoutApprox ? '≈ ' : ''}${spec.format(readout)}` : '—');
   const icon = $derived(wide ? 11 : 13);
@@ -310,6 +390,12 @@
       {/if}
       {#if !bodies}
         <span class="plot-note tl-secondary">Choose a From and To body</span>
+      {:else if siteUnavailable}
+        <span class="plot-note tl-secondary" title={siteUnavailable}>Site elevation is unavailable here</span>
+      {:else if siteFrameChecking}
+        <span class="plot-note tl-secondary">Checking the site's frame…</span>
+      {:else if streamedSeries?.unavailable}
+        <span class="plot-note tl-secondary" title={streamedSeries.unavailable}>{streamedSeries.unavailableKind === 'frame' ? 'Site elevation is unavailable here' : 'Part of this view is too large to sample here'}</span>
       {:else if streamedSeries?.failed}
         <button class="plot-note tl-secondary" onclick={() => getStreamedProfileSampler()?.retry()}>SPICE sample load failed. Retry</button>
       {:else if vs.kernelBuffer && !streamedBodies}

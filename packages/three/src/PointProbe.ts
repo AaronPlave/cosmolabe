@@ -53,6 +53,8 @@ export interface ProbeSceneQuery {
   pinOccluded: (point: SurfacePoint, world: THREE.Vector3) => boolean;
   /** Where the hovered point was picked from, while the pointer is over the canvas. */
   pointer: { x: number; y: number } | null;
+  /** As `pinOccluded`, for the saved search site (#471), which may sit on the reference shape under terrain. */
+  siteOccluded?: (point: SurfacePoint, world: THREE.Vector3) => boolean;
 }
 
 function markerTexture(draw: (ctx: CanvasRenderingContext2D, size: number) => void): THREE.CanvasTexture | null {
@@ -150,8 +152,11 @@ export class PointProbeOverlay {
   private readonly pinMarker: THREE.Mesh;
   private readonly hoverCallout: EventCallout;
   private readonly pinCallout: EventCallout;
+  private readonly siteMarker: THREE.Mesh;
   private hover: SurfacePoint | null = null;
   private pin: SurfacePoint | null = null;
+  /** A saved search site: a fixed body-fixed anchor, never re-seated or refined. */
+  private site: SurfacePoint | null = null;
 
   constructor(private readonly markerScene: THREE.Scene, labelContainer: HTMLElement) {
     // Hover: an open ring with a centre tick — "here", without covering it.
@@ -184,9 +189,29 @@ export class PointProbeOverlay {
       ctx.arc(c, c, c - 4, 0, Math.PI * 2);
       ctx.stroke();
     });
+    // Saved search site: a hollow diamond in the probe colour with a dark
+    // keyline — quieter than the pin's solid dot, and a different shape.
+    const diamond = markerTexture((ctx, size) => {
+      const c = size / 2;
+      const path = (r: number) => { ctx.beginPath(); ctx.moveTo(c, c - r); ctx.lineTo(c + r, c); ctx.lineTo(c, c + r); ctx.lineTo(c - r, c); ctx.closePath(); };
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(9, 13, 18, 0.85)';
+      ctx.lineWidth = 9;
+      path(c - 8);
+      ctx.stroke();
+      ctx.strokeStyle = PROBE_COLOR;
+      ctx.lineWidth = 4;
+      path(c - 8);
+      ctx.stroke();
+      ctx.fillStyle = PROBE_COLOR;
+      ctx.beginPath();
+      ctx.arc(c, c, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    });
     this.reticle = makeMarker(20, ring, 0.85);
     this.pinMarker = makeMarker(18, dot, 1);
-    markerScene.add(this.reticle, this.pinMarker);
+    this.siteMarker = makeMarker(20, diamond, 0.95);
+    markerScene.add(this.reticle, this.pinMarker, this.siteMarker);
     // The preview follows the pointer: it swaps in place, never cross-fades.
     this.hoverCallout = new EventCallout(labelContainer, 'instant');
     this.pinCallout = new EventCallout(labelContainer);
@@ -195,6 +220,14 @@ export class PointProbeOverlay {
   get hovered(): SurfacePoint | null { return this.hover; }
   get pinned(): SurfacePoint | null { return this.pin; }
   get pinnedVisible(): boolean { return !!this.pin && this.pinMarker.visible; }
+  get savedSite(): SurfacePoint | null { return this.site; }
+  get siteVisible(): boolean { return !!this.site && this.siteMarker.visible; }
+
+  /** Show (or clear, with null) the saved search site's marker. */
+  setSite(point: SurfacePoint | null): void {
+    this.site = point;
+    if (!point) this.siteMarker.visible = false;
+  }
 
   setHover(point: SurfacePoint | null): void {
     this.hover = point;
@@ -226,6 +259,7 @@ export class PointProbeOverlay {
     obstacles: CalloutObstacles,
   ): ScreenRect[] {
     const boxes: ScreenRect[] = [];
+    this.placeSite(camera, viewport, scene);
     const pinScreen = this.placePin(camera, viewport, scene);
     const pinBox = this.pinCallout.update(pinScreen, viewport, obstacles);
     if (pinBox) boxes.push(pinBox);
@@ -267,6 +301,16 @@ export class PointProbeOverlay {
     return { x: (p.x + 1) * viewport.width / 2, y: (1 - p.y) * viewport.height / 2 };
   }
 
+  /** Position the saved site's marker on its fixed anchor, hidden when occluded. */
+  private placeSite(camera: THREE.PerspectiveCamera, viewport: { width: number; height: number }, scene: ProbeSceneQuery): void {
+    const marker = this.siteMarker;
+    const anchor = this.site ? scene.resolve(this.site) : null;
+    if (!anchor || (scene.siteOccluded ?? scene.pinOccluded)(this.site!, anchor.world)) { marker.visible = false; return; }
+    marker.position.copy(anchor.world);
+    orient(marker, anchor.normal, anchor.bodyCenter, camera, viewport.height);
+    marker.visible = true;
+  }
+
   /**
    * Position the hover reticle. It is drawn at the pointer, at the hovered
    * point's depth: the hover is re-picked at most once a frame and less when
@@ -299,7 +343,7 @@ export class PointProbeOverlay {
   }
 
   dispose(): void {
-    for (const marker of [this.reticle, this.pinMarker]) {
+    for (const marker of [this.reticle, this.pinMarker, this.siteMarker]) {
       this.markerScene.remove(marker);
       const mat = marker.material as THREE.MeshBasicMaterial;
       mat.map?.dispose();
