@@ -16,12 +16,12 @@ two-source occlusion regression before enabling that feature.
 The disk uses a broadband linear limb-darkening profile, `0.4 + 0.6 * mu`, and
 warm-white linear HDR radiance `(3.2, 3.08, 2.88)`. `mu` is the normal/view cosine
 at the actual sphere surface, including perspective at close range. Direct solar
-and scattered atmospheric radiance use the scene's one unit, exposure and display
-response, described in the [exposure contract](exposure-policy.md). The resolved
-disk applies its limb profile after that response to preserve visualization
-contrast. Without this exception the whole disk would be flat white.
-At normal exposure the centre of the disk is at display white, including a low,
-reddened Sun. Its colour appears a few stops down. Low-contrast procedural granulation
+and scattered atmospheric radiance use the scene's one unit and exposure, described
+in the [exposure contract](exposure-policy.md). The photosphere has its own display
+curve, `0.94 c / (c + 2)` per channel: the shared response would ease a low,
+reddened Sun to white. The resolved disk applies its limb profile after that curve
+to preserve visualization contrast. Without this the whole disk would be nearly
+flat. Low-contrast procedural granulation
 fades in between 512 and 1400 physical pixels, with derivative filtering to avoid
 aliasing. It is illustrative surface detail, not an epoch-specific observation,
 and does not affect the HDR source used for glare.
@@ -91,7 +91,7 @@ The full footprint fits even as the Sun crosses a display edge. The viewport
 clips the final optical output.
 Original solar rays are tested against the terrain depth mask and up to eight
 nearby sphere/ellipsoid occluders. The physical sphere retains its catalog radius.
-The reduction integrates visible texels using the same exposure response and limb
+The reduction integrates visible texels using the same exposure, disk curve and limb
 profile as the disk. It also measures the center of light so the core follows
 the visible side of a partly occulted disk.
 
@@ -225,9 +225,7 @@ visible tile and atmosphere pixels, solar-to-tile camera layer restoration, and
 the size of the explicit solar occluder set and scissored source region. It also
 uses the production `TrajectoryLine` and `SensorFrustum` materials to check
 foreground content crossing the solar disk and occlusion behind it, comparing
-rendered pixels against an overlay-free frame. Trails blend additively, so the
-check looks at the darkened limb, where a line has headroom below white. It
-also approaches the coarse Earth globe's horizon at three viewing angles, using
+rendered pixels against an overlay-free frame. It also approaches the coarse Earth globe's horizon at three viewing angles, using
 a zero-extinction atmosphere to isolate geometric visibility. Every visible
 solar pixel must match the atmosphere-hidden reference depth boundary; this
 explicitly catches a second analytic horizon even when density is zero. It
@@ -331,13 +329,14 @@ Earth/Venus/Titan. Mars's moderate blue direct filtering is retained.
 
 | Preset | Sun RGB | Adjacent sky RGB |
 | --- | --- | --- |
-| Earth | 248, 248, 248 | 49, 34, 10 |
-| Venus | 251, 236, 236 | 35, 6, 4 |
-| Mars | 244, 248, 249 | 19, 25, 26 |
-| Titan | 233, 234, 225 | 20, 23, 4 |
+| Earth | 241, 241, 224 | 49, 34, 10 |
+| Venus | 240, 178, 93 | 35, 6, 4 |
+| Mars | 236, 240, 241 | 19, 25, 26 |
+| Titan | 226, 228, 219 | 20, 23, 4 |
 
 These are sampled output pixels, not physical radiance measurements. Even Venus's
-strongly reddened Sun is about 28 times display white, so it eases nearly to white. The camera
+strongly reddened Sun is about 28 times display white, so its shown hue depends on
+the disk curve. The camera
 poses and sample coordinates are reproducible through the capture script.
 
 ![Venus grazing direct sunlight](images/sun-app-venus-sunrise.png)

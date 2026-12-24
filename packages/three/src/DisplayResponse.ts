@@ -39,7 +39,7 @@ export function displayDitherPattern(x: number, y: number): number {
 
 /**
  * `cosmolabeDisplayResponse(rgb)` alone, for passes that blend additively in
- * display space (Sun disk, glare, bloom, stars) and therefore do not dither.
+ * display space (glare, bloom, stars) and therefore do not dither.
  */
 export const DISPLAY_RESPONSE_GLSL = /* glsl */ `
 #ifndef COSMOLABE_DISPLAY_RESPONSE
@@ -53,6 +53,30 @@ vec3 cosmolabeDisplayResponse(vec3 color) {
   return mix(color * (shown / peak), vec3(shown), white);
 }
 #endif
+`;
+
+/** Scene-linear light at which the Sun disk reaches half of its peak. */
+export const SOLAR_DISK_HALF_LIGHT = 2;
+/** Peak display value of the disk: headroom for the glare and additive trails drawn over it. */
+export const SOLAR_DISK_PEAK = 0.94;
+
+/**
+ * CPU twin of `cosmolabeSolarDiskResponse`: the Sun's photosphere only (resolved
+ * disk and unresolved core). It is always far above display white, so the shared
+ * response would ease a low, reddened Sun to white. This softer curve works on
+ * each channel separately and keeps the reddening visible. It is the curve the
+ * Sun and sky both had before #212, in today's unit. A display choice:
+ * separate channels shift hue, so the shown colour is not a measurement.
+ */
+export function solarDiskResponse(rgb: readonly number[]): [number, number, number] {
+  return [0, 1, 2].map(i => { const c = Math.max(0, rgb[i]); return SOLAR_DISK_PEAK * c / (c + SOLAR_DISK_HALF_LIGHT); }) as [number, number, number];
+}
+
+export const SOLAR_DISK_RESPONSE_GLSL = /* glsl */ `
+vec3 cosmolabeSolarDiskResponse(vec3 color) {
+  color = max(color, vec3(0.0));
+  return ${SOLAR_DISK_PEAK} * color / (color + ${SOLAR_DISK_HALF_LIGHT.toFixed(1)});
+}
 `;
 
 /**

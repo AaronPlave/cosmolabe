@@ -135,7 +135,7 @@ appear about 10 stops up. Sky brightness still fades stars by one scalar
 | `AtmosphereMesh` | `2 / E` conversion at its body | Shared response and dither, blended as `src + dst × transmittance` |
 | `RingMesh` | Sunlit colour | Shared response and dither |
 | `StarField` | Display boost or physical flux | Shared response inside the shader, additive |
-| `SunVisual` | Photosphere radiance through the atmosphere | Shared response, limb profile applied after it (exception) |
+| `SunVisual`, unresolved Sun core | Photosphere radiance through the atmosphere | Its own curve at the shared exposure, limb profile applied after it (exception) |
 | `SunGlareEffect`, `BloomEffect` | Linear half-float sources | Shared response, added in display space (exception) |
 | `InstrumentView`, window or full screen | Same materials, renderer and exposure | Same response |
 | Lines, labels, grids, axes, contours, vectors, sprites, frustums, markers, coverage | Authored display colours | `toneMapped: false` |
@@ -143,7 +143,15 @@ appear about 10 stops up. Sky brightness still fades stars by one scalar
 
 ## Exceptions and limits
 
-- **Resolved Sun disk.** The limb profile multiplies the response's output.
+- **Sun disk curve.** The disk and its unresolved core use
+  `0.94 c / (c + 2)` on each channel separately, at the same exposure as the scene.
+  A low Sun is still tens of times brighter than display white, so the shared
+  response would ease it to white and hide the atmosphere's reddening. This is the
+  curve the Sun had before #212, in today's unit. Separate channels shift hue, so
+  the shown colour is a display choice, not a measurement. Because the curve starts
+  at slope 0.47, a Sun dimmed below display white, by low stops or a thick
+  atmosphere, shows up to about half as bright as the shared response would show it.
+- **Sun disk limb.** The limb profile multiplies the curve's output.
   Applying it before would flatten the whole disk to white.
 - **Glare and bloom** are display effects. They follow the exposure and the
   response, then add to the finished image. Bloom's result is not sRGB-encoded.
@@ -151,10 +159,6 @@ appear about 10 stops up. Sky brightness still fades stars by one scalar
   blended with the mapped surface behind it. Haze over a surface is exact, because
   it is summed in the surface shader. Composing everything in one linear buffer
   needs a full-size render target and is not done.
-- **Additive overlays on the Sun.** Trails blend additively. They keep their
-  colours but cannot show over the disk's centre, which is at display white.
-- **Reddened Sun.** A low Sun is still far brighter than display white, so it eases
-  to white at normal exposure. Its colour shows a few stops down.
 - **Haze over an as-is photograph** goes through the shoulder. The photograph's own
   colours change only where the haze attenuates it.
 - **Instrument window.** The dither follows canvas pixels, so a window whose origin

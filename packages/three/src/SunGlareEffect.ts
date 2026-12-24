@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { BodyMesh } from './BodyMesh.js';
 import { SOLAR_OPTICAL_FOOTPRINT, type SunVisual } from './SunVisual.js';
-import { DISPLAY_RESPONSE_GLSL } from './DisplayResponse.js';
+import { DISPLAY_RESPONSE_GLSL, SOLAR_DISK_RESPONSE_GLSL } from './DisplayResponse.js';
 import { solarRadianceToScene } from './SolarRadiometry.js';
 import { isMesh } from './internal/three-typeguards.js';
 
@@ -97,6 +97,7 @@ export class SunGlareEffect {
         uniform vec3 uSolarExposure;
         varying vec2 p;
         ${DISPLAY_RESPONSE_GLSL}
+        ${SOLAR_DISK_RESPONSE_GLSL}
         void main() {
           if (resolveSignal) {
             // Integrate the whole photosphere in principal-axis coordinates.
@@ -109,7 +110,7 @@ export class SunGlareEffect {
               for (int x = 0; x < size; ++x) {
                 vec4 sampleValue = texelFetch(coreSource, ivec2(x, y), 0);
                 if (sampleValue.a <= 0.0) continue;
-                vec3 display = cosmolabeDisplayResponse(sampleValue.rgb / sampleValue.a * uSolarExposure) * sampleValue.a;
+                vec3 display = cosmolabeSolarDiskResponse(sampleValue.rgb / sampleValue.a * uSolarExposure) * sampleValue.a;
                 signal += display;
                 vec2 offset = vec2(x, y) + 0.5 - float(size) * 0.5;
                 moment += offset * dot(display, vec3(0.2126, 0.7152, 0.0722));

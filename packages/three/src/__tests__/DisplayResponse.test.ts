@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
-  DISPLAY_DITHER_LEVELS, DISPLAY_KNEE, DISPLAY_RESPONSE_GLSL, displayDitherPattern, displayResponse, installDisplayResponse,
+  DISPLAY_DITHER_LEVELS, DISPLAY_KNEE, DISPLAY_RESPONSE_GLSL, displayDitherPattern, displayResponse, installDisplayResponse, solarDiskResponse,
 } from '../DisplayResponse.js';
 
 const grey = (p: number) => displayResponse([p, p, p])[0];
@@ -60,5 +60,25 @@ describe('shared display response', () => {
     expect(chunk.split('vec3 cosmolabeDisplayResponse(')).toHaveLength(2);
     // The dither is not part of what additive passes include.
     expect(DISPLAY_RESPONSE_GLSL).not.toContain('Dither');
+  });
+});
+
+describe('Sun disk response', () => {
+  it('keeps a low Sun coloured where the shared response eases it to white', () => {
+    const lowVenusSun = [25.4, 1.76, 0.24];
+    const [r, g, b] = solarDiskResponse(lowVenusSun), shared = displayResponse(lowVenusSun);
+    expect(r).toBeGreaterThan(0.85);
+    expect(g / r).toBeLessThan(0.6);
+    expect(b / r).toBeLessThan(0.2);
+    expect(shared[2] / shared[0]).toBeGreaterThan(0.75);
+  });
+
+  it('rises with light on every channel, from black to just under white', () => {
+    expect(solarDiskResponse([0, -1, 2])).toEqual([0, 0, 0.47]);
+    let previous = 0;
+    for (let c = 0.01; c < 1e4; c *= 1.5) {
+      const [v] = solarDiskResponse([c, c, c]);
+      expect(v).toBeGreaterThan(previous); expect(v).toBeLessThan(0.94); previous = v;
+    }
   });
 });

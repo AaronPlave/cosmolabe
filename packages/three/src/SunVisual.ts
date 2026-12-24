@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { AtmosphereMesh } from './AtmosphereMesh.js';
 import { ATMOSPHERE_PROFILES_GLSL, makeAtmosphereProfileUniforms } from './AtmosphereProfiles.js';
 import { normalizeAtmosphere } from './AtmosphereModel.js';
-import { DISPLAY_RESPONSE_GLSL } from './DisplayResponse.js';
+import { SOLAR_DISK_RESPONSE_GLSL } from './DisplayResponse.js';
 import { SOLAR_CENTER_RADIANCE, SOLAR_RADIUS_KM, SOLAR_REFERENCE_DISTANCE_KM, solarRadianceToScene, type ResolvedSolarExposure } from './SolarRadiometry.js';
 
 /** Dedicated disk layer, drawn after atmosphere shells to apply extinction once. */
@@ -81,7 +81,7 @@ export class SunVisual {
         #include <logdepthbuf_pars_fragment>
         ${ATMOSPHERE_PROFILES_GLSL}
         uniform vec3 uSolarExposure;
-        ${DISPLAY_RESPONSE_GLSL}
+        ${SOLAR_DISK_RESPONSE_GLSL}
         float cellHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
         float cells(vec3 p) {
           vec3 i = floor(p), f = fract(p);
@@ -124,9 +124,9 @@ export class SunVisual {
           } else {
             // Visualization mapping preserves the linear limb profile instead of
             // compressing HDR photospheric structure into display saturation.
-            // Keep the resolved limb's visualization contrast, while applying
-            // the same radiance/exposure response as the atmospheric sky.
-            vec3 display = cosmolabeDisplayResponse(radiance / limb * uSolarExposure) * limb;
+            // The exposure is the scene's; the curve is the photosphere's own,
+            // so a reddened low Sun keeps its colour.
+            vec3 display = cosmolabeSolarDiskResponse(radiance / limb * uSolarExposure) * limb;
             if (granulationWeight > 0.0) {
               vec3 p = normalize(vSurfaceNormal) * 420.0;
               float filterWeight = 1.0 - smoothstep(0.7, 1.5, length(fwidth(p)));
