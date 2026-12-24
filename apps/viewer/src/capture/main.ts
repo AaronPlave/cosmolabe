@@ -297,8 +297,9 @@ function limitations(): string[] {
   const coarse = sceneBodies(r).filter(b => b.hasTerrain && b.surfaceTransitionState === 'streamed' && bodyInView(r, b) && b.terrainViewCoverage?.sourceLimited).map(b => b.body.name);
   if (coarse.length) out.push(`The view is closer than the finest surface data of ${coarse.join(', ')}.`);
   if (plan.mode === 'instrument') {
-    const sites = sceneBodies(r).filter(b => b.hasSurfaceTiles && bodyInView(r, b)).map(b => b.body.name);
-    if (sites.length) out.push(`Site surface tiles on ${sites.join(', ')} are not drawn (#194).`);
+    const shadows = sceneBodies(r).filter(b => bodyInView(r, b)).flatMap(b => r.terrainShadowViews(b.body.name)
+      .filter(v => v.view === 'instrument' && (v.state === 'partial' || v.state === 'source-limited')).map(() => b.body.name));
+    if (shadows.length) out.push(`Terrain shadows on ${shadows.join(', ')} are incomplete or too coarse here.`);
   }
   return out;
 }

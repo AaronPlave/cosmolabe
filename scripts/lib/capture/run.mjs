@@ -14,7 +14,7 @@ const SYNTHETIC = [
   'Synthetic and geometric: a drawing of the scene, not a photograph.',
   'No radiometry: brightness is a display value, not a calibrated one.',
   'No noise, detector electronics, optics blur or smear.',
-  'Drawn with the Instrument View: the Sun’s disc and glare, and some surface tiles, are missing (#194).',
+  'Drawn with the Instrument View: the Sun’s disc and glare are missing (#194).',
 ];
 const SCENE = ['Drawn for display: brightness is not calibrated.'];
 const ANY = ['Other graphics hardware will not match pixel for pixel.'];

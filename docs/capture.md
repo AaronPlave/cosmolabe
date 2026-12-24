@@ -128,11 +128,12 @@ User names, query strings and fragments are removed from every address, so signe
 
 ## Limits
 
-- Instrument pictures are **synthetic and geometric**. They have no radiometry, noise or detector electronics. They use the Instrument View's drawing, so the Sun's disc and glare and some surface tiles are missing ([#194](https://github.com/AaronPlave/cosmolabe/issues/194)).
+- Instrument pictures are **synthetic and geometric**. They have no radiometry, noise or detector electronics. They use the Instrument View's drawing, so the Sun's disc and glare are missing ([#194](https://github.com/AaronPlave/cosmolabe/issues/194)).
 - `LT` and `LT+S` place the target only. Other bodies are drawn where they were at the exposure.
 - Bodies are drawn as meshes. A globe has 128 × 96 facets, so its limb is up to about 0.05 % of its radius inside the true one.
 - The same request repeats closely on the same machine. Other graphics hardware will not match pixel for pixel.
 - Pictures are at most 8192 px on a side, and no larger than the browser can draw.
+- Catalogs with terrain shadows take longer: the shadow maps are built a little per frame. With software rendering, one low exposure over the Moon took 85 s.
 - Surface exploration and other cameras a view state cannot carry are not supported.
 
 ## Checks

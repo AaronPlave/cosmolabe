@@ -104,7 +104,9 @@ export function viewGaps(renderer: UniverseRenderer, mode: 'scene' | 'instrument
         const view = layer.view;
         if (r.status === 'partial' && view && (view.missingTiles || view.degradedTiles || view.cacheFull)) gaps.at(-1)!.settledAfterMs = bm.terrainCubeImageryStats ? CUBE_RETRY_MS : FAILED_MS;
       }
-      if (bm.solarShadowStatus?.state === 'building') add('terrain', body, 'Terrain shadows are still being built.', false);
+      // The detector has its own shadow maps, fitted to what it images.
+      const shadows = mode === 'scene' ? bm.solarShadowStatus : renderer.terrainShadowViews(body).find(v => v.view === 'instrument');
+      if (shadows?.state === 'building') add('terrain', body, 'Terrain shadows are still being built.', false);
     }
     const dsk = bm.dskViewStatus;
     if (dsk) {
@@ -113,14 +115,12 @@ export function viewGaps(renderer: UniverseRenderer, mode: 'scene' | 'instrument
       else if (dsk.pending) add('terrain', body, `${dsk.pending} shape tiles are pending.`, false);
       else if (dsk.failed) add('terrain', body, `${dsk.failed} shape tiles failed.`, true);
     }
-    if (mode === 'scene') {
-      for (const site of bm.getSurfaceOverlays()) {
-        if (!site.group.visible) continue;
-        const tiles = site.tiles as unknown as { stats?: Record<string, number>; root?: unknown };
-        const { queued = 0, downloading = 0, parsing = 0, failed = 0 } = tiles.stats ?? {};
-        if (queued + downloading + parsing > 0 || !tiles.root && !failed) add('terrain', `${body}/${site.name}`, 'Site tiles are still loading.', false);
-        else if (failed) add('terrain', `${body}/${site.name}`, `${failed} site tiles failed.`, true);
-      }
+    for (const site of bm.getSurfaceOverlays()) {
+      if (!site.group.visible) continue;
+      const tiles = site.tiles as unknown as { stats?: Record<string, number>; root?: unknown };
+      const { queued = 0, downloading = 0, parsing = 0, failed = 0 } = tiles.stats ?? {};
+      if (queued + downloading + parsing > 0 || !tiles.root && !failed) add('terrain', `${body}/${site.name}`, 'Site tiles are still loading.', false);
+      else if (failed) add('terrain', `${body}/${site.name}`, `${failed} site tiles failed.`, true);
     }
   }
   if (mode === 'scene') {
