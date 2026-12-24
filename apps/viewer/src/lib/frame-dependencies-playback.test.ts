@@ -109,6 +109,6 @@ describe('frame dependencies', () => {
     });
     residency['loadedList'] = ['lro.tf', 'bus.bc'];
     expect(residency.readiness(43_200, { structures: deps.structures('LRO_SC_BUS') }).status).toBe('ready');
-    expect(residency.readiness(43_200, { structures: deps.structures('LRO_SA') })).toEqual({ status: 'pending', missing: ['sa.bc'] });
+    expect(residency.readiness(43_200, { structures: deps.structures('LRO_SA') })).toEqual({ status: 'pending', missing: ['sa.bc'], requested: false });
   });
 });
