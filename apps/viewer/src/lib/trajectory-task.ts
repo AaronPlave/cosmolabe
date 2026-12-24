@@ -2,6 +2,9 @@
 import { assessTrajectoryCoverage, universeTrajectoryAnalysisProvider, type Universe, type TrajectoryAnalysisProvider, type TrajectoryExtremaQuery } from '@cosmolabe/core';
 import type { ScriptExtremaOptions, ScriptExtremaRequest, ScriptExtremaResult } from '@cosmolabe/control';
 
+/** Why a streamed catalog's working sets could not answer preflight. */
+export interface StreamedPreflightFailure { failure: 'work-budget' | 'data-unavailable'; message: string }
+
 export const heightMetrics = {
   'reference-sphere-height': 'radialHeightAboveReferenceSphere',
   'reference-ellipsoid-height': 'heightAboveReferenceEllipsoid',
@@ -13,8 +16,10 @@ export const heightMetrics = {
 export function resolveExtremaTask(universe: Universe | null, request: ScriptExtremaRequest, options: ScriptExtremaOptions,
   reference: (body: string, metric: keyof typeof heightMetrics) => { reference: TrajectoryExtremaQuery['reference']; terrain?: TrajectoryExtremaQuery['terrain'] } | null,
   /** A streamed catalog's provider: coverage from the manifest working sets, and no
-   * probes of the playback pool (its states are read in the worker when the solver runs). */
-  streamed?: (body: string, windows: readonly { object: string; start: number; end: number }[]) => TrajectoryAnalysisProvider | null): ScriptExtremaResult {
+   * probes of the playback pool (its states are read in the worker when the solver runs).
+   * A failure here (an over-budget working set, unreadable kernels) is the answer: a
+   * streamed catalog never falls back to what playback happens to have resident. */
+  streamed?: (body: string, windows: readonly { object: string; start: number; end: number }[]) => TrajectoryAnalysisProvider | StreamedPreflightFailure): ScriptExtremaResult {
   const result: ScriptExtremaResult = { status: 'unavailable', reason: null, message: '', started: false, body:null, query: null,
     scope: { requested: 0, completed: 0, activityIds: [] }, options, response: null, winnerId: null, candidateId:null,
     coverage:{assessed:false,incompleteIntervals:0,maximumGapSeconds:0} };
@@ -56,7 +61,9 @@ export function resolveExtremaTask(universe: Universe | null, request: ScriptExt
   if (!resolved || !bodyOptions) return fail('unsupported-metric', 'No compatible declared reference/source.');
   const windows = scope.kind === 'activities' ? activities.map(a => ({ object: a.vehicle, start: Math.max(a.start, scope.window?.start ?? a.start), end: Math.min(a.end, scope.window?.end ?? a.end) }))
     : request.objects.flatMap(object => scope.windows.map(w => ({ object, ...w })));
-  const workerProvider = streamed?.(body, windows) ?? null;
+  const streamedResult = streamed?.(body, windows);
+  if (streamedResult && 'failure' in streamedResult) return fail(streamedResult.failure, streamedResult.message);
+  const workerProvider = streamedResult ?? null;
   const provider = workerProvider ?? universeTrajectoryAnalysisProvider(universe, () => universe);
   result.coverage.assessed = true;
   for (const w of windows) {

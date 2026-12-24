@@ -8,7 +8,7 @@ import { AnalysisBudgetError } from './streamed-analysis';
 import { analysisResultGuards } from './trajectory-analysis-identity';
 import { getRenderer, getSceneUniverse, sceneId, vs, asHostTimeChange, onViewerEvent } from './viewer-state.svelte';
 import type { ScriptExtremaOptions, ScriptExtremaRequest, ScriptExtremaResult } from '@cosmolabe/control';
-import { heightMetrics, resolveExtremaTask } from './trajectory-task';
+import { heightMetrics, resolveExtremaTask, type StreamedPreflightFailure } from './trajectory-task';
 
 /**
  * A streamed catalog's provider (#338): SPICE vehicles' coverage, states and
@@ -32,13 +32,18 @@ export async function streamedAnalysisProvider(universe: import('@cosmolabe/core
   const deps = { bodies: ids.filter((id): id is number => id !== undefined), frames: [frame],
     ...(ids.some(id => id === undefined) ? { unresolved: [`a NAIF id for ${[body, ...viaWorker].filter(n => naif(n) === undefined).join(', ')}`] } : {}) };
   const states = bounded && viaWorker.size ? streamedTrajectoryStates(streamed.plan, scope => streamed.search.search({ scope }), span, spiceName, deps) : null;
+  // Wired before any coverage loads; an already-cancelled search loads nothing.
   signal?.addEventListener('abort', () => states?.cancel());
+  const stopIfCancelled = () => { if (signal?.aborted) { states?.cancel(); throw new Error('Analysis cancelled before execution.'); } };
+  stopIfCancelled();
   const known = new Map<string, readonly { start: number; end: number }[] | undefined>();
   for (const object of viaWorker) {
+    stopIfCancelled();
     const target = spiceName(object)!;
     const id = universe.getBody(object)?.naifId ?? (Number.isInteger(Number(target)) ? Number(target) : undefined);
     known.set(target, (id !== undefined ? manifestObjectCoverage(streamed.plan, id) : undefined) ?? await states!.coverage(target));
   }
+  stopIfCancelled();
   const resident = universeTrajectoryAnalysisProvider(universe, revision);
   const provider: TrajectoryAnalysisProvider = viaWorker.size
     ? universeTrajectoryAnalysisProvider(universe, revision, { spiceCoverage: target => known.get(target) })
@@ -72,21 +77,42 @@ export function getTrajectoryAnalysisOptions(objects?: string[], explicitBody?: 
   return { available: true, subjects, bodies, truncated: all.length > subjects.length };
 }
 
+function cancelledBeforeExecution(request: ScriptExtremaRequest): ScriptExtremaResult {
+  return { status: 'cancelled', reason: null, message: 'Analysis cancelled before execution.', started: false, body: null, query: null,
+    scope: { requested: 0, completed: 0, activityIds: [] }, options: getTrajectoryAnalysisOptions(request.objects, request.body), response: null,
+    winnerId: null, candidateId: null, coverage: { assessed: false, incompleteIntervals: 0, maximumGapSeconds: 0 } };
+}
+
 export async function analyzeTrajectoryExtrema(request: ScriptExtremaRequest, options: TrajectoryAnalysisOptions = {}): Promise<ScriptExtremaResult> {
   const universe = getSceneUniverse();
   // Streamed preflight reads coverage from the manifest working sets, never the playback pool.
-  let streamedProvider: TrajectoryAnalysisProvider | null = null;
-  if (universe && getStreamedAnalysis() && Array.isArray(request.objects)) {
+  // Its failure (an over-budget working set, unreadable kernels) is the routine's answer.
+  const streamedNow = !!(universe && getStreamedAnalysis());
+  let streamed: { body: string; provider: TrajectoryAnalysisProvider } | StreamedPreflightFailure | null = null;
+  if (universe && streamedNow && Array.isArray(request.objects)) {
     const scope = request.scope;
     const matching = universe.activities.list().filter(a => a.enabled !== false && request.objects.includes(a.vehicle) && (!request.body || a.body === request.body)
       && (scope?.kind !== 'activities' || ((!scope.activityKind || a.kind === scope.activityKind) && (!scope.ids || scope.ids.includes(a.id)) && (!scope.window || a.start <= scope.window.end && a.end >= scope.window.start))));
     const spans = scope?.kind === 'windows' && Array.isArray(scope.windows) ? scope.windows
       : matching.map(a => ({ start: Math.max(a.start, scope?.kind === 'activities' ? scope.window?.start ?? a.start : a.start), end: Math.min(a.end, scope?.kind === 'activities' ? scope.window?.end ?? a.end : a.end) }));
-    const body = request.body ?? matching[0]?.body ?? universe.getBody(request.objects[0] ?? '')?.parentName;
+    // The same central body preflight resolves: activities name theirs; explicit windows use the subject's parent.
+    const body = request.body ?? (scope?.kind === 'windows' ? universe.getBody(request.objects[0] ?? '')?.parentName : matching[0]?.body);
     if (body && spans.length) {
       const span = { start: Math.min(...spans.map(w => w.start)), end: Math.max(...spans.map(w => w.end)) };
-      const signal = options.signal && 'aborted' in options.signal && options.signal instanceof AbortSignal ? options.signal : undefined;
-      streamedProvider = await streamedAnalysisProvider(universe, () => universe, span, request.objects, body, signal).catch(() => null);
+      // Cancellation reaches the worker before any coverage loads.
+      const controller = new AbortController();
+      if (options.signal?.aborted) controller.abort();
+      else options.signal?.addEventListener?.('abort', () => controller.abort());
+      if (controller.signal.aborted) return cancelledBeforeExecution(request);
+      try {
+        const provider = await streamedAnalysisProvider(universe, () => universe, span, request.objects, body, controller.signal);
+        streamed = provider ? { body, provider } : null;
+      } catch (err) {
+        if (controller.signal.aborted || options.signal?.aborted) return cancelledBeforeExecution(request);
+        streamed = err instanceof AnalysisBudgetError ? { failure: 'work-budget', message: `${err.message} Narrow the scope; no analysis ran.` }
+          : { failure: 'data-unavailable', message: `The mission kernel working sets for this scope could not be read (${err instanceof Error ? err.message : String(err)}). No analysis ran.` };
+      }
+      if (controller.signal.aborted || options.signal?.aborted) return cancelledBeforeExecution(request);
     }
   }
   const result = resolveExtremaTask(universe, request, getTrajectoryAnalysisOptions(request.objects, request.body), (name, metric) => {
@@ -97,7 +123,10 @@ export async function analyzeTrajectoryExtrema(request: ScriptExtremaRequest, op
     const shape = mesh?.terrainDatum?.referenceShape;
     const radius = body?.radii?.every(r => r === body.radii![0]) ? body.radii[0] : shape?.kind === 'sphere' ? shape.radiusKm : undefined;
     return radius ? { reference: { kind: 'sphere', radiusKm: radius } } : null;
-  }, streamedProvider ? () => streamedProvider : undefined);
+  }, streamedNow ? body => !streamed ? { failure: 'data-unavailable', message: 'The mission kernel working sets for this scope could not be planned. No analysis ran.' }
+    : 'failure' in streamed ? streamed
+    : streamed.body === body ? streamed.provider
+    : { failure: 'data-unavailable', message: `The mission kernel working sets were planned for ${streamed.body}, not ${body}. No analysis ran.` } : undefined);
   if (!result.query) return result;
   if (options.signal?.aborted) return { ...result, status: 'cancelled', message: 'Analysis cancelled before execution.' };
   result.started = true;
@@ -203,10 +232,15 @@ async function runAnalysis(query: TrajectoryExtremaQuery, options: TrajectoryAna
     && (query.metric !== 'heightAbovePhysicalTerrain' || (getRenderer()?.getBodyMesh(query.body) === terrainBody && terrainBody?.terrainSourceRevision === terrainRevision && terrainBody?.terrainSourceId === terrainId));
   const span = eventConfiguration(query, activities).window ?? { start: NaN, end: NaN };
   let refused: string | null = null;
+  // Cancellation reaches the worker before the working sets' coverage loads.
+  if (options.signal?.aborted) token.abort();
+  options.signal?.addEventListener?.('abort', abort);
   const provider = streamed
     ? await streamedAnalysisProvider(universe, () => current() ? token : null, span, query.objects, query.body, token.signal, query.frame)
       .catch(err => { refused = err instanceof AnalysisBudgetError ? err.message : null; return null; })
     : universeTrajectoryAnalysisProvider(universe, () => current() ? token : null);
+  if (!provider) options.signal?.removeEventListener?.('abort', abort);
+  if (!provider && (token.signal.aborted || options.signal?.aborted)) return { status: 'cancelled', results: [], faults: [] };
   if (!provider) return { status: 'unavailable', results: [], faults: [{ code: refused ? 'budget' : 'unavailable', message: refused ?? 'The mission kernel working sets for this window could not be read.' }] };
   provider.yield = () => new Promise(resolve => setTimeout(resolve, 0));
   provider.terrain = async (p, q, opts) => {
@@ -222,7 +256,6 @@ async function runAnalysis(query: TrajectoryExtremaQuery, options: TrajectoryAna
       return null;
     return { heightKm: sample.elevationKm, sourceUncertaintyKm: sample.source.uncertaintyKm ?? null };
   };
-  options.signal?.addEventListener?.('abort', abort);
   try {
     const computeOptions: TrajectoryAnalysisOptions = { signal: { get aborted() { return token.signal.aborted || !!options.signal?.aborted; }, addEventListener: (_type, listener) => token.signal.addEventListener('abort', listener), removeEventListener: (_type, listener) => token.signal.removeEventListener('abort', listener) }, onProgress: (fraction, work) => {
         options.onProgress?.(fraction, work);

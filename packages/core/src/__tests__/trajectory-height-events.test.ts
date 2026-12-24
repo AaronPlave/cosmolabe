@@ -323,3 +323,24 @@ describe('height find validation and events', () => {
     expect(await search.run({ id: 'bad', kind: 'trajectory-extremum', bodies: { center: 'Moon' }, window: { start: 0, end: 400 }, params: { ...params, extremum: 'sideways' } })).toMatchObject({ ok: false, fault: { code: 'invalid-params' } });
   });
 });
+
+describe('unknown SPK coverage with a known catalog lifetime (#338 re-review)', () => {
+  // The catalog says the vehicle exists only from 20 s to 80 s of a 0–100 s window; its SPK coverage is unknown.
+  const lifetime = (unknown: boolean) => heights(t => 2 + Math.sin(t / 10), { coverage: () => [{ start: 20, end: 80 }], coverageUnknown: () => unknown });
+  const window = { scope: { kind: 'windows' as const, windows: [{ start: 0, end: 100 }] } };
+  it('keeps the catalog gap partial, with no full-window winner', async () => {
+    const r = await findTrajectoryExtrema(query(window), lifetime(true));
+    expect(r.status).toBe('partial');
+    expect(r.faults.length).toBeGreaterThan(0);
+    expect(r.results[0].completeness).toMatchObject({ temporal: 'partial', maximumGapSeconds: 20 });
+    expect(r.results[0].coverage).toBe('partial');
+    expect(r.searches?.[0].coverage).toBe('partial');
+    // The same answer as when the SPK coverage is known to span the window.
+    const known = await findTrajectoryExtrema(query(window), lifetime(false));
+    expect(known.results[0].completeness?.temporal).toBe('partial');
+  });
+  it('still reports unknown coverage where the catalog covers the whole window', async () => {
+    const r = await findTrajectoryExtrema(query({ scope: { kind: 'windows', windows: [{ start: 30, end: 70 }] } }), lifetime(true));
+    expect(r.results[0].completeness?.temporal).toBe('unknown');
+  });
+});

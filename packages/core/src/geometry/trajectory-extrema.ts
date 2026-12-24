@@ -180,7 +180,9 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
     }
     const { object, window, activity } = job;
     const assessed = assessTrajectoryCoverage(window, provider.coverage?.(object));
-    const temporal = provider.coverageUnknown?.(object) ? { ...assessed, temporal: 'unknown' as const } : assessed;
+    // Unknown SPK coverage only weakens a window the catalog covers in full: a gap the
+    // catalog establishes (an arc or lifetime ending inside the window) stays partial.
+    const temporal = provider.coverageUnknown?.(object) && assessed.temporal === 'complete' ? { ...assessed, temporal: 'unknown' as const } : assessed;
     // Touching or overlapping coverage windows (adjacent catalog arcs, SPK
     // segments) are one continuous stretch: a real gap still separates pieces,
     // and source breakpoints inside a stretch still come from knots.

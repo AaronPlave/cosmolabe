@@ -313,6 +313,50 @@ describe('streamed discovery, preflight and coverage never read the playback poo
     openConfiguredQuery(item.id);
     expect(ef.faults).toEqual([]);
   });
+  it('restores neither stale rows nor their warnings when a search is reopened after its sources change',async()=>{
+    const {u}=await streamedScene();
+    await analyzeTrajectoryExtrema({objects:['probe'],metric:'reference-sphere-height',extremum:'maximum',find:'above',thresholdKm:2.2,scope:{kind:'activities',activityKind:'flight'}});
+    const item=analysis.items.find(item=>item.type==='event-query')!;
+    openConfiguredQuery(item.id);
+    expect(ef.events.length).toBeGreaterThan(0);
+    expect(ef.faults.length).toBeGreaterThan(0);
+    expect(ef.searched).toBe(true);
+    // A new source body invalidates the run's results.
+    u.addBody(new Body({name:'relay',naifId:-998,parentName:'Moon',classification:'spacecraft',trajectory:u.getBody('probe')!.trajectory}));
+    openConfiguredQuery(item.id);
+    expect(ef.events).toEqual([]);
+    expect(ef.faults).toEqual([]);
+    expect(ef.hint).toBeNull();
+    expect(ef.searched).toBe(false);
+  });
+  it('answers an over-budget routine search with the budget refusal, never by reading the playback pool',async()=>{
+    const {plan,scopes}=await streamedScene();
+    (plan as unknown as {budgetBytes:number}).budgetBytes=50*1024*1024;
+    const r=await analyzeTrajectoryExtrema({objects:['probe'],metric:'reference-sphere-height',extremum:'maximum',scope:{kind:'activities',activityKind:'flight'}});
+    expect(r).toMatchObject({started:false,status:'unavailable',reason:'work-budget',message:expect.stringContaining('memory limit'),response:null});
+    expect(scopes).toEqual([]);
+  });
+  it('cancels a routine search before its working sets load, and while they load',async()=>{
+    const {scopes}=await streamedScene();
+    const request={objects:['probe'],metric:'reference-sphere-height' as const,extremum:'maximum' as const,scope:{kind:'activities' as const,activityKind:'flight'}};
+    const before=new AbortController(); before.abort();
+    expect(await analyzeTrajectoryExtrema(request,{signal:before.signal})).toMatchObject({status:'cancelled',started:false});
+    expect(scopes).toEqual([]);
+    const during=new AbortController();
+    const search=(runtime.streamed as {search:{search:(a:unknown)=>unknown}}).search.search;
+    (runtime.streamed as {search:{search:unknown}}).search.search=(a:unknown)=>{ during.abort(); return search(a); };
+    expect(await analyzeTrajectoryExtrema(request,{signal:during.signal})).toMatchObject({status:'cancelled',started:false,response:null});
+    expect(scopes.length).toBe(1);
+  });
+  it('keeps a known catalog lifetime gap partial when the SPK coverage is unknown',async()=>{
+    const {DAY}=await streamedScene({lifetime:{existsFrom:10*86400,existsUntil:30*86400}});
+    const search=(runtime.streamed as {search:{search:(a:unknown)=>Record<string,unknown>}}).search.search;
+    (runtime.streamed as {search:{search:unknown}}).search.search=(a:unknown)=>({...search(a),coverage:async()=>null});
+    const r=await analyzeTrajectoryExtrema({objects:['probe'],metric:'reference-sphere-height',extremum:'maximum',scope:{kind:'activities',activityKind:'flight'}});
+    expect(r).toMatchObject({started:true,status:'partial',winnerId:null,coverage:{incompleteIntervals:1}});
+    expect(r.response!.results[0]).toMatchObject({coverage:'partial',completeness:{temporal:'partial'}});
+    expect(r.response!.results[0].et).toBeLessThanOrEqual(30*DAY);
+  });
   it('discovers vehicles and suggests windows without the playback pool',async()=>{
     const {u,DAY,plan}=await streamedScene({lifetime:{existsFrom:6*86400,existsUntil:30*86400}});
     expect(trajectoryCandidates(u,'Moon')).toEqual(['probe']);

@@ -1117,11 +1117,13 @@ function openQuery(id: string) {
   const form=configuredQueryForm(kind,item);
   ef.form = form;
   ef.configuredId = id;
-  ef.events = [...(analysis.eventResults[id] ?? [])];
-  ef.searched = ef.searchOutcomes[id] ? ef.searchOutcomes[id].status === 'complete' : Object.prototype.hasOwnProperty.call(analysis.eventResults, id);
-  ef.fault = null;
-  // A current run's own diagnostics come back with its events; a stale run's do not.
+  // Rows and diagnostics come back together from one validated run: a stale run
+  // (changed sources, scene or query) restores neither, so old rows never show
+  // without the warnings that qualified them.
   const run = currentEventResultRun(id);
+  ef.events = run ? [...(analysis.eventResults[id] ?? [])] : [];
+  ef.searched = !!run && (ef.searchOutcomes[id] ? ef.searchOutcomes[id].status === 'complete' : true);
+  ef.fault = null;
   ef.hint = run?.hint ?? null;
   ef.faults = [...run?.faults ?? []];
   // Opening a search to edit leaves the selection alone: it may belong to
