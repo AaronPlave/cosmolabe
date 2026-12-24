@@ -17,6 +17,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { toggleTool, toolsReady } from './lib/viewer-tools.mjs';
 
 const base = process.env.CL_VIEWER_URL ?? 'http://127.0.0.1:5188/';
 const output = process.env.CL_OUTPUT ?? 'work/geographic/close-zoom';
@@ -34,10 +35,10 @@ try {
   await page.goto(`${base}?test=1&catalog=test-catalogs/geographic-vectors-mars-streamed`);
   await page.waitForFunction(() => window.renderer?.geographicVectors.featureCount > 0);
   await page.evaluate(async (root) => { window.__core = await import('/@fs' + root + '/packages/core/src/index.ts'); }, resolve('.'));
-  await page.getByRole('button', { name: 'Surface layers', exact: true }).waitFor();
+  await toolsReady(page);
 
   // Labels on through the Style tab; one Name choice in "Label with".
-  await page.getByRole('button', { name: 'Surface layers', exact: true }).click();
+  await toggleTool(page, 'Surface layers');
   // A scene with one layer opens straight into it.
   await page.waitForTimeout(500);
   const open = page.getByRole('button', { name: 'Open Gale regions' });

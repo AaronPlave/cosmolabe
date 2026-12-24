@@ -1,6 +1,6 @@
 # Surface data planner (#250)
 
-The **Surface planner** tool (rail icon below Surface layers) is an opt-in,
+The **Surface planner** tool (under **Surface** on the tool rail) is an opt-in,
 3D-first workspace for authoring a version 1 [desired surface plan](surface-data-plans.md).
 It is closed by default; nothing is computed, drawn or loaded until a plan is
 started, so the normal viewer is unchanged while it is inactive. It is an

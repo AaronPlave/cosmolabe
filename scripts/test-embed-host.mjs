@@ -17,6 +17,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { chromium } from 'playwright';
+import { findTool, showTool, toggleTool, toolNav } from './lib/viewer-tools.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOST = path.join(ROOT, 'examples/embed-host');
@@ -187,6 +188,51 @@ try {
     assert(r.surface.ok && r.surface.receipt.status === 'completed', JSON.stringify(r.surface));
     assert(r.state.ok && r.state.data.scene.ready, 'embedded state read');
   });
+  await check('the tool rail works by keyboard inside the shadow root', async () => {
+    const nav = toolNav(page);
+    assert((await nav.getByRole('button', { name: 'Open catalog' }).count()) === 0, 'the host turned the catalog browser off');
+    const analyze = nav.getByRole('button', { name: 'Analyze', exact: true });
+    const active = () => inPage(() => document.getElementById('viewer').shadowRoot.activeElement?.getAttribute('aria-label') ?? null);
+    const time = () => inPage(() => ({ et: window.host.viewer.control.getTime(), playing: window.host.viewer.control.isPlaying(), rate: window.host.viewer.control.getRate() }));
+    const start = await time();
+    await inPage(() => window.host.viewer.control.setPlaying(false));
+    const before = await time();
+    // Space presses the launcher rather than playing the clock.
+    await analyze.focus();
+    await page.keyboard.press('Space');
+    const flyout = page.getByRole('dialog', { name: 'Analyze', exact: true });
+    await flyout.waitFor();
+    await page.waitForFunction(() => document.getElementById('viewer').shadowRoot.activeElement?.getAttribute('aria-label') === 'Events');
+    // Arrows move between rows, and do not change the rate as they do over the scene.
+    await page.keyboard.press('ArrowDown');
+    assert((await active()) === 'Geometry', `ArrowDown focused ${await active()}`);
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('ArrowUp');
+    assert((await active()) === 'Timeline profile', `ArrowUp wrapped to ${await active()}`);
+    // Escape closes the flyout only, and focus goes back to its launcher.
+    await page.keyboard.press('Escape');
+    await flyout.waitFor({ state: 'hidden' });
+    assert((await active()) === 'Analyze', `focus returned to ${await active()}`);
+    deepEqual(await time(), before);
+    // A row opens; choosing it again leaves it open; its close button closes it and keeps the flyout.
+    await showTool(page, 'Navigate');
+    await showTool(page, 'Navigate');
+    const panel = page.getByRole('button', { name: 'Minimize Navigate', exact: true });
+    assert((await panel.count()) === 1, 'choosing an open tool must leave it open, once');
+    const { list, row } = await findTool(page, 'Navigate');
+    assert((await row.getAttribute('data-state')) === 'showing', 'the flyout does not show it open');
+    await list.getByRole('button', { name: 'Close Navigate', exact: true }).click();
+    assert((await panel.count()) === 0 && await list.isVisible(), 'closing from the flyout');
+    assert((await active()) === 'Navigate', `after closing, focus is on ${await active()}`);
+    // A pin joins the end of the rail, and leaves it again.
+    await list.getByRole('button', { name: 'Pin Navigate', exact: true }).click();
+    assert((await nav.getByRole('button', { name: 'Navigate', exact: true }).count()) === 1, 'pinned');
+    await list.getByRole('button', { name: 'Pin Navigate', exact: true }).click();
+    assert((await nav.getByRole('button', { name: 'Navigate', exact: true }).count()) === 0, 'unpinned');
+    await page.keyboard.press('Escape');
+    await list.waitFor({ state: 'hidden' });
+    if (start.playing) await inPage(() => window.host.viewer.control.setPlaying(true));
+  });
   await check('refuses a second concurrent mount', async () => {
     const message = await inPage(async () => {
       try { await window.host.mountCosmolabe(document.querySelector('.host-footer')); return 'mounted'; } catch (e) { return e.message; }
@@ -325,8 +371,7 @@ try {
   await check('the inspector says why, and draws no stale range', async () => {
     await seek(3750);
     await inPage(() => window.host.viewer.control.select('SC-1'));
-    const info = page.locator('#viewer button[aria-label="Body info"]');
-    if (await info.getAttribute('aria-pressed') !== 'true') await info.click();
+    await showTool(page, 'Body info');
     // One compact line by default; the reason sits behind its disclosure.
     const status = page.locator('#viewer [data-state-status]');
     const text = await status.innerText();
@@ -347,8 +392,7 @@ try {
     const offset = 3750;
     await seek(offset);
     await inPage(() => window.host.viewer.control.select('SC-1'));
-    const info = page.locator('#viewer button[aria-label="Body info"]');
-    if (await info.getAttribute('aria-pressed') !== 'true') await info.click();
+    await showTool(page, 'Body info');
     const expectReadout = (available) => page.waitForFunction((available) => {
       const root = document.getElementById('viewer').shadowRoot;
       // A missing position is one notice; an available one has none.
@@ -522,12 +566,11 @@ try {
   await check('selection both ways', async () => {
     await inPage(() => window.host.viewer.control.select('SC-2'));
     assert((await page.locator('#selection').innerText()) === 'SC-2', 'host did not see its own select');
-    const info = page.locator('#viewer button[aria-label="Body info"]');
-    if (await info.getAttribute('aria-pressed') !== 'true') await info.click();
+    await showTool(page, 'Body info');
     await page.locator('#viewer button[aria-label="Close SC-2"]').click();
     assert(await inPage(() => window.host.viewer.control.getSelected()) === 'SC-2', 'closing inspector cleared selection');
     // The viewer's explicit deselection gesture propagates back to the host.
-    await info.focus();
+    await toolNav(page).getByRole('button', { name: 'Search commands' }).focus();
     await page.keyboard.press('Escape');
 
     const r = await inPage(() => ({ last: window.host.seen.select.at(-1), selected: window.host.viewer.control.getSelected() }));
@@ -643,7 +686,7 @@ try {
       return viewer.control.listObservations().find(row => row.runtimeSource === 'host:planned-overflight');
     });
     assert(first?.provenance === 'planned' && first.target === 'Earth', JSON.stringify(first));
-    await page.getByRole('button', { name: 'Observations', exact: true }).first().click();
+    await toggleTool(page, 'Observations');
     await page.getByRole('list', { name: 'Observations in scene' }).getByRole('button', { name: /Host overflight/ }).click();
     const report = await inPage(async record => {
       const { viewer, T0, sceneCatalog } = window.host;
@@ -660,6 +703,31 @@ try {
         after: viewer.control.listObservations().some(row => row.runtimeSource === 'host:planned-overflight') };
     }, first);
     deepEqual(report, { selected: true, stale: true, current: ['simulated'], after: false });
+  });
+  await check('a narrow embed names every tool in one sheet, without scrolling its bar', async () => {
+    await page.click('#narrow');
+    await page.locator('.compact-dock').waitFor();
+    const nav = toolNav(page);
+    const bar = await nav.evaluate((el) => ({ overflow: el.scrollWidth - el.clientWidth,
+      small: [...el.querySelectorAll('button')].filter((b) => b.offsetHeight < 44 || b.offsetWidth < 44).map((b) => b.getAttribute('aria-label')) }));
+    assert(bar.overflow <= 0 && bar.small.length === 0, `bar ${JSON.stringify(bar)}`);
+    const sheet = page.getByRole('dialog', { name: 'All tools', exact: true });
+    await showTool(page, 'Navigate');
+    const { row } = await findTool(page, 'Navigate');
+    assert((await row.getAttribute('data-state')) === 'showing', 'the sheet it covers is still the active one');
+    // Closing the Tools sheet hands back what was under it, and focus to its button.
+    await page.keyboard.press('Escape');
+    await sheet.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: 'Close Navigate', exact: true }).waitFor();
+    assert((await inPage(() => document.getElementById('viewer').shadowRoot.activeElement?.getAttribute('aria-label'))) === 'Tools', 'focus did not return to Tools');
+    // The last button puts the tool away and brings it back in place.
+    const current = nav.getByRole('button', { name: 'Navigate', exact: true });
+    await current.click();
+    await page.getByRole('button', { name: 'Close Navigate', exact: true }).waitFor({ state: 'hidden' });
+    await current.click();
+    await page.getByRole('button', { name: 'Close Navigate', exact: true }).click();
+    await page.click('#narrow');
+    await page.locator('.compact-dock').waitFor({ state: 'hidden' });
   });
   await check('host images can be shown and hidden from In scene in a narrow embed', async () => {
     const initial = await inPage(() => {
@@ -682,8 +750,7 @@ try {
     });
     await page.click('#narrow');
     await page.locator('.compact-dock').waitFor();
-    const tool = page.getByRole('button', { name: 'Observations', exact: true }).first();
-    if (!(await page.getByRole('list', { name: 'Observations in scene' }).isVisible())) await tool.click();
+    if (!(await page.getByRole('list', { name: 'Observations in scene' }).isVisible())) await showTool(page, 'Observations');
     await page.getByLabel('Search observations in scene').fill('host-detector-01');
     const row = page.getByRole('list', { name: 'Observations in scene' }).getByRole('listitem');
     await row.getByText('Image available', { exact: true }).waitFor();
@@ -860,7 +927,7 @@ try {
       viewer.control.setPlaying(false);
       return viewer.control.getTime();
     });
-    await page.getByRole('button', { name: 'Observations', exact: true }).first().click();
+    await toggleTool(page, 'Observations');
     await page.getByRole('button', { name: 'Discover', exact: true }).click();
     await page.getByRole('button', { name: 'Find observations', exact: true }).click();
     const result = page.getByRole('list', { name: 'Archive results' }).getByRole('button', { name: /survey-12/ });

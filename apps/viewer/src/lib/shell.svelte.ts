@@ -88,10 +88,13 @@ export interface ToolDef {
 
 /**
  * Tool surfaces and their placement. Keyboard bindings live in `keymap.ts`;
- * this table owns only the tools themselves.
+ * where each one is found (category, pins, search) lives in
+ * `tool-registry.svelte.ts`. This table owns only the panels themselves.
  */
 export const TOOLS: readonly ToolDef[] = [
-  { id: 'catalog', label: 'Catalog',  icon: Globe,    presentation: 'panel',  dock: 'left',  width: 300 },
+  // The bodies of the open catalog. Named for what it lists: "catalog" is what
+  // Open catalog replaces.
+  { id: 'catalog', label: 'Bodies',  icon: Globe,    presentation: 'panel',  dock: 'left',  width: 300 },
   // A place on a body by latitude and longitude (#190). A panel, not a
   // dialog: it stays beside the scene for trying the next place or view.
   { id: 'navigate', label: 'Navigate', icon: MapPin,  presentation: 'panel',  dock: 'left',  width: 288 },
@@ -241,6 +244,27 @@ export const shell = $state({
 
   observationTarget: null as string | null,
 
+  /** The rail category whose flyout is open. One at a time. */
+  launcher: null as string | null,
+
+  /**
+   * The phone's Tools sheet. It covers the active sheet rather than replacing
+   * it: closing it hands back what was there, and choosing a tool closes it.
+   */
+  toolsSheetOpen: false,
+
+  /** The tool most recently opened, which the phone's last button names. */
+  lastTool: 'catalog' as ToolId,
+
+  /** The timeline's Add profile form, opened from its header or as a tool. */
+  profileFormOpen: false,
+
+  /** The Camera panel's Saved views section. */
+  savedViewsOpen: false,
+
+  /** The primary pointer is a finger, so targets are touch-sized at any width. */
+  coarsePointer: false,
+
   /** Optional tools switched on for this session; see `ToolDef.optional`. */
   enabledTools: [] as ToolId[],
 });
@@ -279,6 +303,8 @@ export function openTool(id: ToolId) {
   shell.openTools.push(id);
   shell.panels[id].minimized = false;
   raisePanel(id);
+  shell.lastTool = id;
+  shell.toolsSheetOpen = false;
   if (shell.layout === 'compact') shell.activeSheet = id;
 }
 
@@ -318,8 +344,22 @@ function lastOpenPanel(): ToolId | null {
   return null;
 }
 
+export type ToolState = 'closed' | 'showing' | 'minimized';
+
 /**
- * What the rail's button does, which differs by layout because the layouts
+ * Closed, showing, or open but put away. On a phone every open tool that is not
+ * the sheet is put away.
+ */
+export function toolState(id: ToolId): ToolState {
+  if (!isToolOpen(id)) return 'closed';
+  if (isMinimized(id)) return 'minimized';
+  if (shell.layout === 'compact' && shell.activeSheet !== id) return 'minimized';
+  return 'showing';
+}
+
+/**
+ * What a pin or a shortcut does (a flyout row or a search result only ever
+ * opens: `tool-registry.svelte.ts`), which differs by layout because the layouts
  * answer different questions.
  *
  * Desktop asks "is this instrument on my workspace?" — so a second press closes
@@ -336,7 +376,8 @@ export function toggleTool(id: ToolId) {
     return;
   }
   if (shell.layout === 'compact') {
-    if (shell.activeSheet === id) minimizePanel(id);
+    // Under the Tools sheet the active sheet is not what the user is looking at.
+    if (shell.activeSheet === id && !shell.toolsSheetOpen) minimizePanel(id);
     else activateSheet(id);
     return;
   }
@@ -435,6 +476,7 @@ export function minimizePanel(key: PanelKey) {
 export function restorePanel(key: PanelKey) {
   shell.panels[key].minimized = false;
   raisePanel(key);
+  shell.toolsSheetOpen = false;
   if (shell.layout === 'compact') shell.activeSheet = key;
 }
 
@@ -466,6 +508,8 @@ export function activateSheet(key: PanelKey | null) {
   if (key) {
     shell.panels[key].minimized = false;
     raisePanel(key);
+    shell.toolsSheetOpen = false;
+    if (isToolId(key)) shell.lastTool = key;
   }
 }
 
@@ -513,6 +557,9 @@ export function reclampFloats(viewport: Viewport) {
 export function setLayout(layout: 'desktop' | 'compact') {
   if (shell.layout === layout) return;
   shell.layout = layout;
+  // Each belongs to one layout; neither has anywhere to be in the other.
+  shell.launcher = null;
+  shell.toolsSheetOpen = false;
   // Float rects are kept, not cleared. Compact ignores them — a phone-width
   // screen has nowhere to float anything — but narrowing a window and widening
   // it again should hand back the workspace the user arranged, not a pile of
@@ -538,6 +585,16 @@ export function watchLayout(): () => void {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
   const mq = window.matchMedia(`(max-width: ${COMPACT_MAX_WIDTH}px)`);
   const apply = () => setLayout(mq.matches ? 'compact' : 'desktop');
+  apply();
+  mq.addEventListener('change', apply);
+  return () => mq.removeEventListener('change', apply);
+}
+
+/** Binds `shell.coarsePointer`, like `watchLayout`: a teardown, and a no-op without `matchMedia`. */
+export function watchPointer(): () => void {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
+  const mq = window.matchMedia('(pointer: coarse)');
+  const apply = () => { shell.coarsePointer = mq.matches; };
   apply();
   mq.addEventListener('change', apply);
   return () => mq.removeEventListener('change', apply);

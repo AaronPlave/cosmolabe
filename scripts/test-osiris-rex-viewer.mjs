@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { viewerBrowserOptions } from './lib/viewer-browser.mjs';
+import { showTool, toggleTool } from './lib/viewer-tools.mjs';
 
 const url = new URL('?catalog=test-catalogs/osiris-rex&profileLoad=1', process.env.CL_VIEWER_URL ?? 'http://127.0.0.1:5426/');
 const browser = await chromium.launch(viewerBrowserOptions());
@@ -210,7 +211,7 @@ try {
   }), [1024, 1024]);
   const collapseTimeline = page.getByRole('button', { name: 'Collapse timeline', exact: true }).first();
   if (await collapseTimeline.isVisible()) await collapseTimeline.click();
-  const observationsTool = page.getByRole('button', { name: 'Observations', exact: true }).first();
+  const observationsTool = { click: () => toggleTool(page, 'Observations') };
   await observationsTool.click();
   const selectedRecord = page.getByRole('region', { name: 'Selected observation' });
   const sceneList = page.getByRole('list', { name: 'Observations in scene' });
@@ -551,8 +552,7 @@ try {
     window.cosmo.select('Bennu');
     window.renderer.setInstrumentView(null);
   }, replayProjection.exposureEt);
-  const bodyInfo = page.getByRole('button', { name: 'Body info', exact: true });
-  if (await bodyInfo.getAttribute('aria-pressed') !== 'true') await bodyInfo.click();
+  await showTool(page, 'Body info');
   await page.waitForFunction(() => window.cosmo.listObservationProjections().every(p => p.display === 'drawn') &&
     window.renderer.observationProjections.metrics.depthRenders === 0);
   const depthRenders = () => page.evaluate(() => window.renderer.observationProjections.metrics.depthRendersTotal);

@@ -12,6 +12,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { viewerBrowserOptions } from './lib/viewer-browser.mjs';
+import { toggleTool } from './lib/viewer-tools.mjs';
 
 const viewer = new URL(process.env.CL_VIEWER_URL ?? 'http://127.0.0.1:5173/');
 const archive = 'https://data.aaronplave.com/streamed-kernels/cassini-mission/cassini-v3/';
@@ -62,7 +63,7 @@ try {
     return window.cosmo.getTime();
   });
 
-  await page.getByRole('button', { name: 'Observations', exact: true }).first().click();
+  await toggleTool(page, 'Observations');
   await page.getByRole('button', { name: 'Discover', exact: true }).click();
   const rows = page.getByRole('list', { name: 'Archive results' });
   const details = page.getByRole('region', { name: 'Archive observation details' });

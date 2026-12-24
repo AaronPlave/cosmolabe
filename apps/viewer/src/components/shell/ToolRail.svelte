@@ -1,353 +1,298 @@
 <script lang="ts">
   /**
-   * The persistent tool rail — icon width and nothing more.
+   * The desktop and tablet tool rail (#341): a short, fixed set of launchers,
+   * then the tools the user pinned.
    *
-   * #59 is specific that this stays narrow and icon-first, and that expanded
-   * surfaces (the catalog above all) are *separate* contextual instruments
-   * rather than this rail growing into a navigation sidebar. So the rail only
-   * ever opens things; it never contains them.
+   * The rail opens things and never contains them (#59). What changed is how
+   * many buttons that takes: a tool belongs to a category, and the category's
+   * flyout names it, so adding a tool adds no icon. Display opens directly
+   * because it is the one tool every scene uses.
    *
-   * Compact gives it a second job. With one sheet on screen at a time, the rail
-   * is also the switcher: a press on the visible instrument puts it away, a
-   * press on any other brings it forward. Nothing closes, so nothing is lost —
-   * which is why a minimized tool reads differently here from a closed one.
+   * Pins come last, so pinning never moves a launcher. Those a short window has
+   * no room for are left off, not clipped: each is still in its flyout.
    *
-   * `inline` drops the rail's own box so the compact layout can fold it into
-   * one bottom dock with the timeline, instead of stacking two bordered bars.
-   *
-   * The compact row scrolls rather than squeezing. It fits today; it will not
-   * once #58's event kinds and #57's measurement tools arrive, and a row that
-   * silently drops its last button is a worse failure than one that scrolls.
-   *
-   * The first button opens the catalog browser (#94). It is not the Catalog
-   * tool: that browses the bodies of the loaded scene, this replaces the scene.
+   * A launcher carries one mark for each open tool in its category, and its
+   * pressed ground only while its flyout is open. A phone has `PhoneBar`
+   * instead, over the same registry.
    */
-  import { Search, Crosshair, Info, Keyboard, FolderOpen, Link, Check } from 'lucide-svelte';
+  import { FolderOpen, Search } from 'lucide-svelte';
   import * as Popover from '$lib/components/ui/popover';
-  import KeyboardHelp from './KeyboardHelp.svelte';
-  import { viewerLog } from '../../lib/viewer-log.svelte';
-  import { availableTools, shell, isToolOpen, isMinimized, toggleTool, type ToolDef } from '../../lib/shell.svelte';
+  import { shell } from '../../lib/shell.svelte';
   import { shortcutFor } from '../../lib/keymap';
-  import { onDestroy } from 'svelte';
-  import { copyViewLink } from '../../lib/view-link';
-  import { ef } from '../../lib/event-finder.svelte';
-  import { vs, toggleBodyInfo, bodyInfoVisible } from '../../lib/viewer-state.svelte';
+  import { vs } from '../../lib/viewer-state.svelte';
   import { workspace } from '../../lib/workspace.svelte';
+  import {
+    CATEGORIES, RAIL_GAP, RAIL_PADDING, entriesIn, isFaulted, pinnedEntries, pinsThatFit, rail, railMetrics, reasonOf, shortcutOf, stateOf,
+    toggleEntry, type CategoryId, type ToolEntry,
+  } from '../../lib/tool-registry.svelte';
+  import ToolFlyout from './ToolFlyout.svelte';
+  import ToolMark from './ToolMark.svelte';
+  import ShortcutsPopover from './ShortcutsPopover.svelte';
 
-  interface Props {
-    probeActive: boolean;
-    onToggleProbe: () => void;
-    onOpenSearch: () => void;
-    /** Render bare, for a parent that supplies the surrounding chrome. */
-    inline?: boolean;
-  }
+  let { onOpenSearch }: { onOpenSearch: () => void } = $props();
 
-  let { probeActive, onToggleProbe, onOpenSearch, inline = false }: Props = $props();
+  const launchers = $derived(CATEGORIES.filter((c) => c.id !== 'more' && entriesIn(c.id).length > 0));
+  const more = $derived(CATEGORIES.filter((c) => c.id === 'more' && entriesIn(c.id).length > 0));
+  const direct = $derived(entriesIn('direct'));
+  const metrics = $derived(railMetrics(rail.labels, shell.coarsePointer));
 
-  let shareStatus = $state('');
-  let shareError = $state(false);
-  let shareBusy = $state(false);
-  let shareTimer: ReturnType<typeof setTimeout> | undefined;
-  onDestroy(() => clearTimeout(shareTimer));
+  /** The rail's room: down to the timeline, less the gap it keeps from it. */
+  const height = $derived(workspace.height - shell.chromeBottom - 8);
+  const pins = $derived.by(() => {
+    const all = pinnedEntries();
+    if (workspace.height <= 0) return all; // not measured yet
+    const buttons = (workspace.ui.catalogBrowser ? 1 : 0) + 1 + launchers.length + direct.length + more.length;
+    return all.slice(0, pinsThatFit(height, metrics.button, buttons, 2));
+  });
 
-  async function copyLink() {
-    clearTimeout(shareTimer);
-    shareStatus = '';
-    shareBusy = true;
-    try {
-      await copyViewLink();
-      shareError = false;
-      shareStatus = 'View link copied';
-    } catch (err) {
-      shareError = true;
-      shareStatus = err instanceof Error ? err.message : String(err);
-    } finally {
-      shareBusy = false;
-      shareTimer = setTimeout(() => { shareStatus = ''; }, 6000);
-    }
-  }
+  let moreButton = $state<HTMLElement | null>(null);
 
-  const compact = $derived(shell.layout === 'compact');
-  // Popovers open beside the vertical rail, above the compact bottom row.
-  const side = $derived(compact ? 'top' : 'right');
-  const faulted = $derived(viewerLog.activeFaultId !== null);
-  // The compact rail scrolls sideways; opening help by key must bring its anchor into view.
-  let keyboardButton = $state<HTMLButtonElement | null>(null);
-  $effect(() => { if (shell.shortcutsOpen && compact) keyboardButton?.scrollIntoView({ inline: 'center', block: 'nearest' }); });
-  const popoverClass = 'p-2.5 w-[min(22rem,calc(100cqw-16px))] border border-border-default bg-popover shadow-xl';
+  /** The chosen tool opened something that holds focus itself. */
+  let handoff = false;
 
-  function hint(tool: ToolDef): string {
-    if (tool.id === 'camera') return `Camera (${shortcutFor('cam:cycle')} cycles mode)`;
-    if (tool.id === 'debug' && faulted) return 'Diagnostics — a fault is active';
-    const id = tool.id === 'instrument' ? 'instr:open' : `tool:${tool.id}`;
-    const shortcut = shortcutFor(id);
-    return shortcut ? `${tool.label} (${shortcut})` : tool.label;
+  function onDone(e: ToolEntry) {
+    handoff = !!e.takesFocus;
+    shell.launcher = null;
   }
 
   /**
-   * A tool can be in three states, and the button has to say which: closed,
-   * open and showing, or open but put away. The third is the one worth marking
-   * — it is what tells the user their search is still there.
+   * Back to the launcher, unless the user has already put focus elsewhere. Done
+   * here rather than by the popover, which looks for it in the page's document
+   * and so misses it inside an embedding's shadow root.
    */
-  function toolState(tool: ToolDef): 'closed' | 'active' | 'stowed' {
-    if (!isToolOpen(tool.id)) return 'closed';
-    if (isMinimized(tool.id)) return 'stowed';
-    if (compact && tool.presentation === 'panel' && shell.activeSheet !== tool.id) return 'stowed';
-    return 'active';
+  function returnFocus(e: Event, id: CategoryId) {
+    e.preventDefault();
+    if (handoff) { handoff = false; return; }
+    const launcher = nav?.querySelector<HTMLElement>(`[data-rail-item="${id}"]`);
+    const active = (nav?.getRootNode() as Document | ShadowRoot | undefined)?.activeElement;
+    if (!active || active === document.body || active.closest('[data-popover-content]')) launcher?.focus();
   }
 
-  function toggleInfo() {
-    toggleBodyInfo();
+  let nav = $state<HTMLElement | null>(null);
+
+  // Hidden with the rest of the chrome, it comes back closed.
+  $effect(() => () => { shell.launcher = null; });
+
+  /** Space and Enter press the focused button; the scene's own Space is play/pause. */
+  function keepPress(e: KeyboardEvent) {
+    if (e.key === ' ' || e.key === 'Enter') e.stopPropagation();
   }
 
+  function openIn(id: CategoryId): ToolEntry[] {
+    return entriesIn(id).filter((e) => stateOf(e) !== 'closed');
+  }
+
+  function categoryTitle(label: string, open: ToolEntry[], faulted: boolean): string {
+    const parts = open.map((e) => `${e.label} ${stateOf(e)}`);
+    if (faulted) parts.push('a fault is active');
+    return parts.length ? `${label}: ${parts.join(', ')}` : label;
+  }
+
+  function toolTitle(e: ToolEntry): string {
+    const shortcut = shortcutOf(e);
+    const name = shortcut ? `${e.label} (${shortcut})` : e.label;
+    const state = stateOf(e);
+    const note = reasonOf(e) ?? (isFaulted(e) ? 'a fault is active' : state === 'minimized' ? 'minimized' : null);
+    return note ? `${name}: ${note}` : name;
+  }
 </script>
 
-{#snippet buttons()}
+{#snippet launcher(c: (typeof CATEGORIES)[number])}
+  {@const Icon = c.icon}
+  {@const open = openIn(c.id)}
+  {@const faulted = entriesIn(c.id).some(isFaulted)}
+  <Popover.Root
+    bind:open={() => shell.launcher === c.id, (o) => { if (o) shell.launcher = c.id; else if (shell.launcher === c.id) shell.launcher = null; }}
+  >
+    <Popover.Trigger class="rail-btn" data-rail-item={c.id} aria-label={c.label} title={categoryTitle(c.label, open, faulted)}
+      bind:ref={() => (c.id === 'more' ? moreButton : null), (el) => { if (c.id === 'more') moreButton = el; }}>
+      <Icon size={16} aria-hidden="true" />
+      {#if rail.labels}<span class="rail-label">{c.label}</span>{/if}
+      {#if open.length}<span class="rail-marks">{#each open as e (e.id)}<ToolMark state={stateOf(e)} size={5} />{/each}</span>{/if}
+      {#if faulted}<span class="rail-fault" aria-hidden="true">!</span>{/if}
+    </Popover.Trigger>
+    <Popover.Content
+      role="dialog"
+      side="right"
+      align="start"
+      sideOffset={12}
+      collisionPadding={{ top: 8, left: 8, right: 8, bottom: shell.chromeBottom + 8 }}
+      onCloseAutoFocus={(e) => returnFocus(e, c.id)}
+      onkeydown={keepPress}
+      class="block max-h-(--bits-popover-content-available-height) w-80 overflow-y-auto border border-border-default bg-popover p-1.5 shadow-xl"
+      aria-label={c.label}
+      data-scene-occluder
+    >
+      <ToolFlyout category={c.id} {onDone} />
+    </Popover.Content>
+  </Popover.Root>
+{/snippet}
+
+{#snippet tool(e: ToolEntry)}
+  {@const Icon = e.icon}
+  {@const state = stateOf(e)}
+  <button
+    class="rail-btn"
+    class:faulted={isFaulted(e)}
+    data-rail-item={e.id}
+    data-state={state}
+    aria-label={e.label}
+    aria-pressed={e.state ? state === 'showing' : undefined}
+    aria-disabled={reasonOf(e) ? 'true' : undefined}
+    title={toolTitle(e)}
+    onclick={() => toggleEntry(e)}
+  >
+    <Icon size={16} aria-hidden="true" />
+    {#if rail.labels}<span class="rail-label">{e.short}</span>{/if}
+    {#if state !== 'closed'}<span class="rail-marks"><ToolMark {state} size={5} /></span>{/if}
+  </button>
+{/snippet}
+
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<nav
+  bind:this={nav}
+  data-scene-occluder
+  aria-label="Tools"
+  class="rail pointer-events-auto"
+  style="--rail-button: {metrics.button}px; --rail-gap: {RAIL_GAP}px; --rail-pad: {RAIL_PADDING}px"
+  onkeydown={keepPress}
+>
   {#if workspace.ui.catalogBrowser}
+    <!-- The catalog browser (#94) replaces the scene; Bodies lists what is in it. -->
     <button
       class="rail-btn"
       aria-haspopup="dialog"
       aria-expanded={shell.catalogBrowserOpen}
       aria-label="Open catalog"
-      title={vs.catalogName ? `Open catalog (O) — current: ${vs.catalogName}` : 'Open catalog (O)'}
+      title={vs.catalogName ? `Open catalog (O). Current: ${vs.catalogName}` : 'Open catalog (O)'}
       onclick={() => (shell.catalogBrowserOpen = true)}
     >
-      <FolderOpen size={16} />
-    </button>
-
-    <div class="rail-divider" class:horizontal={compact}></div>
-  {/if}
-
-  <button
-    class="rail-btn"
-    aria-label="Search commands"
-    title="Search commands (Cmd+K)"
-    onclick={onOpenSearch}
-  >
-    <Search size={16} />
-  </button>
-
-  <div class="rail-divider" class:horizontal={compact}></div>
-
-  {#each availableTools() as tool (tool.id)}
-    {@const Icon = tool.icon}
-    {@const s = toolState(tool)}
-    <button
-      class="rail-btn"
-      class:stowed={s === 'stowed'}
-      class:faulted={tool.id === 'debug' && faulted}
-      aria-pressed={s === 'active'}
-      aria-label={tool.label}
-      title={hint(tool)}
-      onclick={() => toggleTool(tool.id)}
-    >
-      <Icon size={16} />
-    </button>
-  {/each}
-
-  <div class="rail-divider" class:horizontal={compact}></div>
-
-  <button
-    class="rail-btn"
-    aria-pressed={probeActive}
-    aria-label="Probe point"
-    title="Probe point (P)"
-    onclick={onToggleProbe}
-  >
-    <Crosshair size={16} />
-  </button>
-
-  <button
-    class="rail-btn"
-    aria-pressed={bodyInfoVisible()}
-    aria-label="Body info"
-    title="Body info"
-    onclick={toggleInfo}
-  >
-    <Info size={16} />
-  </button>
-
-  <!-- A view link addresses this viewer's page; an embedding host's page is not one. -->
-  {#if !workspace.embedded}
-    <button
-      class="rail-btn"
-      aria-label="Copy view link"
-      title="Copy view link"
-      disabled={shareBusy || !vs.assetsReady || vs.showLoading || ef.running || ef.restoring}
-      onclick={copyLink}
-    >
-      {#if shareStatus && !shareError}<Check size={16} />{:else}<Link size={16} />{/if}
+      <FolderOpen size={16} aria-hidden="true" />
+      {#if rail.labels}<span class="rail-label">Open</span>{/if}
     </button>
   {/if}
+  <button class="rail-btn" aria-label="Search commands" title="Search commands ({shortcutFor('search:open')})" onclick={onOpenSearch}>
+    <Search size={16} aria-hidden="true" />
+    {#if rail.labels}<span class="rail-label">Search</span>{/if}
+  </button>
 
-  <Popover.Root bind:open={shell.shortcutsOpen}>
-    <Popover.Trigger>
-      {#snippet child({ props })}
-        <button {...props} bind:this={keyboardButton} class="rail-btn" aria-label="Keyboard shortcuts" title={`Keyboard shortcuts (${shortcutFor('help:toggle')})`}>
-          <Keyboard size={16} />
-        </button>
-      {/snippet}
-    </Popover.Trigger>
-    <Popover.Content {side} align="end" sideOffset={8} class={popoverClass} data-scene-occluder>
-      <KeyboardHelp />
-    </Popover.Content>
-  </Popover.Root>
+  <div class="rail-divider"></div>
+  {#each launchers as c (c.id)}{@render launcher(c)}{/each}
 
-{/snippet}
+  <div class="rail-divider"></div>
+  {#each direct as e (e.id)}{@render tool(e)}{/each}
+  {#each more as c (c.id)}{@render launcher(c)}{/each}
 
-<nav
-  data-scene-occluder
-  aria-label="Tools"
-  class="rail flex"
-  class:pointer-events-auto={!inline}
-  class:absolute={!inline}
-  class:z-20={!inline}
-  class:desktop-rail={!inline && !compact}
-  class:flex-col={!compact}
-  class:gap-0.5={!compact}
-  class:overflow-x-auto={compact}
-  class:px-1={inline}
-  class:py-1={inline}
->
-  {#if compact}
-    <!-- The buttons get their own row so centring and scrolling do not fight:
-         `justify-center` on a scroll container clips the overflow at the
-         *start*, putting the first tools permanently out of reach. `margin:
-         auto` centres while there is room and gives way once there is not. -->
-    <div class="m-auto flex shrink-0 gap-0.5">{@render buttons()}</div>
-  {:else}
-    {@render buttons()}
+  {#if pins.length}
+    <div class="rail-divider"></div>
+    {#each pins as e (e.id)}{@render tool(e)}{/each}
   {/if}
 </nav>
 
-{#if shareStatus}
-  <div class="shell-surface fixed left-1/2 top-3 z-40 flex max-w-[calc(100cqw-2rem)] -translate-x-1/2 items-start gap-3 rounded-md border px-3 py-2 text-[12px] text-text-secondary backdrop-blur-md" role={shareError ? 'alert' : 'status'}>
-    <span class="min-w-0 break-words">{shareStatus}</span>
-    <button aria-label="Dismiss link message" class="text-text-muted hover:text-text-primary" onclick={() => { shareStatus = ''; }}>&times;</button>
-  </div>
-{/if}
+<ShortcutsPopover anchor={moreButton} side="right" />
 
 <style>
   .rail {
-    /* The compact row is a scroller; its scrollbar would be chrome on chrome. */
-    scrollbar-width: none;
-  }
-  .desktop-rail {
+    position: absolute;
     top: 0;
     left: 0;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    gap: var(--rail-gap);
     width: var(--size-rail);
     height: fit-content;
     max-height: calc(100% - var(--size-bottom-chrome) - 8px);
     box-sizing: border-box;
-    padding: 10px 6px;
+    padding: var(--rail-pad) 6px;
     border-right: 1px solid var(--color-chrome-border);
     border-bottom: 1px solid var(--color-chrome-border);
     border-bottom-right-radius: var(--radius-md);
     background: var(--color-panel);
     box-shadow: inset -1px 0 rgba(255, 255, 255, 0.015);
     backdrop-filter: blur(8px);
+    /* Pins give way before this is needed; it is for a window too short for the
+       launchers themselves. */
     overflow-y: auto;
+    scrollbar-width: none;
   }
-  .rail::-webkit-scrollbar {
-    display: none;
-  }
+  .rail::-webkit-scrollbar { display: none; }
 
-  /* Desktop stays compact without clipping its hover ground. Compact retains
-     larger touch targets below. */
-  .rail-btn {
+  /* Global because the launchers are rendered by the popover's trigger. */
+  .rail :global(.rail-btn) {
     position: relative;
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
-    width: 36px;
-    height: 36px;
+    gap: 3px;
+    width: 100%;
+    height: var(--rail-button);
     flex-shrink: 0;
+    padding: 0;
     border: none;
     border-radius: 6px;
     background: none;
     color: var(--color-text-secondary);
-    opacity: 0.82;
     cursor: pointer;
     transition:
       color var(--duration-chrome) var(--ease-chrome),
       background var(--duration-chrome) var(--ease-chrome),
       transform var(--duration-chrome) var(--ease-chrome);
   }
-  .rail-btn:hover {
+  .rail :global(.rail-btn:hover:not([aria-disabled='true'])) {
     color: var(--color-text-primary);
     background: var(--color-control-hover);
-    opacity: 1;
   }
-  .rail-btn:active {
-    transform: scale(0.94);
-  }
+  .rail :global(.rail-btn:active:not([aria-disabled='true'])) { transform: scale(0.94); }
+  .rail :global(.rail-btn[aria-disabled='true']) { opacity: 0.5; cursor: default; }
   /* Active state is monochrome and low-salience: selection and mission data
      own the strong colors in this UI, chrome does not. */
-  .rail-btn[aria-pressed='true'],
-  .rail-btn[aria-expanded='true'] {
+  .rail :global(.rail-btn[aria-pressed='true']),
+  .rail :global(.rail-btn[aria-expanded='true']) {
     color: var(--color-chrome-active);
     background: var(--color-chrome-active-bg);
-    opacity: 1;
   }
-  .rail-btn[aria-pressed='true']::before,
-  .rail-btn[aria-expanded='true']::before {
-    content: '';
-    position: absolute;
-    left: -4px;
-    width: 2px;
-    height: 14px;
-    border-radius: 2px;
-    background: var(--color-chrome-active);
-  }
-  /* Open but put away: muted chrome plus a marker. Distinct
-     from both a closed tool and the one on screen, because "your search is
-     still here" is exactly what a user who minimized something needs to see. */
-  .rail-btn.stowed {
-    color: var(--color-text-secondary);
-    opacity: 0.72;
-  }
-  .rail-btn.faulted { color: var(--color-error); }
-  .rail-btn :global(svg) {
-    stroke-width: 1.75;
-  }
-  .rail-btn.stowed::after {
-    content: '';
-    position: absolute;
-    width: 3px;
-    height: 3px;
-    border-radius: 50%;
-    background: var(--color-chrome-active);
-    transform: translate(0, 13px);
-  }
+  .rail :global(.rail-btn.faulted) { color: var(--color-error); }
+  .rail :global(.rail-btn svg) { flex-shrink: 0; stroke-width: 1.75; }
 
+  .rail-label {
+    max-width: 100%;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .rail-marks {
+    position: absolute;
+    right: 0;
+    bottom: 2px;
+    left: 0;
+    display: flex;
+    justify-content: center;
+    gap: 3px;
+  }
+  .rail-fault {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: var(--color-error);
+    color: var(--color-control);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 13px;
+    text-align: center;
+  }
   .rail-divider {
+    flex-shrink: 0;
     height: 1px;
     margin: 5px 7px;
     background: var(--color-border-default);
-  }
-  .rail-divider.horizontal {
-    height: 24px;
-    width: 1px;
-    margin: 6px 2px;
-    align-self: center;
-  }
-
-  @media (max-width: 719px) {
-    .rail-btn {
-      width: 42px;
-      height: 42px;
-    }
-    .rail-btn[aria-pressed='true']::before,
-    .rail-btn[aria-expanded='true']::before {
-      left: 50%;
-      top: auto;
-      bottom: -4px;
-      width: 14px;
-      height: 2px;
-      transform: translateX(-50%);
-    }
-    .rail-btn.stowed::after {
-      transform: translate(0, 15px);
-    }
   }
 </style>

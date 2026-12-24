@@ -20,17 +20,20 @@
   import ContextMenu from './components/ContextMenu.svelte';
   import BodyInfoPanel from './components/BodyInfoPanel.svelte';
   import ToolRail from './components/shell/ToolRail.svelte';
+  import PhoneBar from './components/shell/PhoneBar.svelte';
+  import ToolsSheet from './components/shell/ToolsSheet.svelte';
+  import ShareNotice from './components/shell/ShareNotice.svelte';
   import PanelDock from './components/shell/PanelDock.svelte';
   import ToolPanels from './components/shell/ToolPanels.svelte';
   import TimelineDock from './components/shell/TimelineDock.svelte';
-  import KeyboardHelp from './components/shell/KeyboardHelp.svelte';
   import ProbePanel from './components/ProbePanel.svelte';
-  import { vs, getRenderer, setDisplayOption, cycleCamera, flyToTracked, resetCamera, stopFlight, dismissGeographicContext, togglePlay, reverse, faster, slower, stepForward, stepBackward, selectBody, closeBodyInfo, effectiveCompactSheet, toggleProbe, setProbeActive, clearProbePin } from './lib/viewer-state.svelte';
+  import { vs, getRenderer, setDisplayOption, cycleCamera, flyToTracked, resetCamera, stopFlight, dismissGeographicContext, togglePlay, reverse, faster, slower, stepForward, stepBackward, selectBody, closeBodyInfo, effectiveCompactSheet, setProbeActive, clearProbePin } from './lib/viewer-state.svelte';
   import {
-    shell, toggleTool, closeTool, watchLayout,
+    shell, closeTool, watchLayout, watchPointer,
     enableTool, disableTool, reclampFloats, topVisiblePanel, minimizePanel, isToolId, toggleExpanded, expandedPanel,
-    isToolOpen, openTool, setLayout, COMPACT_MAX_WIDTH,
+    isToolOpen, setLayout, COMPACT_MAX_WIDTH,
   } from './lib/shell.svelte';
+  import { entry, loadRail, rail, railMetrics, toggleEntry } from './lib/tool-registry.svelte';
   import { askAvailable } from './lib/ask/ask.svelte';
   import { ef, clearSelection } from './lib/event-finder.svelte';
   import { loadDemo, demoCatalogUrl, loadCatalogUrl, handleDrop, handleFileList, resize, getCurrentRenderer, isSessionDisposed } from './lib/loader';
@@ -61,6 +64,7 @@
   let rootEl = $state<HTMLDivElement>() as HTMLDivElement;
   const embedded = workspace.embedded;
   const ui = workspace.ui;
+  loadRail();
   $effect(() => {
     void vs.observationRevision;
     const available = vs.sceneLoaded && (vs.observationsAvailable || (workspace.embedded
@@ -112,10 +116,9 @@
     // The rail has no width to offset against once it is horizontal, so
     // collapsing the variable is what spares every left-docked surface a
     // compact branch of its own.
-    // Only override the token in compact mode. Re-declaring a desktop width
-    // here let this stale value drift from the rail primitive, so the button
-    // could become wider than its shrink-wrapped rail.
-    const railOverride = compact ? '--size-rail: 0rem;' : '';
+    // Otherwise the width is the rail's own, from the function that sizes its
+    // buttons, so the two cannot drift: labels and touch both widen it.
+    const railOverride = `--size-rail: ${compact ? '0rem' : `${railMetrics(rail.labels, shell.coarsePointer).width}px`};`;
     return `${railOverride} --size-bottom-chrome: ${shell.chromeBottom}px; --size-dock-base: ${dockBase}px`;
   });
 
@@ -310,14 +313,16 @@
       case 'disp:labels': setDisplayOption('labels', !vs.showLabels); return;
       case 'disp:grid': setDisplayOption('grid', !vs.showGrid); return;
       case 'disp:axes': setDisplayOption('axes', !vs.showAxes); return;
-      case 'probe:toggle': toggleProbe(); return;
+      case 'probe:toggle': toggleEntry(entry('probe')); return;
       case 'catalog:open': shell.catalogBrowserOpen = true; return;
-      case 'tool:catalog': toggleTool('catalog'); return;
-      case 'instr:open': openTool('instrument'); return;
-      case 'tool:script': toggleTool('script'); return;
+      case 'tool:catalog': toggleEntry(entry('catalog')); return;
+      case 'instr:open': toggleEntry(entry('instrument')); return;
+      case 'tool:script': toggleEntry(entry('script')); return;
       case 'help:toggle': shell.shortcutsOpen = !shell.shortcutsOpen; return;
       case 'shell:zen': uiHidden = !uiHidden; return;
       case 'cam:escape':
+        // It covers everything else on a phone, so it goes first.
+        if (shell.toolsSheetOpen) { shell.toolsSheetOpen = false; return; }
         if (escapeRegionPick()) return;
         if (cancelAppearancePick()) return;
         if (cancelSitePick()) return;
@@ -616,6 +621,7 @@
     const resizeObserver = new ResizeObserver(onResize);
     resizeObserver.observe(rootEl);
     onResize();
+    const stopPointerWatch = watchPointer();
     // Embedded, input is the workspace's only while it has focus or the
     // pointer: the host page keeps its keys, and its right-clicks.
     // (Typed as an element: the window takes the same listeners.)
@@ -629,6 +635,7 @@
     input.addEventListener('pointermove', onWindowPointerMove, true);
     const stopInput = () => {
       resizeObserver.disconnect();
+      stopPointerWatch();
       input.removeEventListener('keydown', onKeydown);
       input.removeEventListener('keyup', onKeyup);
       window.removeEventListener('blur', stopAllHeldCameraMoves);
@@ -752,7 +759,6 @@
 
   {#if !loading && !uiHidden}
     <ViewportHud />
-    <KeyboardHelp />
     <GeographicLabels />
     <GeographicCallout />
     <ObservationCallout />
@@ -767,12 +773,15 @@
     {#if ui.analysisPanels}
       {#if compact}
         <PanelDock side="sheet">
-          <ToolPanels dock="all" />
-          {#if compactSheet === 'info'}
-            <BodyInfoPanel />
-          {/if}
-          {#if compactSheet === 'probe'}
-            <ProbePanel />
+          <!-- The Tools sheet stands in for the active one while it is up. -->
+          {#if !shell.toolsSheetOpen}
+            <ToolPanels dock="all" />
+            {#if compactSheet === 'info'}
+              <BodyInfoPanel />
+            {/if}
+            {#if compactSheet === 'probe'}
+              <ProbePanel />
+            {/if}
           {/if}
         </PanelDock>
       {:else}
@@ -797,25 +806,18 @@
         {#if ui.timeline}<TimelineDock inline />{/if}
         {#if ui.timeline && ui.toolRail}<div class="shell-divider mx-2 border-t"></div>{/if}
         {#if ui.toolRail}
-          <ToolRail
-            inline
-            probeActive={vs.probeActive}
-            onToggleProbe={toggleProbe}
-            onOpenSearch={() => commandPaletteOpen = true}
-          />
+          <PhoneBar onOpenSearch={() => commandPaletteOpen = true} />
         {/if}
       </div>
+      {#if ui.toolRail && shell.toolsSheetOpen}<ToolsSheet />{/if}
     {:else if !compact}
       {#if ui.toolRail}
-        <ToolRail
-          probeActive={vs.probeActive}
-          onToggleProbe={toggleProbe}
-          onOpenSearch={() => commandPaletteOpen = true}
-        />
+        <ToolRail onOpenSearch={() => commandPaletteOpen = true} />
       {/if}
       {#if ui.timeline}<TimelineDock />{/if}
     {/if}
 
+    <ShareNotice />
     <CommandPalette open={commandPaletteOpen} onClose={() => commandPaletteOpen = false} />
 
     {#if contextMenu}

@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
+import { toggleTool } from './lib/viewer-tools.mjs';
 const out = process.env.OUT ?? 'work/issue-238-browser'; await mkdir(out, { recursive: true });
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--use-angle=metal', '--ignore-gpu-blocklist'] });
 const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -158,7 +159,7 @@ try {
   assert.deepEqual(report.provenanceRecovery.withheld, { marker: true, trails: true, events: true, unchanged: true });
   assert.equal(report.provenanceRecovery.recovered, true);
 
-  await page.getByRole('button', { name: 'Navigate', exact: true }).click();
+  await toggleTool(page, 'Navigate');
   await page.getByRole('radiogroup', { name: 'Navigate mode' }).getByText('places', { exact: true }).click();
   await page.getByPlaceholder('Name or alias…').fill('Shackleton');
   await page.locator('[aria-label="Named places"] button').filter({ has: page.getByText('Shackleton', { exact: true }) }).click();
@@ -185,7 +186,7 @@ try {
   assert.ok(Math.hypot(...flown.target.map((v, i) => v - jumped.target[i])) < 1e-8);
   report.placeNavigation = { frame: 'MOON_ME_DE421', jumped, flown };
   await page.screenshot({ path: `${out}/gazetteer-place.png` });
-  await page.getByRole('button', { name: 'Navigate', exact: true }).click();
+  await toggleTool(page, 'Navigate');
   await page.evaluate(() => window.cosmo.select('Polaris-A'));
   await page.setViewportSize({width:390,height:844}); await page.screenshot({path:`${out}/compact.png`});
   if(process.env.HOSTED !== '0')assert.ok(report.hostedRequests>0);assert.deepEqual(report.errors,[]);report.passed=true;

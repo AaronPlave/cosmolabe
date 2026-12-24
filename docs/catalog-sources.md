@@ -168,7 +168,7 @@ files. See [fixture maintenance and serving audit](../apps/viewer/test-catalogs/
   choosing a catalog replaces the scene through the normal load. Desktop uses
   a large shared overlay; phones use a full-screen sheet.
 
-The rail's *Catalog* tool is a different thing: it browses the bodies of the
+The rail's *Bodies* tool is a different thing: it browses the bodies of the
 catalog that is loaded, not the catalogs a deployment offers.
 
 The sparse technical Home uses a renderer-backed animated Saturn backdrop,

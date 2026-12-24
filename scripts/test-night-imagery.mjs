@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
+import { toggleTool } from './lib/viewer-tools.mjs';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:5187';
 const output = process.env.CL_NIGHT_OUTPUT ?? '/tmp/night-imagery';
@@ -95,7 +96,7 @@ try {
     assert.ok(classified[id], `${id} is still offered`);
     assert.notEqual(classified[id].illumination, 'night', `${id} draws background geography and stays ordinary imagery`);
   }
-  await page.getByRole('button', { name: 'Surface layers', exact: true }).click();
+  await toggleTool(page, 'Surface layers');
   await page.getByText('Imagery', { exact: true }).click();
   await page.getByRole('button', { name: 'Add imagery', exact: true }).click();
   const dialog = page.locator('section[aria-label="Browse imagery for Earth"]:visible');

@@ -433,10 +433,6 @@ export function setProbeActive(active: boolean) {
   _renderer?.setPointProbeActive(active);
 }
 
-export function toggleProbe() {
-  setProbeActive(!vs.probeActive);
-}
-
 /** Clear the pinned probe point without leaving probe mode. */
 export function clearProbePin() {
   vs.probePin = null;
@@ -929,7 +925,8 @@ export function unbindRenderer() {
 
 /**
  * Palette command: open the Instrument view window, or step to the next sensor
- * once it is on screen. Wraps around. The `I` shortcut only opens/raises.
+ * once it is on screen. Wraps around. The `I` shortcut shows and closes it,
+ * and never changes the sensor.
  */
 export function showNextInstrument() {
   if (!isPanelVisible('instrument')) {

@@ -21,6 +21,10 @@ export interface ViewerPrefs {
   surfaceBasemaps: Record<string, string | null>;
   surfaceInterpolation: Record<string, Record<string, ImageryInterpolation>>;
   fov: number;
+  /** Tools pinned to the rail, by registry id. `null` follows the defaults. */
+  pinnedTools: string[] | null;
+  /** Names under the rail's icons. */
+  railLabels: boolean;
 }
 
 const DEFAULTS: ViewerPrefs = {
@@ -37,6 +41,8 @@ const DEFAULTS: ViewerPrefs = {
   surfaceBasemaps: {},
   surfaceInterpolation: {},
   fov: 60,
+  pinnedTools: null,
+  railLabels: false,
 };
 
 export function loadPrefs(): ViewerPrefs {
