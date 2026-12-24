@@ -23,7 +23,7 @@
       // Its own pin toggles it; closing here first would make that press reopen it.
       if (e.target instanceof Element && e.target.closest('[data-rail-item="keys"]')) e.preventDefault();
     }}
-    onCloseAutoFocus={(e) => { e.preventDefault(); anchor?.focus(); }}
+    onCloseAutoFocus={(e) => { e.preventDefault(); if (!shell.shortcutsOpen) anchor?.focus(); }}
     class="p-2.5 w-[min(22rem,calc(100cqw-16px))] border border-border-default bg-popover shadow-xl"
     aria-label="Keyboard shortcuts"
     data-scene-occluder

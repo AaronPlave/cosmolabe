@@ -7,6 +7,7 @@
   import { onMount } from 'svelte';
   import { X } from 'lucide-svelte';
   import { shell } from '../../lib/shell.svelte';
+  import { keepPress, ownKeys } from '../../lib/own-keys';
   import { CATEGORIES, ENTRIES, entriesIn, isFaulted, openEntry, reasonOf, stateOf, statusOf, type ToolEntry } from '../../lib/tool-registry.svelte';
   import ToolMark from './ToolMark.svelte';
 
@@ -30,8 +31,8 @@
     close();
   }
 
-  function onkeydown(e: KeyboardEvent) {
-    if (e.key === ' ' || e.key === 'Enter') e.stopPropagation();
+  function onKeys(e: KeyboardEvent, node: HTMLElement) {
+    keepPress(e, node);
     if (e.key !== 'Escape') return;
     e.preventDefault();
     e.stopPropagation();
@@ -39,7 +40,7 @@
   }
 </script>
 
-<div bind:this={root} class="tools-sheet shell-surface pointer-events-auto" role="dialog" aria-label="All tools" tabindex="-1" data-scene-occluder {onkeydown}>
+<div bind:this={root} class="tools-sheet shell-surface pointer-events-auto" role="dialog" aria-label="All tools" tabindex="-1" data-scene-occluder use:ownKeys={onKeys}>
   <header>
     <h2>Tools</h2>
     <button class="close" aria-label="Close tools" onclick={close}><X size={16} /></button>

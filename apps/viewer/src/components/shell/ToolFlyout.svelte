@@ -8,6 +8,7 @@
    */
   import { Pin, X } from 'lucide-svelte';
   import { shell } from '../../lib/shell.svelte';
+  import { keepPress, ownKeys } from '../../lib/own-keys';
   import {
     CATEGORIES, entriesIn, isFaulted, isPinned, openEntry, pinsAreDefault, rail, reasonOf, resetPins, setRailLabels,
     shortcutOf, stateOf, statusOf, togglePin, type CategoryId, type ToolEntry,
@@ -31,10 +32,11 @@
     onDone(e);
   }
 
-  function onkeydown(e: KeyboardEvent) {
+  function onKeys(e: KeyboardEvent, node: HTMLElement) {
+    keepPress(e, node);
     const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
     if (!step && e.key !== 'Home' && e.key !== 'End') return;
-    const rows = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('[data-tool-row]')];
+    const rows = [...node.querySelectorAll<HTMLElement>('[data-tool-row]')];
     // From a row's close or pin button, arrows move on from that row.
     const at = rows.findIndex((row) => row.parentElement?.contains(e.target as Node));
     const next = step ? (at + step + rows.length) % rows.length : e.key === 'Home' ? 0 : rows.length - 1;
@@ -51,8 +53,7 @@
   }
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="flyout" class:touch={shell.coarsePointer} {onkeydown}>
+<div class="flyout" class:touch={shell.coarsePointer} use:ownKeys={onKeys}>
   <h2>{label}</h2>
   {#each entriesIn(category) as e (e.id)}
     {@const Icon = e.icon}

@@ -63,6 +63,8 @@ try {
         await flyout.waitFor();
         const { fits } = await inside(flyout);
         assert.ok(fits, `${name} runs off the window`);
+        const beside = await flyout.evaluate((el) => el.getBoundingClientRect().left) - await nav.evaluate((el) => el.getBoundingClientRect().right);
+        assert.ok(beside >= 0 && beside < 24, `${name} opens ${beside}px from the rail`);
         await shot(page, `flyout-${name.toLowerCase()}`);
         await page.keyboard.press('Escape');
         await flyout.waitFor({ state: 'hidden' });

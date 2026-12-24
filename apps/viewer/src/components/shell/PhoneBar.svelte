@@ -10,6 +10,7 @@
    */
   import { FolderOpen, Search, LayoutGrid } from 'lucide-svelte';
   import { shell, isToolId, type ToolState } from '../../lib/shell.svelte';
+  import { keepPress, ownKeys } from '../../lib/own-keys';
   import { workspace } from '../../lib/workspace.svelte';
   import { ENTRIES, entry, isFaulted, openEntry, reasonOf, stateOf, toggleEntry, type ToolEntry } from '../../lib/tool-registry.svelte';
   import ShortcutsPopover from './ShortcutsPopover.svelte';
@@ -51,10 +52,6 @@
     shell.toolsSheetOpen = false;
   }
 
-  function keepPress(e: KeyboardEvent) {
-    if (e.key === ' ' || e.key === 'Enter') e.stopPropagation();
-  }
-
   function title(e: ToolEntry, state: ToolState): string {
     return state === 'closed' ? e.label : `${e.label}: ${state}`;
   }
@@ -70,8 +67,7 @@
   </button>
 {/snippet}
 
-<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<nav class="phone-bar" aria-label="Tools" data-scene-occluder onkeydown={keepPress}>
+<nav class="phone-bar" aria-label="Tools" data-scene-occluder use:ownKeys={keepPress}>
   {#if workspace.ui.catalogBrowser}
     <button class="bar-btn" aria-label="Open catalog" aria-haspopup="dialog" aria-expanded={shell.catalogBrowserOpen}
       onclick={() => { shell.toolsSheetOpen = false; shell.catalogBrowserOpen = true; }}>

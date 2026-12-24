@@ -20,6 +20,7 @@
   import { shell } from '../../lib/shell.svelte';
   import { shortcutFor } from '../../lib/keymap';
   import { vs } from '../../lib/viewer-state.svelte';
+  import { keepPress, ownKeys } from '../../lib/own-keys';
   import { workspace } from '../../lib/workspace.svelte';
   import {
     CATEGORIES, RAIL_GAP, RAIL_PADDING, entriesIn, isFaulted, pinnedEntries, pinsThatFit, rail, railMetrics, reasonOf, shortcutOf, stateOf,
@@ -45,7 +46,8 @@
     return all.slice(0, pinsThatFit(height, metrics.button, buttons, 2));
   });
 
-  let moreButton = $state<HTMLElement | null>(null);
+  /** Each launcher's button. The popover places its flyout by this, so every one is bound. */
+  const refs = $state(Object.fromEntries(CATEGORIES.map((c) => [c.id, null])) as Record<CategoryId, HTMLElement | null>);
 
   /** The chosen tool opened something that holds focus itself. */
   let handoff = false;
@@ -55,6 +57,16 @@
     shell.launcher = null;
   }
 
+  /** What has focus in `el`'s own tree: the page, or an embedding's shadow root. */
+  function focusedNear(el: HTMLElement | null): Element | null {
+    return (el?.getRootNode() as Document | ShadowRoot | undefined)?.activeElement ?? null;
+  }
+
+  /** Entering that scope again must not pull focus back to the first row. */
+  function takeFocus(e: Event, id: CategoryId) {
+    if (focusedNear(refs[id])?.closest('[data-popover-content]')) e.preventDefault();
+  }
+
   /**
    * Back to the launcher, unless the user has already put focus elsewhere. Done
    * here rather than by the popover, which looks for it in the page's document
@@ -62,21 +74,16 @@
    */
   function returnFocus(e: Event, id: CategoryId) {
     e.preventDefault();
+    // The popover re-enters its focus scope as it opens, which is not a close.
+    if (shell.launcher === id) return;
     if (handoff) { handoff = false; return; }
-    const launcher = nav?.querySelector<HTMLElement>(`[data-rail-item="${id}"]`);
-    const active = (nav?.getRootNode() as Document | ShadowRoot | undefined)?.activeElement;
+    const launcher = refs[id];
+    const active = focusedNear(launcher);
     if (!active || active === document.body || active.closest('[data-popover-content]')) launcher?.focus();
   }
 
-  let nav = $state<HTMLElement | null>(null);
-
   // Hidden with the rest of the chrome, it comes back closed.
   $effect(() => () => { shell.launcher = null; });
-
-  /** Space and Enter press the focused button; the scene's own Space is play/pause. */
-  function keepPress(e: KeyboardEvent) {
-    if (e.key === ' ' || e.key === 'Enter') e.stopPropagation();
-  }
 
   function openIn(id: CategoryId): ToolEntry[] {
     return entriesIn(id).filter((e) => stateOf(e) !== 'closed');
@@ -105,7 +112,7 @@
     bind:open={() => shell.launcher === c.id, (o) => { if (o) shell.launcher = c.id; else if (shell.launcher === c.id) shell.launcher = null; }}
   >
     <Popover.Trigger class="rail-btn" data-rail-item={c.id} aria-label={c.label} title={categoryTitle(c.label, open, faulted)}
-      bind:ref={() => (c.id === 'more' ? moreButton : null), (el) => { if (c.id === 'more') moreButton = el; }}>
+      bind:ref={refs[c.id]}>
       <Icon size={16} aria-hidden="true" />
       {#if rail.labels}<span class="rail-label">{c.label}</span>{/if}
       {#if open.length}<span class="rail-marks">{#each open as e (e.id)}<ToolMark state={stateOf(e)} size={5} />{/each}</span>{/if}
@@ -117,8 +124,8 @@
       align="start"
       sideOffset={12}
       collisionPadding={{ top: 8, left: 8, right: 8, bottom: shell.chromeBottom + 8 }}
+      onOpenAutoFocus={(e) => takeFocus(e, c.id)}
       onCloseAutoFocus={(e) => returnFocus(e, c.id)}
-      onkeydown={keepPress}
       class="block max-h-(--bits-popover-content-available-height) w-80 overflow-y-auto border border-border-default bg-popover p-1.5 shadow-xl"
       aria-label={c.label}
       data-scene-occluder
@@ -148,14 +155,12 @@
   </button>
 {/snippet}
 
-<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <nav
-  bind:this={nav}
+  use:ownKeys={keepPress}
   data-scene-occluder
   aria-label="Tools"
   class="rail pointer-events-auto"
   style="--rail-button: {metrics.button}px; --rail-gap: {RAIL_GAP}px; --rail-pad: {RAIL_PADDING}px"
-  onkeydown={keepPress}
 >
   {#if workspace.ui.catalogBrowser}
     <!-- The catalog browser (#94) replaces the scene; Bodies lists what is in it. -->
@@ -189,7 +194,7 @@
   {/if}
 </nav>
 
-<ShortcutsPopover anchor={moreButton} side="right" />
+<ShortcutsPopover anchor={refs.more} side="right" />
 
 <style>
   .rail {
