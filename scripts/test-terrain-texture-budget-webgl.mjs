@@ -339,15 +339,24 @@ try {
       timings.rich = await settle('rich', () => [...tm.residentModels].some(s => !residentBefore.has(s)) && layerCounts().every(n => n === tm.activeOverlays.size));
       for (let i = 0; i < 10; i++) frame();
       const after = state();
+      // Shadows turned off free their three units: the overlays the budget switched off come back by themselves.
+      let restored = null;
+      if (shadows) {
+        phase.name = 'restored';
+        tm.applySolarShadowMode('off');
+        timings.restored = await settle('restored', () => tm.activeOverlays.size === 10 && layerCounts().every(n => n === 10));
+        for (let i = 0; i < 10; i++) frame();
+        restored = state();
+      }
       try { tm.dispose(); renderer.dispose(); } catch { /* the page closes next */ }
-      return { shadows, gpuUnits, limitUnits, timings, plain, fitted, after, linkedPrograms };
+      return { shadows, gpuUnits, limitUnits, timings, plain, fitted, after, restored, linkedPrograms };
     }, { shadows }));
   }
   assert.deepEqual(errors, [], 'shader or page errors: ' + errors.join('; '));
   console.log(JSON.stringify(result, null, 2));
   for (const s of streamed) {
     const { linkedPrograms, ...rest } = s;
-    console.log(JSON.stringify({ ...rest, plain: { ...rest.plain, drawn: rest.plain.drawn.length }, fitted: { ...rest.fitted, drawn: rest.fitted.drawn.length },
+    console.log(JSON.stringify({ ...rest, restored: rest.restored && { ...rest.restored, drawn: rest.restored.drawn.length }, plain: { ...rest.plain, drawn: rest.plain.drawn.length }, fitted: { ...rest.fitted, drawn: rest.fitted.drawn.length },
       after: { ...rest.after, drawn: rest.after.drawn.slice(0, 3) }, linkedPrograms: linkedPrograms.length,
       widest: linkedPrograms.reduce((a, p) => (p.units > a.units ? p : a), { units: 0 }) }, null, 2));
   }
@@ -419,6 +428,11 @@ try {
       assert.ok(p.units <= s.limitUnits, `${tag}: a drawn tile samples ${p.units} units: ${p.names}`);
     }
     assert.ok(richDrawn.some(p => overlaySamplers(p) === kept), `${tag}: a rich tile samples all ${kept} remaining overlays`);
+    if (s.restored) {
+      assert.deepEqual([s.restored.overlays, s.restored.layerCounts, s.restored.limitedLayers, s.restored.mode], [10, [10], [], 'off'],
+        `${tag}: shadows off, the overlays switched off come back`);
+      for (const p of s.restored.drawn) assert.ok(p.units <= s.limitUnits && p.names.every(n => !n.startsWith('uSs')), `${tag}, restored: ${p.units} units: ${p.names}`);
+    }
     const over = s.linkedPrograms.filter(p => p.units > s.limitUnits);
     assert.deepEqual(over, [], `${tag}: programs linked over the ${s.limitUnits}-unit limit`);
     assert.ok(s.linkedPrograms.some(p => p.phase === 'rich' && p.names.includes('normalMap')), `${tag}: rich programs were linked and checked`);

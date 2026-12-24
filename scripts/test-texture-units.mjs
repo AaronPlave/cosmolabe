@@ -99,6 +99,20 @@ function headroom(label, result, worst) {
   assert.ok(terrain.units <= baseline - 2, `${label}: terrain program uses ${terrain.units} units, more than ${baseline - 2} of ${baseline}: ${terrain.names.join(' ')}`);
 }
 
+/**
+ * #428: a program that samples the atmosphere atlas samples none of the three separate tables it packs, so the atlas
+ * really saves their units (the sky shell, sky-view LUT and Sun keep the tables, without the atlas).
+ */
+function atlasOnly(label, result) {
+  const tables = ['uAtmTransmittanceLUT', 'uAPMultiScatterLUT', 'uAPSkyIrradianceLUT'];
+  const atlas = result.programs.filter(p => p.names.includes('uAtmAtlas'));
+  assert.ok(atlas.length > 0, `${label}: no program samples the atmosphere atlas`);
+  for (const p of atlas) {
+    const both = tables.filter(t => p.names.includes(t));
+    assert.deepEqual(both, [], `${label}: ${p.name} samples the atlas and the separate tables: ${p.names.join(' ')}`);
+  }
+}
+
 /** Move the clock to the next sunset passage of `deg` Sun elevation at the camera's ground point (one sol at most). */
 async function lowSun(page, deg) {
   return page.evaluate(deg => {

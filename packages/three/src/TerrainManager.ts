@@ -1139,6 +1139,7 @@ export class TerrainManager {
       this.refreshTileMaterials(rebind);
     }
     this.trimOverlays();
+    this.restoreOverlays();
   }
   /** The feature key loaded tile programs were last told to compile with. */
   private compiledFeatureKey: string | null = null;
@@ -2624,7 +2625,9 @@ export class TerrainManager {
       return changed;
     }
     const layer = this.layer(id);
-    if (!layer || !layer.optional || !this.overlayPlugin || layer.visible === visible) return false;
+    // Turned off by hand: the viewer's choice now, so it is no longer waiting for room (`restoreOverlays`).
+    const waiting = !visible && this.textureLimitedLayers.delete(id);
+    if (!layer || !layer.optional || !this.overlayPlugin || layer.visible === visible) return waiting;
     layer.visible = visible;
     this.refreshIllumination();
     if (visible) {
@@ -3354,8 +3357,27 @@ export class TerrainManager {
     return l ? { units: l.units, base: l.base, names: [...l.names] } : null;
   }
 
-  /** Overlays switched off because the device's texture units ran out (#428), until the layer is shown again. */
+  /**
+   * Overlays switched off because the device's texture units ran out (#428), until there is room again
+   * (`restoreOverlays`) or the layer is shown by hand.
+   */
   private readonly textureLimitedLayers = new Set<string>();
+
+  /**
+   * Show again, bottom layer first, overlays the budget switched off, once units are free (shadows turned off, a richer
+   * tile gone): their switching off was the budget's choice, not the viewer's. Layers already on their way back count.
+   */
+  private restoreOverlays(): void {
+    if (!this.textureLimitedLayers.size || !this.overlayPlugin) return;
+    const pending = this.layers.filter(l => l.optional && l.visible && !this.activeOverlays.has(l.id)
+      && !this.setupFailed.has(l.id) && !(this.globeBasemap && l.opacity === 0)).length;
+    const room = this.overlayCapacity - this.activeOverlays.size - pending;
+    if (room <= 0) return;
+    for (const layer of this.layers.filter(l => this.textureLimitedLayers.has(l.id)).slice(0, room)) {
+      this.textureLimitedLayers.delete(layer.id); // put back if it still finds no room (`attachOverlay`)
+      this.setImageryLayerVisible(layer.id, true);
+    }
+  }
 
   /** Hide the last-attached overlays past the capacity (it shrinks when #205 shadows are added). */
   private trimOverlays(): void {

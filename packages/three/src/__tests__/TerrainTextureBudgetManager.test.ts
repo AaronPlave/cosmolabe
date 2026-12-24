@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TerrainManager } from '../TerrainManager.js';
 import { SOLAR_SHADOW_SAMPLERS } from '../SolarShadowClipmap.js';
 import { makeAerialPerspectiveUniforms } from '../AerialPerspective.js';
@@ -237,6 +237,38 @@ describe('TerrainManager texture budget (#428)', () => {
     const roomy = terrain(16, false);
     roomy.applySolarShadowMode('medium');
     expect([roomy.solarShadowMode, roomy.solarShadowLimit]).toEqual(['medium', null]);
+  });
+
+  it('shows overlays the budget switched off again once there is room, unless turned off by hand', () => {
+    // 13 units: base 3 and shadows 3 leave 7 overlays; with shadows off, 10.
+    const tm = terrain(13);
+    const internals = tm as unknown as Internals & { activeOverlays: Map<string, object>; layers: { id: string; name: string; optional: boolean; visible: boolean; opacity: number; role: string }[];
+      overlayPlugin: object | null; textureLimitedLayers: Set<string> };
+    const ids = Array.from({ length: 9 }, (_, i) => `l${i}`);
+    internals.layers.push(...ids.map(id => ({ id, name: id, optional: true, visible: true, opacity: 1, role: 'overlay' })));
+    for (const id of ids) internals.activeOverlays.set(id, {});
+    internals.overlayPlugin = { deleteOverlay() {}, addOverlay() {} };
+    internals.reconcileTextureBudget();
+    expect([...internals.textureLimitedLayers]).toEqual(['l7', 'l8']);
+    // Showing a layer attaches its overlay once it is set up; stand in for that.
+    const show = vi.spyOn(tm, 'setImageryLayerVisible').mockImplementation((id, visible) => {
+      const layer = internals.layers.find(l => l.id === id)!;
+      layer.visible = visible;
+      if (visible) internals.activeOverlays.set(id, {});
+      return true;
+    });
+    tm.applySolarShadowMode('off');
+    expect(show.mock.calls).toEqual([['l7', true], ['l8', true]]);
+    expect([internals.activeOverlays.size, internals.textureLimitedLayers.size]).toEqual([9, 0]);
+    // Shadows back: two give way again. One is then turned off by hand, and stays off when room comes back.
+    show.mockRestore();
+    tm.applySolarShadowMode(null);
+    expect([...internals.textureLimitedLayers]).toEqual(['l7', 'l8']);
+    tm.setImageryLayerVisible('l8', false);
+    expect([...internals.textureLimitedLayers]).toEqual(['l7']);
+    const again = vi.spyOn(tm, 'setImageryLayerVisible').mockReturnValue(true);
+    tm.applySolarShadowMode('off');
+    expect(again.mock.calls).toEqual([['l7', true]]);
   });
 
   it('reports a base program over the device, gives overlays no room and keeps the static map', () => {
