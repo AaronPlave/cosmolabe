@@ -1,0 +1,93 @@
+{
+  "name": "Capture check: streamed Moon terrain",
+  "description": "The published LOLA cube-sphere terrain (scripts/data-hosting/datasets.json) lit from a fixed Sun, for scripts/capture.mjs (docs/capture.md). Needs the lunar frame kernels.",
+  "defaultTime": "2026-03-20T12:00:00Z",
+  "defaultViewpoint": "Sunlit side",
+  "items": [
+    {
+      "name": "Sunlit side",
+      "type": "Viewpoint",
+      "center": "Moon",
+      "eye": [
+        1000,
+        -2000,
+        -600
+      ],
+      "target": [
+        0,
+        0,
+        0
+      ],
+      "up": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "name": "Sun",
+      "class": "star",
+      "trajectory": {
+        "type": "FixedPoint",
+        "position": [
+          70000000,
+          -110000000,
+          -60000000
+        ]
+      },
+      "geometry": {
+        "type": "Globe",
+        "radius": 695000
+      }
+    },
+    {
+      "name": "Moon",
+      "class": "moon",
+      "trajectory": {
+        "type": "FixedPoint",
+        "position": [
+          0,
+          0,
+          0
+        ]
+      },
+      "rotationModel": {
+        "type": "Spice",
+        "bodyFrame": "MOON_ME_DE421",
+        "inertialFrame": "ECLIPJ2000"
+      },
+      "geometry": {
+        "type": "Globe",
+        "radius": 1737.4,
+        "terrain": {
+          "type": "3dtiles",
+          "url": "../../data/moon-terrain-cube/tileset.json",
+          "errorTarget": 2,
+          "fadeDurationMs": 0,
+          "datum": {
+            "verticalDatum": "reference-sphere",
+            "heightConvention": "radial"
+          },
+          "sourceMetadata": {
+            "id": "moon-lola-118m+south-pole-lola-10m-residual (scripts/build-moon-terrain/cube.sh)",
+            "kind": "height-grid"
+          },
+          "cubeSphere": {
+            "cpuGrids": "../../data/moon-terrain-cube/cpu-grids.json"
+          },
+          "frame": "MOON_ME_DE421"
+        }
+      },
+      "label": {
+        "color": [
+          0.7,
+          0.7,
+          0.7
+        ]
+      }
+    }
+  ],
+  "require": [
+    "../../base/lunar-surface.json"
+  ]
+}

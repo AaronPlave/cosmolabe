@@ -271,6 +271,9 @@ export class SensorFrustum extends THREE.Object3D {
     this.add(this.labelSprite);
   }
 
+  /** Full field of view, degrees [horizontal, vertical]. */
+  get fovDeg(): [number, number] { return [this.hFov * 180 / Math.PI, this.vFov * 180 / Math.PI]; }
+
   /** Whether the catalog lets this sensor be labelled at all. */
   get labelAllowed(): boolean {
     return this.body.labelVisible !== false;

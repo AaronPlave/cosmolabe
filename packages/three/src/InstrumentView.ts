@@ -301,6 +301,8 @@ export class InstrumentView {
 
   /** Match the archived detector, without the padding used for a live FOV outline. */
   setAcquisitionCamera(camera: PinholeCamera): void {
+    // A frozen camera needs no scene sensor: the detector alone makes the view active.
+    this._active = true;
     const { widthPx: width, heightPx: height, focalLengthPx: [fx, fy], principalPointPx: [cx, cy] } = camera;
     const angularExtent = (center: number, size: number, focal: number) =>
       THREE.MathUtils.radToDeg(Math.atan(center / focal) + Math.atan((size - center) / focal));

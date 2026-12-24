@@ -33,13 +33,14 @@ A path filter on PR changes runs independent, visible jobs:
 | Surface build executor | Locked executor, terrain/raster and publication tooling, shared scene/runtime dependencies, pilot catalogs/harness and surface-plan fixtures |
 | StarField WebGL + viewer calibration | Shared scene engine/browser integration **or** StarField harness changes |
 | Global geographic viewer smoke | Shared scene engine/browser integration **or** geographic harness changes |
+| Command-line capture | Shared scene engine/browser integration, viewer sources **or** [capture](capture.md) command, page and fixture changes |
 
 Changes to the CI workflow, shared CI actions/scripts, package manifests,
 lockfile, viewer Vite config, and relevant smoke infrastructure trigger all
-four. The shared browser rule intentionally covers all core scene/math
+five. The shared browser rule intentionally covers all core scene/math
 implementation (`packages/core/src/**`), Three.js rendering, SPICE/frames,
 viewer integration/state (`apps/viewer/src/lib/**`), viewer workers/entry points,
-and all example catalog inputs. That triggers **both** browser suites when a
+and all example catalog inputs. That triggers **every** browser suite when a
 new scene/camera/trajectory/rotation/time integration file appears, without
 maintaining a hand-written list of individual source files. Documentation,
 viewer CSS and UI-only components remain outside this shared browser rule, so

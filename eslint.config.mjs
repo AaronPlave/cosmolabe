@@ -9,6 +9,7 @@ export default tseslint.config(
     ignores: [
       '**/dist/**',
       '**/dist-embed/**',
+      '**/dist-capture/**',
       '**/node_modules/**',
       '**/*.d.ts',
       '**/.svelte-kit/**',

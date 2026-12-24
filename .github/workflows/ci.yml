@@ -124,6 +124,7 @@ jobs:
       geographic: ${{ steps.filter.outputs.geographic }}
       embed: ${{ steps.filter.outputs.embed }}
       sitestream: ${{ steps.filter.outputs.sitestream }}
+      capture: ${{ steps.filter.outputs.capture }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -232,6 +233,20 @@ jobs:
               - 'packages/control/**'
               - 'examples/embed-host/**'
               - 'scripts/test-embed-*.mjs'
+            # Command-line capture (docs/capture.md), beside the shared renderer fallback.
+            capture:
+              - 'apps/viewer/capture.html'
+              - 'apps/viewer/vite.capture.config.ts'
+              - 'apps/viewer/vite.embed.config.ts'
+              - 'apps/viewer/src/**'
+              - 'packages/control/**'
+              - 'examples/capture-host/**'
+              - 'scripts/capture*.mjs'
+              - 'scripts/test-capture.mjs'
+              - 'scripts/lib/capture/**'
+              - 'scripts/lib/viewer-browser.mjs'
+              - 'scripts/data-hosting/**'
+              - 'kernels/test-data/**'
             # Streamed surface-site analysis on the hosted Cassini mission (#471).
             sitestream:
               - '.github/workflows/ci.yml'
@@ -337,6 +352,37 @@ jobs:
         run: node scripts/test-embed-package.mjs
       - name: Reference host acceptance (fixtures, sync, coverage, isolation, lifecycle)
         run: node scripts/test-embed-host.mjs
+
+  capture:
+    name: Command-line capture
+    needs: changes
+    if: needs.changes.outputs.browser == 'true' || needs.changes.outputs.capture == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      - uses: ./.github/actions/ci-setup
+        with:
+          test-kernels: 'true'
+          lfs-assets: apps/viewer/test-catalogs/textures/titan.dds
+      - name: Build packages and the capture page
+        run: npm run build:capture
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Pictures, records, readiness and failures
+        env:
+          CAPTURE_TEST_DIR: /tmp/capture-pictures
+        run: npm run test:capture
+      - name: Upload the pictures and their JSON
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: capture-pictures
+          path: /tmp/capture-pictures/
+          if-no-files-found: ignore
+          retention-days: 14
 
   stars:
     name: Targeted StarField WebGL and viewer

@@ -1,0 +1,111 @@
+{
+  "name": "Capture check: Cassini NAC at Titan",
+  "description": "Cassini ISS NAC exposure N1467426187 of Titan, 2004-07-02T01:58:32.775Z, from the kernels in kernels/test-data (docs/capture.md).",
+  "defaultTime": "2004-07-02T01:58:32.775Z",
+  "defaultViewpoint": "Titan disc",
+  "spiceKernels": [
+    "../../../../../kernels/test-data/naif0012.tls",
+    "../../../../../kernels/test-data/pck00010.tpc",
+    "../../../../../kernels/test-data/de425s.bsp",
+    "../../../../../kernels/test-data/cassini/040909R_SCPSE_04183_04185_subset.bsp",
+    "../../../../../kernels/test-data/cassini/cas_v43.tf",
+    "../../../../../kernels/test-data/cassini/cas00172.tsc",
+    "../../../../../kernels/test-data/cassini/cas_iss_v10.ti",
+    "../../../../../kernels/test-data/cassini/04183_04185ra.bc"
+  ],
+  "items": [
+    {
+      "name": "Titan disc",
+      "type": "Viewpoint",
+      "center": "Titan",
+      "distance": 15000,
+      "latitude": 10,
+      "longitude": 0
+    },
+    {
+      "name": "Sun",
+      "class": "star",
+      "trajectory": {
+        "type": "Spice",
+        "target": "SUN",
+        "center": "SOLAR SYSTEM BARYCENTER"
+      },
+      "geometry": {
+        "type": "Globe",
+        "radius": 695000
+      }
+    },
+    {
+      "name": "Titan",
+      "class": "moon",
+      "trajectoryFrame": "J2000",
+      "trajectory": {
+        "type": "Spice",
+        "target": "TITAN",
+        "center": "SOLAR SYSTEM BARYCENTER"
+      },
+      "rotationModel": {
+        "type": "Spice",
+        "bodyFrame": "IAU_TITAN"
+      },
+      "geometry": {
+        "type": "Globe",
+        "radius": 2575,
+        "baseMap": "../../textures/titan.dds"
+      },
+      "label": {
+        "color": [
+          0.8,
+          0.6,
+          0.4
+        ]
+      }
+    },
+    {
+      "name": "Cassini",
+      "class": "spacecraft",
+      "center": "Titan",
+      "trajectoryFrame": "J2000",
+      "startTime": "2004-07-02T00:00:00Z",
+      "endTime": "2004-07-03T00:00:00Z",
+      "trajectory": {
+        "type": "Spice",
+        "target": "CASSINI",
+        "center": "TITAN"
+      },
+      "rotationModel": {
+        "type": "Spice",
+        "bodyFrame": "CASSINI_SC_COORD"
+      },
+      "label": {
+        "color": [
+          0.9,
+          0.9,
+          0.9
+        ]
+      },
+      "items": [
+        {
+          "name": "ISS NAC",
+          "class": "instrument",
+          "center": "Cassini",
+          "trajectory": {
+            "type": "FixedPoint",
+            "position": [
+              0,
+              0,
+              0
+            ]
+          },
+          "geometry": {
+            "type": "Sensor",
+            "spiceId": -82360,
+            "target": "Titan",
+            "range": 2000000,
+            "frustumOpacity": 0.3
+          }
+        }
+      ]
+    }
+  ]
+}

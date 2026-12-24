@@ -3290,14 +3290,19 @@ export class TerrainManager {
     const pending = (stats.queued ?? 0) + (stats.downloading ?? 0) + (stats.parsing ?? 0);
     // Visible parents can fill coverage while children refine. This is reported
     // separately from coverage and never inferred from an empty request queue.
-    let targetLod = true;
+    let targetLod = true, refinable = false;
     for (const tile of this.tiles.visibleTiles) {
-      const t = tile as unknown as { traversal?: { error?: number }; engineData?: { scene?: THREE.Object3D | null } };
+      const t = tile as unknown as { children?: unknown[]; traversal?: { error?: number }; engineData?: { scene?: THREE.Object3D | null } };
       if (t.engineData?.scene && this.culledScenes.includes(t.engineData.scene)) continue;
-      if (!Number.isFinite(t.traversal?.error) || (t.traversal?.error ?? Infinity) > this.tiles.errorTarget) targetLod = false;
+      if (!Number.isFinite(t.traversal?.error) || (t.traversal?.error ?? Infinity) > this.tiles.errorTarget) {
+        targetLod = false;
+        if (t.children?.length) refinable = true;
+      }
     }
     return { observed: this.viewUpdateSucceeded, coverageTiles: coverage.length, missing, failed,
       pending, drawn: this.surfaceStatus.tiles.drawn, targetLod,
+      // The view asks for more detail than the source's finest tiles have.
+      sourceLimited: !targetLod && !refinable,
       physical: !this.imageryOnly, frameAvailable: this.frameAvailability.kind !== 'unavailable' };
   }
 
