@@ -11,6 +11,10 @@ import { castRenderedSurfaces, type SurfaceRayHit } from './RenderedSurfaceQuery
 export { surfaceNormalWorld } from './RenderedSurfaceQuery.js';
 import { ModelSurfaceDepth } from './ModelSurfaceDepth.js';
 import { TrajectoryPlotFrame } from './TrajectoryPlotFrame.js';
+import { applySurfaceBudget, budgetedPixelRatio, dskTileResources, resolveDeviceBudget, type DeviceBudget, type DeviceBudgetOption } from './DeviceBudget.js';
+import { LoadLimiter, type GlobeTextureTier } from './GlobeTextureResidency.js';
+import { chooseGlobeMapSource, declaredVariants, type GlobeMapRole } from './GlobeTextureSources.js';
+import type { GlobeMapSource, GlobeTextureLoadOptions, GlobeTierLoader } from './BodyMesh.js';
 import {
   CompositeTrajectory,
   SpiceTrajectory,
@@ -48,6 +52,8 @@ import {
   isSupportedGeodeticDatum,
   etToDate,
 } from '@cosmolabe/core';
+import { siteFrameToBodyFrame, type SurfacePointAnchor } from '@cosmolabe/core';
+import { siteSelfToleranceKm, surfaceHitHides } from './site-occlusion.js';
 import { BodyMesh, type SurfaceBasemapOptions } from './BodyMesh.js';
 import type { DskBaseMapDetails } from './DskBaseMap.js';
 import { patchLogDepthCoverage, patchLogDepthPrecision } from './LogDepth.js';
@@ -69,7 +75,7 @@ import { TrajectoryLine, type PositionResolver, type TrajectoryLineOptions } fro
 import { TrajectoryOverviewPath } from './TrajectoryOverviewPath.js';
 import type { LeadPolicy, LeadRequest } from './TrajectoryLead.js';
 import { TrajectoryCache } from './TrajectoryCache.js';
-import type { SpiceCacheWorker, CacheBuildRequest } from './SpiceCacheWorker.js';
+import type { CacheBuildRequest } from './SpiceCacheWorker.js';
 import { SensorFrustum, sensorPointing, type SensorClipSummary, type SensorFovClipper } from './SensorFrustum.js';
 import type { FovBoundaryShape } from './surface/FovClipper.js';
 import { SensorFovClipping } from './SensorFovClipping.js';
@@ -92,11 +98,13 @@ import { CameraController } from './controls/CameraController.js';
 import { CameraModeName } from './controls/CameraModes.js';
 import type { InstrumentMode } from './controls/modes/InstrumentMode.js';
 import { TimeController } from './controls/TimeController.js';
+import { surfaceScreenPixels } from './surfaceViews.js';
 import { applyNamedViewpoint, type ApplyViewpointOptions } from './controls/applyNamedViewpoint.js';
 import { cameraViewpointFromDefinition } from './controls/catalogViewpoint.js';
 import type { TerrainDebugMode } from './TerrainManager.js';
 import { RuntimeImagery } from './RuntimeImagery.js';
 import { resolveGlobeSurfaceConfig } from './ImageryLayers.js';
+import type { ViewSolarShadowStatus } from './ViewSolarShadow.js';
 import type { SurfaceTileConfig } from './SurfaceTileOverlay.js';
 import { SURFACE_TILE_HOLDOUT_LAYER } from './SurfaceTileHoldout.js';
 import { BloomEffect, type BloomConfig } from './BloomEffect.js';
@@ -162,6 +170,11 @@ export type PhysicalPickSummary =
       dskAccuracy?: { representationErrorKm: number | null; sourceUncertaintyKm: number | null } }
   | { kind: 'miss' | 'unavailable'; reason?: string };
 
+/** Builds trajectory caches off the main thread (`SpiceCacheWorker`, `TrajectoryCacheWorker`). */
+export interface TrajectoryCacheBuilder {
+  buildCache(request: CacheBuildRequest): Promise<TrajectoryCache>;
+}
+
 export interface UniverseRendererOptions {
   /** km → scene units. Default 1e-6 (1 km = 0.000001 scene units) for solar system scale */
   scaleFactor?: number;
@@ -205,8 +218,17 @@ export interface UniverseRendererOptions {
   textureResolver?: (source: string) => string | undefined;
   /** Optional Web Worker for async trajectory cache builds.
    *  When provided, spacecraft caches are built off the main thread and
-   *  hot-swapped onto trajectory lines when ready. */
-  cacheWorker?: SpiceCacheWorker;
+   *  hot-swapped onto trajectory lines when ready. A `SpiceCacheWorker`, or a
+   *  `TrajectoryCacheWorker` that starts one only when a cache is asked for. */
+  cacheWorker?: TrajectoryCacheBuilder;
+  /**
+   * What the device may spend on render resolution and memory (#88): pixel
+   * ratio and drawing-buffer caps, MSAA, bloom resolution, on-demand globe
+   * maps, and ceilings on terrain and imagery caches. `'auto'` (default)
+   * detects a phone or low-memory device and leaves a desktop unlimited; a
+   * tier name forces one; an object overrides individual limits.
+   */
+  deviceBudget?: DeviceBudgetOption;
   /**
    * Bake trajectory caches only around the current time: from a trail's length
    * plus this many seconds behind it, to this many seconds ahead. Off by
@@ -459,7 +481,13 @@ export class UniverseRenderer {
   private _lastOriginAbsPos: [number, number, number] = [0, 0, 0];
   private readonly plugins: RendererPlugin[] = [];
   private readonly options: UniverseRendererOptions;
-  private readonly cacheWorker?: SpiceCacheWorker;
+  private readonly cacheWorker?: TrajectoryCacheBuilder;
+  /** The device's render and memory budget, resolved once at construction (#88). */
+  readonly deviceBudget: DeviceBudget;
+  /** Shared by every on-demand globe map, so their decodes run one at a time. */
+  private readonly globeTextureLimiter: LoadLimiter;
+  private readonly globeTextureBounds = new THREE.Sphere();
+  private readonly globeTextureViewProjection = new THREE.Matrix4();
   private cacheGeneration = 0;
   private readonly trajectoryCacheBuilders = new Map<TrajectoryLine, (useWorker: boolean, initial: boolean) => void>();
   private readonly offKernelPoolChanged: () => void;
@@ -511,6 +539,8 @@ export class UniverseRenderer {
   private instrumentView: InstrumentView | null = null;
   private instrumentImageCenterBody: string | null = null;
   private instrumentImageCenterUnavailable = false;
+  private instrumentSunElevationDeg: number | null = null;
+  private instrumentTerrainShadow: ViewSolarShadowStatus['state'] | null = null;
   private instrumentObservedEt: number | null = null;
   private instrumentObservedPointing: import('./InstrumentView.js').InstrumentPointing = 'none';
   private instrumentComparison: { sensor: string; projection: ImageProjection } | null = null;
@@ -700,6 +730,9 @@ export class UniverseRenderer {
     this.scaleFactor = options.scaleFactor ?? 1e-6;
     this.minBodyPixels = options.minBodyPixels ?? 4;
     this.cacheWorker = options.cacheWorker;
+    this.deviceBudget = resolveDeviceBudget(options.deviceBudget);
+    this.globeTextureLimiter = new LoadLimiter(this.deviceBudget.maxConcurrentGlobeTextureLoads);
+    const antialias = (options.antialias ?? true) && this.deviceBudget.antialias;
     this.setSolarExposurePolicy(options.solarExposure ?? DEFAULT_SOLAR_EXPOSURE_POLICY);
 
     // Renderer
@@ -708,13 +741,13 @@ export class UniverseRenderer {
     // The viewer's backdrop or a previous scene may have used this canvas's
     // context. Three creates default 3D textures before resetting unpack state;
     // flags left by a 2D upload make that initialization invalid in WebGL2.
-    const context = canvas.getContext('webgl2', { alpha: false, antialias: options.antialias ?? true });
+    const context = canvas.getContext('webgl2', { alpha: false, antialias });
     context?.pixelStorei(context.UNPACK_FLIP_Y_WEBGL, 0);
     context?.pixelStorei(context.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       context: context ?? undefined,
-      antialias: options.antialias ?? true,
+      antialias,
       logarithmicDepthBuffer: true,
     });
     // Document the existing default explicitly: physical display shaders own
@@ -722,7 +755,7 @@ export class UniverseRenderer {
     // Sun/atmosphere/AP. This is not yet a scene-wide HDR compositing pipeline.
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.NoToneMapping;
-    this.renderer.setPixelRatio(window.devicePixelRatio);
+    this.renderer.setPixelRatio(this.budgetedPixelRatio());
     this.renderer.setSize(canvas.clientWidth, canvas.clientHeight);
     // The backing store follows the canvas's device-pixel box (see
     // _syncBackingStore), which only a ResizeObserver reports.
@@ -883,7 +916,7 @@ export class UniverseRenderer {
       this.bloomEffect = new BloomEffect(
         this.renderer, this.scene, this.camera,
         canvas.clientWidth, canvas.clientHeight,
-        options.bloom,
+        this.bloomConfigFor(options.bloom),
       );
     }
 
@@ -1619,7 +1652,9 @@ export class UniverseRenderer {
         }
         clip = clipping.clipperFor(sf.body.name, pointing.from);
       }
-      sf.update(et, this.scaleFactor, targetBody, originRelResolver, spiceRot, clip);
+      const at = originRelResolver(sf.body.name, et), eye = this.camera.position;
+      const cameraKm = Math.hypot(at[0] - eye.x / this.scaleFactor, at[1] - eye.y / this.scaleFactor, at[2] - eye.z / this.scaleFactor);
+      sf.update(et, this.scaleFactor, targetBody, originRelResolver, spiceRot, clip, cameraKm);
     }
 
     if (!clippingReady && this.instrumentView?.active) {
@@ -1728,6 +1763,10 @@ export class UniverseRenderer {
     if (instrument && instrument.pointing !== 'unavailable' && instrument.pointing !== 'none') {
       dskViews.push({ camera: instrument.camera, height: instrument.imageHeight * this.renderer.getPixelRatio() });
     }
+    // Every view that draws this frame — the main camera and an active
+    // instrument camera, in its picture-in-picture or full-screen viewport —
+    // is demand on on-demand globe maps (#88).
+    this.updateGlobeTextureResidency(dskViews);
     let dskFrustaReady = false;
     let dskCameraMoved = false;
     let dormantDsk: { body: BodyMesh; since: number } | null = null;
@@ -1772,11 +1811,21 @@ export class UniverseRenderer {
         if (bm.hasTerrain) {
           // Time-indexed imagery follows the simulation's UTC day (#214).
           if (bm.followsImageryTime) bm.updateImageryTime(etToDate(et).getTime());
-          bm.updateTerrain(this.camera, this.renderer, screenPx, null);
+          // An instrument view that sees the body drives its own terrain and
+          // imagery detail and keeps the streamed surface shown, whatever the
+          // main camera does (the DSK path's multi-view demand, generalized).
+          const views = this.surfaceViewsOf(bm, dskViews);
+          // While the instrument waits for pointing it has no view. Keep the
+          // surface it was drawing, or a seek would swap in the static globe.
+          if (views.length) this.instrumentSurfaces.add(bm);
+          else if (!instrument || instrument.pointing !== 'unavailable') this.instrumentSurfaces.delete(bm);
+          const viewPx = Math.max(screenPx, ...views.map(view => view.screenPx),
+            this.instrumentSurfaces.has(bm) ? bm.terrainShowAtPixels : 0);
+          bm.updateTerrain(this.camera, this.renderer, viewPx, null, views);
           bm.observeSurfaceView(this.camera, this.renderer, et);
-          if (bm.hasSolarShadow) this.updateTerrainSolarShadow(bm);
+          if (bm.hasSolarShadow) this.updateTerrainSolarShadow(bm, views, !instrumentOnly);
         }
-        if (bm.hasSurfaceTiles) bm.updateSurfaceTiles(this.camera, this.renderer, screenPx);
+        if (bm.hasSurfaceTiles) bm.updateSurfaceTiles(this.camera, this.renderer, screenPx, this.surfaceViewsOf(bm, dskViews));
       }
     }
     // #205: a vehicle near terrain with solar shadows gets only the Sun that terrain leaves it, landed or flying.
@@ -1878,7 +1927,10 @@ export class UniverseRenderer {
     ];
     this.syncBodyGrids();
     this.labelManager?.beginContextAnnotations(contourLabelObstacles);
-    const gridViewport = { width: this.renderer.domElement.clientWidth, height: this.renderer.domElement.clientHeight };
+    const gridViewport = {
+      width: this.renderer.domElement.clientWidth, height: this.renderer.domElement.clientHeight,
+      pixelRatio: this.renderer.getPixelRatio(),
+    };
     for (const bm of bodyMeshArr) bm.updateGrid(this.camera, gridViewport, this.labelManager, bodyMeshArr);
     contourLabelObstacles.push(...(this.labelManager?.getContextAnnotationRects() ?? []));
     this.placeNames.update(this.camera, this.bodyMeshes, this.scaleFactor,
@@ -1974,90 +2026,7 @@ export class UniverseRenderer {
     // issues with terrain. Positions are computed in float64, camera is moved to
     // origin, and the small delta is cast to float32 for the GPU. Depth is cleared
     // so tiles composite on top of Pass 1's terrain.
-    {
-      let hasVisibleTiles = false;
-      let minTileDist = Infinity;
-      let maxTileDist = 0;
-      let foregroundLimit = Infinity;
-
-      for (const bm of this.bodyMeshes.values()) {
-        if (!bm.hasSurfaceTiles) continue;
-        for (const overlay of bm.getSurfaceOverlays()) {
-          if (!overlay.group.visible) continue;
-          const d = overlay.distanceTo(
-            this.camera.position, bm.position,
-            bm.mesh.quaternion, this.scaleFactor,
-          );
-          if (d > 0) {
-            hasVisibleTiles = true;
-            if (d < minTileDist) minTileDist = d;
-            if (d > maxTileDist) maxTileDist = d;
-            foregroundLimit = Math.min(foregroundLimit, overlay.foregroundDistanceTo(
-              this.camera.position, bm.position, bm.mesh.quaternion, this.scaleFactor));
-          }
-        }
-      }
-
-      if (hasVisibleTiles) {
-        const savedPos = this.camera.position.clone();
-        const savedNear = this.camera.near;
-        const savedFar = this.camera.far;
-
-        // Tight near/far for full depth precision on small surface geometry
-        this.camera.near = Math.max(1e-10, Math.min(savedNear, minTileDist * 0.01));
-        this.camera.far = Math.max(maxTileDist * 10, minTileDist * 1000);
-        this.camera.position.set(0, 0, 0);
-        this.camera.updateMatrixWorld(true);
-        this.camera.updateProjectionMatrix();
-        // Apply camera-relative transforms: body center offset from saved camera pos
-        for (const bm of this.bodyMeshes.values()) {
-          if (!bm.hasSurfaceTiles) continue;
-          for (const overlay of bm.getSurfaceOverlays()) {
-            if (!overlay.group.visible) continue;
-            overlay.setCameraRelativeTransform(
-              bm.position, bm.mesh.quaternion,
-              this.scaleFactor, savedPos,
-            );
-          }
-        }
-
-        // Rebuild proven foreground planetary relief in this pass's logarithmic/CRR
-        // depth space. Only terrain beyond the nearest site envelope is cleared;
-        // close ridges must still hide distant reconstructed pixels.
-        this.renderer.clearDepth();
-        const foreground: THREE.Mesh[] = [];
-        for (const bm of this.bodyMeshes.values()) {
-          if (!bm.visible) continue;
-          const collect = (group: THREE.Object3D) => group.traverseVisible(object => {
-            if ((object as THREE.Mesh).isMesh) foreground.push(object as THREE.Mesh);
-          });
-          if (bm.mesh.visible) collect(bm.mesh);
-          for (const mesh of bm.getDskDepthMeshes()) if (mesh.visible) collect(mesh);
-          if (bm.terrainTileGroup?.visible) collect(bm.terrainTileGroup);
-        }
-        this.siteForegroundDepth.clipDistance.value = foregroundLimit;
-        this.siteForegroundDepth.update(foreground, savedPos, Infinity, savedPos);
-        this.renderer.render(this.siteForegroundDepth.scene, this.camera);
-        this.renderSurfaceTileHoldouts(savedPos);
-        for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(savedPos);
-        this.renderer.render(this.tileScene, this.camera);
-        for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(null);
-        this.surfaceRasters.render(this.renderer, this.camera, this.bodyMeshes.values(), true, savedPos);
-        if (!instrumentOnly) this.observationProjections.render(this.renderer, this.camera, this.bodyMeshes.values(), true, savedPos);
-        this.geographicVectors.render(this.renderer, this.camera, this.bodyMeshes.values(), true, savedPos);
-        if (drawSolarOptics) this.sunGlareEffect?.captureOccluders(this.tileScene, this.camera, savedPos);
-
-        // Restore camera
-        this.camera.position.copy(savedPos);
-        this.camera.near = savedNear;
-        this.camera.far = savedFar;
-        this.camera.updateMatrixWorld(true);
-        this.camera.updateProjectionMatrix();
-        for (const bm of this.bodyMeshes.values()) {
-          if (bm.hasSurfaceTiles) bm.updateSurfaceTileTransforms();
-        }
-      }
-    }
+    this.renderSurfaceTiles(this.camera, { instrumentOnly: !!instrumentOnly, drawSolarOptics });
 
     this.surfaceRasters.end();
     this.geographicVectors.end();
@@ -2268,22 +2237,18 @@ export class UniverseRenderer {
       if (iv.pointing === 'unavailable') {
         this.instrumentImageCenterBody = null;
         this.instrumentImageCenterUnavailable = false;
+        this.instrumentSunElevationDeg = null;
+        this.instrumentTerrainShadow = null;
+        iv.presentUnavailable();
         this.instrumentObservedEt = et;
         this.instrumentObservedPointing = iv.pointing;
         this.instrumentObservedUnavailable = iv.unavailableReason;
         this.instrumentRenderError = null;
         return;
       }
-      // The terrain draw cull is the main camera's.
-      for (const bm of this.bodyMeshes.values()) bm.showCulledTerrainTiles();
       // The instrument has its own observer position and may be inside a
       // different shell. Refresh its sky lookup and surface transport too.
-      try {
-        this.renderInstrumentScene();
-      } finally {
-        // A failed feed must also restore the main camera's terrain cull.
-        if (!iv.fullScreen) for (const bm of this.bodyMeshes.values()) bm.recullTerrainTiles();
-      }
+      this.renderInstrumentScene();
       const center = iv.pointing !== 'none'
         ? this._sensorClipping.imageCenter(
           iv.camera.position.clone().divideScalar(this.scaleFactor).toArray(),
@@ -2296,6 +2261,10 @@ export class UniverseRenderer {
         : null;
       this.instrumentImageCenterBody = center?.hit?.candidateId ?? null;
       this.instrumentImageCenterUnavailable = center?.unavailable ?? false;
+      this.instrumentSunElevationDeg = center?.hit ? this.imageCenterSunElevation(iv.camera, center.hit.candidateId, center.hit.surfaceDistanceKm) : null;
+      const body = this.instrumentImageCenterBody;
+      this.instrumentTerrainShadow = (body && this.viewShadowStatus(body, iv.camera, 5)?.state) || null;
+      iv.setStatus(this.instrumentStatus());
       // Publish only after a successful draw. The clock has an independent RAF:
       // a later clock tick makes this receipt stale, not physically unpointable.
       this.instrumentObservedEt = et;
@@ -2308,18 +2277,49 @@ export class UniverseRenderer {
     }
   }
 
+  private imageCenterSunElevation(camera: THREE.Camera, bodyName: string, distanceKm: number): number | null {
+    const body = this.bodyMeshes.get(bodyName), sun = this.bodyMeshes.get('Sun');
+    if (!body || !sun || body === sun) return null;
+    // An off-centre acquisition camera's image centre is not its optical axis.
+    const point = new THREE.Vector3(0, 0, 0.5).unproject(camera).sub(camera.position)
+      .setLength(distanceKm * this.scaleFactor).add(camera.position);
+    const up = point.clone().sub(body.position).normalize();
+    return THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(up.dot(sun.position.clone().sub(point).normalize()), -1, 1)));
+  }
+
+  private instrumentSurfaceRefining(): boolean {
+    const name = this.instrumentImageCenterBody;
+    return !!name && !this.instrumentRenderError && this.bodyMeshes.get(name)?.surfaceRefining === true;
+  }
+
+  /** One line for the default inset, which has no host UI to explain a dark or coarse image. */
+  private instrumentStatus(): string | null {
+    const sun = this.instrumentSunElevationDeg;
+    if (sun !== null && sun < 0) return `Sun ${Math.abs(sun).toFixed(0)}° below horizon`;
+    if (this.instrumentSurfaceRefining()) return 'Loading surface…';
+    const shadows = this.instrumentTerrainShadow;
+    return shadows === 'building' ? 'Building terrain shadows…' : shadows === 'partial' ? 'Terrain shadows incomplete'
+      : shadows === 'source-limited' ? 'Terrain too coarse for shadows here' : null;
+  }
+
   private renderInstrumentScene(): void {
     const view = this.instrumentView;
     if (!view) return;
     try {
       const brightness = this.updateAtmospheres(view.camera);
       this.starField?.setSkyBrightness(brightness);
-      for (const bm of this.bodyMeshes.values()) bm.updateDskDisplay(view.camera);
+      for (const bm of this.bodyMeshes.values()) bm.beginSurfaceView(view.camera);
       // Archive comparison must show the independent surface and basemap.
-      view.render(this.renderer, this.scene, view.pointing === 'acquisition' ? undefined : () =>
-        this.observationProjections.renderInstrument(this.renderer, view.camera, this.bodyMeshes.values()));
+      view.render(this.renderer, this.scene, () => {
+        // The main view's order: projections onto the surface share its depth, before the
+        // site tile pass clears depth and redraws it in its own camera-relative range.
+        const projections = view.pointing !== 'acquisition';
+        if (projections) this.observationProjections.renderInstrument(this.renderer, view.camera, this.bodyMeshes.values());
+        this.renderSurfaceTiles(view.camera, null, projections);
+      });
     } finally {
-      for (const bm of this.bodyMeshes.values()) bm.updateDskDisplay(this.camera);
+      // A failed feed must also restore the main camera's surface state.
+      for (const bm of this.bodyMeshes.values()) bm.endSurfaceView(this.camera);
       const brightness = this.updateAtmospheres(this.camera, false);
       this.starField?.setSkyBrightness(brightness);
     }
@@ -2388,8 +2388,36 @@ export class UniverseRenderer {
   }
 
   /**
+   * The ratio the drawing buffer renders at: the browser's current
+   * devicePixelRatio, held to the device budget's ratio and buffer-area caps
+   * for the canvas's current CSS size (#88). On a desktop, the device's own.
+   *
+   * Read on every backing-store sync rather than once, so a resize, a rotation
+   * or a monitor move is held to the same budget as the first frame was.
+   */
+  private budgetedPixelRatio(): number {
+    const canvas = this.renderer?.domElement;
+    const dpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio;
+    return budgetedPixelRatio(dpr, canvas?.clientWidth ?? 0, canvas?.clientHeight ?? 0, this.deviceBudget);
+  }
+
+  /**
+   * On-demand globe map loads running or queued (#88). Zero on a desktop,
+   * whose maps load with the scene's initial assets.
+   */
+  get pendingGlobeMapLoads(): number {
+    return this.globeTextureLimiter.active + this.globeTextureLimiter.waiting;
+  }
+
+  /** A bloom config with the device's resolution scale, unless the caller set one. */
+  private bloomConfigFor(config: BloomConfig | undefined): BloomConfig {
+    return { resolutionScale: this.deviceBudget.bloomResolutionScale, ...config };
+  }
+
+  /**
    * Keep the WebGL backing store at exactly the canvas's device-pixel size, at
-   * the browser's current devicePixelRatio. Run every frame and on resize, so a
+   * the browser's current devicePixelRatio (held to the device budget, see
+   * `budgetedPixelRatio`). Run every frame and on resize, so a
    * monitor move, zoom or display-scaling change is never missed.
    *
    * Three sizes the buffer `floor(cssSize × dpr)`. At a fractional DPR that is
@@ -2401,8 +2429,8 @@ export class UniverseRenderer {
    */
   private _syncBackingStore(): void {
     if (typeof window === 'undefined') return;
-    const dpr = window.devicePixelRatio;
-    if (Number.isFinite(dpr) && dpr > 0 && dpr !== this.renderer.getPixelRatio()) this.renderer.setPixelRatio(dpr);
+    const dpr = this.budgetedPixelRatio();
+    if (dpr !== this.renderer.getPixelRatio()) this.renderer.setPixelRatio(dpr);
     const pr = this.renderer.getPixelRatio();
     const canvas = this.renderer.domElement;
     const observed = this._devicePixelBox;
@@ -2465,7 +2493,7 @@ export class UniverseRenderer {
       this.bloomEffect = new BloomEffect(
         this.renderer, this.scene, this.camera,
         canvas.clientWidth, canvas.clientHeight,
-        config,
+        this.bloomConfigFor(config),
       );
       return;
     }
@@ -3085,6 +3113,7 @@ export class UniverseRenderer {
     this.instrumentObservedEt = null;
     this.instrumentImageCenterBody = null;
     this.instrumentImageCenterUnavailable = false;
+    this.instrumentSunElevationDeg = null;
     this.instrumentObservedPointing = 'none';
     this.instrumentObservedUnavailable = null;
     this.instrumentRenderError = null;
@@ -3176,9 +3205,19 @@ export class UniverseRenderer {
     sensor: string; spacecraft: string | null; target: string | null;
     imageCenterBody: string | null;
     imageCenterSurfaceUnavailable: boolean;
+    /**
+     * Sun elevation in degrees where the image center meets a body, above the
+     * plane normal to that body's radius. Null without a surface hit. Negative
+     * values are the body's night side, where a black image is the correct one.
+     */
+    sunElevationDeg: number | null;
+    /** The imaged surface is still replacing coarse geometry or imagery with finer data. */
+    surfaceRefining: boolean;
+    /** Terrain-cast shadows in this image: `ready` only when the imaged ground has its intended detail. Null where they do not apply. */
+    terrainShadow: ViewSolarShadowStatus['state'] | null;
     /** Sensor coverage, degrees; null when neither the catalog nor an IK gives one. */
     fov: [number, number] | null;
-    /** Rendered image extent, degrees (coverage plus a small margin for SPICE boundaries). */
+    /** Rendered image extent, degrees (coverage plus a small margin for SPICE boundaries; square around a line sensor). */
     viewFov: [number, number];
     pointing: import('./InstrumentView.js').InstrumentPointing;
     /** Why the instrument has no pointing (`pointing === 'unavailable'`). */
@@ -3200,6 +3239,9 @@ export class UniverseRenderer {
       target: sf?.targetName ?? null,
       imageCenterBody: this.instrumentRenderError ? null : this.instrumentImageCenterBody,
       imageCenterSurfaceUnavailable: this.instrumentImageCenterUnavailable,
+      sunElevationDeg: this.instrumentRenderError ? null : this.instrumentSunElevationDeg,
+      surfaceRefining: this.instrumentSurfaceRefining(),
+      terrainShadow: this.instrumentRenderError ? null : this.instrumentTerrainShadow,
       fov: iv.fov,
       viewFov: iv.viewFov,
       observedEt: this.instrumentObservedEt,
@@ -3861,7 +3903,7 @@ export class UniverseRenderer {
     const width = this.renderer.domElement.clientWidth;
     const height = this.renderer.domElement.clientHeight;
     this._refinePin();
-    if (this._probe.pinned || this._probe.hovered) {
+    if (this._probe.pinned || this._probe.hovered || this._probe.savedSite) {
       const rects = [
         ...(this.labelManager?.getScreenRects() ?? []).map((rect) => ({ ...rect, weight: rect.pinned ? 3 : 1 })),
         ...this.spatialCalloutRects.map((rect) => ({ ...rect, weight: 4 })),
@@ -3870,6 +3912,7 @@ export class UniverseRenderer {
       this.probeCalloutRects = this._probe.update(this.camera, { width, height }, {
         resolve: (point) => this.surfacePointWorld(point),
         pinOccluded: (point, world) => this._pinOccluded(point, world),
+        siteOccluded: (point, world) => this._siteOccluded(point, world),
         pointer: this._hoverPointerInside ? this._lastPointer : null,
       }, { rects, path: [], discs: [], blockers: this._screenOccluders?.() ?? [] });
     } else {
@@ -3911,25 +3954,37 @@ export class UniverseRenderer {
    * the last cast like the hover pick; in between, the last answer stands.
    */
   private _pinOccluded(point: SurfacePoint, world: THREE.Vector3): boolean {
-    const cache = this._pinOcclusion;
+    return this._surfaceOccludes(this._pinOcclusion, point, world, UniverseRenderer._pinSurfaceToleranceKm);
+  }
+
+  /**
+   * The occlusion test the pin and the saved site share: a ray from the camera
+   * to the point, against the same authoritative globes and terrain the probe
+   * picks from. Surface the ray meets before the point hides it unless the hit
+   * lies within `toleranceKm` of the point itself (its own surface). Recast
+   * only when the camera or the point moved, spaced by the cost of the last
+   * cast like the hover pick; in between, the last answer stands.
+   */
+  private _surfaceOccludes(cache: { point: SurfacePoint | null; view: THREE.Matrix4; world: THREE.Vector3; hidden: boolean; atMs: number; costMs: number },
+    point: SurfacePoint, world: THREE.Vector3, toleranceKm: number): boolean {
     const now = performance.now();
     if (cache.point === point && this.camera.matrixWorld.equals(cache.view) && world.equals(cache.world)) {
       return cache.hidden;
     }
     if (cache.point === point && now - cache.atMs < cache.costMs * 4) return cache.hidden;
 
-    const toPin = world.clone().sub(this.camera.position);
-    const dist = toPin.length();
+    const toPoint = world.clone().sub(this.camera.position);
+    const dist = toPoint.length();
     let hidden = false;
     if (dist > 0) {
-      const tolerance = UniverseRenderer._pinSurfaceToleranceKm * this.scaleFactor;
+      const tolerance = toleranceKm * this.scaleFactor;
       const raycaster = this._surfaceRaycaster;
-      raycaster.set(this.camera.position, toPin.divideScalar(dist));
-      // Past the pin by the tolerance: the pin's own overlay may sit a hair beyond it.
+      raycaster.set(this.camera.position, toPoint.divideScalar(dist));
+      // Past the point by the tolerance: its own overlay may sit a hair beyond it.
       raycaster.far = dist + tolerance;
       const nearest = this._castSurfaces();
       raycaster.far = Infinity;
-      hidden = !!nearest && nearest.distance < dist && nearest.worldPoint.distanceTo(world) > tolerance;
+      hidden = surfaceHitHides(nearest, dist, world, tolerance);
     }
     cache.point = point;
     cache.view.copy(this.camera.matrixWorld);
@@ -3938,6 +3993,60 @@ export class UniverseRenderer {
     cache.atMs = now;
     cache.costMs = performance.now() - now;
     return hidden;
+  }
+
+  /**
+   * Whether surface stands between the camera and the saved search site. The
+   * site keeps its stored body-fixed position (often on the reference shape,
+   * which terrain can stand above or below), so surface within a body-scaled
+   * distance of it is its own ({@link siteSelfToleranceKm}: 2% of the body's
+   * smallest radius, 10 m to 15 km); any other surface in front hides it —
+   * a ridge, a far limb, or the near side of a small body seen from beyond.
+   */
+  private _siteOccluded(point: SurfacePoint, world: THREE.Vector3): boolean {
+    const radii = this.bodyMeshes.get(point.bodyName)?.body.radii;
+    return this._surfaceOccludes(this._siteOcclusion, point, world, siteSelfToleranceKm(radii));
+  }
+  private readonly _siteOcclusion = { point: null as SurfacePoint | null, view: new THREE.Matrix4(), world: new THREE.Vector3(), hidden: false, atMs: 0, costMs: 0 };
+  /** Why the saved site has no marker (its frame cannot be placed on the drawn body), or null. */
+  private _siteMarkerProblem: string | null = null;
+
+  /**
+   * Show a saved search site's marker (#471 review), or clear it with null:
+   * the site's stored body-fixed anchor, drawn in the Point Probe style but
+   * distinct from the pin, never re-seated to rendered terrain, and
+   * independent of the probe (clearing the pin leaves it).
+   */
+  setSurfaceSiteMarker(site: SurfacePointAnchor | null): void {
+    this._siteMarkerProblem = null;
+    this._siteMarkerSource = site;
+    if (!site) { this._probe.setSite(null); return; }
+    // The marker is drawn in the rendered mesh's body-fixed frame. A site
+    // stated in another frame of the same body is mapped into it (a fixed
+    // offset, so once); one that cannot be is not drawn at all.
+    let anchor = site;
+    const bm = this.bodyMeshes.get(site.bodyName);
+    const frame = bm?.bodyFixedFrame;
+    if (bm && frame) {
+      const mapped = siteFrameToBodyFrame(this.universe, site.bodyName, site.frame, frame, this.timeController.et);
+      if (!mapped.ok) { this._siteMarkerProblem = mapped.reason; this._probe.setSite(null); return; }
+      if (site.frame !== frame) {
+        anchor = { ...site, frame, bodyFixedPositionKm: mapped.map(site.bodyFixedPositionKm) };
+      }
+    } else if (!bm) {
+      this._siteMarkerProblem = `${site.bodyName} is not drawn in this scene.`;
+    }
+    this._probe.setSite({ ...anchor, resolution: { surfaceKm: 0, latDeg: 0, lonDeg: 0 }, altitude: { km: anchor.hit.heightKm, from: 'rendered-hit', datum: anchor.hit.datum } });
+  }
+  private _siteMarkerSource: SurfacePointAnchor | null = null;
+
+  /**
+   * Observed state of the saved site marker: the site as set, whether it is
+   * drawn this frame (draw-enabled, not an unoccluded-pixels guarantee), and
+   * why it cannot be drawn at all, if so.
+   */
+  getSurfaceSiteMarker(): { site: SurfacePointAnchor | null; drawn: boolean; problem: string | null } {
+    return { site: this._siteMarkerSource, drawn: this._probe.siteVisible, problem: this._siteMarkerProblem };
   }
 
   /**
@@ -4456,15 +4565,84 @@ export class UniverseRenderer {
 
   private readonly _shadowQuat = new THREE.Quaternion();
 
-  /** #205: refresh a body's terrain-shadow clipmap around what the camera is looking at. */
-  private updateTerrainSolarShadow(bm: BodyMesh): void {
+  /** Additional views (an active instrument view) whose frustum contains `bm`, with the pixels it subtends there. */
+  private surfaceViewsOf(bm: BodyMesh, views: readonly import('./DskVisualTiles.js').DskView[]): (import('./DskVisualTiles.js').DskView & { screenPx: number })[] {
+    const out: (import('./DskVisualTiles.js').DskView & { screenPx: number })[] = [];
+    if (!bm.visible) return out;
+    const radius = bm.displayRadius * this.scaleFactor;
+    for (const view of views) {
+      if (view.camera === this.camera) continue;
+      this.surfaceFrustum.setFromProjectionMatrix(this.dskViewProjection.multiplyMatrices(view.camera.projectionMatrix, view.camera.matrixWorldInverse));
+      this.dskBounds.center.copy(bm.position);
+      this.dskBounds.radius = radius;
+      if (!this.surfaceFrustum.intersectsSphere(this.dskBounds)) continue;
+      out.push({ ...view, screenPx: surfaceScreenPixels(view, bm.position, radius) });
+    }
+    return out;
+  }
+  private readonly surfaceFrustum = new THREE.Frustum();
+  /** Bodies whose streamed surface the active instrument view draws. */
+  private readonly instrumentSurfaces = new WeakSet<BodyMesh>();
+
+  /**
+   * #205: refresh a body's terrain shadow around what each camera is looking at.
+   * Each view has its own fixed-size clipmap, centred on and expressed for its own camera.
+   */
+  private updateTerrainSolarShadow(bm: BodyMesh, views: readonly import('./DskVisualTiles.js').DskView[] = [], mainDrawn = true): void {
     const sun = this.bodyMeshes.get('Sun');
     if (!sun || sun === bm) return;
     this.camera.updateMatrixWorld();
-    bm.updateSolarShadow({
-      camera: this.camera, bodyPosition: bm.position, bodyToScene: bm.bodyToWorldQuaternion(this._shadowQuat),
-      sunPosition: sun.position, scaleFactor: this.scaleFactor, focus: this.terrainShadowFocus(bm),
+    const body = { bodyPosition: bm.position, bodyToScene: bm.bodyToWorldQuaternion(this._shadowQuat),
+      sunPosition: sun.position, scaleFactor: this.scaleFactor };
+    bm.updateSolarShadow({ ...body, camera: this.camera, focus: this.terrainShadowFocus(bm) },
+      views.map(({ camera, height }) => {
+        const focus = this.terrainShadowFocus(bm, camera, null);
+        return { ...body, camera, focus, footprint: this.imagedFootprint(bm, camera, height, focus) };
+      }), mainDrawn);
+  }
+
+  /** Directions from the body's centre to the ground under points spread across a camera's image, on its reference sphere; scene axes. */
+  private imagedGround(bm: BodyMesh, camera: THREE.Camera, points: readonly (readonly [number, number])[]): THREE.Vector3[] {
+    const sphere = new THREE.Sphere(bm.position, bm.displayRadius * this.scaleFactor), ray = new THREE.Ray(camera.position);
+    return points.flatMap(([x, y]) => {
+      ray.direction.set(x, y, 0.5).unproject(camera).sub(camera.position).normalize();
+      const hit = ray.intersectSphere(sphere, new THREE.Vector3());
+      return hit ? [hit.sub(bm.position).normalize()] : [];
     });
+  }
+
+  /** Half-extent of the ground a camera images around `focus`, and the ground size of one pixel at its centre, km. */
+  private imagedFootprint(bm: BodyMesh, camera: THREE.PerspectiveCamera, height: number, focus: THREE.Vector3): { halfKm: number; pixelKm: number } {
+    const centre = focus.clone().sub(bm.position).normalize(), edge = [-1, 0, 1];
+    const rays = edge.flatMap(x => edge.map(y => [x, y] as const));
+    const ground = this.imagedGround(bm, camera, rays);
+    const range = camera.position.distanceTo(focus) / this.scaleFactor;
+    // Past the limb the ground runs to the horizon.
+    const R = bm.displayRadius, radius = camera.position.distanceTo(bm.position) / this.scaleFactor;
+    const horizon = ground.length < rays.length ? Math.acos(Math.min(1, R / Math.max(R, radius))) : 0;
+    return { halfKm: R * Math.max(horizon, ...ground.map(d => d.angleTo(centre))),
+      pixelKm: 2 * range / (camera.projectionMatrix.elements[5] * Math.max(1, height)) };
+  }
+
+  /**
+   * Terrain-shadow diagnostics per view, main first: which maps are bound, their tier, how much of the imaged ground
+   * they cover and at what detail, unknown terrain, and whether they are building or lag the Sun. Not for the ordinary UI.
+   */
+  terrainShadowViews(bodyName: string): ViewSolarShadowStatus[] {
+    const instrument = this.instrumentView;
+    return [null, ...(instrument?.active ? [instrument.camera] : [])].flatMap(camera => this.viewShadowStatus(bodyName, camera, 15) ?? []);
+  }
+
+  /** `camera` null: the main view. `n` × `n` points across the image. */
+  private viewShadowStatus(bodyName: string, camera: THREE.PerspectiveCamera | null, n: number): ViewSolarShadowStatus | null {
+    const bm = this.bodyMeshes.get(bodyName);
+    if (!bm?.hasSolarShadow) return null;
+    const eye = camera ?? this.camera, at = Array.from({ length: n }, (_, i) => -0.97 + 1.94 * i / (n - 1));
+    const toBody = bm.bodyToWorldQuaternion(new THREE.Quaternion()).invert();
+    const ground = this.imagedGround(bm, eye, at.flatMap(x => at.map(y => [x, y] as const)));
+    const height = (camera ? this.instrumentView!.imageHeight : this.renderer.domElement.clientHeight) * this.renderer.getPixelRatio();
+    const focus = this.terrainShadowFocus(bm, eye, camera ? null : undefined);
+    return bm.viewShadowStatus(camera, ground.map(d => d.applyQuaternion(toBody).toArray()), this.imagedFootprint(bm, eye, height, focus));
   }
 
   /**
@@ -4473,18 +4651,18 @@ export class UniverseRenderer {
    * ~75° keeps its target at the centre, and a grazing view or a far target cannot pull the fine levels away from the
    * terrain in front of the camera (a ground point's level texel stays within ~5/128 of its distance from the camera).
    */
-  private terrainShadowFocus(bm: BodyMesh): THREE.Vector3 {
-    const centre = bm.position, cam = this.camera.position, R = bm.displayRadius * this.scaleFactor;
+  private terrainShadowFocus(bm: BodyMesh, camera: THREE.Camera = this.camera,
+    orbitTarget: THREE.Vector3 | null = this.cameraController.controls.target): THREE.Vector3 {
+    const centre = bm.position, cam = camera.position, R = bm.displayRadius * this.scaleFactor;
     const up = cam.clone().sub(centre);
     const altitude = up.length() - R;
     up.normalize();
     const nadir = centre.clone().addScaledVector(up, R);
     if (!(altitude > 0)) return nadir;
-    const target = this.cameraController.controls.target;
-    const targetR = target.distanceTo(centre);
-    let look: THREE.Vector3 | null = targetR > 0.8 * R && targetR < 1.2 * R ? target.clone() : null;
+    const targetR = orbitTarget?.distanceTo(centre) ?? 0;
+    let look: THREE.Vector3 | null = orbitTarget && targetR > 0.8 * R && targetR < 1.2 * R ? orbitTarget.clone() : null;
     if (!look) {
-      const ray = new THREE.Ray(cam.clone(), this.camera.getWorldDirection(new THREE.Vector3()));
+      const ray = new THREE.Ray(cam.clone(), camera.getWorldDirection(new THREE.Vector3()));
       look = ray.intersectSphere(new THREE.Sphere(centre, R), new THREE.Vector3());
     }
     if (!look) return nadir;
@@ -5154,6 +5332,112 @@ export class UniverseRenderer {
   }
 
   /**
+   * Draw the mission-site tiles over the surface `camera` has just drawn. `main` adds the main view's own overlays;
+   * an instrument passes null, inside `beginSurfaceView` / `endSurfaceView`, so the tiles shown are the ones it sees.
+   * `instrumentProjections`: drape the instrument's observation projections on the tiles too, inside its viewport.
+   *
+   * The pass moves `camera` to the origin with its own near/far and puts the site transforms and grid origin in
+   * camera-relative form. All of that is restored on every exit, a failed draw included: the instrument pass shares
+   * this camera state with what it draws next, and the main view with the rest of its frame.
+   */
+  private renderSurfaceTiles(camera: THREE.PerspectiveCamera, main: { instrumentOnly: boolean; drawSolarOptics: boolean } | null,
+    instrumentProjections = false): void {
+    let hasVisibleTiles = false;
+    let minTileDist = Infinity;
+    let maxTileDist = 0;
+    let foregroundLimit = Infinity;
+
+    for (const bm of this.bodyMeshes.values()) {
+      if (!bm.hasSurfaceTiles) continue;
+      for (const overlay of bm.getSurfaceOverlays()) {
+        if (!overlay.group.visible) continue;
+        const d = overlay.distanceTo(
+          camera.position, bm.position,
+          bm.mesh.quaternion, this.scaleFactor,
+        );
+        if (d > 0) {
+          hasVisibleTiles = true;
+          if (d < minTileDist) minTileDist = d;
+          if (d > maxTileDist) maxTileDist = d;
+          foregroundLimit = Math.min(foregroundLimit, overlay.foregroundDistanceTo(
+            camera.position, bm.position, bm.mesh.quaternion, this.scaleFactor));
+        }
+      }
+    }
+
+    if (!hasVisibleTiles) return;
+    const savedPos = camera.position.clone();
+    const savedNear = camera.near;
+    const savedFar = camera.far;
+    let gridRelative = false;
+    try {
+      // Tight near/far for full depth precision on small surface geometry
+      camera.near = Math.max(1e-10, Math.min(savedNear, minTileDist * 0.01));
+      camera.far = Math.max(maxTileDist * 10, minTileDist * 1000);
+      camera.position.set(0, 0, 0);
+      camera.updateMatrixWorld(true);
+      camera.updateProjectionMatrix();
+      // Apply camera-relative transforms: body center offset from saved camera pos
+      for (const bm of this.bodyMeshes.values()) {
+        if (!bm.hasSurfaceTiles) continue;
+        for (const overlay of bm.getSurfaceOverlays()) {
+          if (!overlay.group.visible) continue;
+          overlay.setCameraRelativeTransform(
+            bm.position, bm.mesh.quaternion,
+            this.scaleFactor, savedPos,
+          );
+        }
+      }
+
+      // Rebuild proven foreground planetary relief in this pass's logarithmic/CRR
+      // depth space. Only terrain beyond the nearest site envelope is cleared;
+      // close ridges must still hide distant reconstructed pixels. Anything drawn
+      // after this pass with the restored camera must not depth-test against it.
+      this.renderer.clearDepth();
+      const foreground: THREE.Mesh[] = [];
+      for (const bm of this.bodyMeshes.values()) {
+        if (!bm.visible) continue;
+        const collect = (group: THREE.Object3D) => group.traverseVisible(object => {
+          if ((object as THREE.Mesh).isMesh) foreground.push(object as THREE.Mesh);
+        });
+        if (bm.mesh.visible) collect(bm.mesh);
+        for (const mesh of bm.getDskDepthMeshes()) if (mesh.visible) collect(mesh);
+        if (bm.terrainTileGroup?.visible) collect(bm.terrainTileGroup);
+      }
+      this.siteForegroundDepth.clipDistance.value = foregroundLimit;
+      this.siteForegroundDepth.update(foreground, savedPos, Infinity, savedPos);
+      this.renderer.render(this.siteForegroundDepth.scene, camera);
+      this.renderSurfaceTileHoldouts(camera, savedPos, !main);
+      if (main) {
+        gridRelative = true;
+        for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(savedPos);
+      }
+      this.renderer.render(this.tileScene, camera);
+      if (main) {
+        gridRelative = false;
+        for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(null);
+        this.surfaceRasters.render(this.renderer, camera, this.bodyMeshes.values(), true, savedPos);
+        if (!main.instrumentOnly) this.observationProjections.render(this.renderer, camera, this.bodyMeshes.values(), true, savedPos);
+        this.geographicVectors.render(this.renderer, camera, this.bodyMeshes.values(), true, savedPos);
+        if (main.drawSolarOptics) this.sunGlareEffect?.captureOccluders(this.tileScene, camera, savedPos);
+      } else if (instrumentProjections) {
+        // The same site drape the main view gets, in this pass's depth, kept inside the instrument's viewport.
+        this.observationProjections.renderInstrumentOverlay(this.renderer, camera, this.bodyMeshes.values(), savedPos);
+      }
+    } finally {
+      if (gridRelative) for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(null);
+      camera.position.copy(savedPos);
+      camera.near = savedNear;
+      camera.far = savedFar;
+      camera.updateMatrixWorld(true);
+      camera.updateProjectionMatrix();
+      for (const bm of this.bodyMeshes.values()) {
+        if (bm.hasSurfaceTiles) bm.updateSurfaceTileTransforms();
+      }
+    }
+  }
+
+  /**
    * Write the depth of main-scene objects on SURFACE_TILE_HOLDOUT_LAYER into the
    * surface tile pass, so tiles behind them do not paint over what Pass 1 drew.
    * The camera returns to its real position for this render: view-space depth,
@@ -5164,27 +5448,31 @@ export class UniverseRenderer {
    *
    * Only drawable geometry counts. Lights have every layer enabled, so counting
    * any object on the layer would run this pass in every scene with tiles.
+   *
+   * `models`: also hold out layer 1, for a view that has already drawn its models
+   * (the main view draws them after the tiles).
    */
-  private renderSurfaceTileHoldouts(cameraPosition: THREE.Vector3): void {
+  private renderSurfaceTileHoldouts(camera: THREE.PerspectiveCamera, cameraPosition: THREE.Vector3, models: boolean): void {
     let any = false;
     this.scene.traverseVisible(object => {
-      if (!any && isHoldoutGeometry(object)) any = true;
+      if (!any && (isHoldoutGeometry(object) || (models && isHoldoutGeometry(object, 1)))) any = true;
     });
     if (!any) return;
-    const savedMask = this.camera.layers.mask;
+    const savedMask = camera.layers.mask;
     const savedOverride = this.scene.overrideMaterial;
-    const tilePassPosition = this.camera.position.clone();
+    const tilePassPosition = camera.position.clone();
     try {
-      this.camera.position.copy(cameraPosition);
-      this.camera.updateMatrixWorld(true);
-      this.camera.layers.set(SURFACE_TILE_HOLDOUT_LAYER);
+      camera.position.copy(cameraPosition);
+      camera.updateMatrixWorld(true);
+      camera.layers.set(SURFACE_TILE_HOLDOUT_LAYER);
+      if (models) camera.layers.enable(1);
       this.scene.overrideMaterial = this.surfaceTileHoldoutMaterial;
-      this.renderer.render(this.scene, this.camera);
+      this.renderer.render(this.scene, camera);
     } finally {
       this.scene.overrideMaterial = savedOverride;
-      this.camera.layers.mask = savedMask;
-      this.camera.position.copy(tilePassPosition);
-      this.camera.updateMatrixWorld(true);
+      camera.layers.mask = savedMask;
+      camera.position.copy(tilePassPosition);
+      camera.updateMatrixWorld(true);
     }
   }
 
@@ -5210,6 +5498,9 @@ export class UniverseRenderer {
         if (spiceFov) {
           sf.spiceFovFrame = spiceFov.frame;
           sf.spiceFovBoundary = spiceFov.boundary;
+        } else if (typeof body.geometryData?.spiceFrame === 'string') {
+          // No instrument kernel: the catalog gives the angles, SPICE still points it.
+          sf.spiceFovFrame = body.geometryData.spiceFrame;
         }
         // Fetch sensor orientation in the scene's world frame (ECLIPJ2000).
         // `Universe.absolutePositionOf` aligns every body's position into
@@ -5312,6 +5603,7 @@ export class UniverseRenderer {
       // Attach before any load below: the mesh registers its own models and
       // textures with the tracker as it starts them.
       bm.assets = this.assets;
+      bm.onGlobeMapActivity = activity => this.events.emit('resource:activity', activity);
       bm.setSurfaceLightingMode(this._lightingMode);
       bm.setImageryLightingMode(this._imageryLightingMode);
       bm.setSolarShadowMode(this._terrainShadowMode);
@@ -5367,7 +5659,7 @@ export class UniverseRenderer {
           const basemaps = body.geometryData.surfaceBasemaps as SurfaceBasemapOptions | undefined;
           if (textureUrl) bm.configureDskBaseMap(textureUrl, body.geometryData.baseMapDetails as DskBaseMapDetails | undefined,
             refinement ? undefined : basemaps);
-          if (refinement) bm.configureDskRefinement(refinement, basemaps);
+          if (refinement) bm.configureDskRefinement({ ...refinement, resources: dskTileResources(this.deviceBudget) }, basemaps);
           if (body.geometryData.deferLoad === true && body.radii) {
             bm.deferDsk(url, source, provider);
             const proxy = body.geometryData.visualProxy;
@@ -5398,36 +5690,58 @@ export class UniverseRenderer {
         ));
       }
 
-      // Load textures for Globe geometry (baseMap, normalMap, displacementMap)
+      // Load textures for Globe geometry (baseMap, normalMap, displacementMap).
+      // On a constrained device each map is the catalog's declared variant that
+      // fits the device, or the original measured before it is decoded, and
+      // loads when something draws the body big enough to show it (#88): see
+      // `chooseGlobeMapSource` and `deferGlobeTextures`.
       if (body.geometryType === 'Globe' && body.geometryData) {
         const resolver = this.options.textureResolver ?? this.options.modelResolver;
         const geo = body.geometryData;
         if (resolver) {
-          const normalMapUrl = typeof geo.normalMap === 'string' ? resolver(geo.normalMap as string) : undefined;
-          const dispMapUrl = typeof geo.displacementMap === 'string' ? resolver(geo.displacementMap as string) : undefined;
+          const maxTexels = this.deviceBudget.maxGlobeTextureTexels;
+          const choose = (role: GlobeMapRole): GlobeMapSource | undefined => {
+            const primary = geo[role];
+            if (typeof primary !== 'string') return undefined;
+            const choice = chooseGlobeMapSource(primary, declaredVariants(geo, role), maxTexels, resolver);
+            if (!choice) return undefined;
+            if (choice.variant) console.log(`[Cosmolabe] ${body.name} ${role}: using the ${choice.width}×${choice.height} variant for this device`);
+            return { url: choice.url, width: choice.width, height: choice.height };
+          };
+          const normalMap = choose('normalMap');
+          const displacementMap = choose('displacementMap');
           const dispScale = typeof geo.displacementScale === 'number' ? geo.displacementScale as number : undefined;
           const dispBias = typeof geo.displacementBias === 'number' ? geo.displacementBias as number : undefined;
-          const bumpMapUrl = typeof geo.bumpMap === 'string' ? resolver(geo.bumpMap as string) : undefined;
+          const bumpMap = choose('bumpMap');
           const bumpScaleVal = typeof geo.bumpScale === 'number' ? geo.bumpScale as number : undefined;
+          const hasDetail = !!(normalMap || displacementMap || bumpMap);
+          const tileUrls = geo.baseMap && typeof geo.baseMap === 'object'
+            ? this.resolveTileUrls(geo.baseMap as Record<string, unknown>, resolver)
+            : null;
+          const baseMap = choose('baseMap');
+          type TierLoad = (options: GlobeTextureLoadOptions) => Promise<void>;
+          const loaders: Partial<Record<GlobeTextureTier, TierLoad>> = {};
+          if (tileUrls) loaders.base = options => bm.loadTiledBaseMap(tileUrls, this.renderer, options);
+          else if (baseMap) loaders.base = options => bm.loadGlobeTextures(baseMap, undefined, undefined, undefined, undefined, undefined, undefined, this.renderer, options);
+          if (hasDetail) loaders.detail = options => bm.loadGlobeTextures(undefined, normalMap, displacementMap, dispScale, dispBias, bumpMap, bumpScaleVal, this.renderer, options);
 
-          if (typeof geo.baseMap === 'string') {
-            // Simple string path
-            const baseMapUrl = resolver(geo.baseMap as string);
-            if (baseMapUrl || normalMapUrl || dispMapUrl || bumpMapUrl) {
-              this.assets.hold(bm.loadGlobeTextures(baseMapUrl, normalMapUrl, dispMapUrl, dispScale, dispBias, bumpMapUrl, bumpScaleVal, this.renderer));
+          if (this.deviceBudget.globeTexturesOnDemand) {
+            const deferred: Partial<Record<GlobeTextureTier, GlobeTierLoader>> = {};
+            for (const tier of ['base', 'detail'] as const) {
+              const load = loaders[tier];
+              if (load) deferred[tier] = ({ signal, stillWanted }) => load({ track: false, signal, stillWanted, maxTexels, rethrow: true });
             }
-          } else if (geo.baseMap && typeof geo.baseMap === 'object') {
+            bm.deferGlobeTextures(deferred, this.globeTextureLimiter);
+          } else if (typeof geo.baseMap === 'string') {
+            // Simple string path: one call, so base and relief load in the order they always have.
+            if (baseMap || hasDetail) {
+              this.assets.hold(bm.loadGlobeTextures(baseMap, normalMap, displacementMap, dispScale, dispBias, bumpMap, bumpScaleVal, this.renderer, { maxTexels }));
+            }
+          } else {
             // Tiled texture (NameTemplate or MultiWMS) — load level-0 tiles
-            const tileUrls = this.resolveTileUrls(geo.baseMap as Record<string, unknown>, resolver);
-            if (tileUrls) {
-              this.assets.hold(bm.loadTiledBaseMap(tileUrls, this.renderer));
-            }
+            if (loaders.base) this.assets.hold(loaders.base({ maxTexels }));
             // Also load normalMap / displacementMap / bumpMap if present
-            if (normalMapUrl || dispMapUrl || bumpMapUrl) {
-              this.assets.hold(bm.loadGlobeTextures(undefined, normalMapUrl, dispMapUrl, dispScale, dispBias, bumpMapUrl, bumpScaleVal, this.renderer));
-            }
-          } else if (normalMapUrl || dispMapUrl || bumpMapUrl) {
-            this.assets.hold(bm.loadGlobeTextures(undefined, normalMapUrl, dispMapUrl, dispScale, dispBias, bumpMapUrl, bumpScaleVal, this.renderer));
+            if (loaders.detail) this.assets.hold(loaders.detail({ maxTexels }));
           }
         }
       }
@@ -5442,11 +5756,15 @@ export class UniverseRenderer {
         // Use the displacement map as a normal map source for terrain tiles.
         // Terrain tiles only have vertex normals from the mesh geometry — per-pixel
         // normals from the heightmap smooth shadow boundaries at the terminator.
-        if (!terrainCfg.normalMapUrl && body.geometryData?.displacementMap) {
+        if (!terrainCfg.normalMapUrl && typeof body.geometryData?.displacementMap === 'string') {
           const resolver = this.options.textureResolver ?? this.options.modelResolver;
-          const resolved = resolver?.(body.geometryData.displacementMap as string);
-          if (resolved) terrainCfg.normalMapUrl = resolved;
+          // The device's variant, and on a constrained device only one whose
+          // size is declared: terrain tiles decode it without a size check.
+          const maxTexels = this.deviceBudget.maxGlobeTextureTexels;
+          const choice = chooseGlobeMapSource(body.geometryData.displacementMap, declaredVariants(body.geometryData, 'displacementMap'), maxTexels, resolver);
+          if (choice && (!Number.isFinite(maxTexels) || choice.variant)) terrainCfg.normalMapUrl = choice.url;
         }
+        applySurfaceBudget(terrainCfg, this.deviceBudget);
         bm.initTerrain(terrainCfg, this.renderer);
         console.log(`[Cosmolabe] Initialized terrain for ${body.name}: ${terrainCfg.type} ${terrainCfg.url ?? (terrainCfg.cesiumIonAssetId != null ? `ion:${terrainCfg.cesiumIonAssetId}` : `${bm.imageryLayers.length} imagery layer(s)`)}`);
       }
@@ -5549,6 +5867,9 @@ export class UniverseRenderer {
       if (existing) existing.push(...intervals);
       else this._sensorAcquisitions.set(sensor, intervals);
     }
+
+    // A catalog can start a body hidden; the user's own choice then rules.
+    for (const body of bodies) if (body.startsHidden) this.setBodyVisible(body.name, false);
 
     // Sensor visibility (apply after frustums are built)
     if (this.options.showSensorLabels === false) this.setSensorLabelsVisible(false);
@@ -6078,6 +6399,7 @@ export class UniverseRenderer {
               maxPoints: 100_000,
               alignCoarseGrid: samples !== null,
               deviationThreshold: plotCfg.cacheToleranceKm,
+              maxDeviationKm: plotCfg.cacheMaxDeviationKm,
               ...(plotCfg.sampleInterval ? { coarseInterval: plotCfg.sampleInterval, minInterval: Math.min(30, plotCfg.sampleInterval / 4) } : {}),
               coverageWindows,
             });
@@ -6457,6 +6779,46 @@ export class UniverseRenderer {
    * Resolve level-0 tile URLs from a NameTemplate or MultiWMS baseMap spec.
    * Level 0 = 2 columns × 1 row (two equirectangular half-globe tiles).
    */
+  /**
+   * Tell each on-demand globe (#88) whether any view that draws this frame can
+   * see it, and how large it is there, so its maps load as it comes close and
+   * are freed as it recedes. A view is the main camera or an instrument camera
+   * (picture-in-picture or full screen); its `height` is in drawing-buffer
+   * pixels, converted to CSS pixels to match the residency thresholds. The
+   * globe's maps count as drawn while the sphere or a runtime-imagery
+   * reference surface sampling them is visible (`BodyMesh.globeMapsDrawn`).
+   */
+  private updateGlobeTextureResidency(views: readonly { camera: THREE.Camera; height: number }[]): void {
+    if (!this.deviceBudget.globeTexturesOnDemand) return;
+    const pixelRatio = this.renderer.getPixelRatio() || 1;
+    const frusta = views.map(({ camera }) => {
+      camera.updateMatrixWorld();
+      return new THREE.Frustum().setFromProjectionMatrix(
+        this.globeTextureViewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+      );
+    });
+    const now = performance.now();
+    for (const bm of this.bodyMeshes.values()) {
+      if (!bm.hasDeferredGlobeTextures) continue;
+      const radius = bm.displayRadius * this.scaleFactor;
+      this.globeTextureBounds.center.copy(bm.position);
+      this.globeTextureBounds.radius = radius;
+      let inView = false;
+      let projected = 0;
+      if (bm.present && bm.visible && bm.globeMapsDrawn) {
+        views.forEach(({ camera, height }, i) => {
+          if (!frusta[i].intersectsSphere(this.globeTextureBounds)) return;
+          inView = true;
+          const dist = bm.position.distanceTo(camera.position);
+          const scale = (camera as THREE.PerspectiveCamera).projectionMatrix.elements[5];
+          const px = dist > radius ? radius * (height / pixelRatio) * scale / (2 * dist) : Infinity;
+          projected = Math.max(projected, px);
+        });
+      }
+      bm.updateGlobeTextureResidency(inView, projected, now);
+    }
+  }
+
   private resolveTileUrls(
     spec: Record<string, unknown>,
     resolver: (source: string) => string | undefined,
@@ -7097,8 +7459,8 @@ function plotColor(c: string | number[] | undefined): number | undefined {
 }
 
 /** Drawable geometry on the holdout layer; lights and groups enable every layer. */
-function isHoldoutGeometry(object: THREE.Object3D): boolean {
-  if (!object.layers.isEnabled(SURFACE_TILE_HOLDOUT_LAYER)) return false;
+function isHoldoutGeometry(object: THREE.Object3D, layer = SURFACE_TILE_HOLDOUT_LAYER): boolean {
+  if (!object.layers.isEnabled(layer)) return false;
   const o = object as Partial<THREE.Mesh & THREE.Line & THREE.Points & THREE.Sprite>;
   return o.isMesh === true || o.isLine === true || o.isPoints === true || o.isSprite === true;
 }

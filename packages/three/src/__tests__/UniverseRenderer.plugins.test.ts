@@ -63,7 +63,8 @@ describe('UniverseRenderer surface tile holdouts', () => {
     const renderer = { render: vi.fn(() => calls.push({ position: camera.position.toArray(), mask: camera.layers.mask, override: scene.overrideMaterial })) };
     const material = new THREE.MeshBasicMaterial({ colorWrite: false });
     const r = Object.assign(Object.create(UniverseRenderer.prototype), { scene, camera, renderer, surfaceTileHoldoutMaterial: material });
-    const run = (cameraPosition: THREE.Vector3) => (r as unknown as { renderSurfaceTileHoldouts(p: THREE.Vector3): void }).renderSurfaceTileHoldouts(cameraPosition);
+    const run = (cameraPosition: THREE.Vector3, models = false) => (r as unknown as { renderSurfaceTileHoldouts(c: THREE.Camera, p: THREE.Vector3, models: boolean): void })
+      .renderSurfaceTileHoldouts(camera, cameraPosition, models);
     return { scene, camera, renderer, material, calls, run };
   };
 
@@ -90,6 +91,17 @@ describe('UniverseRenderer surface tile holdouts', () => {
     scene.add(hidden);
     run(new THREE.Vector3(1, 2, 3));
     expect(renderer.render).not.toHaveBeenCalled();
+  });
+
+  it('also holds out the models of a view that drew them before the tiles', () => {
+    const { scene, calls, run } = holdoutHarness();
+    const model = new THREE.Mesh();
+    model.layers.set(1);
+    scene.add(model);
+    run(new THREE.Vector3(1, 2, 3));
+    expect(calls).toHaveLength(0);
+    run(new THREE.Vector3(1, 2, 3), true);
+    expect(calls.map(c => c.mask)).toEqual([1 << SURFACE_TILE_HOLDOUT_LAYER | 1 << 1]);
   });
 
   it('ignores lights and empty objects, which enable every layer', () => {

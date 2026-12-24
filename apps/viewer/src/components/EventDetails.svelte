@@ -13,7 +13,11 @@
   import { eventDuration, eventEnd, eventStart, isIntervalEvent } from '@cosmolabe/core';
   import { etToUtcString } from '../lib/viewer-state.svelte';
   import { EVENT_KINDS, ef, selectEvent } from '../lib/event-finder.svelte';
-  import { formatMetric, formatSeconds, formatCoordinates, headlineMetric } from '../lib/event-query';
+  import { formatSeconds, formatCoordinates, headlineMetric } from '../lib/event-query';
+  import EventMetricValue from './EventMetricValue.svelte';
+  import { configuredEventQueries } from '../lib/event-finder.svelte';
+  import { showReference } from '../lib/spatial-measurements.svelte';
+  import { parseSurfaceSite, type SurfacePointEndpoint } from '@cosmolabe/core';
 
   interface Props {
     event: GeometryEvent;
@@ -33,6 +37,19 @@
   // Duration has its own row below; the headline leads elsewhere.
   const metrics = $derived((event.metrics ?? []).filter((m) => m.key !== 'duration' && m.key !== headline?.key));
   const utc = (et: number) => etToUtcString(et).replace(' UTC', '');
+
+  // Surface-site results (#217): the site → target segment, drawn with the
+  // existing Reference Geometry direction so it follows the selected epoch.
+  const site = $derived.by((): SurfacePointEndpoint | null => {
+    if (!event.kind.startsWith('site-')) return null;
+    const value = configuredEventQueries().find(q => q.id === event.queryId)?.query.params?.site;
+    const parsed = parseSurfaceSite(value);
+    return parsed.ok ? parsed.site : null;
+  });
+  function showSiteSegment(e: Event) {
+    e.stopPropagation();
+    if (site && event.bodies.target) showReference({ kind: 'direction', from: site, to: event.bodies.target });
+  }
 
   function seekEnd(e: Event) {
     e.stopPropagation();
@@ -103,7 +120,7 @@
     </div>
   {/if}
   {#if !event.trajectoryAnalysis}
-  {#each Object.entries(event.bodies) as [role, body]}
+  {#each Object.entries(event.bodies).filter(([role]) => !(site && role === 'observer')) as [role, body]}
     <div class="ui-data-row">
       <span class="ui-label">{roleLabel(role)}</span>
       <span class="ui-readout">{body}</span>
@@ -120,7 +137,7 @@
   {#each metrics as metric}
     <div class="ui-data-row">
       <span class="ui-label">{metric.label}</span>
-      <span class="ui-readout">{formatMetric(metric)}</span>
+      <EventMetricValue {event} {metric} />
     </div>
   {/each}
   {#if isIntervalEvent(event)}
@@ -159,6 +176,14 @@
       <span class="ui-label">Time</span>
       <span class="ui-readout">{utc(eventStart(event))}</span>
     </div>
+  {/if}
+  {#if site}
+    <div class="ui-data-row">
+      <span class="ui-label">Site</span>
+      <span class="ui-readout">{site.point.bodyName} {formatCoordinates(site.point.latDeg, site.point.lonDeg)}</span>
+    </div>
+    <button type="button" class="ui-control mt-1 self-start rounded border border-border bg-surface-3 px-1.5 py-0.5" data-testid="event-site-segment" onclick={showSiteSegment}
+      title="Adds a saved direction measurement from the site to the target and opens Measure; at the selected event's time it is the event-time segment. Not a visibility test.">Save site → {event.bodies.target} segment</button>
   {/if}
 </div>
 

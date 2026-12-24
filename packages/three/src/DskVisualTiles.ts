@@ -1,3 +1,4 @@
+import type { DskTileResources } from './DeviceBudget.js';
 import * as THREE from 'three';
 import type { MeshBVH } from 'three-mesh-bvh';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -45,6 +46,8 @@ export interface DskVisualTilesConfig {
   physicalProduct?: IrregularPhysicalProduct;
   photometry?: AirlessPhotometry;
   imagery: DskTileImagery[];
+  /** Cache, queue and upload limits; the desktop defaults when absent (#88). */
+  resources?: Partial<DskTileResources>;
 }
 
 export interface DskView {
@@ -127,14 +130,16 @@ export class DskVisualTiles {
     tiles.loadAncestors = true;
     tiles.loadSiblings = false;
     tiles.maxTilesProcessed = 96;
-    tiles.downloadQueue.maxJobs = 4;
-    tiles.parseQueue.maxJobs = 2;
+    const resources = config.resources ?? {};
+    tiles.downloadQueue.maxJobs = resources.downloadJobs ?? 4;
+    tiles.parseQueue.maxJobs = resources.parseJobs ?? 2;
     // Geometry no longer carries its own texture. The byte limit remains
     // authoritative while allowing the small meshes from a complete orbit.
     tiles.lruCache.maxSize = 512;
     tiles.lruCache.minSize = 480;
-    tiles.lruCache.maxBytesSize = 128 * 1024 ** 2;
-    tiles.lruCache.minBytesSize = 112 * 1024 ** 2;
+    const tileCacheBytes = resources.tileCacheBytes ?? 128 * 1024 ** 2;
+    tiles.lruCache.maxBytesSize = tileCacheBytes;
+    tiles.lruCache.minBytesSize = tileCacheBytes * 0.875;
     // Decode streamed buffers in the decoder's own workers, not the frame.
     if (typeof Worker !== 'undefined') MeshoptDecoder.useWorkers(2);
     tiles.registerPlugin(new GLTFExtensionsPlugin({ meshoptDecoder: MeshoptDecoder }));
@@ -185,9 +190,9 @@ export class DskVisualTiles {
     const imageryRadiusKm = config.outerRadiusMeters === undefined ? outerRadiusKm : config.outerRadiusMeters / 1000;
     this.imagery = layers.length ? new CubeImageryLayer({
       url: layers[0].url, layers, maxLevel: Math.max(...layers.map(layer => layer.levels)),
-      residentLevel: 0, maxTextureBytes: 96 * 2 ** 20,
-      sourceCacheBytes: 48 * 2 ** 20, maxConcurrentRequests: 4, maxConcurrentSourceRequests: 6,
-      maxUploadsPerFrame: 2, immutableTiles: true,
+      residentLevel: 0, maxTextureBytes: config.resources?.imageryTextureBytes ?? 96 * 2 ** 20,
+      sourceCacheBytes: config.resources?.imagerySourceCacheBytes ?? 48 * 2 ** 20, maxConcurrentRequests: 4, maxConcurrentSourceRequests: 6,
+      maxUploadsPerFrame: config.resources?.uploadsPerFrame ?? 2, immutableTiles: true,
       independentNativeSources: independentBasemaps,
     }, {
       frame: config.frame, bodyId, radiusKm: outerRadiusKm,

@@ -10,26 +10,28 @@
  *   kernel whose coverage touches the window (padded a day, as for geometry
  *   searches), in canonical furnish order -- the same coverage argument the
  *   residency core makes about an epoch, made about a window. Attitude kernels
- *   are included only when asked for: every one, for an attitude-complete
- *   scope, or exactly those a search's frame closure needs (#361), decided
+ *   are included only when asked for: every one, those of given structures
+ *   (#471), or exactly those a search's frame closure needs (#361), decided
  *   from the manifest's segment and structure facts by the same code the eager
- *   loader uses (`frame-dependencies.ts`);
+ *   loader uses (`search-frame-closure.ts`);
  * - a window whose working set exceeds the byte budget is split into chunks
  *   that each fit, searched one after another in the same worker, with a pad
  *   of overlap so an event near a seam is found inside some chunk, then
  *   clipped to its own chunk and merged across seams. The budget is a limit,
  *   not a goal: a working set that cannot be made to fit, however short its
- *   chunk, is refused with {@link AnalysisBudgetError} before anything is
- *   fetched or furnished, for searches, lookups and profiles alike;
+ *   chunk, or whose size is unknown, is refused with {@link AnalysisBudgetError}
+ *   before anything is fetched or furnished, for searches, lookups and
+ *   profiles alike;
  * - results are plain numbers, kept by the caller independently of any pool.
  *
  * Bytes come from the same URLs playback fetches, so a kernel the browser has
  * already fetched is served from its HTTP cache; nothing here claims it was.
  */
-import type { EtInterval, GeometryFinderProvider } from '@cosmolabe/core';
+import { windowOutsideCoverage, type CoverageAssessment, type EtInterval, type EventGeometryDependencies, type GeometryFinderProvider } from '@cosmolabe/core';
 import type { GeometrySearch, GeometrySearchScope, KernelSource } from '@cosmolabe/three';
 import { KERNEL_WINDOW_PAD_SECONDS, kernelSetKey, type KernelWindow } from './geometry-kernels';
 import type { KernelManifest, ManifestKernel } from './kernel-residency';
+import { ckKernelWanted } from './frame-dependencies';
 import {
   frameClosure,
   type DependencyEnvironment,
@@ -38,20 +40,30 @@ import {
   type SearchDependencies,
   type TextKernelFrames,
   type Unknown,
-} from './frame-dependencies';
+} from './search-frame-closure';
 
 const MB = 1024 * 1024;
 
+/**
+ * Which attitude (CK) kernels a working set includes: none, all, or only
+ * those covering these structures (e.g. the CK a site's body-fixed frame is
+ * defined through, #471), so one frame's dependency does not bring in a whole
+ * mission's attitude history.
+ */
+export type AttitudeScope = boolean | { readonly structures: readonly number[] };
+const attitudeKey = (attitude: AttitudeScope) => typeof attitude === 'boolean' ? '' : `|ck:${[...attitude.structures].sort((a, b) => a - b).join(',')}`;
+
+/** An attitude scope, or a search's dependencies, whose frame closure decides the attitude kernels (#361). */
+export type AttitudeSelection = AttitudeScope | SearchDependencies;
+const isDependencies = (a: AttitudeSelection): a is SearchDependencies => typeof a === 'object' && 'bodies' in a;
+
 export interface StreamedScope extends GeometrySearchScope {
   readonly window: KernelWindow;
-  readonly attitude: boolean;
+  readonly attitude: AttitudeScope;
   /** What the search reads, when its frame closure decided the attitude kernels. */
   readonly deps?: SearchDependencies;
   readonly pool?: AlternatePool;
 }
-
-/** Every attitude kernel (true), none (false), or a search's frame closure. */
-export type AttitudeSelection = boolean | SearchDependencies;
 
 const TEXT_KINDS = new Set(['LSK', 'FK', 'SCLK', 'IK', 'PCK', 'MK']);
 /** Manifest kinds that hold neither positions, attitude nor frame definitions. */
@@ -82,15 +94,24 @@ export function manifestDependencyKernel(
       : noted.kind;
   const textFrames = noted ? (noted.frames ?? []) : undefined;
   if (kind === 'SPK') {
+    // A chain without its center or frame (some manifests record bodies'
+    // chains without frames) says nothing about frames: unknown.
+    const complete = k.spk?.every((c) => Number.isInteger(c.center) && Number.isInteger(c.frame) && Array.isArray(c.windows));
     return {
       name: k.name, kind, coverage,
-      spk: k.spk ? k.spk.flatMap((c) => c.windows.map(([start, end]) => ({ body: c.body, center: c.center, frame: c.frame, start, end }))) : 'unknown',
+      spk: k.spk && complete
+        ? k.spk.flatMap((c) => c.windows!.map(([start, end]) => ({ body: c.body, center: c.center!, frame: c.frame!, start, end })))
+        : 'unknown',
       spkOrdered: false,
     };
   }
   if (kind === 'CK') {
     const ck = k.ck
-      ? k.ck.map((c) => ({ id: c.id, references: c.references ?? 'unknown' as const, coverage: c.windows.map(([start, end]) => ({ start, end })) }))
+      ? k.ck.map((c) => ({
+        id: c.id,
+        references: c.refs ?? c.references ?? 'unknown' as const,
+        coverage: c.windows ? c.windows.map(([start, end]) => ({ start, end })) : coverage,
+      }))
       : k.structures
         ? k.structures.map((id) => ({ id, references: 'unknown' as const, coverage }))
         : 'unknown' as const;
@@ -134,10 +155,10 @@ export class AnalysisBudgetError extends Error {
     super(unsized.length
       ? `This needs ${unsized.length} kernel${unsized.length > 1 ? 's' : ''} whose size the scene's manifest doesn't record ` +
         `(${unsized.slice(0, 3).join(', ')}${unsized.length > 3 ? ', ...' : ''}), so it can't be checked against the ` +
-        `${mb(budgetBytes)} analysis memory limit and isn't loaded. Rebuilding the manifest with the kernel indexer records the sizes.`
-      : `This needs ${mb(neededBytes)} of kernels loaded at once, more than the ${mb(budgetBytes)} analysis memory limit, ` +
+        `${mb(budgetBytes)} analysis budget and isn't loaded. Rebuilding the manifest with the kernel indexer records the sizes.`
+      : `This needs ${mb(neededBytes)} of kernels loaded at once, more than the ${mb(budgetBytes)} analysis budget, ` +
         `even for the shortest stretch it can be split into${top ? `; the largest are ${top}` : ''}. ` +
-        'Choose a window or bodies that need less attitude data.');
+        'Choose a shorter window or bodies that need less kernel data.');
     this.name = 'AnalysisBudgetError';
   }
 }
@@ -152,7 +173,8 @@ export interface AlternatePool {
   /** Identity of the source, e.g. its manifest URL. */
   readonly id: string;
   readonly replacesKinds: readonly string[];
-  readonly kernels: readonly { name: string; url: string; bytes?: number; sha256?: string }[];
+  /** Fetched by URL, or held in memory (a repacked native subset). */
+  readonly kernels: readonly ({ name: string; url: string; bytes?: number; sha256?: string } | { name: string; data: ArrayBuffer; bytes?: number })[];
 }
 
 export interface StreamedAnalysisOptions {
@@ -173,7 +195,7 @@ export class StreamedAnalysisPlan {
 
   constructor(
     readonly manifest: KernelManifest,
-    private readonly manifestUrl: string,
+    readonly manifestUrl: string,
     opts: StreamedAnalysisOptions = {},
   ) {
     this.budgetBytes = opts.budgetBytes ?? 400 * MB;
@@ -218,18 +240,26 @@ export class StreamedAnalysisPlan {
   /**
    * Every kernel analysis over `window` can reach, in canonical order:
    * baseline, temporal SPKs covering the window, and attitude kernels by
-   * `attitude` -- all that cover the window, none, or a search's closure.
+   * `attitude` -- all that cover the window, none, those of given structures,
+   * or a search's frame closure.
    */
   kernelsFor(window: KernelWindow, attitude: AttitudeSelection = false): ManifestKernel[] {
     // Corrected states are read up to a light time away from the search epochs.
-    const reach = this.pad + (typeof attitude === 'object' ? Math.max(0, attitude.lightTime ?? 0) : 0);
+    const reach = this.pad + (isDependencies(attitude) ? Math.max(0, attitude.lightTime ?? 0) : 0);
     const start = window.start - reach;
     const end = window.end + reach;
-    const closure = typeof attitude === 'object' ? new Set(this.closure(window, attitude).kernels) : null;
+    const closure = isDependencies(attitude) ? new Set(this.closure(window, attitude).kernels) : null;
     return this.manifest.kernels.filter((k, i) => {
       if (k.residency !== 'temporal') return true;
       if (closure?.has(i)) return true;
-      if (k.kind === 'CK' && attitude !== true) return false;
+      if (k.kind === 'CK' && isDependencies(attitude)) return false;
+      if (k.kind === 'CK' && !isDependencies(attitude)) {
+        if (!attitude || (attitude !== true && attitude.structures.length === 0)) return false;
+        // Per-structure windows (`ck`) say exactly which structures a CK holds; `structures` lists them.
+        // A CK that says neither could hold any of them.
+        if (attitude !== true && !ckKernelWanted(k, new Set(attitude.structures))) return false;
+        if (attitude !== true && k.structures && !k.structures.some((id) => attitude.structures.includes(id))) return false;
+      }
       return (k.coverage ?? []).some(([s, e]) => e >= start && s <= end);
     });
   }
@@ -264,14 +294,14 @@ export class StreamedAnalysisPlan {
   }
 
   scope(window: KernelWindow, attitude: AttitudeSelection = false, pool?: AlternatePool): StreamedScope {
-    const deps = typeof attitude === 'object' ? attitude : undefined;
-    const flag = attitude === true;
+    const deps = isDependencies(attitude) ? attitude : undefined;
+    const scopeAttitude: AttitudeScope = isDependencies(attitude) ? false : attitude;
     if (pool) {
       const names = [...this.poolBaseline(pool).map((k) => k.name), ...pool.kernels.map((k) => k.name)];
-      return { key: `${pool.id}|${kernelSetKey(names)}`, window, attitude: flag, pool };
+      return { key: `${pool.id}|${kernelSetKey(names)}`, window, attitude: scopeAttitude, pool };
     }
-    const names = this.kernelsFor(window, attitude).map((k) => k.name);
-    return { key: kernelSetKey(names), window, attitude: flag, ...(deps ? { deps } : {}) };
+    const key = kernelSetKey(this.kernelsFor(window, attitude).map((k) => k.name)) + attitudeKey(scopeAttitude);
+    return { key, window, attitude: scopeAttitude, ...(deps ? { deps } : {}) };
   }
 
   private poolBaseline(pool: AlternatePool): ManifestKernel[] {
@@ -290,17 +320,20 @@ export class StreamedAnalysisPlan {
    * Split `window` into consecutive chunks whose working sets each fit the
    * budget (greedy, by bisection on the chunk end), down to chunks of
    * `minSpan`. A chunk that still does not fit is not returned: the split is
-   * refused with {@link AnalysisBudgetError}, before anything is loaded.
+   * refused with {@link AnalysisBudgetError}, before anything is loaded. With
+   * `strict` false (readers that refuse chunk by chunk, such as profiles) it
+   * is returned at its shortest instead, and its reader's
+   * {@link boundedScope} refuses that chunk alone while the rest is read.
    *
    * `searchPad` is the extra span each chunk is searched over on either side;
    * the budget is planned for the padded window, and for the attitude kernels
    * `attitude` selects there, because that is the set each chunk's worker
    * will actually hold.
    */
-  chunks(window: KernelWindow, attitude: AttitudeSelection = false, minSpan = 3_600, searchPad = 0): KernelWindow[] {
+  chunks(window: KernelWindow, attitude: AttitudeSelection = false, minSpan = 3_600, searchPad = 0, strict = true): KernelWindow[] {
     const paddedOf = (start: number, end: number) => ({ start: start - searchPad, end: end + searchPad });
     if (window.start === window.end) {
-      this.checkBudget(paddedOf(window.start, window.end), attitude);
+      if (strict) this.checkBudget(paddedOf(window.start, window.end), attitude);
       return [window];
     }
     const bytes = (start: number, end: number) => this.temporalBytes(paddedOf(start, end), attitude);
@@ -313,7 +346,14 @@ export class StreamedAnalysisPlan {
       }
       let lo = Math.min(window.end, start + minSpan);
       let hi = window.end;
-      if (bytes(start, lo) > this.budgetBytes) this.checkBudget(paddedOf(start, lo), attitude);
+      if (bytes(start, lo) > this.budgetBytes) {
+        if (strict) this.checkBudget(paddedOf(start, lo), attitude);
+        // Not strict: the shortest chunk here stays over budget, for its
+        // reader to refuse alone (boundedScope) while the rest is read.
+        out.push({ start, end: lo });
+        start = lo;
+        continue;
+      }
       for (let i = 0; i < 40 && hi - lo > Math.min(minSpan, 3_600); i++) {
         const mid = (lo + hi) / 2;
         if (bytes(start, mid) <= this.budgetBytes) lo = mid;
@@ -372,6 +412,25 @@ function confine(cnfine: readonly EtInterval[], start: number, end: number): EtI
   return cnfine.map((w) => ({ start: Math.max(w.start, start), end: Math.min(w.end, end) })).filter((w) => w.end > w.start);
 }
 
+/** A chunk's own working set cannot evaluate the search over part of the chunk. */
+export class StreamedCoverageGap extends Error {
+  constructor(message: string, readonly outside: readonly EtInterval[]) {
+    super(message);
+    this.name = 'StreamedCoverageGap';
+  }
+}
+
+export interface ChunkedCoverageCheck {
+  /**
+   * The search's geometry in SPICE names, read when the first chunk is
+   * searched (the query is resolved after the provider is made). Null skips
+   * the check.
+   */
+  readonly dependencies: () => EventGeometryDependencies | null | undefined;
+  /** How a refusal names an epoch. */
+  readonly formatEt?: (et: number) => string;
+}
+
 export class ChunkedSearchUnsupported extends Error {
   constructor(message: string) {
     super(message);
@@ -387,30 +446,33 @@ export class ChunkedSearchUnsupported extends Error {
  * to the chunk and merged across seams: exactly the eager answer as long as
  * the pad exceeds the search step (an extremum within a step of a seam is
  * inside the padded chunk either way). A global extremum (ABSMIN/ABSMAX) is
- * only combined for distance with no adjustment, by comparing each chunk's
- * extremum's range; anything else that cannot be combined is refused, never
- * answered from one chunk.
+ * combined for distance and point-shape separation with no adjustment, by
+ * comparing each chunk's extremum's measured range or angle; anything else
+ * that cannot be combined is refused, never answered from one chunk.
+ *
+ * With `coverage`, each chunk first asks its own worker where its working set
+ * can evaluate the search's geometry (the same assessment the eager path makes
+ * on the playback pool), and refuses the search when any of the chunk's
+ * confinement falls outside it. A gap GF could step over (shorter than the
+ * search step) is refused rather than sampled across.
  *
  * `deps` is what the search reads (#361). Each chunk's working set then holds
  * the attitude kernels its frame closure needs over that chunk's padded
  * window, the chunks are planned with those kernels counted, and lookups after
  * the search use the same scopes. Without it the working sets are
- * position-only.
+ * position-only. Chunks are planned when the search first asks, and a working
+ * set that cannot fit the budget is refused then, before anything is loaded.
  */
 export function chunkedProvider(
   plan: StreamedAnalysisPlan,
   search: (scope: StreamedScope) => GeometrySearch,
   window: KernelWindow,
   onProgress?: (fraction: number) => void,
+  coverage?: ChunkedCoverageCheck,
   deps?: SearchDependencies | null,
 ): { provider: GeometryFinderProvider; cancel(): void; readonly cancelled: boolean; readonly chunks: number } {
   const selection: AttitudeSelection = deps ?? false;
-  /**
-   * Chunks planned for one search pad: the budget covers each padded chunk.
-   * Planned when a search first asks, so a working set too large for the
-   * budget is refused (AnalysisBudgetError) from inside the search, before
-   * anything is loaded.
-   */
+  /** Chunks planned for one search pad: the budget covers each padded chunk. */
   const plannedFor = new Map<number, KernelWindow[]>();
   const chunksFor = (pad: number): KernelWindow[] => {
     let planned = plannedFor.get(pad);
@@ -436,6 +498,30 @@ export function chunkedProvider(
   let active: GeometrySearch | null = null;
   /** The padded window each chunk was last searched over, so lookups reuse its worker. */
   const searched = new Map<number, KernelWindow>();
+  /** Coverage per working set: a scope's key names its kernels, so equal keys assess the same. */
+  const assessed = new Map<string, CoverageAssessment>();
+
+  async function requireCoverage(scope: StreamedScope, s: GeometrySearch, cn: readonly EtInterval[]): Promise<void> {
+    const dependencies = coverage?.dependencies();
+    if (!dependencies) return;
+    let assessment = assessed.get(scope.key);
+    if (!assessment) {
+      assessment = await s.coverage(dependencies);
+      assessed.set(scope.key, assessment);
+    }
+    // Nothing could be listed: SPICE's own error from the search says more.
+    if (assessment.status === 'unknown') return;
+    const outside = cn.flatMap((w) => windowOutsideCoverage(w, assessment.windows));
+    if (outside.length === 0) return;
+    const format = coverage?.formatEt ?? ((et: number) => `ET ${et.toFixed(3)}`);
+    const spans = outside.slice(0, 3).map((w) => `${format(w.start)} to ${format(w.end)}`).join(', ');
+    const more = outside.length > 3 ? ` and ${outside.length - 3} more` : '';
+    const why = assessment.problems[0] ? ` ${assessment.problems[0]}` : '';
+    throw new StreamedCoverageGap(
+      `The mission's kernels cannot evaluate this search from ${spans}${more}.${why} Choose a window inside the covered range.`,
+      outside,
+    );
+  }
 
   async function perChunk<T>(
     cnfine: readonly EtInterval[],
@@ -452,8 +538,11 @@ export function chunkedProvider(
       searched.set(i, padded);
       const cn = confine(cnfine, padded.start, padded.end);
       if (cn.length === 0) continue;
-      active = search(plan.boundedScope(padded, selection));
+      const scope = plan.boundedScope(padded, selection);
+      active = search(scope);
       try {
+        await requireCoverage(scope, active, cn);
+        if (cancelled) throw new Error('Geometry search cancelled');
         const result = await run(active.provider, cn, active);
         if (cancelled) throw new Error('Geometry search cancelled');
         out.push({ chunk: c, result, last: i === chunks.length - 1 });
@@ -549,8 +638,16 @@ export function chunkedProvider(
     // This pilot has no dependency closure for those yet.
     gfsep: (t1, s1, f1, t2, s2, f2, abcorr, observer, relate, refval, adjust, step, cnfine) =>
       s1.toUpperCase() === 'POINT' && s2.toUpperCase() === 'POINT'
-        ? serial(() => run(relate, step, adjust, cnfine, (p, cn) => p.gfsep(t1, s1, f1, t2, s2, f2, abcorr, observer, relate, refval, adjust, step, cn)))
+        ? serial(() => run(relate, step, adjust, cnfine, (p, cn) => p.gfsep(t1, s1, f1, t2, s2, f2, abcorr, observer, relate, refval, adjust, step, cn),
+          // A global extremum is combined across working sets by the angle
+          // GFSEP itself compares: point directions from the observer.
+          (p, et) => p.angle!({ quantity: 'separation', target: t1, secondary: t2, observer, abcorr }, et)))
         : unsupported(),
+    // Phase is read from body positions only, like distance, so it chunks the
+    // same way; a global extremum is combined by the phase each candidate has.
+    gfpa: (target, illuminator, abcorr, observer, relate, refval, adjust, step, cnfine) =>
+      serial(() => run(relate, step, adjust, cnfine, (p, cn) => p.gfpa!(target, illuminator, abcorr, observer, relate, refval, adjust, step, cn),
+        (p, et) => p.angle!({ quantity: 'phase', target, illuminator, observer, abcorr }, et))),
     gfoclt: unsupported,
     gfposc: (target, frame, abcorr, observer, crdsys, coord, relate, refval, adjust, step, cnfine) =>
       inertial(frame)
@@ -560,6 +657,7 @@ export function chunkedProvider(
     // them, as it was searched, so a lookup after a search reuses its worker.
     range: (target, abcorr, observer, et) => lookup(et, (p) => p.range!(target, abcorr, observer, et)),
     altitude: (target, abcorr, observer, et) => lookup(et, (p) => p.altitude!(target, abcorr, observer, et)),
+    angle: (measurement, et) => lookup(et, (p) => p.angle!(measurement, et)),
   };
 
   return {

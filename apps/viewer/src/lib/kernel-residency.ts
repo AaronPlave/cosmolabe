@@ -49,6 +49,16 @@
 // offline measurement script (scripts/measure-kernel-residency.mjs).
 import type { KernelWindow } from './geometry-kernels';
 
+/**
+ * Whether a manifest CK kernel can answer for any of `structures` (null: all
+ * are wanted). Defined here, not in frame-dependencies.ts, so this module keeps
+ * no value imports (re-exported there).
+ */
+export function ckKernelWanted(k: { kind: string; ck?: readonly { id: number }[] }, structures: ReadonlySet<number> | null): boolean {
+  if (k.kind !== 'CK' || !structures || !k.ck?.length) return true;
+  return k.ck.some((c) => structures.has(c.id));
+}
+
 /** The geometry-search pad (`KERNEL_WINDOW_PAD_SECONDS`), restated so this module has no value imports. */
 const REQUIRED_PAD_SECONDS = 86_400;
 
@@ -74,33 +84,40 @@ export interface ManifestKernel {
   /** Merged ET coverage over every body/structure in the file. */
   readonly coverage?: readonly (readonly [number, number])[];
   /**
-   * SPK: every (body, center, frame) chain the file carries, with its merged
-   * ET windows, in file order. What a search's frame closure walks (#361);
-   * absent in older manifests, which then cannot prove a search position-only.
+   * SPK: (body, center, frame) chains the file carries, with their merged ET
+   * windows. A set, not an order. What a search's frame closure walks (#361);
+   * a chain without its center, frame or windows, or a manifest without
+   * chains, cannot prove a search position-only.
    */
   readonly spk?: readonly ManifestSpkChain[];
-  /** CK: every structure, its INTERVAL-level ET coverage, and the frames it is relative to. */
+  /**
+   * CK structures the file carries, with their segments' reference frame codes
+   * (`refs`; `references` in manifests from this branch's first builds) and
+   * their own interpolation-interval coverage when recorded.
+   */
   readonly ck?: readonly ManifestCkStructure[];
-  /** CK structure ids only (older manifests): no base frames, file-level coverage. */
+  /** CK structures the file carries (`ckobj`), where the manifest records them. */
   readonly structures?: readonly number[];
-  /** SPK body ids only (older manifests). */
+  /** SPK bodies the file has segments for (`spkobj`), where the manifest records them. */
   readonly bodies?: readonly number[];
 }
 
 export interface ManifestSpkChain {
   readonly body: number;
-  readonly center: number;
-  readonly frame: number;
+  readonly center?: number;
+  readonly frame?: number;
   readonly types?: readonly number[];
-  readonly windows: readonly (readonly [number, number])[];
+  readonly windows?: readonly (readonly [number, number])[];
 }
 
 export interface ManifestCkStructure {
   readonly id: number;
   /** Spacecraft clock the coverage was converted through. */
   readonly clock?: number;
-  readonly windows: readonly (readonly [number, number])[];
-  /** Base frames of its segments; absent in manifests built before #361. */
+  readonly windows?: readonly (readonly [number, number])[];
+  /** Base frames of its segments. */
+  readonly refs?: readonly number[];
+  /** The same, under the name this branch's first builds wrote. */
   readonly references?: readonly number[];
 }
 
@@ -165,20 +182,22 @@ function checkDependencyFacts(k: ManifestKernel): void {
   if (k.spk !== undefined) {
     if (!Array.isArray(k.spk)) throw new Error(`kernel manifest: ${k.name} spk must be an array`);
     for (const c of k.spk) {
-      if (!isId(c?.body) || !isId(c.center) || !isId(c.frame)) {
+      // Center, frame and windows are optional; a chain without them is
+      // unknown to the closure, never "nothing needed".
+      if (!isId(c?.body) || (c.center !== undefined && !isId(c.center)) || (c.frame !== undefined && !isId(c.frame))) {
         throw new Error(`kernel manifest: ${k.name} spk chains need integer body, center and frame`);
       }
-      checkWindows(k.name, `spk ${c.body}`, c.windows);
+      if (c.windows !== undefined) checkWindows(k.name, `spk ${c.body}`, c.windows);
     }
   }
   if (k.ck !== undefined) {
     if (!Array.isArray(k.ck)) throw new Error(`kernel manifest: ${k.name} ck must be an array`);
     for (const c of k.ck) {
       if (!isId(c?.id)) throw new Error(`kernel manifest: ${k.name} ck structures need an integer id`);
-      if (c.references !== undefined && !isIdList(c.references)) {
-        throw new Error(`kernel manifest: ${k.name} ck ${c.id} references must be frame ids`);
+      for (const [field, refs] of [['refs', c.refs], ['references', c.references]] as const) {
+        if (refs !== undefined && !isIdList(refs)) throw new Error(`kernel manifest: ${k.name} ck ${c.id} ${field} must be frame ids`);
       }
-      checkWindows(k.name, `ck ${c.id}`, c.windows);
+      if (c.windows !== undefined) checkWindows(k.name, `ck ${c.id}`, c.windows);
     }
   }
   if (k.structures !== undefined && !isIdList(k.structures)) throw new Error(`kernel manifest: ${k.name} structures must be ids`);
@@ -207,6 +226,12 @@ export interface ResidencyPolicy {
    * only ever asked at the epoch itself, so CKs keep the plain windows.
    */
   readonly spkSpan?: (epoch: number) => readonly [before: number, after: number];
+  /**
+   * CK structures the scene's active consumers need; null (or absent) plans
+   * every CK. A CK whose recorded structures are all outside the set is left
+   * out of the working set entirely (see ckKernelWanted).
+   */
+  readonly ckStructures?: () => ReadonlySet<number> | null;
 }
 
 export const DEFAULT_RESIDENCY_POLICY: ResidencyPolicy = {
@@ -288,9 +313,11 @@ export function planResidency(
   const plain = residencyWindows(epoch, rate, policy);
   const spk = widen(plain, policy.spkSpan?.(epoch));
   const windowsOf = (k: ManifestKernel) => (k.kind === 'SPK' ? spk : plain);
+  const structures = policy.ckStructures?.() ?? null;
+  const kernels = structures ? manifest.kernels.filter((k) => ckKernelWanted(k, structures)) : manifest.kernels;
   const required = new Set<string>();
   let temporalBytes = 0;
-  for (const k of manifest.kernels) {
+  for (const k of kernels) {
     if (k.residency !== 'temporal' || overlaps(k, plain.required)) {
       required.add(k.name);
       if (k.residency === 'temporal') temporalBytes += k.bytes ?? 0;
@@ -299,7 +326,7 @@ export function planResidency(
   const wanted = new Set(required);
   const byDistance = (a: ManifestKernel, b: ManifestKernel) => distance(a, epoch) - distance(b, epoch) || a.order - b.order;
   const optional = (pick: (w: Windows) => KernelWindow, onlyResident: boolean) =>
-    manifest.kernels
+    kernels
       .filter((k) => k.residency === 'temporal' && !wanted.has(k.name) && overlaps(k, pick(windowsOf(k))) && (!onlyResident || resident.has(k.name)))
       .sort(byDistance);
   for (const k of [...optional((w) => w.required, false), ...optional((w) => w.prefetch, false), ...optional((w) => w.retain, true)]) {
@@ -322,12 +349,28 @@ export function planResidency(
  * does not reorder the rest. A new kernel is appended if it sorts after
  * everything still loaded; otherwise everything loaded after its position is
  * unloaded and furnished again behind it. Unloads are listed last-loaded first.
+ *
+ * Order only matters among kernels that can answer the same question. Give
+ * `groupOf` to keep it within each group: SPICE searches SPKs, CKs and the
+ * text pool apart, so a new SPK need not displace the CKs furnished after it.
  */
 export function reconcileOps(
   loaded: readonly string[],
   target: readonly string[],
   orderOf: (name: string) => number,
+  groupOf?: (name: string) => string,
 ): { unload: string[]; furnish: string[] } {
+  if (groupOf) {
+    const groups = new Set([...loaded, ...target].map(groupOf));
+    const parts = [...groups].map((g) => {
+      const own = (names: readonly string[]) => names.filter((n) => groupOf(n) === g);
+      return reconcileOps(own(loaded), own(target), orderOf);
+    });
+    return {
+      unload: parts.flatMap((p) => p.unload).sort((a, b) => orderOf(b) - orderOf(a)),
+      furnish: parts.flatMap((p) => p.furnish).sort((a, b) => orderOf(a) - orderOf(b)),
+    };
+  }
   const want = new Set(target);
   const have = new Set(loaded);
   const kept = loaded.filter((n) => want.has(n));
@@ -419,6 +462,12 @@ export class KernelResidency {
 
   private orderOf = (name: string): number => this.byName.get(name)!.order;
 
+  /** Kernels whose furnish order decides which one answers: see {@link reconcileOps}. */
+  private groupOf = (name: string): string => {
+    const { kind } = this.byName.get(name)!;
+    return kind === 'SPK' || kind === 'CK' || kind === 'DSK' ? kind : 'pool';
+  };
+
   /** Bumped whenever the loaded list changes, so callers can memoise against it. */
   get revision(): number {
     return this.rev;
@@ -427,7 +476,7 @@ export class KernelResidency {
   /** Times a commit hit an unexpected pool error and the pool was reset. */
   resets = 0;
 
-  /** Furnish order of the instance right now. Always a subsequence of canonical order. */
+  /** What the instance holds, in canonical order. It was furnished in that order within each kind. */
   get loaded(): readonly string[] {
     return this.loadedList;
   }
@@ -538,7 +587,7 @@ export class KernelResidency {
     const next = preserveResident.length
       ? [...new Set([...wanted, ...preserveResident.filter(n => loaded.has(n))])].sort((a, b) => this.orderOf(a) - this.orderOf(b))
       : wanted;
-    const ops = reconcileOps(this.loadedList, next, this.orderOf);
+    const ops = reconcileOps(this.loadedList, next, this.orderOf, this.groupOf);
     // Displaced resident kernels: take their bytes back from the pool before
     // anything is unloaded, rather than fetching them again.
     if (this.opts.pool.bytesOf) {
@@ -653,10 +702,14 @@ export class KernelResidency {
    * `positions`, attitude kernels (CKs) are left out: positions (and the
    * trails, frames and text kernels they need) can be shown while pointing is
    * still on its way, and the scene shows attitude as unavailable until then.
+   * With `structures`, only the CKs carrying those structures count (one
+   * consumer's attitude, whether or not the scene plans others).
    */
-  readiness(epoch: number, opts: { positions?: boolean } = {}): EpochReadiness {
+  readiness(epoch: number, opts: { positions?: boolean; structures?: ReadonlySet<number> | null } = {}): EpochReadiness {
     if (this.brokenBy) return { status: 'failed', failed: ['(kernel pool)'] };
-    const all = this.requiredAt(epoch);
+    const all = opts.structures
+      ? planResidency(this.manifest, epoch, 0, new Set(), { ...this.policy, temporalByteBudget: 0, ckStructures: () => opts.structures! }).required
+      : this.requiredAt(epoch);
     const need = opts.positions ? all.filter((n) => this.byName.get(n)?.kind !== 'CK') : all;
     const failed = need.filter((n) => this.failed.has(n));
     if (failed.length) return { status: 'failed', failed };

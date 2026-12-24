@@ -13,16 +13,100 @@ EUROPAM Frames Kernel
 Version and Date
 ========================================================================
 
+   Version 1.7 -- May 6, 2026 -- Multiple Authors
+
+      Note that multiple updates were done by multiple teams for this
+      release, descriptions of the changes from each individual are marked
+      with the date of the updates and the name of the author below.
+
+      April 13, 2026 -- Marty Brennan, MP
+      -----------------------------------
+
+      Added EIS NAC Field of Regard (FOR) sensor view name/ID mapping
+            EUROPAM_EIS_NAC_FOR        -159106
+
+      March 19, 2026 -- Matt Barnes, NAIF
+      -----------------------------------
+
+      Updated the following frames from their preliminary definitions to
+      the alignments given in [15]:
+
+         EUROPAM_ECM_MECH/-159400
+         EUROPAM_ECM_FG1_MECH/-159401
+         EUROPAM_ECM_FG2_MECH/-159403
+         EUROPAM_ECM_FG3_MECH/-159405
+
+      Added frame EUROPAM_ECM_MOUNT/-159406 per [15].
+
+      Performed merging of updates from all teams, verification of updates,
+      and formatting/cleanup of the final file.
+
+      March 19, 2026 -- Brett Smith, GNC
+      ----------------------------------
+
+      Adjusted the Star Tracker 2 (ST2) frame definition to reflect the
+      as-installed state, which was rotated 199 deg about the ST2
+      boresight, per [14].
+
+      July 24, 2025 --- Thomas Greathouse, SwRI
+      -----------------------------------------
+
+      Updates to the mounting definition and angles for the UVS
+      instrument. I have made the first update to get the instrument
+      ILS defs to match the documentation [15].
+
+      Updated EUROPAM_UVS_MECH rotations to match in flight data
+      (Rho Leo raster).
+
+      Updated EUROPAM_UVS_AP rotations to match in flight data
+      (Rho Leo Raster).
+
+      Updated EUROPAM_UVS_SP rotations to match in flight data
+      (Sun Raster).
+
+      Removed definition of EUROPAM_UVS_Rad as a place holder.  After
+      installation of UVS on the spacecraft thermal modeling made it
+      apparent a radiator region wasn't need and so the area defined
+      for the UVS radiator was covered with the rest of the instrument
+      by MLI.
+
+      July 31, 2024 -- Saadat Anwar, ASU
+      ----------------------------------
+
+      Added EUROPAM_ETHEMIS_RAD_KOZ/-159204 radiator average frame,
+      EUROPAM_ETHEMIS_KOZ/-159205 performance keepout zone frame,
+      EUROPAM_ETHEMIS_DKOZ/-159206 damage keepout zone frame and their
+      name/ID mappings per [15] for frames:
+
+            EUROPAM_ETHEMIS_RAD_KOZ    -159204  -> added
+            EUROPAM_ETHEMIS_KOZ        -159205  -> added
+            EUROPAM_ETHEMIS_DKOZ       -159206  -> added
+
+      Updated definitions of EUROPAM_ETHEMIS_RAD1 and EUROPAM_ETHEMIS_RAD2
+      angles
+
+            EUROPAM_ETHEMIS_RAD1 angle changed from 111.16 to 109.68
+            EUROPAM_ETHEMIS_RAD2 angle changed from 103.90 to 103.62
+
+      June 2, 2024 -- Andres Rivera
+      -----------------------------
+
+      Defined 2 new frames relative to the HGA mechanical frame (EUROPAM_HGA)
+      after in-flight boresight calibration:
+
+        -159371 -> EUROPAM_HGA_X
+        -159372 -> EUROPAM_HGA_KA
+
    Version 1.6 -- December 8, 2020 -- Eric Ferguson
 
       Removed references to MASPEX radiator frame and object
-      as no operational constraints are derived from its 
+      as no operational constraints are derived from its
       position
 
    Version 1.5 -- June 24, 2020 -- Eric Ferguson
 
-      Renamed UVS AP KOZ object and added another 
- 
+      Renamed UVS AP KOZ object and added another
+
             EUROPAM_UVS_AP_KOZ         -159320  -> EUROPAM_UVS_AP_KOZ_10
             EUROPAM_UVS_AP_KOZ_20      -159321  -> added
 
@@ -43,14 +127,14 @@ Version and Date
 
       and as follows for name-ID mappings:
 
-            EUROPAM_ICEMAG             -159400  ->  EUROPAM_ECM     
+            EUROPAM_ICEMAG             -159400  ->  EUROPAM_ECM
             EUROPAM_ICEMAG_SVH1        -159402  ->  EUROPAM_ECM_FG1
             EUROPAM_ICEMAG_SVH2        -159404  ->  EUROPAM_ECM_FG2
             EUROPAM_ICEMAG_FG1         -159406  ->  EUROPAM_ECM_FG3
             EUROPAM_ICEMAG_FG2         -159408  ->     deleted
 
-      Renamed UVS AP KOZ object as follows 
- 
+      Renamed UVS AP KOZ object as follows
+
             EUROPAM_UVS_KOZ            -159320  -> EUROPAM_UVS_AP_KOZ
 
       Added name-ID mapping for UVS SP KOZ
@@ -96,7 +180,7 @@ Version and Date
 
    Version 0.8 -- May 15, 2019 -- Boris Semenov
 
-      Added the JUPITER_MEQUD and JUPITER_SUN_ORB frames; 'as is' 
+      Added the JUPITER_MEQUD and JUPITER_SUN_ORB frames; 'as is'
       from [7]
 
    Version 0.7 -- April 1, 2019 -- Boris Semenov
@@ -107,7 +191,7 @@ Version and Date
                                                      Boris Semenov
 
       Added LGA-Z (Wissler, January 14, 2019)
- 
+
       Updated EUROPAM_ST1 and EUROPAM_ST2 based on [6]. (Semenov, March
       20, 2019)
 
@@ -163,15 +247,15 @@ Version and Date
       Redefined EUROPAM_EIS_WAC_RAD to be w.r.t. EUROPAM_EIS_WAC_MECH,
       consistent with [4]. This kept its +Z pointed in the same
       direction but rotated the frame by 180 degrees about it.
- 
+
       Redefined EUROPAM_MASPEX_MECH to be consistent with [4]. This
       kept its +Z pointed in the same direction but rotated the frame
       by +90 degrees about it.
- 
+
       Redefined EUROPAM_MASPEX_RAD for updated rotation of
       EUROPAM_MASPEX_MECH. This did not change its orientation w.r.t.
       the spacecraft frame.
- 
+
       Redefined EUROPAM_SUDA to be consistent with [4]. This kept its +Z
       pointed in the same direction but rotated the frame by 180
       degrees about it.
@@ -257,7 +341,7 @@ Version and Date
 
       Pre-release. Frame layout of proposed instruments and solar
       arrays with some descriptions and diagrams not implemented.
- 
+
 
 References
 ========================================================================
@@ -286,11 +370,19 @@ References
   10. APGEN Jira AP-778 (Add New SRU KOZ to SPICE Kernels for +/- 45
       deg for Inner Cruise)
 
-  11. Europa_Telecom_FDD_D-56166_Baseline_Draft-Rev-_4-12-18-1.doc; 
+  11. Europa_Telecom_FDD_D-56166_Baseline_Draft-Rev-_4-12-18-1.doc;
       Figure 3-2
 
   12. C. Cochrane et al, ``Optimal Spacing of 3 Sensors on 8.5m Boom'',
       9 Bay Spacing option, 03/01/2020
+
+  13. H. Bowles, ``E-THEMIS Keepout Zone Definitions (Supplement to JPL
+      MICD#10414235, rev F)'', E-THEMIS Memo #412147, 04/29/2026
+
+  14. ECR-18479 Update ST2 frame by rotation about st2 z-axis
+      ''ECR-18479_-X_SRU_ROTATION_V03'' 03/02/2020
+
+  15. Europa_D-55714_3PCS-V1_RevC_2022-08-04_Signed.pdf, August 2022
 
 
 Contact Information
@@ -313,12 +405,12 @@ Implementation Notes
       furnsh_c    ( 'frame_kernel_name' )
 
    This file was created and may be updated with a text editor or word
-   processor.      
+   processor.
 
 
 EUROPAM Frames Summary
 ========================================================================
-      
+
    The following EUROPAM frames are defined in this kernel file:
 
            Name                      Relative to            Type    NAIF ID
@@ -334,8 +426,8 @@ EUROPAM Frames Summary
       IAU_EUROPA                 J2000                      PCK     10024  (1)
       IAU_GANYMEDE               J2000                      PCK     10025  (1)
       IAU_CALLISTO               J2000                      PCK     10026  (1)
-   
-   EUROPAM Body and Structures frames: 
+
+   EUROPAM Body and Structures frames:
    ---------------------------------------
       EUROPAM_SPACECRAFT         J2000                      CK      -159000
       EUROPAM_SA_BASE            EUROPAM_SPACECRAFT         FIXED   -159010
@@ -350,13 +442,15 @@ EUROPAM Frames Summary
       EUROPAM_LGA-Z              EUROPAM_SPACECRAFT         FIXED   -159052
       EUROPAM_MGA                EUROPAM_SPACECRAFT         FIXED   -159060
       EUROPAM_HGA                EUROPAM_SPACECRAFT         FIXED   -159070
+      EUROPAM_HGA_X              EUROPAM_HGA                FIXED   -159071
+      EUROPAM_HGA_KA             EUROPAM_HGA                FIXED   -159072
       EUROPAM_FBA1               EUROPAM_SPACECRAFT         FIXED   -159081
       EUROPAM_FBA2               EUROPAM_SPACECRAFT         FIXED   -159082
       EUROPAM_FBA3               EUROPAM_SPACECRAFT         FIXED   -159083
       EUROPAM_RADIATOR           EUROPAM_SPACECRAFT         FIXED   -159090
 
    EIS frames:
-   ----------------------------------------     
+   ----------------------------------------
       EUROPAM_EIS_NAC_BASE       EUROPAM_SPACECRAFT         FIXED   -159100
       EUROPAM_EIS_NAC_CTG        EUROPAM_EIS_NAC_BASE       CK      -159101
       EUROPAM_EIS_NAC_ATG        EUROPAM_EIS_NAC_CTG        CK      -159102
@@ -365,36 +459,39 @@ EUROPAM Frames Summary
       EUROPAM_EIS_WAC            EUROPAM_EIS_WAC_MECH       FIXED   -159104
       EUROPAM_EIS_WAC_RAD        EUROPAM_SPACECRAFT         FIXED   -159111
 
-      
+
    E-THEMIS frames:
    ----------------
       EUROPAM_ETHEMIS_MECH       EUROPAM_SPACECRAFT         FIXED   -159201
       EUROPAM_ETHEMIS            EUROPAM_ETHEMIS_MECH       FIXED   -159200
       EUROPAM_ETHEMIS_RAD1       EUROPAM_ETHEMIS_MECH       FIXED   -159202
       EUROPAM_ETHEMIS_RAD2       EUROPAM_ETHEMIS_MECH       FIXED   -159203
-      
+      EUROPAM_ETHEMIS_RAD_KOZ    EUROPAM_ETHEMIS_MECH       FIXED   -159204
+      EUROPAM_ETHEMIS_KOZ        EUROPAM_ETHEMIS            FIXED   -159205
+      EUROPAM_ETHEMIS_DKOZ       EUROPAM_ETHEMIS            FIXED   -159206
+
    UVS frames:
    ----------------------------------------
       EUROPAM_UVS_MECH           EUROPAM_SPACECRAFT         FIXED   -159302
       EUROPAM_UVS_AP             EUROPAM_UVS_MECH           FIXED   -159300
-      EUROPAM_UVS_SP             EUROPAM_UVS_AP             FIXED   -159301
-      EUROPAM_UVS_RAD            EUROPAM_UVS_MECH           FIXED   -159310
-         
+      EUROPAM_UVS_SP             EUROPAM_UVS_MECH           FIXED   -159301
+
    ECM frames:
    ----------------------------------------
-      EUROPAM_ECM_MECH           EUROPAM_SPACECRAFT         FIXED   -159400
+      EUROPAM_ECM_MOUNT          EUROPAM_SPACECRAFT         FIXED   -159407
+      EUROPAM_ECM_MECH           EUROPAM_ECM_MOUNT          FIXED   -159400
       EUROPAM_ECM_FG1_MECH       EUROPAM_ECM_MECH           FIXED   -159401
       EUROPAM_ECM_FG1            EUROPAM_ECM_FG1_MECH       FIXED   -159402
       EUROPAM_ECM_FG2_MECH       EUROPAM_ECM_MECH           FIXED   -159403
       EUROPAM_ECM_FG2            EUROPAM_ECM_FG2_MECH       FIXED   -159404
       EUROPAM_ECM_FG3_MECH       EUROPAM_ECM_MECH           FIXED   -159405
       EUROPAM_ECM_FG3            EUROPAM_ECM_FG3_MECH       FIXED   -159406
-      
+
    MASPEX frames:
    ----------------------------------------
       EUROPAM_MASPEX_MECH        EUROPAM_SPACECRAFT         FIXED   -159502
       EUROPAM_MASPEX             EUROPAM_MASPEX_MECH        FIXED   -159500
-      
+
    MISE frames:
    ----------------------------------------
       EUROPAM_MISE_MECH          EUROPAM_SPACECRAFT         FIXED   -159602
@@ -402,7 +499,7 @@ EUROPAM Frames Summary
       EUROPAM_MISE               EUROPAM_MISE_BASE          CK      -159601
       EUROPAM_MISE_RAD1          EUROPAM_MISE_MECH          FIXED   -159610
       EUROPAM_MISE_RAD2          EUROPAM_MISE_MECH          FIXED   -159611
-      
+
    PIMS frames:
    ----------------------------------------
       EUROPAM_PIMS_UPPER_MECH    EUROPAM_SPACECRAFT         FIXED   -159704
@@ -413,8 +510,8 @@ EUROPAM Frames Summary
       EUROPAM_PIMS_LOWER         EUROPAM_PIMS_LOWER_MECH    FIXED   -159707
       EUROPAM_PIMS_ANTI_RAM      EUROPAM_PIMS_LOWER         FIXED   -159701
       EUROPAM_PIMS_NADIR         EUROPAM_PIMS_LOWER         FIXED   -159702
-      
-      
+
+
    REASON frames:
    ----------------------------------------
       EUROPAM_REASON             EUROPAM_SPACECRAFT         FIXED   -159800
@@ -424,11 +521,11 @@ EUROPAM Frames Summary
       EUROPAM_REASON_VHF-X_I     EUROPAM_SA-X               FIXED   -159804
       EUROPAM_REASON_VHF-X_O     EUROPAM_SA-X               FIXED   -159805
       EUROPAM_REASON_HF-X        EUROPAM_SA-X               FIXED   -159806
-      
+
    SUDA frames:
    ----------------------------------------
       EUROPAM_SUDA               EUROPAM_SPACECRAFT         FIXED   -159150
-         
+
    (1) These IAU_* frames are built into the Toolkit starting with the
        Toolkit version N0054 (June 2010).
 
@@ -551,7 +648,7 @@ Jupiter Orbital Frame (JUPITER_SUN_ORB)
    This frame is defined as a two-vector frame using two different
    types of specifications for the primary and secondary vectors.
 
-   The primary vector is defined as an 'observer-target position' 
+   The primary vector is defined as an 'observer-target position'
    vector and the secondary vector is defined as an 'observer-target
    velocity' vector, therefore, the ephemeris data required to compute
    the Jupiter-Sun state vector in the J2000 reference frame must be
@@ -637,7 +734,7 @@ EUROPAM Spacecraft and Spacecraft Structures Frame Tree
                                   | | |                      |<-fixed
                            fixed->| | |                      |
                                   | | |                      |
-        "EUROPAM_RADIATOR"        | | |      "EUROPAM_LGA+Y" | "EUROPAM_LGA-Y" 
+        "EUROPAM_RADIATOR"        | | |      "EUROPAM_LGA+Y" | "EUROPAM_LGA-Y"
         ------------------        | | |      --------------- | ---------------
               ^                   | | |              ^       |       ^
               |                   | | |              |       |       |
@@ -658,18 +755,18 @@ EUROPAM Spacecraft and Spacecraft Structures Frame Tree
           V           V           | | . | | |        V               V
     "EUROPAM_SA+X" "EUROPAM_SA-X" | | . | | |    EUROPAM_MGA"   "EUROPAM_HGA"
     -------------  -------------  | | . | | |    ------------   -------------
-                                  | | . | | |
-                           fixed->| | . | | |<-fixed
-                                  | | . | | |
-                                  V | . | | V
-                     "EUROPAM_ST1"  | . | | "EUROPAM_FBA1"
-                     -------------  | . | | --------------
-                                    | . | |
-                             fixed->| . | |<-fixed
-                                    | . | |
-                                    V . | V
-                        "EUROPAM_ST2" . | "EUROPAM_FBA2"
-                        ------------- . | --------------
+                                  | | . | | |                     |        |
+                           fixed->| | . | | |<-fixed              |        |
+                                  | | . | | |                     |        |
+                                  V | . | | V                     |        |
+                     "EUROPAM_ST1"  | . | | "EUROPAM_FBA1"        |        |
+                     -------------  | . | | --------------        |        |
+                                    | . | |                       V        |
+                             fixed->| . | |<-fixed      "EUROPAM_HGA_X"    |
+                                    | . | |             ---------------    |
+                                    V . | V                                V
+                        "EUROPAM_ST2" . | "EUROPAM_FBA2"       "EUROPAM_HGA_KA"
+                        ------------- . | --------------       ----------------
                                       . |
                                       . |<-fixed
                                       . |
@@ -692,13 +789,13 @@ EUROPAM Spacecraft Frame
          Spacecraft and Launch Vehicle. The origin is at the center of
          the circle of the Spacecraft to Launch Vehicle Separation
          Interface. (TBR unique specification)
- 
+
       -  XSC = The X-axis completes the right-handed frame, nominally
          parallel to the long axis of the solar arrays
- 
+
       -  YSC = The Y-axis emanates from the origin and is pointed
          towards the direction of nadir pointed instruments
- 
+
       -  ZSC = The Z-axis is normal to the X and Y axes directed from
          the LVA toward the spacecraft body and is nominally parallel
          to the launch vehicle centerline.
@@ -712,22 +809,22 @@ EUROPAM Spacecraft Frame
                                       |
 
                                          MASPEX
-                              . SUDA      .-.    ..  UVS  
-               PIMS/UPPER     | .-.       | | .-'|/  
+                              . SUDA      .-.    ..  UVS
+               PIMS/UPPER     | .-.       | | .-'|/
                      .--.     |--------------'  ||==  EIS WAC
-                     `--.`-.  |               .-||= 
+                     `--.`-.  |               .-||=
                       -- `. `-|          MISE | ||  E-THEMIS
                      .| \  `. |       ..      `-|||
               HGA   / |  \   `|       ||        |||----.
                    /  |   \   |       ||      .-|||    | EIS NAC
                   /   |    \  `-------||-----'  |||----'
-                 /    |     \   |     ||    |   ||| 
+                 /    |     \   |     ||    |   |||
                 /     |      \  |     ||    |   `'
-               /      |       `-|     ||    |    
-              .       |       | |     ||    |    
-              |       |       | |     ||    |    
-              `       |       | |     ||    |    
-               \`     |       .-|     ||    |    .. 
+               /      |       `-|     ||    |
+              .       |       | |     ||    |
+              |       |       | |     ||    |
+              `       |       | |     ||    |
+               \`     |       .-|     ||    |    ..
                 \     |      /  |     ||    |`..'||            Nadir @CA
                  \    |     /   |     o     |    ||              ----->
                   \   |    /    |     ||    |    ||
@@ -737,10 +834,10 @@ EUROPAM Spacecraft Frame
                       --        |     |     |    ||
                                 |      +Zsc |.''.||
                                 |     ^     |    `'
-                                |     ||    |    
-                            .===|     ||    |    
-    REASON/HF (x2, on SAs) //   |     ||    |                  
-     ==================== //=.------- ||-------.====================== 
+                                |     ||    |
+                            .===|     ||    |
+    REASON/HF (x2, on SAs) //   |     ||    |
+     ==================== //=.------- ||-------.======================
                     ..--''   |        |.       |--' PIMS/LOWER
               ..--''         `------- o--------->
         ..--''                    +Xsc |       +Ysc
@@ -759,7 +856,7 @@ EUROPAM Spacecraft Frame
                                       |
 
                               .-----------------.
-                              |        .-----.  | Instrument 
+                              |        .-----.  | Instrument
                               |        |     |  |    Deck
                                        |     |  |
                              '       `  |   |   |
@@ -789,7 +886,7 @@ EUROPAM Spacecraft Frame
                  .    |      .------- | -------.      |    .
          ------------'       |        |        |      `-------------
                             <---------o  ------'
-                          +Xsc         +Ysc   
+                          +Xsc         +Ysc
                                                       +Ysc and Nadir @CA
                                                       are out of the page
 
@@ -800,7 +897,7 @@ EUROPAM Spacecraft Frame
                                       | Velocity @CA
                                       |
 
-                               Instrument Deck 
+                               Instrument Deck
 
                                    .-----.
      .--------------------------.  |-- --|  .--------------------------.
@@ -813,7 +910,7 @@ EUROPAM Spacecraft Frame
      | .     .     .     .     . / |  |  | \ .     .     .     .     . |
      `--------------------------'  /--|--\  `--------------------------'
         ==^==               <---------o --'   ==^==             ==^==
-                          +Xsc         +Ysc   
+                          +Xsc         +Ysc
 
                               Propulsion Module
                                                       +Ysc and Nadir @CA
@@ -821,7 +918,7 @@ EUROPAM Spacecraft Frame
 
       +Z view
       -------
-                                    .---.   
+                                    .---.
                                  .-`     `-. HGA
                                  `-.     .-'
                                    .-----.
@@ -843,7 +940,7 @@ EUROPAM Spacecraft Frame
                                                        are out of the page
 
    The EUROPAM_SPACECRAFT frame is defined below as a CK-based frame.
-   
+
    \begindata
 
       FRAME_EUROPAM_SPACECRAFT         = -159000
@@ -876,7 +973,7 @@ EUROPAM Solar Array Frames
 
       -  +Y axis is defined such that (X,Y,Z) is right handed;
 
-      -  the origin of the frame is located at the intersection of the 
+      -  the origin of the frame is located at the intersection of the
          array rotation axis and the spacecraft central axis.
 
       -  NOTE: this definition is different from the definition of the
@@ -898,7 +995,7 @@ EUROPAM Solar Array Frames
 
       -  +Y axis is defined such that (X,Y,Z) is right handed;
 
-      -  the origin of the frame is located at the center of the 
+      -  the origin of the frame is located at the center of the
          array shaft mounting hole pattern.
 
       -  NOTE: this definition is different from the definition of the
@@ -907,11 +1004,11 @@ EUROPAM Solar Array Frames
 
    These diagrams illustrate the EUROPAM_SA_BASE, EUROPAM_SA+X, and
    EUROPAM_SA-X frames for both arrays in zero position:
- 
+
       +Ysc view
       ---------
                                    +Ysa_base
-                                    
+
                            +Ysa+x ^   ^   ^ +Ysa-x
                                   |.--|--.|
      .--------------------------. ||--|--|| .--------------------------.
@@ -924,7 +1021,7 @@ EUROPAM Solar Array Frames
      | .     .     .     .     . / |  |  | \ .     .     .     .     . |
      `--------------------------'  /--|--\  `--------------------------'
         ==^==               <---------o --'   ==^==             ==^==
-                          +Xsc         +Ysc   
+                          +Xsc         +Ysc
 
                               Propulsion Module
                                                    +Ysc is out of the page.
@@ -936,10 +1033,10 @@ EUROPAM Solar Array Frames
                                    +Zsa_base
 
                            +Zsa+x ^   ^   ^ +Zsa-x
-                                  | .-|-. | 
-                                 .|`  |  `|. 
+                                  | .-|-. |
+                                 .|`  |  `|.
                                  `|.  |  .|' HGA
-                                  |.--|--.|  
+                                  |.--|--.|
                   +Xsa+x   +Xsa-x ||  |  ||
      --*-----*----      <---<---<-o---o---o--*-----*-----*-----*-----*--
                           +Xsc     |  |+Zsc
@@ -956,7 +1053,7 @@ EUROPAM Solar Array Frames
    The sets of keywords below define the solar array frames.
 
    \begindata
-   
+
       FRAME_EUROPAM_SA_BASE            = -159010
       FRAME_-159010_NAME               = 'EUROPAM_SA_BASE'
       FRAME_-159010_CLASS              = 4
@@ -986,7 +1083,7 @@ EUROPAM Solar Array Frames
 
 
    \begintext
-   
+
 
 EUROPAM Digital Sun Sensor Frames
 ---------------------------------
@@ -995,11 +1092,11 @@ EUROPAM Digital Sun Sensor Frames
    EUROPAM_DSS-Y -- are defined as follows:
 
       -  +Z axis is co-aligned with the sensor boresight;
- 
+
       -  +X axis is along the s/c +X axis;
- 
+
       -  +Y axis is defined such that (X,Y,Z) is right handed;
- 
+
       -  the origin of the frame is located at the sensor's center.
 
    This diagram illustrates the digital sun sensor frames (based on
@@ -1008,39 +1105,39 @@ EUROPAM Digital Sun Sensor Frames
       +Xsc view
       ---------
                          ^ +Ydss-y
-       +Zdss-y <        /                  
-                `.     /      .           .-.    ..     
-           25 deg `.  /       | .-.       | | .-'|/  
-               ---- `o--.     |--------------'  ||==   
-                     `--.`-.  |               .-||= 
-                      -- `. `-|               | ||   
+       +Zdss-y <        /
+                `.     /      .           .-.    ..
+           25 deg `.  /       | .-.       | | .-'|/
+               ---- `o--.     |--------------'  ||==
+                     `--.`-.  |               .-||=
+                      -- `. `-|               | ||
                      .| \  `. |       ..      `-|||
               HGA   / |  \   `|       ||        |||----.
-                   /  |   \   |       ||      .-|||    | 
+                   /  |   \   |       ||      .-|||    |
                   /   |    \  `-------||-----'  |||----'
-                 /    |     \   |     ||    |   ||| 
+                 /    |     \   |     ||    |   |||
                 /     |      \  |     ||    |   `'
-               /      |       `-|     ||    |    
-              .       |       | |     ||    |    
-              |       |       | |     ||    |    
-              `       |       | |     ||    |    
-               \`     |       .-|     ||    |    .. 
-                \     |      /  |     ||    |`..'||            
-                 \    |     /   |     o     |    ||              
+               /      |       `-|     ||    |
+              .       |       | |     ||    |
+              |       |       | |     ||    |
+              `       |       | |     ||    |
+               \`     |       .-|     ||    |    ..
+                \     |      /  |     ||    |`..'||
+                 \    |     /   |     o     |    ||
                   \   |    /    |     ||    |    ||
-                   \  |   /     |     ||    |    ||  
+                   \  |   /     |     ||    |    ||
                     \ |  /      |     ||    |    ||
                      \| /       |     ||    |    ||
                       --        |     |     |    ||
                                 |      +Zsc |.''.||
                                 |     ^     |    `'
-                                |     ||    |    
-                            .===|     ||    |    
-                           //   |     ||    |                  
-     ==================== //=.------- ||-------.====================== 
+                                |     ||    |
+                            .===|     ||    |
+                           //   |     ||    |
+     ==================== //=.------- ||-------.======================
                     ..--''   |        |.       |--o.-------
               ..--''         `------- o--------->/  `-.  8.5 deg
-        ..--''                    +Xsc |    +Ysc/      `> 
+        ..--''                    +Xsc |    +Ysc/      `>
      -''                               |       /         +Zdss+y
                                       .|      v
                                       ||       +Xdss+y
@@ -1075,7 +1172,7 @@ EUROPAM Digital Sun Sensor Frames
       TKFRAME_-159022_ANGLES           = ( 0.0, -65.0, 0.0 )
       TKFRAME_-159022_AXES             = ( 3, 1, 2 )
       TKFRAME_-159022_UNITS            = 'DEGREES'
-      
+
    \begintext
 
 
@@ -1086,11 +1183,11 @@ EUROPAM Star Tracker Frames
    are defined as follows:
 
       -  +Z axis is co-aligned with the tracker boresight;
- 
+
       -  +X axis is along the tracker CCD rows (TBD);
- 
+
       -  +Y axis is defined such that (X,Y,Z) is right handed;
- 
+
       -  the origin of the frame is located at the tracker CCD central
          pixel.
 
@@ -1099,13 +1196,13 @@ EUROPAM Star Tracker Frames
       +Ysc view
       ---------
                              +Zst1                 +Zst2
-                                  ^                ^ 
-                                   \ +Xst1  +Xst2 /  
-                                    \    .><.    /  .> 
+                                  ^                ^
+                                   \ +Xst1  +Xst2 /
+                                    \    .><.    /  .>
                                      \ .'    `. /.-'  +Yst2
                                       *.       *'
                               .-------- `>  ----.
-                              |                 | Instrument 
+                              |                 | Instrument
                               |        +Yst1    |    Deck
                                                 |
                              '       `  |   |   |
@@ -1135,11 +1232,11 @@ EUROPAM Star Tracker Frames
                  .    |      .------- | -------.      |    .
          ------------'       |        |        |      `-------------
                             <---------o  ------'
-                          +Xsc         +Ysc   
+                          +Xsc         +Ysc
                                                   +Zst1 and +Zst2 are approx.
                                                     30 deg below the page.
 
-                                                     +Xst1, +Xst2 and +Yst2 
+                                                     +Xst1, +Xst2 and +Yst2
                                                        are above the page.
 
                                                     +Yst1 is below the page.
@@ -1147,45 +1244,7 @@ EUROPAM Star Tracker Frames
                                                     +Ysc is out of the page.
 
 
-   The following star tracker frame DCMs were provided in [4] (for the
-   ``40/37'' design) and used in the FK versions 0.1-0.5:
-
-      ST1:
-                     X st1               Y st1               Z st1
-        X sc   0.858177539300657  -0.000000000000000   0.513353008211572 
-        Y sc   0.365966692835327   0.701270986557205  -0.611790309786170 
-        Z sc  -0.359999570520638   0.712894805292537   0.601815009626606  
-
-      ST2:
-                     X st2               Y st2               Z st2
-        X sc   0.858177539300657  -0.000000000000000  -0.513353008211572 
-        Y sc  -0.365966692835327   0.701270986557205  -0.611790309786170 
-        Z sc   0.359999570520638   0.712894805292537   0.601815009626606
-
-   According to [6] the GNC and Mechanical are leaning toward the
-   ``50/46'' star tracker design going forward, where ``50'' is the
-   rotation about the s/c +Z axis off the s/c -Y and ``46'' is the
-   elevation off the s/c XY plane. This design places ST1 boresight at
-   AZ = -40 deg and EL = +46 deg and ST2 boresight at AZ = -140 deg and
-   EL = +46 deg in the s/c frame. Assuming these boresight directions
-   and constraining the +Y axes of the tracker frames to be parallel to
-   the s/c YZ plane, we get the following star tracker frame DCMs that 
-   were used in the FK versions 0.6-0.9:
-
-      ST1:
-                     X st1               Y st1               Z st1
-        X sc   0.846656889335853  -0.000000000000000   0.532139184556199
-        Y sc   0.280644517884015   0.849623748887139  -0.446517793496085
-        Z sc  -0.452118088912383   0.527389310971472   0.719339800338651
-
-
-      ST2:
-                     X st2               Y st2               Z st2
-        X sc   0.846656889335853   0.000000000000000  -0.532139184556199
-        Y sc  -0.280644517884015   0.849623748887139  -0.446517793496086
-        Z sc   0.452118088912383   0.527389310971472   0.719339800338651
-
-   According to [9] the star tracker frame DCMs for the new approved 
+   According to [9] the star tracker frame DCMs for the prelaunch initial
    56/52 configuration are:
 
       ST1:
@@ -1198,12 +1257,30 @@ EUROPAM Star Tracker Frames
                      X st2               Y st2               Z st2
         X sc   0.740468400000     -0.437254798080     -0.510406495020
         Y sc   0.289994693626      0.892960702174     -0.344273527942
-        Z sc   0.606308194132      0.106908493250      0.788010753607 
+        Z sc   0.606308194132      0.106908493250      0.788010753607
 
+   According to [14] the -X star tracker (ST2) was rotated to accommodate
+   assembly access. This is still a 56/52 configuration but was rotated about
+   the st2 z-axis.
+
+      ST2:
+                     X st2               Y st2                   Z st2
+        X sc  -0.557770389208790     0.654505464273370    -0.510406495019690
+        Y sc  -0.564914937453890    -0.749897893982560    -0.344273527942470
+        Z sc  -0.608081660933260     0.096310673535290     0.788010753606670
+
+   According to In flight calibration on date parameters updated to spacecraft
+   parameters on 2025-021T18:43:33 a new alignment of ST2 is computed as
+
+      ST2:
+                     X st2               Y st2                   Z st2
+        X sc  -0.557305218617476     0.654318770792237    -0.511153440261008
+        Y sc  -0.565662231286643    -0.749854155797414    -0.343139891486205
+        Z sc  -0.607813403436897     0.0979065433067895    0.788021050086971
 
    The transposes of these matrices were incorporated into the frame
    definitions below.
- 
+
    The star tracker frames are defined below as fixed-offset frames.
 
    \begindata
@@ -1215,7 +1292,7 @@ EUROPAM Star Tracker Frames
       FRAME_-159030_CENTER             = -159
       TKFRAME_-159030_SPEC             = 'MATRIX'
       TKFRAME_-159030_RELATIVE         = 'EUROPAM_SPACECRAFT'
-      TKFRAME_-159030_MATRIX           = ( 
+      TKFRAME_-159030_MATRIX           = (
 
               -0.80514752004       0.13052802395       0.57853254527
               -0.30203092691      -0.92975167272      -0.21056862603
@@ -1230,17 +1307,17 @@ EUROPAM Star Tracker Frames
       FRAME_-159031_CENTER             = -159
       TKFRAME_-159031_SPEC             = 'MATRIX'
       TKFRAME_-159031_RELATIVE         = 'EUROPAM_SPACECRAFT'
-      TKFRAME_-159031_MATRIX           = ( 
+      TKFRAME_-159031_MATRIX           = (
 
-               0.740468400000      0.289994693626      0.606308194132
-              -0.437254798080      0.892960702174      0.106908493250
-              -0.510406495020     -0.344273527942      0.788010753607
+        -0.557305218617476    -0.565662231286643    -0.607813403436897
+         0.654318770792237    -0.749854155797414     0.0979065433067895
+        -0.511153440261008    -0.343139891486205     0.788021050086971
 
                                          )
 
    \begintext
 
-   
+
 EUROPAM Low Gain Antenna Frames
 -------------------------------
 
@@ -1248,13 +1325,13 @@ EUROPAM Low Gain Antenna Frames
    and EUROPAM_LGA-Z -- are defined as follows:
 
       -  +Z axis is co-aligned with the antenna boresight;
- 
+
       -  +X axis is along the antenna pattern clock reference
          direction (TBD);
- 
+
       -  +Y axis is defined such that (X,Y,Z) is right handed;
- 
-      -  the origin of the frame is located at the center of the 
+
+      -  the origin of the frame is located at the center of the
          antenna's outer rim.
 
       -  NOTE: this definition is different from the definition of the
@@ -1266,36 +1343,36 @@ EUROPAM Low Gain Antenna Frames
       +Xsc view
       ---------
                      ^ +Ylga-y
-                     |                    
-                     |        .           .-.    ..     
-                     |        | .-.       | | .-'|/  
-               <-----o--.     |--------------'  ||==   
-         +Zlga-y     `--.`-.  |               .-||= 
-                      -- `. `-|               | ||   
+                     |
+                     |        .           .-.    ..
+                     |        | .-.       | | .-'|/
+               <-----o--.     |--------------'  ||==
+         +Zlga-y     `--.`-.  |               .-||=
+                      -- `. `-|               | ||
                      .| \  `. |       ..      `-|||
               HGA   / |  \   `|       ||        |||----.
-                   /  |   \   |       ||      .-|||    | 
+                   /  |   \   |       ||      .-|||    |
                   /   |    \  `-------||-----'  |||----'
-                 /    |     \   |     ||    |   ||| 
+                 /    |     \   |     ||    |   |||
                 /     |      \  |     ||    |   `'
-               /      |       `-|     ||    |    
-              .       |       | |     ||    |    
-              |       |       | |     ||    |    
-              `       |       | |     ||    |    
-               \`     |       .-|     ||    |    .. 
-                \     |      /  |     ||    |`..'||            
-                 \    |     /   |     o     |    ||              
+               /      |       `-|     ||    |
+              .       |       | |     ||    |
+              |       |       | |     ||    |
+              `       |       | |     ||    |
+               \`     |       .-|     ||    |    ..
+                \     |      /  |     ||    |`..'||
+                 \    |     /   |     o     |    ||
                   \   |    /    |     ||    |    ||
-                   \  |   /     |     ||    |    ||  
+                   \  |   /     |     ||    |    ||
                     \ |  /      |     ||    |    ||
                      \| /       |     ||    |    ||
                       --        |     |     |    ||
                                 |      +Zsc |.''.||
                                 |     ^     |    `'
-                                |     ||    |    
-                            .===|     ||    |    
-               +Ylga-z     //   |     ||    |                  
-     ============  <.  == //=.------- ||-------.====================== 
+                                |     ||    |
+                            .===|     ||    |
+               +Ylga-z     //   |     ||    |
+     ============  <.  == //=.------- ||-------.======================
                      `-.   / |        |.       |--o-----> +Zlga+y
               ..--''    `-o  `------- o---------> |
         ..--''           /        +Xsc |    +Ysc  |
@@ -1333,7 +1410,7 @@ EUROPAM Low Gain Antenna Frames
       TKFRAME_-159051_ANGLES           = ( 0.0, -90.0, 0.0 )
       TKFRAME_-159051_AXES             = ( 3, 1, 2 )
       TKFRAME_-159051_UNITS            = 'DEGREES'
-      
+
       FRAME_EUROPAM_LGA-Z              = -159052
       FRAME_-159052_NAME               = 'EUROPAM_LGA-Z'
       FRAME_-159052_CLASS              = 4
@@ -1344,7 +1421,7 @@ EUROPAM Low Gain Antenna Frames
       TKFRAME_-159052_ANGLES           = ( 195.0, 0.0, 0.0 )
       TKFRAME_-159052_AXES             = ( 1, 2, 3 )
       TKFRAME_-159052_UNITS            = 'DEGREES'
-      
+
    \begintext
 
 
@@ -1355,13 +1432,13 @@ EUROPAM Medium Gain Antenna Frame
    as follows:
 
       -  +Z axis is co-aligned with the antenna boresight;
- 
+
       -  +X axis is along the antenna pattern clock reference
          direction (TBD);
- 
+
       -  +Y axis is defined such that (X,Y,Z) is right handed;
- 
-      -  the origin of the frame is located at the center of the 
+
+      -  the origin of the frame is located at the center of the
          antenna's outer rim.
 
       -  NOTE: this definition is different from the definition of the
@@ -1373,44 +1450,44 @@ EUROPAM Medium Gain Antenna Frame
       +Xsc view
       ---------
                      ^ +Ymga
-                     |                    
-                     |        .           .-.    ..     
-                     |        | .-.       | | .-'|/  
-               <-----o--.     |--------------'  ||==   
-         +Zmga       `--.`-.  |               .-||= 
-                      -- `. `-|               | ||   
+                     |
+                     |        .           .-.    ..
+                     |        | .-.       | | .-'|/
+               <-----o--.     |--------------'  ||==
+         +Zmga       `--.`-.  |               .-||=
+                      -- `. `-|               | ||
                      .| \  `. |       ..      `-|||
               HGA   / |  \   `|       ||        |||----.
-                   /  |   \   |       ||      .-|||    | 
+                   /  |   \   |       ||      .-|||    |
                   /   |    \  `-------||-----'  |||----'
-                 /    |     \   |     ||    |   ||| 
+                 /    |     \   |     ||    |   |||
                 /     |      \  |     ||    |   `'
-               /      |       `-|     ||    |    
-              .       |       | |     ||    |    
-              |       |       | |     ||    |    
-              `       |       | |     ||    |    
-               \`     |       .-|     ||    |    .. 
-                \     |      /  |     ||    |`..'||            
-                 \    |     /   |     o     |    ||              
+               /      |       `-|     ||    |
+              .       |       | |     ||    |
+              |       |       | |     ||    |
+              `       |       | |     ||    |
+               \`     |       .-|     ||    |    ..
+                \     |      /  |     ||    |`..'||
+                 \    |     /   |     o     |    ||
                   \   |    /    |     ||    |    ||
-                   \  |   /     |     ||    |    ||  
+                   \  |   /     |     ||    |    ||
                     \ |  /      |     ||    |    ||
                      \| /       |     ||    |    ||
                       --        |     |     |    ||
                                 |      +Zsc |.''.||
                                 |     ^     |    `'
-                                |     ||    |    
-                            .===|     ||    |    
-                           //   |     ||    |                  
-     ==================== //=.------- ||-------.====================== 
+                                |     ||    |
+                            .===|     ||    |
+                           //   |     ||    |
+     ==================== //=.------- ||-------.======================
                     ..--''   |        |.       |--'
-              ..--''         `------- o--------->  
-        ..--''                    +Xsc |    +Ysc   
-     -''                               |           
-                                      .|           
-                                      ||           
+              ..--''         `------- o--------->
+        ..--''                    +Xsc |    +Ysc
+     -''                               |
+                                      .|
+                                      ||
                                       `'
-                                                +Xsc and +Xmga are 
+                                                +Xsc and +Xmga are
                                                  out of the page
 
    The medium gain antenna frame is defined below as a fixed-offset
@@ -1429,7 +1506,7 @@ EUROPAM Medium Gain Antenna Frame
       TKFRAME_-159060_ANGLES           = ( 0.0, -90.0, 0.0 )
       TKFRAME_-159060_AXES             = ( 3, 1, 2 )
       TKFRAME_-159060_UNITS            = 'DEGREES'
-      
+
    \begintext
 
 
@@ -1439,59 +1516,54 @@ EUROPAM High Gain Antenna Frame
    The EUROPAM high gain antenna frame -- EUROPAM_HGA -- is defined as
    follows:
 
-      -  +Z axis is co-aligned with the antenna boresight;
- 
-      -  +X axis is along the antenna pattern clock reference
-         direction (TBD);
- 
-      -  +Y axis is defined such that (X,Y,Z) is right handed;
- 
-      -  the origin of the frame is located at the antenna's focal 
-         point.
+      -  +Z axis is co-aligned with the antenna mechanical boresight;
 
-      -  NOTE: that this definition is different from the definition of
-         the HGA KA mechanical frame (KA_mech) provided in [4], which
-         has the -Y axis aligned with the antenna boresight.
+      -  +X axis is along the spacecraft's X axis
+
+      -  +Y axis is defined such that (X,Y,Z) is right handed;
+
+      -  the origin of the frame is located at the antenna's focal
+         point.
 
    This diagram illustrates the high gain antenna frame:
 
-                              .           .-.    ..     
-                              | .-.       | | .-'|/  
-                     .--.     |--------------'  ||==   
-                     `--.`-.  |               .-||= 
-                      -- `. `-|               | ||   
+                              .           .-.    ..
+                              | .-.       | | .-'|/
+                     .--.     |--------------'  ||==
+                     `--.`-.  |               .-||=
+                      -- `. `-|               | ||
                      .| \  `. |       ..      `-|||
               HGA   / |  \   `|       ||        |||----.
-                   /  |   \   |       ||      .-|||    | 
+                   /  |   \   |       ||      .-|||    |
                   /   |    \  `-------||-----'  |||----'
-                 /    ^ +Yhga   |     ||    |   ||| 
+                 /    ^ +Yhga   |     ||    |   |||
                 /     |         |     ||    |   `'
-               /      |       `-|     ||    |    
-                      |       | |     ||    |    
-                <-----o       | |     ||    |    
-            +Zhga             | |     ||    |    
-                      |       .-|     ||    |    .. 
-                \     |      /  |     ||    |`..'||            
-                 \    |     /   |     o     |    ||              
+               /      |       `-|     ||    |
+                      |       | |     ||    |
+                <-----o       | |     ||    |
+            +Zhga             | |     ||    |
+                      |       .-|     ||    |    ..
+                \     |      /  |     ||    |`..'||
+                 \    |     /   |     o     |    ||
                   \   |    /    |     ||    |    ||
-                   \  |   /     |     ||    |    ||  
+                   \  |   /     |     ||    |    ||
                     \ |  /      |     ||    |    ||
                      \| /       |     ||    |    ||
                       --        |     |     |    ||
                                 |      +Zsc |.''.||
                                 |     ^     |    `'
-                                |     ||    |    
-                            .===|     ||    |    
-                           //   |     ||    |                  
-     ==================== //=.------- ||-------.====================== 
+                                |     ||    |
+                            .===|     ||    |
+                           //   |     ||    |
+     ==================== //=.------- ||-------.======================
                     ..--''   |        |.       |--'
-              ..--''         `------- o--------->  
-        ..--''                    +Xsc |    +Ysc   
-     -''                               |           
-                                      .|           
-                                      ||           
+              ..--''         `------- o--------->
+        ..--''                    +Xsc |    +Ysc
+     -''                               |
+                                      .|
+                                      ||
                                       `'
-                                                +Xsc and +Xhga are 
+                                                +Xsc and +Xhga are
                                                  out of the page
 
    The high gain antenna frame is defined below as a fixed-offset frame.
@@ -1508,7 +1580,61 @@ EUROPAM High Gain Antenna Frame
       TKFRAME_-159070_ANGLES           = ( 0.0, -90.0, 0.0 )
       TKFRAME_-159070_AXES             = ( 3, 1, 2 )
       TKFRAME_-159070_UNITS            = 'DEGREES'
-      
+
+   \begintext
+
+
+EUROPAM High Gain Antenna Frame (X-band)
+-------------------------------
+
+   The EUROPAM high gain antenna frame -- EUROPAM_HGA_X -- is defined as
+   follows:
+
+      -  +Z axis is co-aligned with the X-band beam pattern boresight;
+      -  +X axis is along the spacecraft's X axis;
+      -  +Y axis is defined such that (X,Y,Z) is right handed;
+      -  the origin of the frame is the spacecraft origin
+
+   \begindata
+
+      FRAME_EUROPAM_HGA_X              = -159071
+      FRAME_-159071_NAME               = 'EUROPAM_HGA_X'
+      FRAME_-159071_CLASS              = 4
+      FRAME_-159071_CLASS_ID           = -159071
+      FRAME_-159071_CENTER             = -159
+      TKFRAME_-159071_SPEC             = 'ANGLES'
+      TKFRAME_-159071_RELATIVE         = 'EUROPAM_HGA'
+      TKFRAME_-159071_ANGLES           = ( 0.0, 0.010, -0.075 )
+      TKFRAME_-159071_AXES             = ( 3, 1, 2 )
+      TKFRAME_-159071_UNITS            = 'DEGREES'
+
+   \begintext
+
+
+EUROPAM High Gain Antenna Frame (Ka-band)
+-------------------------------
+
+   The EUROPAM high gain antenna Ka-band boresight frame -- EUROPAM_HGA_KA --
+   is defined as follows:
+
+      -  +Z axis is co-aligned with the Ka-band beam pattern boresight;
+      -  +X axis is along the spacecraft's X axis;
+      -  +Y axis is defined such that (X,Y,Z) is right handed;
+      -  the origin of the frame is the spacecraft origin
+
+   \begindata
+
+      FRAME_EUROPAM_HGA_KA             = -159072
+      FRAME_-159072_NAME               = 'EUROPAM_HGA_KA'
+      FRAME_-159072_CLASS              = 4
+      FRAME_-159072_CLASS_ID           = -159072
+      FRAME_-159072_CENTER             = -159
+      TKFRAME_-159072_SPEC             = 'ANGLES'
+      TKFRAME_-159072_RELATIVE         = 'EUROPAM_HGA'
+      TKFRAME_-159072_ANGLES           = ( 0.0, 0.010, -0.075 )
+      TKFRAME_-159072_AXES             = ( 3, 1, 2 )
+      TKFRAME_-159072_UNITS            = 'DEGREES'
+
    \begintext
 
 
@@ -1519,13 +1645,13 @@ EUROPAM Fanbeam Antenna Frames
    EUROPAM_FBA3 -- are defined as follows:
 
       -  +Z axis is co-aligned with the antenna boresight;
- 
-      -  +X axis is along the center-line of the antenna FOV wide 
+
+      -  +X axis is along the center-line of the antenna FOV wide
          dimension;
- 
+
       -  +Y axis is defined such that (X,Y,Z) is right handed;
- 
-      -  the origin of the frame is located at the antenna's outer 
+
+      -  the origin of the frame is located at the antenna's outer
          assembly center point.
 
       -  NOTE: this definition is different from the definitions of the
@@ -1538,44 +1664,44 @@ EUROPAM Fanbeam Antenna Frames
       ---------
 
           +Zfba1           +Yfba1
-                ^         ^                
-                 `.     .'    .           .-.    ..     
-                   `. .'      | .-.       | | .-'|/  
-                     o--.     |--------------'  ||==   
-                     `--.`-.  |               .-||= 
-                      -- `. `-|               | ||   
+                ^         ^
+                 `.     .'    .           .-.    ..
+                   `. .'      | .-.       | | .-'|/
+                     o--.     |--------------'  ||==
+                     `--.`-.  |               .-||=
+                      -- `. `-|               | ||
                      .| \  `. |       ..      `-|||
               HGA   / |  \   `|       ||        |||----.
-                   /  |   \   |       ||      .-|||    | 
+                   /  |   \   |       ||      .-|||    |
                   /   |    \  `-------||-----'  |||----'
-                 /    |     \   |     ||    |   ||| 
+                 /    |     \   |     ||    |   |||
                 /     |      \  |     ||    |   `'
-               /      |       `-|     ||    |    
-              .       |       | |     ||    |    
-              |       |       | |     ||    |    
-              `       |       | |     ||    |    
-               \`     |       .-|     ||    |    .. 
-                \     |      /  |     ||    |`..'||            
-                 \    |     /   |     o     |    ||              
+               /      |       `-|     ||    |
+              .       |       | |     ||    |
+              |       |       | |     ||    |
+              `       |       | |     ||    |
+               \`     |       .-|     ||    |    ..
+                \     |      /  |     ||    |`..'||
+                 \    |     /   |     o     |    ||
                   \   |    /    |     ||    |    ||
-                   \  |   /     |     ||    |    ||  
+                   \  |   /     |     ||    |    ||
                     \ |  /      |     ||    |    ||
                      \| /       |     ||    |    ||
                       --        |     |     |    ||
                                 |      +Zsc |.''.||
                                 |     ^     |    `'
-                                |     ||    |    
-               +Yfba2       .===|     ||    |    
-                     ^     //   |     ||    |                  
-     ===============  `.    =.------- ||-------.====================== 
+                                |     ||    |
+               +Yfba2       .===|     ||    |
+                     ^     //   |     ||    |
+     ===============  `.    =.------- ||-------.======================
                     ..  `. / |        |.    +Ysc -\
               ..--''      o  `------- o--------->  o
         ..--''          .'        +Xsc |         .' `.
      -''              .'               |       .'     `.
                      V                .|      V         V
-               +Zfba2                 || +Yfba3          +Zfba3           
+               +Zfba2                 || +Yfba3          +Zfba3
                                       `'
-                                                +Xsc and +Xfba* are 
+                                                +Xsc and +Xfba* are
                                                    out of the page
 
    The fanbeam antenna frames are defined below as fixed-offset frames.
@@ -1614,79 +1740,79 @@ EUROPAM Fanbeam Antenna Frames
       TKFRAME_-159083_ANGLES           = ( 0.0, 135.0, 0.0 )
       TKFRAME_-159083_AXES             = ( 3, 1, 2 )
       TKFRAME_-159083_UNITS            = 'DEGREES'
-      
+
    \begintext
 
-    
+
 EUROPAM Spacecraft Thermal Radiator
 -----------------------------------
-    
+
    The EUROPAM spacecraft thermal radiator frame -- EUROPAM_RADIATOR --
    is defined as follows:
 
-      -  +Z axis is co-aligned with the normal to the radiator's outer 
+      -  +Z axis is co-aligned with the normal to the radiator's outer
          surface;
- 
+
       -  +X axis is co-aligned with the spacecraft +X;
- 
+
       -  +Y axis is defined such that (X,Y,Z) is right handed;
- 
-      -  the origin of the frame is located at the center of the 
+
+      -  the origin of the frame is located at the center of the
          radiator's outer surface.
 
       -  NOTE: this definition is different from the definition of the
          Thermal Radiator frame (HRSrad) provided in [4], which has
-         the +Y axis aligned with the normal to the radiator outer 
+         the +Y axis aligned with the normal to the radiator outer
          surface.
 
    These diagrams illustrate the spacecraft thermal radiator frame:
 
       +Xsc view
       ---------
-                              .           .-.    ..     
-                              | .-.       | | .-'|/  
-                     .--.     |--------------'  ||==   
-                     `--.`-.  |               .-||= 
-                      -- `. `-|               | ||   
+                              .           .-.    ..
+                              | .-.       | | .-'|/
+                     .--.     |--------------'  ||==
+                     `--.`-.  |               .-||=
+                      -- `. `-|               | ||
                      .| \  `. |       ..      `-|||
               HGA   / |  \   `|       ||        |||----.
-                   /  |   \   |       ||      .-|||    | 
+                   /  |   \   |       ||      .-|||    |
                   /   |    \  `-------||-----'  |||----'
-                 /    |     \   |     ||    |   ||| 
+                 /    |     \   |     ||    |   |||
                 /     |      \  |     ||    |   `'
-               /      |       `-|     ||    |    
-              .       |       | |     ||    |    
-              |       |       | |     ||    |    
-              `       |       | |     ||    |    
-               \`     |       .-|     ||    |    .. 
-                \     |      /  |     ||    |`..'||            
-                 \    |     /   |     o     |    ||              
+               /      |       `-|     ||    |
+              .       |       | |     ||    |
+              |       |       | |     ||    |
+              `       |       | |     ||    |
+               \`     |       .-|     ||    |    ..
+                \     |      /  |     ||    |`..'||
+                 \    |     /   |     o     |    ||
                   \   |    /    |     ||    |+Xrad|      +Zrad
-                   \  |   /     |     ||    |    |o----->   
+                   \  |   /     |     ||    |    |o----->
                     \ |  /      |     ||    |    ||
                      \| /       |     ||    |    ||
                       --        |     |     |    ||
                                 |      +Zsc |.''.|V +Yrad
-                                |     ^     |    ` 
-                                |     ||    |    
-                            .===|     ||    |    
-                           //   |     ||    |                  
-     ==================== //=.------- ||-------.====================== 
+                                |     ^     |    `
+                                |     ||    |
+                            .===|     ||    |
+                           //   |     ||    |
+     ==================== //=.------- ||-------.======================
                     ..--''   |        |.       |--'
-              ..--''         `------- o--------->  
-        ..--''                    +Xsc |    +Ysc   
-     -''                               |           
-                                      .|           
-                                      ||           
+              ..--''         `------- o--------->
+        ..--''                    +Xsc |    +Ysc
+     -''                               |
+                                      .|
+                                      ||
                                       `'
-                                                +Xsc and +Xrad are 
+                                                +Xsc and +Xrad are
                                                  out of the page
 
    The spacecraft thermal radiator frame is defined below as
    a fixed-offset frame.
 
    \begindata
-    
+
       FRAME_EUROPAM_RADIATOR           = -159090
       FRAME_-159090_NAME               = 'EUROPAM_RADIATOR'
       FRAME_-159090_CLASS              = 4
@@ -1697,13 +1823,13 @@ EUROPAM Spacecraft Thermal Radiator
       TKFRAME_-159090_ANGLES           = ( 0.0, 90.0, 0.0 )
       TKFRAME_-159090_AXES             = ( 3, 1, 2 )
       TKFRAME_-159090_UNITS            = 'DEGREES'
-        
+
    \begintext
 
 
 EUROPAM Europa Imaging System (EIS) Frames
 ========================================================================
-    
+
    This section of the file contains the definitions of the EIS frames.
 
 
@@ -1721,11 +1847,11 @@ EIS Frame Tree
            V                V         |                          V
       "IAU_CALLISTO"  "IAU_EUROPA"    |                    "IAU_GANYMEDE"
       --------------   -----------    |                    --------------
-                                      |                               
+                                      |
                                       |<-ck
-                                      |                               
-                                      V                               
-                            "EUROPAM_SPACECRAFT"                      
+                                      |
+                                      V
+                            "EUROPAM_SPACECRAFT"
            +-----------------------------------------------------+
            |                          |                          |
            |<-fixed                   |<-fixed                   |<-fixed
@@ -1740,19 +1866,19 @@ EIS Frame Tree
                             "EUROPAM_EIS_NAC_CTG"        "EUROPAM_EIS_WAC"
                             ---------------------        -----------------
                                       |
-                                      |<-ck         
-                                      |             
-                                      V             
-                            "EUROPAM_EIS_NAC_ATG"     
+                                      |<-ck
+                                      |
+                                      V
+                            "EUROPAM_EIS_NAC_ATG"
                             ---------------------
                                       |
-                                      |<-fixed       
-                                      |             
-                                      V             
-                              "EUROPAM_EIS_NAC"     
+                                      |<-fixed
+                                      |
+                                      V
+                              "EUROPAM_EIS_NAC"
                               -----------------
 
-                                
+
 EIS NAC frames
 --------------
 
@@ -1761,75 +1887,75 @@ EIS NAC frames
    EUROPAM_EIS_NAC.
 
    The EIS NAC base frame -- EUROPAM_EIS_NAC_BASE -- is defined as follows:
- 
+
       -  +Z axis is nominally co-aligned with the spacecraft +Y axis,
          and with the camera boresight when both gimbals are at the
          zero position;
- 
+
       -  +Y axis is nominally co-aligned with the spacecraft +Z axis
          and is nominally parallel to the cross track gimbal rotation
          axis;
- 
+
       -  +X axis is defined such that (X,Y,Z) is right handed and is
          nominally parallel to the along track gimbal rotation axis
          when both gimbals are at the zero position;
- 
+
       -  the origin of the frame is located at the intersection of the
          cross track and along track gimbal rotation axes;
- 
+
       -  this frame is defined as a fixed offset frame with respect to
          the spacecraft frame.
- 
+
    The EIS NAC cross track gimbal (CTG) frame -- EUROPAM_EIS_NAC_CTG --
    is defined as follows:
- 
+
       -  +Z axis is nominally co-aligned with the camera boresight when
          both gimbals are at the zero position;
- 
+
       -  +Y axis is co-aligned with the EIS NAC base frame +Y axis and
          is nominally parallel to the cross track gimbal rotation axis;
- 
+
       -  +X axis is defined such that (X,Y,Z) is right handed and is
          nominally parallel to the along track gimbal rotation axis;
- 
+
       -  the origin of the frame is located at the intersection of the
          cross track and along track gimbal rotation axes;
- 
+
       -  this frame rotates about +Y axis with respect to the EIS NAC
          base frame and is defined as a CK-based frame.
- 
+
    The EIS NAC along track gimbal (ATG) frame -- EUROPAM_EIS_NAC_ATG --
    is defined as follows:
- 
+
       -  +Z axis is nominally co-aligned with the camera boresight when
          both gimbals are at the zero position;
- 
+
       -  +Y axis is nominally co-aligned with the EIS NAC CTG frame +Y
          axis when both gimbals are at the zero position;
- 
+
       -  +X axis is defined such that (X,Y,Z) is right handed and is
          nominally parallel to the along track gimbal rotation axis;
- 
+
       -  the origin of the frame is located at the intersection of the
          cross track and along track gimbal rotation axes;
- 
+
       -  this frame rotates about +X axis with respect to the EIS NAC
          CTG frame and is defined as a CK-based frame.
- 
+
    The EIS NAC optical frame -- EUROPAM_EIS_NAC -- is defined as follows:
 
       -  +Z axis is along the camera boresight;
- 
+
       -  +Y axis is along the detector columns and nominally co-aligned
          with the EIS NAC ATG frame +Y axis;
- 
+
       -  +X axis is defined such that (X,Y,Z) is right handed, is along
          the detector rows, and is nominally co-aligned with the EIS
          NAC ATG frame +X axis;
- 
+
       -  the origin of the frame is located at the center of the camera
          CCD;
- 
+
       -  this frame is defined as a fixed offset frame with respect to
          and is nominally co-aligned with the EIS NAC ATG frame.
 
@@ -1841,7 +1967,7 @@ EIS NAC frames
    from [4], for all practical purposes the four frames from [4] and
    the four frames below are defined in the same way.
 
-   These diagrams illustrate the EIS NAC frames for zero CTG and ATG 
+   These diagrams illustrate the EIS NAC frames for zero CTG and ATG
    positions:
 
       +Xsc view
@@ -1851,21 +1977,21 @@ EIS NAC frames
                                       |
                                                    +Ybase
                               .           .-.    . +Yctg
-                              | .-.       | | .-'| +Yatg  
-                     .--.     |--------------'  |  +Ynac    
+                              | .-.       | | .-'| +Yatg
+                     .--.     |--------------'  |  +Ynac
                      `--.`-.  |               .-| ^      +Zbase
                       -- `. `-|               | | |      +Zctg
                      .| \  `. |       ..      `-| |      +Zatg
               HGA   / |  \   `|       ||        | | ---. +Znac
                    /  |   \   |       ||      .-| x----->
                   /   |    \  `-------||-----'  ||  ---'
-                 /    |     \   |     ||    |   ||| 
+                 /    |     \   |     ||    |   |||
                 /     |      \  |     ||    |   `'
-               /      |       `-|     ||    |    
-              .       |       | |     ||    |    
-              |       |       | |     ||    |    
-              `       |       | |     ||    |    
-               \`     |       .-|     ||    |    .. 
+               /      |       `-|     ||    |
+              .       |       | |     ||    |
+              |       |       | |     ||    |
+              `       |       | |     ||    |
+               \`     |       .-|     ||    |    ..
                 \     |      /  |     ||    |`..'||            Nadir @CA
                  \    |     /   |     o     |    ||              ----->
                   \   |    /    |     ||    |    ||
@@ -1874,21 +2000,21 @@ EIS NAC frames
                      \| /       |     ||    |    ||
                       --        |     |     |    ||
                                 |      +Zsc |.''.||
-                                |     ^     |    `' 
-                                |     ||    |    
-                            .===|     ||    |    
-                           //   |     ||    |                  
-     ==================== //=.------- ||-------.====================== 
+                                |     ^     |    `'
+                                |     ||    |
+                            .===|     ||    |
+                           //   |     ||    |
+     ==================== //=.------- ||-------.======================
                     ..--''   |        |.       |--'
-              ..--''         `------- o--------->  
-        ..--''                    +Xsc |    +Ysc   
-     -''                               |           
-                                      .|           
-                                      ||           
+              ..--''         `------- o--------->
+        ..--''                    +Xsc |    +Ysc
+     -''                               |
+                                      .|
+                                      ||
                                       `'
                                                 +Xsc is out of the page
 
-                                               +Xbase, +Xatg, +Xctg, and 
+                                               +Xbase, +Xatg, +Xctg, and
                                                 +Xnac are into the page
 
       +Ysc view
@@ -1899,7 +2025,7 @@ EIS NAC frames
 
                                           |
                                             CTG Rotation Axis
-                                   +Ybase | 
+                                   +Ybase |
                                     +Yctg
                               .---- +Yatg | ----.
                               |     +Ynac   -.  |
@@ -1908,7 +2034,7 @@ EIS NAC frames
                              '       `  | | |   |
          ------------.       |------    | | |   |      ATG Rotation Axis
                  .    |      |            o-----> - - - - - - - - - - - -
-                 .    `      |      +Znac   |   | +Xnac     
+                 .    `      |      +Znac   |   | +Xnac
                  .     |     |      +Zatg  --.--  +Xatg    .
                  .     `     `----- +Zctg    |    +Xctg    .
                  .      |      |    +Zbase   |    +Xbase   .
@@ -1932,10 +2058,10 @@ EIS NAC frames
                  .    |      .------- | -------.      |    .
          ------------'       |        |        |      `-------------
                             <---------o  ------'
-                          +Xsc         +Ysc   
+                          +Xsc         +Ysc
 
                                                         Nadir @CA, +Ysc,
-                                                  +Znac, +Zatg, +Zctg, and 
+                                                  +Znac, +Zatg, +Zctg, and
                                                   +Zbase are out of the page
 
 
@@ -1993,17 +2119,17 @@ EIS WAC frames
 
       -  +Z axis is along the camera boresight and nominally co-aligned
          with the spacecraft +Y axis;
- 
+
       -  +Y axis is along the detector columns and nominally co-aligned
          with the spacecraft +Z axis;
- 
+
       -  +X axis is defined such that (X,Y,Z) is right handed, is along
          the detector rows, and is nominally co-aligned with the
          spacecraft -X axis;
- 
+
       -  the origin of the frame is located at the center of the camera
          CCD;
- 
+
       -  the EUROPAM_EIS_WAC_MECH is defined as a fixed offset frame
          with respect to the spacecraft frame. The EUROPAM_EIS_WAC and
          EUROPAM_EIS_WAC_RAD are defined as fixed offset frames with
@@ -2021,7 +2147,7 @@ EIS WAC frames
                                                    ^
                                                    |
                               .           .-.    ..|
-                              | .-.       | | .-'|/| 
+                              | .-.       | | .-'|/|
                      .--.     |--------------'  ||=x----->
                      `--.`-.  |               .-||       +Zwac
                       -- `. `-|               | ||       +Zmech
@@ -2029,13 +2155,13 @@ EIS WAC frames
               HGA   / |  \   `|       ||        ||| ---.
                    /  |   \   |       ||      .-|||    |
                   /   |    \  `-------||-----'  ||| ---'
-                 /    |     \   |     ||    |   ||| 
+                 /    |     \   |     ||    |   |||
                 /     |      \  |     ||    |   `'
-               /      |       `-|     ||    |    
-              .       |       | |     ||    |    
-              |       |       | |     ||    |    
-              `       |       | |     ||    |    
-               \`     |       .-|     ||    |    .. 
+               /      |       `-|     ||    |
+              .       |       | |     ||    |
+              |       |       | |     ||    |
+              `       |       | |     ||    |
+               \`     |       .-|     ||    |    ..
                 \     |      /  |     ||    |`..'||            Nadir @CA
                  \    |     /   |     o     |    ||              ----->
                   \   |    /    |     ||    |    ||
@@ -2044,17 +2170,17 @@ EIS WAC frames
                      \| /       |     ||    |    ||
                       --        |     |     |    ||
                                 |      +Zsc |.''.||
-                                |     ^     |    `' 
-                                |     ||    |    
-                            .===|     ||    |    
-                           //   |     ||    |                  
-     ==================== //=.------- ||-------.====================== 
+                                |     ^     |    `'
+                                |     ||    |
+                            .===|     ||    |
+                           //   |     ||    |
+     ==================== //=.------- ||-------.======================
                     ..--''   |        |.       |--'
-              ..--''         `------- o--------->  
-        ..--''                    +Xsc |    +Ysc   
-     -''                               |           
-                                      .|           
-                                      ||           
+              ..--''         `------- o--------->
+        ..--''                    +Xsc |    +Ysc
+     -''                               |
+                                      .|
+                                      ||
                                       `'
                                                 +Xsc is out of the page
 
@@ -2069,7 +2195,7 @@ EIS WAC frames
 
                                   +Yrad
                                  +Ymech
-                                  +Ywac ^ 
+                                  +Ywac ^
                                         |
                               .-------  | ------.
                               |         | ---   |
@@ -2102,7 +2228,7 @@ EIS WAC frames
                  .    |      .------- | -------.      |    .
          ------------'       |        |        |      `-------------
                             <---------o  ------'
-                          +Xsc         +Ysc   
+                          +Xsc         +Ysc
 
                                                         Nadir @CA, +Ysc,
                                                    +Zmech, +Zwac, and +Zrad
@@ -2144,14 +2270,14 @@ EIS WAC frames
       TKFRAME_-159111_ANGLES           = ( 0.0, 0.0, 0.0 )
       TKFRAME_-159111_AXES             = ( 3, 1, 2 )
       TKFRAME_-159111_UNITS            = 'DEGREES'
-        
+
    \begintext
-    
+
 
 EUROPAM Europa Thermal Emission Imaging System (E-THEMIS) Frames
 ========================================================================
 
-   This section of the file contains the definitions of the E-THEMIS 
+   This section of the file contains the definitions of the E-THEMIS
    frames.
 
 
@@ -2169,78 +2295,116 @@ E-THEMIS Frame Tree
            V                V         |                          V
       "IAU_CALLISTO"  "IAU_EUROPA"    |                    "IAU_GANYMEDE"
       --------------   -----------    |                    --------------
-                                      |                               
+                                      |
                                       |<-ck
-                                      |                               
-                                      V                               
-                            "EUROPAM_SPACECRAFT"                      
+                                      |
+                                      V
+                            "EUROPAM_SPACECRAFT"
                             --------------------
-                                      |             
-                                      |<-fixed      
-                                      |               
-                                      V              
-                            "EUROPAM_ETHEMIS_MECH"   
+                                      |
+                                      |<-fixed
+                                      |
+                                      V
+                            "EUROPAM_ETHEMIS_MECH"
            +-----------------------------------------------------+
-           |                          |                          |
-           |                          |<-fixed                   |<-fixed
-           |                          |                          |
-           V                          V                          V
-      "EUROPAM_ETHEMIS_RAD1"  "EUROPAM_ETHEMIS"   "EUROPAM_ETHEMIS_RAD2"
-      ----------------------  -----------------   ----------------------
+           |                  |               |                  |
+           |<-fixed           |<-fixed        |<-fixed           |<-fixed
+           |                  |               |                  |
+           V                  |               |                  V
+      "EUROPAM_ETHEMIS_RAD1"  |               |   "EUROPAM_ETHEMIS_RAD2"
+      ----------------------  |               |   ----------------------
+                              |               |
+                              |               V
+                              |      "EUROPAM_ETHEMIS_RAD_KOZ"
+                              |      -------------------------
+                              |
+                              V
+                     "EUROPAM_ETHEMIS"
+              +-----------------------------+
+              |                             |
+              |<-fixed                      |<-fixed
+              |                             |
+              V                             V
+      "EUROPAM_ETHEMIS_KOZ"     "EUROPAM_ETHEMIS_DKOZ"
+      ---------------------     ----------------------
 
 
 E-THEMIS Frames
 ---------------
-    
-   The EUROPAM E-THEMIS frame tree includes four frames --
-   EUROPAM_ETHEMIS_MECH, EUROPAM_ETHEMIS, EUROPAM_ETHEMIS_RAD1, and 
-   EUROPAM_ETHEMIS_RAD2.
+
+   The EUROPAM E-THEMIS frame tree includes seven frames --
+   EUROPAM_ETHEMIS_MECH, EUROPAM_ETHEMIS, EUROPAM_ETHEMIS_RAD1,
+   EUROPAM_ETHEMIS_RAD2, EUROPAM_ETHEMIS_RAD_KOZ, EUROPAM_ETHEMIS_KOZ and
+   EUROPAM_ETHEMIS_DKOZ.
 
    The EUROPAM E-THEMIS mechanical frame -- EUROPAM_ETHEMIS_MECH -- is
    defined as a fixed offset frame with respect to and is nominally
    co-aligned with the spacecraft frame.
- 
+
    The EUROPAM E-THEMIS optical frame -- EUROPAM_ETHEMIS -- is defined
    as follows:
 
       -  +Z axis is along the instrument boresight and nominally
          co-aligned with the spacecraft +Y axis;
- 
+
       -  +X axis is along the detector rows and is nominally co-aligned
          with the spacecraft +X axis;
- 
+
       -  +Y axis is defined such that (X,Y,Z) is right handed;
- 
+
       -  the origin of the frame is located at the instrument detector
          center;
- 
+
       -  the EUROPAM_ETHEMIS frame is defined as a fixed offset frame
-         with respect to the E-THEMIS mechanical frame and is nominally 
+         with respect to the E-THEMIS mechanical frame and is nominally
          rotated from it by -90 degrees about X.
 
       -  NOTE: this definition is different from the definition of the
          E-Themis line-of-sight frame (ETHEMIS_los) provided in [4],
          which has the +Y axis aligned with the instrument boresight.
 
-   The EUROPAM E-THEMIS radiator frames -- EUROPAM_ETHEMIS_RAD1 and 
+   The EUROPAM E-THEMIS radiator frames -- EUROPAM_ETHEMIS_RAD1, and
    EUROPAM_ETHEMIS_RAD2 -- are defined as follows:
 
       -  +Z axis is along the normal to the radiator outer surface;
- 
+
       -  +X axis is nominally co-aligned with the spacecraft +X axis;
- 
+
       -  +Y axis is defined such that (X,Y,Z) is right handed;
- 
+
       -  the origin of the frame is located at the center of the
          radiator outer surface;
- 
+
       -  the radiator frames are defined as fixed offset frames with
          respect to the E-THEMIS mechanical frame, with the RAD1 frame
-         nominally rotated from it by -111.16 degrees about X, and the
-         RAD2 frame nominally rotated from it by -103.90 degrees about
+         nominally rotated from it by -109.670 degrees about X, and the
+         RAD2 frame nominally rotated from it by -103.608 degrees about
          X. (NOTE: these rotations are based on the following radiator
-         normal directions specified in [8]: "A1: 0i + 0.93j - 0.36k 
-         and A2: 0i + 0.97j - 0.24k")
+         normal directions specified per [13]: "Rad1: 0i + 0.9416j - 0.3366k
+         and Rad2: 0i + 0.9719j - 0.2353")
+
+   The EUROPAM E-THEMIS radiator KOZ frame -- EUROPAM_ETHEMIS_RAD_KOZ --
+   is defined as follows:
+
+      -  +Z axis is along the average of EUROPAM_ETHEMIS_RAD1 and
+         EUROPAM_ETHEMIS_RAD2 normals;
+
+      -  +X axis is nominally co-aligned with the spacecraft +X axis;
+
+      -  +Y axis is defined such that (X,Y,Z) is right handed;
+
+      -  the origin of the frame is located at the center of the
+         radiator outer surface;
+
+      -  the radiator KOZ frame is defined as fixed offset frames with
+         respect to the E-THEMIS mechanical frame, with the RAD_KOZ frame
+         nominally rotated from it by -106.650 degrees about X.
+         (NOTE: these rotations are based on the following radiator
+         normal directions specified per [13]:
+         "Rad1: 0i + 0.9581j - 0.2863k")
+
+   The EUROPAM_ETHEMIS_RAD_KOZ has been specifically added for checking
+   E-THEMIS radiator related flight rules.
 
    These diagrams illustrate the E-THEMIS frames:
 
@@ -2256,18 +2420,18 @@ E-THEMIS Frames
                               | .-.       | | .-'|/|       +Zethemis
                      .--.     |--------------'  ||=o----->
                      `--.`-.  |               .-|| |`-.`-> +Zethemis_rad2
-                      -- `. `-|               | || |   `-> +Zethemis_rad1
-                     .| \  `. |       ..      `-|| |       
+                      -- `. `-|               | || |  \`-> +Zethemis_rad_koz
+                     .| \  `. |       ..      `-|| |   `-> +Zethemis_rad1
               HGA   / |  \   `|       ||        || v
                    /  |   \   |       ||      .-||| +Yethemis
                   /   |    \  `-------||-----'  |||
-                 /    |     \   |     ||    |   ||| 
+                 /    |     \   |     ||    |   |||
                 /     |      \  |     ||    |   `'
-               /      |       `-|     ||    |    
-              .       |       | |     ||    |    
-              |       |       | |     ||    |    
-              `       |       | |     ||    |    
-               \`     |       .-|     ||    |    .. 
+               /      |       `-|     ||    |
+              .       |       | |     ||    |
+              |       |       | |     ||    |
+              `       |       | |     ||    |
+               \`     |       .-|     ||    |    ..
                 \     |      /  |     ||    |`..'||            Nadir @CA
                  \    |     /   |     o     |    ||              ----->
                   \   |    /    |     ||    |    ||
@@ -2276,24 +2440,24 @@ E-THEMIS Frames
                      \| /       |     ||    |    ||
                       --        |     |     |    ||
                                 |      +Zsc |.''.||
-                                |     ^     |    `' 
-                                |     ||    |    
-                            .===|     ||    |    
-                           //   |     ||    |                  
-     ==================== //=.------- ||-------.====================== 
+                                |     ^     |    `'
+                                |     ||    |
+                            .===|     ||    |
+                           //   |     ||    |
+     ==================== //=.------- ||-------.======================
                     ..--''   |        |.       |--'
-              ..--''         `------- o--------->  
-        ..--''                    +Xsc |    +Ysc   
-     -''                               |           
-                                      .|           
-                                      ||           
+              ..--''         `------- o--------->
+        ..--''                    +Xsc |    +Ysc
+     -''                               |
+                                      .|
+                                      ||
                                       `'
                                               +Xsc, +Xmech, +Xethemis,
-                                         +Xethemis_rad1 and +Xethemis_rad2
-                                                   are out of the page
+                                         +Xethemis_rad1, +Xethemis_rad2, and
+                                        +Xethemis_rad_koz are out of the page
 
-                                         +Yethemis_rad1 and +Yethemis_rad2
-                                                    are not shown.
+                                         +Yethemis_rad1, +Yethemis_rad2, and
+                                          +Yethemis_rad_koz are not shown.
 
       +Ysc view
       ---------
@@ -2302,7 +2466,7 @@ E-THEMIS Frames
                                       |
 
                                  +Zmech
-                                        ^ 
+                                        ^
                                         |
                               .-------  | ------.
                               |         | ---.  |
@@ -2310,8 +2474,8 @@ E-THEMIS Frames
                           +Xethemis     v    |  |
                              +Xmech     v   |   |
          ----------- +Xethemis_rad1     |      .------------
-                 .   +Xethemis_rad2  |  v +Yethemis   |    .
-                 .                   |          |     '    .
+                 .   +Xethemis_rad   |  v +Yethemis   |    .
+                 .   +Xethemis_rad2  |          |     '    .
                  .     |     |       |    ---.--     |     .
                  .     `     `-------'       |       '     .
                  .      |      |             |      |      .
@@ -2335,20 +2499,23 @@ E-THEMIS Frames
                  .    |      .------- | -------.      |    .
          ------------'       |        |        |      `-------------
                             <---------o  ------'
-                          +Xsc         +Ysc   
+                          +Xsc         +Ysc
 
                                                         Nadir @CA, +Ysc,
                                                      +Ymech, and +Zethemis
                                                        are out of the page
 
                                          +Zethemis_rad1 is out of the page,
-                                         tilted 21.16 degrees forward -Zsc.
+                                         tilted 19.670 degrees forward -Zsc.
 
                                          +Zethemis_rad2 is out of the page,
-                                         tilted 13.90 degrees forward -Zsc.
+                                         tilted 13.608 degrees forward -Zsc.
 
-                                         +Yethemis_rad1 and +Yethemis_rad2
-                                                    are not shown.
+                                         +Zethemis_rad is out of the page,
+                                         tilted 16.650 degrees forward -Zsc.
+
+                                         +Yethemis_rad1, +Yethemis_rad2, and
+                                           +Yethemis_rad_koz are not shown.
 
    The E-THEMIS frames are defined below as fixed offset frames.
 
@@ -2375,7 +2542,7 @@ E-THEMIS Frames
       TKFRAME_-159200_ANGLES           = ( 0.0, 90.0, 0.0 )
       TKFRAME_-159200_AXES             = ( 3, 1, 2 )
       TKFRAME_-159200_UNITS            = 'DEGREES'
-      
+
       FRAME_EUROPAM_ETHEMIS_RAD1       = -159202
       FRAME_-159202_NAME               = 'EUROPAM_ETHEMIS_RAD1'
       FRAME_-159202_CLASS              = 4
@@ -2383,10 +2550,10 @@ E-THEMIS Frames
       FRAME_-159202_CENTER             = -159
       TKFRAME_-159202_SPEC             = 'ANGLES'
       TKFRAME_-159202_RELATIVE         = 'EUROPAM_ETHEMIS_MECH'
-      TKFRAME_-159202_ANGLES           = ( 0.0, 111.16, 0.0 )
+      TKFRAME_-159202_ANGLES           = ( 0.0, 109.670, 0.0 )
       TKFRAME_-159202_AXES             = ( 3, 1, 2 )
       TKFRAME_-159202_UNITS            = 'DEGREES'
-      
+
       FRAME_EUROPAM_ETHEMIS_RAD2       = -159203
       FRAME_-159203_NAME               = 'EUROPAM_ETHEMIS_RAD2'
       FRAME_-159203_CLASS              = 4
@@ -2394,10 +2561,43 @@ E-THEMIS Frames
       FRAME_-159203_CENTER             = -159
       TKFRAME_-159203_SPEC             = 'ANGLES'
       TKFRAME_-159203_RELATIVE         = 'EUROPAM_ETHEMIS_MECH'
-      TKFRAME_-159203_ANGLES           = ( 0.0, 103.90, 0.0 )
+      TKFRAME_-159203_ANGLES           = ( 0.0, 103.608, 0.0 )
       TKFRAME_-159203_AXES             = ( 3, 1, 2 )
       TKFRAME_-159203_UNITS            = 'DEGREES'
-      
+
+      FRAME_EUROPAM_ETHEMIS_RAD_KOZ    = -159204
+      FRAME_-159204_NAME               = 'EUROPAM_ETHEMIS_RAD_KOZ'
+      FRAME_-159204_CLASS              = 4
+      FRAME_-159204_CLASS_ID           = -159204
+      FRAME_-159204_CENTER             = -159
+      TKFRAME_-159204_SPEC             = 'ANGLES'
+      TKFRAME_-159204_RELATIVE         = 'EUROPAM_ETHEMIS_MECH'
+      TKFRAME_-159204_ANGLES           = ( 0.0, 106.65, 0.0 )
+      TKFRAME_-159204_AXES             = ( 3, 1, 2 )
+      TKFRAME_-159204_UNITS            = 'DEGREES'
+
+      FRAME_EUROPAM_ETHEMIS_KOZ        = -159205
+      FRAME_-159205_NAME               = 'EUROPAM_ETHEMIS_KOZ'
+      FRAME_-159205_CLASS              = 4
+      FRAME_-159205_CLASS_ID           = -159205
+      FRAME_-159205_CENTER             = -159
+      TKFRAME_-159205_SPEC             = 'ANGLES'
+      TKFRAME_-159205_RELATIVE         = 'EUROPAM_ETHEMIS'
+      TKFRAME_-159205_ANGLES           = ( 0.0, 0.0, 0.0 )
+      TKFRAME_-159205_AXES             = ( 3, 1, 2 )
+      TKFRAME_-159205_UNITS            = 'DEGREES'
+
+      FRAME_EUROPAM_ETHEMIS_DKOZ       = -159206
+      FRAME_-159206_NAME               = 'EUROPAM_ETHEMIS_DKOZ'
+      FRAME_-159206_CLASS              = 4
+      FRAME_-159206_CLASS_ID           = -159206
+      FRAME_-159206_CENTER             = -159
+      TKFRAME_-159206_SPEC             = 'ANGLES'
+      TKFRAME_-159206_RELATIVE         = 'EUROPAM_ETHEMIS'
+      TKFRAME_-159206_ANGLES           = ( 0.0, 0.0, 0.0 )
+      TKFRAME_-159206_AXES             = ( 3, 1, 2 )
+      TKFRAME_-159206_UNITS            = 'DEGREES'
+
    \begintext
 
 
@@ -2406,7 +2606,7 @@ EUROPAM Ultraviolet Spectrograph (UVS) Frames
 
    This section of the file contains the definitions of the
    Ultraviolet Spectrograph (UVS) frames.
- 
+
 
 UVS Frame Tree
 --------------
@@ -2422,104 +2622,71 @@ UVS Frame Tree
            V                V         |                          V
       "IAU_CALLISTO"  "IAU_EUROPA"    |                    "IAU_GANYMEDE"
       --------------   -----------    |                    --------------
-                                      |                               
+                                      |
                                       |<-ck
-                                      |                               
-                                      V                               
-                            "EUROPAM_SPACECRAFT"                      
+                                      |
+                                      V
+                            "EUROPAM_SPACECRAFT"
                             --------------------
-                                      |             
-                                      |<-fixed      
-                                      |               
-                                      V              
-                            "EUROPAM_UVS_MECH"   
+                                      |
+                                      |<-fixed
+                                      |
+                                      V
+                            "EUROPAM_UVS_MECH"
                        +----------------------------+
                        |                            |
                        |<-fixed                     |<-fixed
                        |                            |
                        V                            V
-                  "EUROPAM_UVS_AP"          "EUROPAM_UVS_RAD"          
-                  ----------------          -----------------
-                       |             
-                       |<-fixed      
-                       |               
-                       V              
-                  "EUROPAM_UVS_SP"   
-                  ----------------
+                  "EUROPAM_UVS_AP"          "EUROPAM_UVS_SP"
+                  ----------------          ----------------
 
 
 UVS Frames
 ----------
-    
-   The EUROPAM UVS frame chains include four frames --
-   EUROPAM_UVS_MECH, EUROPAM_UVS_AP, EUROPAM_UVS_SP, and
-   EUROPAM_UVS_RAD.
+
+   The EUROPAM UVS frame chains include three frames --
+   EUROPAM_UVS_MECH, EUROPAM_UVS_AP and EUROPAM_UVS_SP
 
    The EUROPAM UVS mechanical frame -- EUROPAM_UVS_MECH -- is defined
    as follows:
 
       -  +X axis is along the airglow port boresight and nominally
          co-aligned with the spacecraft +Y axis;
- 
-      -  +Y axis is nominally co-aligned with the spacecraft -Z axis;
- 
-      -  +Z axis is defined such that (X,Y,Z) is right handed;
- 
-      -  the origin of the frame is located at the intersection of 
-         airglow and solar port boresights;
- 
-      -  this frame is defined as a fixed offset frame with respect 
-         to the spacecraft frame.
- 
-   The EUROPAM UVS airglow port frame -- EUROPAM_UVS_AP -- is defined
-   as follows:
- 
-      -  +Z axis is along the airglow port boresight and nominally
-         co-aligned with the spacecraft +Y axis;
- 
-      -  +Y axis is nominally co-aligned with the UVS mechanical +Y
-         axis;
- 
-      -  +X axis is defined such that (X,Y,Z) is right handed;
- 
-      -  the origin of the frame is located at the intersection of 
-         airglow and solar port boresights;
- 
-      -  this frame is defined as a fixed offset frame with respect 
-         to the UVS mechanical frame.
 
-      -  NOTE: this definition is different from the definition of the
-         UVS airglow port line-of-sight frame (UVS_APILS) provided in
-         [4], which has the +X axis aligned with the instrument
-         boresight.
-   
+      -  +Y axis is nominally co-aligned with the spacecraft -Z axis;
+
+      -  +Z axis is defined such that (X,Y,Z) is right handed;
+
+      -  the origin of the frame is located at the intersection of
+         airglow and solar port boresights;
+
+      -  this frame is defined as a fixed offset frame with respect
+         to the spacecraft frame.
+
+      -  In reference to [15] figure 5-10, this coordinate system is
+          the UVS_UARF.
+
+   The EUROPAM UVS airglow port frame -- EUROPAM_UVS_AP -- is the
+   same as the EUROPAM UVS mechanical frame with a few small tilt and
+   and twist adjustments (on order 0.1 deg, see below).
+
    The EUROPAM UVS solar port frame -- EUROPAM_UVS_SP -- is defined as
    follows:
- 
-      -  +Z axis is along the solar port boresight and nominally
-         points 40 degrees off the spacecraft +Y axis, between the 
+
+      -  +X axis is along the solar port boresight and nominally
+         points 40 degrees off the spacecraft +Y axis, between the
          spacecraft +Y and +Z axes;
- 
-      -  +X axis is nominally co-aligned with the airglow port +X axis;
- 
+
+      -  +Z axis is nominally co-aligned with the airglow port +Z axis;
+
       -  +Y axis is defined such that (X,Y,Z) is right handed;
- 
-      -  the origin of the frame is located at the intersection of 
+
+      -  the origin of the frame is located at the intersection of
          airglow and solar port boresights;
- 
-      -  this frame is defined as a fixed offset frame with respect 
-         to the airglow port frame.
 
-      -  NOTE: this definition is different from the definition of the
-         UVS solar port line-of-sight frame (UVS_SPILS) provided in
-         [4], which has the +X axis aligned with the instrument
-         boresight.
-   
-   The EUROPAM UVS radiator frame -- EUROPAM_UVS_RAD -- is defined as
-   follows:
-
-      -  (TBD); rotated from the UVS mechanical frame by -90 degrees
-         about +Z to make its +Z axis point along spacecraft -X.
+      -  this frame is defined as a fixed offset frame with respect
+         to the UVS mechanical frame described above.
 
    These diagrams illustrate the UVS frames:
 
@@ -2528,25 +2695,24 @@ UVS Frames
                                       ^
                          Velocity @CA |
                                       |
-                                             +Xrad
                                                    ^
-                                                   |     +Zsp
+                                                   |     +Xsp
                               .           .-.    ..|   .>
                               | .-.       | | .-'|/| .'    +Xmech
-                     .--.     |--------------'  ||=*-----> +Zap
-                     `--.`-.  |               .-|| |`.     +Yrad 
-                      -- `. `-|               | || |  `.   
-                     .| \  `. |       ..      `    |    v  
+                     .--.     |--------------'  ||=*-----> +Xap
+                     `--.`-.  |               .-|| |`.
+                      -- `. `-|               | || |  `.
+                     .| \  `. |       ..      `    |    v
               HGA   / |  \   `|       ||      +Yap v     +Ysp
                    /  |   \   |       ||    +Ymech     |
                   /   |    \  `-------||---           -'
-                 /    |     \   |     ||    |   ||| 
+                 /    |     \   |     ||    |   |||
                 /     |      \  |     ||    |   `'
-               /      |       `-|     ||    |    
-              .       |       | |     ||    |    
-              |       |       | |     ||    |    
-              `       |       | |     ||    |    
-               \`     |       .-|     ||    |    .. 
+               /      |       `-|     ||    |
+              .       |       | |     ||    |
+              |       |       | |     ||    |
+              `       |       | |     ||    |
+               \`     |       .-|     ||    |    ..
                 \     |      /  |     ||    |`..'||            Nadir @CA
                  \    |     /   |     o     |    ||              ----->
                   \   |    /    |     ||    |    ||
@@ -2555,37 +2721,32 @@ UVS Frames
                      \| /       |     ||    |    ||
                       --        |     |     |    ||
                                 |      +Zsc |.''.||
-                                |     ^     |    `' 
-                                |     ||    |    
-                            .===|     ||    |    
-                           //   |     ||    |                  
-     ==================== //=.------- ||-------.====================== 
+                                |     ^     |    `'
+                                |     ||    |
+                            .===|     ||    |
+                           //   |     ||    |
+     ==================== //=.------- ||-------.======================
                     ..--''   |        |.       |--'
-              ..--''         `------- o--------->  
-        ..--''                    +Xsc |    +Ysc   
-     -''                               |           
-                                      .|           
-                                      ||           
+              ..--''         `------- o--------->
+        ..--''                    +Xsc |    +Ysc
+     -''                               |
+                                      .|
+                                      ||
                                       `'
-                                                 +Xsc, +Xap, and +Xsp 
-                                                  are out of the page
-
-                                                   +Zmech and +Zrad 
-                                                   are into the page
+                                                 +Xsc, -Zmech, -Zap, and
+                                                 -Zsp are out of the page
 
       +Ysc view
       ---------
                                       ^
                                       | Velocity @CA
                                       |
- 
-                                           +Xrad ^
+
+                                            +Xsp ^
                                                  |
-                                            +Zsp ^      +Zrad
-                                                 |      +Zmech
-                              .----        <-----o----->
-                              |        +Xap     ||      
-                              |        +Xsp     |V +Ysp
+                              .----        <-----o-----> +Zmech
+                              |        -Zap     ||
+                              |        -Zsp     |V +Ysp
                                              |  ||
                              '       `  |   |   |v +Ymech
          ------------.       |-------|  |   |   |  +Yap -----------
@@ -2614,20 +2775,20 @@ UVS Frames
                  .    |      .------- | -------.      |    .
          ------------'       |        |        |      `-------------
                             <---------o  ------'
-                          +Xsc         +Ysc   
+                          +Xsc         +Ysc
 
                                                         Nadir @CA, +Ysc,
-                                                   +Xmech, +Zap, and +Yrad
+                                                   +Xmech and +Xap
                                                       are out of the page
 
-                                                   +Zsp is out of the page,
-                                               40 degrees off tyhe page normal.
+                                                   +Xsp is out of the page,
+                                               40 degrees off the page normal.
 
                                                    +Ysp is out of the page,
                                                 50 degrees off the page normal.
 
    The UVS frames are defined below as fixed offset frames.
-    
+
    \begindata
 
       FRAME_EUROPAM_UVS_MECH           = -159302
@@ -2637,8 +2798,8 @@ UVS Frames
       FRAME_-159302_CENTER             = -159
       TKFRAME_-159302_SPEC             = 'ANGLES'
       TKFRAME_-159302_RELATIVE         = 'EUROPAM_SPACECRAFT'
-      TKFRAME_-159302_ANGLES           = ( -90.0, 90.0, 0.0 )
-      TKFRAME_-159302_AXES             = ( 3, 1, 2 )
+      TKFRAME_-159302_ANGLES           = ( 90.0, 90.0, 0.4675 )
+      TKFRAME_-159302_AXES             = ( 1, 2, 3 )
       TKFRAME_-159302_UNITS            = 'DEGREES'
 
       FRAME_EUROPAM_UVS_AP             = -159300
@@ -2648,8 +2809,8 @@ UVS Frames
       FRAME_-159300_CENTER             = -159
       TKFRAME_-159300_SPEC             = 'ANGLES'
       TKFRAME_-159300_RELATIVE         = 'EUROPAM_UVS_MECH'
-      TKFRAME_-159300_ANGLES           = ( 0.0, 0.0, -90.0 )
-      TKFRAME_-159300_AXES             = ( 3, 1, 2 )
+      TKFRAME_-159300_ANGLES           = ( -0.145, 0.156, 0.0 )
+      TKFRAME_-159300_AXES             = ( 2, 1, 3 )
       TKFRAME_-159300_UNITS            = 'DEGREES'
 
       FRAME_EUROPAM_UVS_SP             = -159301
@@ -2658,24 +2819,12 @@ UVS Frames
       FRAME_-159301_CLASS_ID           = -159301
       FRAME_-159301_CENTER             = -159
       TKFRAME_-159301_SPEC             = 'ANGLES'
-      TKFRAME_-159301_RELATIVE         = 'EUROPAM_UVS_AP'
-      TKFRAME_-159301_ANGLES           = ( 0.0, -40.0, 0.0 )
-      TKFRAME_-159301_AXES             = ( 3, 1, 2 )
+      TKFRAME_-159301_RELATIVE         = 'EUROPAM_UVS_MECH'
+      TKFRAME_-159301_ANGLES           = ( 39.875, 0.82, -8.0 )
+      TKFRAME_-159301_AXES             = ( 3, 2, 1 )
       TKFRAME_-159301_UNITS            = 'DEGREES'
 
-      FRAME_EUROPAM_UVS_RAD            = -159310
-      FRAME_-159310_NAME               = 'EUROPAM_UVS_RAD'
-      FRAME_-159310_CLASS              = 4
-      FRAME_-159310_CLASS_ID           = -159310
-      FRAME_-159310_CENTER             = -159
-      TKFRAME_-159310_SPEC             = 'ANGLES'
-      TKFRAME_-159310_RELATIVE         = 'EUROPAM_UVS_MECH'
-      TKFRAME_-159310_ANGLES           = ( 90.0, 0.0, 0.0 )
-      TKFRAME_-159310_AXES             = ( 3, 1, 2 )
-      TKFRAME_-159310_UNITS            = 'DEGREES'
-
    \begintext
-    
 
 EUROPAM Magnetometer (ECM) Frames
 ========================================================================
@@ -2697,26 +2846,32 @@ ECM Frame Tree
            V                V         |                          V
       "IAU_CALLISTO"  "IAU_EUROPA"    |                    "IAU_GANYMEDE"
       --------------   -----------    |                    --------------
-                                      |                               
+                                      |
                                       |<-ck
-                                      |                               
-                                      V                               
-                            "EUROPAM_SPACECRAFT"                      
+                                      |
+                                      V
+                            "EUROPAM_SPACECRAFT"
                             --------------------
-                                      |             
-                                      |<-fixed      
-                                      |               
-                                      V              
-                             "EUROPAM_ECM_MECH"   
+                                      |
+                                      |<-fixed
+                                      |
+                                      V
+                             "EUROPAM_ECM_MOUNT"
+                             -------------------
+                                      |
+                                      |<-fixed
+                                      |
+                                      V
+                             "EUROPAM_ECM_MECH"
                 +------------------------------------------+
                 |                     |                    |
-                |<-fixed              |<-fixed             |<-fixed 
+                |<-fixed              |<-fixed             |<-fixed
                 |                     |                    |
                 V                     V                    V
       "EUROPAM_ECM_FG1_MECH" "EUROPAM_ECM_FG2_MECH" "EUROPAM_ECM_FG3_MECH"
       ---------------------- ---------------------- ----------------------
                 |                     |                    |
-                |<-fixed              |<-fixed             |<-fixed 
+                |<-fixed              |<-fixed             |<-fixed
                 |                     |                    |
                 V                     V                    V
         "EUROPAM_ECM_FG1"      "EUROPAM_ECM_FG2"     "EUROPAM_ECM_FG3"
@@ -2724,45 +2879,104 @@ ECM Frame Tree
 
 ECM Frames
 ----------
-    
-   The EUROPAM ECM frame chains include seven frames -- EUROPAM_ECM_MECH, 
-   EUROPAM_ECM_FG[1|2|3]_MECH, and EUROPAM_ECM_FG[1|2|3].
 
-   The ECM boom mechanical frame -- EUROPAM_ECM_MECH -- is defined as 
+   The EUROPAM ECM frame chains include eight frames -- EUROPAM_ECM_MOUNT,
+   EUROPAM_ECM_MECH, EUROPAM_ECM_FG[1|2|3]_MECH, and EUROPAM_ECM_FG[1|2|3].
+
+   The ECM boom mount frame -- EUROPAM_ECM_MOUNT -- also called the
+   "Magboom Mechanical Mount Reference Frame" in [15], is defined as
    follows:
 
-      -  +Y axis is aligned with the long axis of the magnetometer
-         boom, pointing away from the spacecraft;
- 
-      -  +X axis is nominally co-aligned with the spacecraft -X axis;
- 
-      -  +Z axis is defined such that (X,Y,Z) is right handed;
- 
-      -  the origin of the frame is located at the center of the boom
-         mounting plate;
- 
+      -  +Z axis is nominally co-aligned with the spacecraft +Z axis;
+
+      -  +Y axis is normal to the interface and pointing toward the
+         instrument (away from the prop module);
+
+      -  +X axis is defined such that (X,Y,Z) is right handed;
+
+      -  the origin of the frame is located at the center of the
+         alignment pin on the mechanical interface to the prop module.
+
       -  this frame is defined as a fixed offset frame with respect to
          the spacecraft frame.
 
-   The ECM FG sensor mechanical frames -- EUROPAM_ECM_FG[1|2|3]_MECH 
-   -- are defined as follows:
+   The ECM boom mount frame alignment is given in [15] with respect
+   to the S/C frame as:
 
-      -  +X axis is co-aligned with the boom mechanical frame +X axis;
- 
-      -  +Y axis is co-aligned with the boom mechanical frame +Z axis;
- 
-      -  +Z axis is defined such that (X,Y,Z) is right handed;
- 
+                X mount   Y mount    Z mount
+      X sc      -0.9924   -0.1227     0.0000
+      Y sc       0.1227   -0.9924     0.0000
+      Z sc       0.0000    0.0000     1.0000
+
+   The ECM boom mechanical frame -- EUROPAM_ECM_MECH -- also called the
+   "Magboom Mast Mechanical Reference Frame" in [15], is defined as
+   follows:
+
+      -  +Z axis is aligned with the long axis of the magnetometer
+         boom, pointing away from the spacecraft;
+
+      -  +X axis is nominally co-aligned with the spacecraft -X axis;
+
+      -  +Y axis is defined such that (X,Y,Z) is right handed;
+
+      -  the origin of the frame is located at the center of the boom
+         mounting plate;
+
+      -  this frame is defined as a fixed offset frame with respect to
+         the boom mount frame.
+
+   The ECM boom mechanical frame alignment is given in [15] with
+   respect to the boom mount frame as:
+
+                 X mast    Y mast     Z mast
+      X mount   -0.9924   -0.0497    -0.1153
+      Y mount   -0.1227    0.3394     0.9326
+      Z mount    0.0000    0.9397    -0.3420
+
+   The ECM FG sensor mechanical frames -- EUROPAM_ECM_FG[1|2|3]_MECH
+   -- represent the deployed FGM mechanical reference frames and are
+   defined as follows per [15]:
+
+      -  +Z axis points along the long axis of the boom back toward the
+         S/C and is co-aligned with the boom mechanical frame -Z axis;
+
+      -  +X axis is aligned by the centerline of the clocking pin on
+         the magboom mechanical interface and is not aligned with any
+         principal axis of the boom mechanical frame;
+
+      -  +Y axis is defined such that (X,Y,Z) is right handed;
+
       -  the origin of the frame is located at the center of the sensor
          mounting plate;
- 
+
       -  these frames are defined as fixed offset frames with respect
          to the boom mechanical frame.
- 
-      -  FG1, FG2, and FG3 mech frames are nominally co-aligned.
 
-   The ECM FG sensor measurement frames -- EUROPAM_ECM_FG[1|2|3] 
-   -- are defined to be co-aligned with their corresponding ECM FG 
+      -  FG1, FG2, and FG3 mech frames are approximately co-aligned.
+
+   The ECM FG sensor mechanical frame alignments are given in [15] with
+   respect to the boom mechanical frame as:
+
+   FG1:
+                  X FG1     Y FG1      Z FG1
+      X mast    -0.3454    0.9385     0.0000
+      Y mast     0.9385    0.3454     0.0000
+      Z mast     0.0000    0.0000    -1.0000
+
+   FG2:
+                  X FG2     Y FG2      Z FG2
+      X mast    -0.3462    0.9381     0.0000
+      Y mast     0.9381    0.3462     0.0000
+      Z mast     0.0000    0.0000    -1.0000
+
+   FG3:
+                  X FG3     Y FG3      Z FG3
+      X mast    -0.3452    0.9385     0.0000
+      Y mast     0.9385    0.3452     0.0000
+      Z mast     0.0000    0.0000    -1.0000
+
+   The ECM FG sensor measurement frames -- EUROPAM_ECM_FG[1|2|3]
+   -- are defined to be co-aligned with their corresponding ECM FG
    sensor mechanical frames.
 
    This diagram illustrates the ECM frames:
@@ -2773,22 +2987,22 @@ ECM Frames
                          Velocity @CA |
                                       |
 
-                              .           .-.    ..     
-                              | .-.       | | .-'|/  
-                     .--.     |--------------'  ||== 
-                     `--.`-.  |               .-||= 
-                      -- `. `-|               | ||  
+                              .           .-.    ..
+                              | .-.       | | .-'|/
+                     .--.     |--------------'  ||==
+                     `--.`-.  |               .-||=
+                      -- `. `-|               | ||
                      .| \  `. |       ..      `-|||
               HGA   / |  \   `|       ||        |||----.
-                   /  |   \   |       ||      .-|||    | 
+                   /  |   \   |       ||      .-|||    |
                   /   |    \  `-------||-----'  |||----'
-                 /    |     \   |     ||    |   ||| 
+                 /    |     \   |     ||    |   |||
                 /     |      \  |     ||    |   `'
-               /      |       `-|     ||    |    
-              .       |       | |     ||    |    
-              |       |       | |     ||    |    
-              `       |       | |     ||    |    
-               \`     |       .-|     ||    |    .. 
+               /      |       `-|     ||    |
+              .       |       | |     ||    |
+              |       |       | |     ||    |
+              `       |       | |     ||    |
+               \`     |       .-|     ||    |    ..
                 \     |      /  |     ||    |`..'||            Nadir @CA
                  \    |     /   |     o     |    ||              ----->
                   \   |    /    |     ||    |    ||
@@ -2796,49 +3010,78 @@ ECM Frames
                     \ |  /      |     ||    |    ||
                      \| /       |     ||    |    ||
                       --              |     |    ||
-                          +Zmech       +Zsc |.''.||
-                              ^       ^     |    `' 
-              +Y               \      ||    |    
-        +Y     ^            .==.x     ||    |    
-  +Y     ^  +Z  \  .>      / <'       ||    |                  
-   ^      \  .>  x' +Z    / +Ymech -- ||-------.====================== 
-    \  .>  x' +Z    ..--''            |.       |--'
-     x' +Z    ..--''  ^      `------- o--------->  
-        ..--''        | 20 deg    +Xsc |    +Ysc   
-     -''              v                |           
-                     ---              .|           
-     ^     ^     ^                    ||           
+                          +Ymech    +Zsc,+Zmount ||
+                              ^       ^     |    `'
+              +X               \      ||    |
+        +X     ^            .==.o     ||    |
+  +X     ^      \  .>      / <'       ||    |
+   ^      \  .>  o' +Z    / +Zmech -- ||-------.======================
+    \  .>  o' +Z    ..--''            |.       |--'
+     o' +Z    ..--''         <------- * -------->
+        ..--''        +Ymount     +Xsc |        +Ysc
+     -''                          +Xmount
+                                      .|
+     ^     ^     ^                    ||
      |     |     |                    `'
     FG1  FG2   FG3                               +Xsc is out of the page
 
-                                             +Xmech, +Xfg1, +Xfg2, and +Xfg3
-                                                   are into the page.
+                                                +Xmount is approximately
+                                                     into the page
 
-   The ECM frames are defined below as fixed offset frames.
+                                              +Xmech, +Yfg1, +Yfg2, and
+                                                +Yfg3 are approximately
+                                                      out of the page.
+
+   The ECM frames are defined below as fixed offset frames. Note that the
+   matrices below are transposed from the defintions in [15] due to matrices
+   in SPICE needing to be specified in column-major order.
 
    \begindata
+
+      FRAME_EUROPAM_ECM_MOUNT          = -159407
+      FRAME_-159407_NAME               = 'EUROPAM_ECM_MOUNT'
+      FRAME_-159407_CLASS              = 4
+      FRAME_-159407_CLASS_ID           = -159407
+      FRAME_-159407_CENTER             = -159
+      TKFRAME_-159407_SPEC             = 'MATRIX'
+      TKFRAME_-159407_RELATIVE         = 'EUROPAM_SPACECRAFT'
+      TKFRAME_-159407_MATRIX           = (
+
+                           -0.9924    0.1227     0.0000
+                           -0.1227   -0.9924     0.0000
+                            0.0000    0.0000     1.0000
+
+                                         )
 
       FRAME_EUROPAM_ECM_MECH           = -159400
       FRAME_-159400_NAME               = 'EUROPAM_ECM_MECH'
       FRAME_-159400_CLASS              = 4
       FRAME_-159400_CLASS_ID           = -159400
       FRAME_-159400_CENTER             = -159
-      TKFRAME_-159400_SPEC             = 'ANGLES'
-      TKFRAME_-159400_RELATIVE         = 'EUROPAM_SPACECRAFT'
-      TKFRAME_-159400_ANGLES           = ( 180.0, 20.0, 0.0 )
-      TKFRAME_-159400_AXES             = ( 3, 1, 2 )
-      TKFRAME_-159400_UNITS            = 'DEGREES'
+      TKFRAME_-159400_SPEC             = 'MATRIX'
+      TKFRAME_-159400_RELATIVE         = 'EUROPAM_ECM_MOUNT'
+      TKFRAME_-159400_MATRIX           = (
+
+                           -0.9924   -0.1227     0.0000
+                           -0.0497    0.3394     0.9397
+                           -0.1153    0.9326    -0.3420
+
+                                         )
 
       FRAME_EUROPAM_ECM_FG1_MECH       = -159401
       FRAME_-159401_NAME               = 'EUROPAM_ECM_FG1_MECH'
       FRAME_-159401_CLASS              = 4
       FRAME_-159401_CLASS_ID           = -159401
       FRAME_-159401_CENTER             = -159
-      TKFRAME_-159401_SPEC             = 'ANGLES'
+      TKFRAME_-159401_SPEC             = 'MATRIX'
       TKFRAME_-159401_RELATIVE         = 'EUROPAM_ECM_MECH'
-      TKFRAME_-159401_ANGLES           = ( 0.0, -90.0, 0.0 )
-      TKFRAME_-159401_AXES             = ( 3, 1, 2 )
-      TKFRAME_-159401_UNITS            = 'DEGREES'
+      TKFRAME_-159401_MATRIX           = (
+
+                           -0.3454    0.9385     0.0000
+                            0.9385    0.3454     0.0000
+                            0.0000    0.0000    -1.0000
+
+                                         )
 
       FRAME_EUROPAM_ECM_FG1            = -159402
       FRAME_-159402_NAME               = 'EUROPAM_ECM_FG1'
@@ -2856,11 +3099,15 @@ ECM Frames
       FRAME_-159403_CLASS              = 4
       FRAME_-159403_CLASS_ID           = -159403
       FRAME_-159403_CENTER             = -159
-      TKFRAME_-159403_SPEC             = 'ANGLES'
+      TKFRAME_-159403_SPEC             = 'MATRIX'
       TKFRAME_-159403_RELATIVE         = 'EUROPAM_ECM_MECH'
-      TKFRAME_-159403_ANGLES           = ( 0.0, -90.0, 0.0 )
-      TKFRAME_-159403_AXES             = ( 3, 1, 2 )
-      TKFRAME_-159403_UNITS            = 'DEGREES'
+      TKFRAME_-159403_MATRIX           = (
+
+                           -0.3462    0.9381     0.0000
+                            0.9381    0.3462     0.0000
+                            0.0000    0.0000    -1.0000
+
+                                         )
 
       FRAME_EUROPAM_ECM_FG2            = -159404
       FRAME_-159404_NAME               = 'EUROPAM_ECM_FG2'
@@ -2878,11 +3125,15 @@ ECM Frames
       FRAME_-159405_CLASS              = 4
       FRAME_-159405_CLASS_ID           = -159405
       FRAME_-159405_CENTER             = -159
-      TKFRAME_-159405_SPEC             = 'ANGLES'
+      TKFRAME_-159405_SPEC             = 'MATRIX'
       TKFRAME_-159405_RELATIVE         = 'EUROPAM_ECM_MECH'
-      TKFRAME_-159405_ANGLES           = ( 0.0, -90.0, 0.0 )
-      TKFRAME_-159405_AXES             = ( 3, 1, 2 )
-      TKFRAME_-159405_UNITS            = 'DEGREES'
+      TKFRAME_-159405_MATRIX           = (
+
+                           -0.3452    0.9385     0.0000
+                            0.9385    0.3452     0.0000
+                            0.0000    0.0000    -1.0000
+
+                                         )
 
       FRAME_EUROPAM_ECM_FG3            = -159406
       FRAME_-159406_NAME               = 'EUROPAM_ECM_FG3'
@@ -2901,9 +3152,9 @@ ECM Frames
 EUROPAM MAss SPectrometer for Planetary EXploration (MASPEX) Frames
 ========================================================================
 
-   This section of the file contains the definitions of the MASPEX 
+   This section of the file contains the definitions of the MASPEX
    frames.
-    
+
 
 MASPEX Frame Tree
 -----------------
@@ -2919,29 +3170,29 @@ MASPEX Frame Tree
            V                V         |                          V
       "IAU_CALLISTO"  "IAU_EUROPA"    |                    "IAU_GANYMEDE"
       --------------   -----------    |                    --------------
-                                      |                               
+                                      |
                                       |<-ck
-                                      |                               
-                                      V                               
-                            "EUROPAM_SPACECRAFT"                      
+                                      |
+                                      V
+                            "EUROPAM_SPACECRAFT"
                             --------------------
-                                      |             
-                                      |<-fixed      
-                                      |               
-                                      V              
-                            "EUROPAM_MASPEX_MECH"   
+                                      |
+                                      |<-fixed
+                                      |
+                                      V
+                            "EUROPAM_MASPEX_MECH"
                             --------------------
-                                      |                            
-                                      |<-fixed                     
-                                      |                            
-                                      V                            
-                               "EUROPAM_MASPEX"                   
-                               ----------------         
+                                      |
+                                      |<-fixed
+                                      |
+                                      V
+                               "EUROPAM_MASPEX"
+                               ----------------
 
-                                
+
 MASPEX Frames
 -------------
-    
+
    The EUROPAM MASPEX frame chains include two frames --
    EUROPAM_MASPEX_MECH, EUROPAM_MASPEX
 
@@ -2951,22 +3202,22 @@ MASPEX Frames
       -  +Z axis is along the axis of the drift tube, pointing towards
          the inlet, and is nominally co-aligned with the spacecraft +Z
          axis;
- 
+
       -  +Y axis is normal to the mounting plate, pointing from the
          plate towards instrument assembly, and is nominally co-aligned
          with the spacecraft -X axis;
- 
+
       -  +X axis is defined such that (X,Y,Z) is right handed;
- 
+
       -  the origin of the frame is located at the center of the inlet
          ring;
- 
+
       -  this frame is defined as a fixed offset frame with respect to
          the spacecraft frame.
- 
+
    The MASPEX measurement frame -- EUROPAM_MASPEX -- is defined to be
    co-aligned with the MASPEX mechanical frame.
- 
+
    This diagram illustrates the MASPEX frames:
 
       +Ysc view
@@ -3012,13 +3263,13 @@ MASPEX Frames
                  .    |      .------- | -------.      |    .
          ------------'       |        |        |      `-------------
                             <---------o  ------'
-                          +Xsc         +Ysc   
+                          +Xsc         +Ysc
 
                                                  +Ysc, +Xmaspex and Nadir @CA
                                                       are out of the page
 
    The MASPEX frames are defined below as fixed offset frames.
-    
+
    \begindata
 
       FRAME_EUROPAM_MASPEX_MECH        = -159502
@@ -3042,9 +3293,9 @@ MASPEX Frames
       TKFRAME_-159500_ANGLES           = ( 0.0, 0.0, 0.0 )
       TKFRAME_-159500_AXES             = ( 3, 1, 2 )
       TKFRAME_-159500_UNITS            = 'DEGREES'
-      
+
    \begintext
-    
+
 
 
 EUROPAM Mapping Imaging Spectrometer for Europa (MISE) Frames
@@ -3052,7 +3303,7 @@ EUROPAM Mapping Imaging Spectrometer for Europa (MISE) Frames
 
    This section of the file contains the definitions of the MISE
    frames.
-    
+
 
 MISE Frame Tree
 ---------------
@@ -3068,24 +3319,24 @@ MISE Frame Tree
            V                V         |                          V
       "IAU_CALLISTO"  "IAU_EUROPA"    |                    "IAU_GANYMEDE"
       --------------   -----------    |                    --------------
-                                      |                               
+                                      |
                                       |<-ck
-                                      |                               
-                                      V                               
-                            "EUROPAM_SPACECRAFT"                      
+                                      |
+                                      V
+                            "EUROPAM_SPACECRAFT"
                             --------------------
-                                      |             
-                                      |<-fixed      
-                                      |               
-                                      V              
-                            "EUROPAM_MISE_MECH"   
+                                      |
+                                      |<-fixed
+                                      |
+                                      V
+                            "EUROPAM_MISE_MECH"
                  +-----------------------------------------+
                  |                    |                    |
                  |<-fixed             |<-fixed             |<-fixed
                  |                    |                    |
                  V                    V                    V
-        "EUROPAM_MISE_RAD1"   "EUROPAM_MISE_BASE"    "EUROPAM_MISE_RAD2"     
-        ----------------      -------------------    ------------------- 
+        "EUROPAM_MISE_RAD1"   "EUROPAM_MISE_BASE"    "EUROPAM_MISE_RAD2"
+        ----------------      -------------------    -------------------
                                       |
                                       |<-ck
                                       |
@@ -3102,62 +3353,62 @@ MISE Frames
    EUROPAM_MISE_RAD2.
 
    The MISE mechanical frame -- EUROPAM_MISE_MECH -- is defined to be
-   nominally co-aligned with the spacecraft frame and is defined as a 
+   nominally co-aligned with the spacecraft frame and is defined as a
    fixed offset frame with respect to it.
- 
+
    The MISE base frame -- EUROPAM_MISE_BASE -- is defined as follows:
 
       -  +Z axis is along the instrument boresight when the mirror is
          in the middle position;
- 
+
       -  +X axis is along the scan mirror rotation axis and is
          nominally co-aligned with the mechanical frame's +X axis;
- 
+
       -  +Y axis is defined such that (X,Y,Z) is right handed;
- 
+
       -  the origin of the frame is located at the intersection of the
          boresight and the scan mirror axis;
- 
+
       -  this frame is defined as a fixed offset frame with respect to
          the MISE mechanical frame.
- 
+
    The MISE measurement frame -- EUROPAM_MISE -- is defined as follows:
 
       -  +Z axis is along the instrument boresight at the current mirror
          position;
- 
+
       -  +X axis is along the scan mirror rotation axis and is
          nominally co-aligned with the base frame +X axis;
- 
+
       -  +Y axis is defined such that (X,Y,Z) is right handed;
- 
+
       -  the origin of the frame is located at the intersection of the
          boresight and the scan mirror axis;
- 
+
       -  this frame rotates about +X with respect to the base frame
          and is defined as a CK-based frame.
 
       -  NOTE: this definition is different from the definition of the
          MISE optical reference frame (MISE_opt) provided in [4], which
          has the +Y axis, not +Z, aligned with the boresight.
- 
+
    The MISE radiator frames -- EUROPAM_MISE_RAD1 and EUROPAM_MISE_RAD2
    -- are defined as follows:
 
       -  +Z axis is co-aligned with the normal to the radiator outer
          surface;
- 
+
       -  +X axis is co-aligned with the MISE mechanical frame's +X
          axis.
- 
+
       -  +Y axis is defined such that (X,Y,Z) is right handed;
- 
+
       -  the origin of the frame is located at the center of the
          radiator outer plate;
- 
+
       -  both frames are defined as fixed offset frames with respect to
          the mechanical frame.
- 
+
    This diagram illustrates the MISE frames:
 
       +Ysc view
@@ -3168,7 +3419,7 @@ MISE Frames
                                       |
                      +Xrad*      ^
                      +Xmise   .- | -------------.
-                     +Xbase   |  |     .-----.  | Instrument 
+                     +Xbase   |  |     .-----.  | Instrument
                      +Xmech      |     |     |  |    Deck
                            <-----o     |     |  |
                                  |   `  |   |   |
@@ -3198,7 +3449,7 @@ MISE Frames
                  .    |      .------- | -------.      |    .
          ------------'       |        |        |      `-------------
                             <---------o  ------'
-                          +Xsc         +Ysc   
+                          +Xsc         +Ysc
                                                  +Ysc, +Ymech, +Zbase, +Zmise,
                                                       +Zrad* and Nadir @CA
                                                       are out of the page
@@ -3259,9 +3510,9 @@ MISE Frames
       TKFRAME_-159611_ANGLES           = ( 0.0, 90.0, 0.0 )
       TKFRAME_-159611_AXES             = ( 3, 1, 2 )
       TKFRAME_-159611_UNITS            = 'DEGREES'
-        
+
    \begintext
-                                                           
+
 
 EUROPAM Plasma Instrument for Magnetic Sounding (PIMS) Frames
 ========================================================================
@@ -3284,32 +3535,32 @@ PIMS Frame Tree
            V                V         |                          V
       "IAU_CALLISTO"  "IAU_EUROPA"    |                    "IAU_GANYMEDE"
       --------------   -----------    |                    --------------
-                                      |                               
+                                      |
                                       |<-ck
-                                      |                               
-                                      V                               
-                            "EUROPAM_SPACECRAFT"                      
+                                      |
+                                      V
+                            "EUROPAM_SPACECRAFT"
                     +-----------------------------------+
                     |                                   |
                     |<-fixed                            |<-fixed
                     |                                   |
                     V                                   V
-        "EUROPAM_PIMS_UPPER_MECH"           "EUROPAM_PIMS_LOWER_MECH"     
-        -------------------------           ------------------------- 
+        "EUROPAM_PIMS_UPPER_MECH"           "EUROPAM_PIMS_LOWER_MECH"
+        -------------------------           -------------------------
                     |                                   |
                     |<-fixed                            |<-fixed
                     |                                   |
                     V                                   V
-           "EUROPAM_PIMS_UPPER"               "EUROPAM_PIMS_LOWER"     
+           "EUROPAM_PIMS_UPPER"               "EUROPAM_PIMS_LOWER"
            +------------------+               +------------------+
            |                  |               |                  |
            |<-fixed           |               |<-fixed           |
            |                  |               |                  |
            V                  |               V                  |
-   "EUROPAM_PIMS_RAM"         |    "EUROPAM_PIMS_ANTI_RAM"       |     
+   "EUROPAM_PIMS_RAM"         |    "EUROPAM_PIMS_ANTI_RAM"       |
    ------------------         |    -----------------------       |
                               |                                  |
-                              |<-fixed                           |<-fixed 
+                              |<-fixed                           |<-fixed
                               |                                  |
                               V                                  V
              "EUROPAM_PIMS_ANTI_NADIR"             "EUROPAM_PIMS_NADIR"
@@ -3327,33 +3578,33 @@ PIMS Frames
    The PIMS UPPER head mechanical frame -- EUROPAM_PIMS_UPPER_MECH --
    is defined to be nominally rotated by 180 degrees about +Z with
    respect to the spacecraft frame.
- 
+
    The PIMS UPPER head frame -- EUROPAM_PIMS_UPPER -- is defined to be
    co-aligned with the PIMS UPPER mechanical frame.
- 
+
    The PIMS LOWER head mechanical frame -- EUROPAM_PIMS_LOWER_MECH --
    is defined to be nominally rotated by 180 degrees about +Y with
    respect to the spacecraft frame.
- 
+
    The PIMS LOWER head frame -- EUROPAM_PIMS_LOWER -- is defined to be
    co-aligned with the PIMS LOWER mechanical frame.
- 
+
    The PIMS detector frames -- EUROPAM_PIMS_RAM, EUROPAM_PIMS_ANTI_RAM,
    EUROPAM_PIMS_NADIR, and EUROPAM_PIMS_ANTI_NADIR -- are defined as
    follows:
 
       -  +Z axis is along the detector boresight;
- 
+
       -  +X axis is co-aligned with the corresponding head's +X axis;
- 
+
       -  +Y axis is defined such that (X,Y,Z) is right handed;
- 
+
       -  the origin of the frame is located at the center of the
          detector's outer rim;
- 
+
       -  the detector frames are defined as fixed offset frames with
          respect to the corresponding head frame
- 
+
    This diagram illustrates the PIMS frames:
 
       +Xsc view
@@ -3362,27 +3613,27 @@ PIMS Frames
                        +Zram          | Velocity @CA
                        +Zupper        |
                      ^ +Zumech
-                     |                    
-                     |        .           .-.    ..     
-                     |        | .-.       | | .-'|/  
-               <-----x--.     |--------------'  ||==   
-         +Yumech     | -.`-.  |               .-||= 
-         +Yupper     | - `. `-|               | ||   
+                     |
+                     |        .           .-.    ..
+                     |        | .-.       | | .-'|/
+               <-----x--.     |--------------'  ||==
+         +Yumech     | -.`-.  |               .-||=
+         +Yupper     | - `. `-|               | ||
          +Yram       |  \  `. |       ..      `-|||
          +Za-nadir   v       `        ||        |||----.
-                      +Ya-nadir       ||      .-|||    | 
+                      +Ya-nadir       ||      .-|||    |
                   /            -------||-----'  |||----'
-                 /    |     \   |     ||    |   ||| 
+                 /    |     \   |     ||    |   |||
                 /     |      \  |     ||    |   `'
-               /      |       `-|     ||    |    
-              .       |       | |     ||    |    
-              |       |       | |     ||    |    
-              `       |       | |     ||    |    
-               \`     |       .-|     ||    |    .. 
+               /      |       `-|     ||    |
+              .       |       | |     ||    |
+              |       |       | |     ||    |
+              `       |       | |     ||    |
+               \`     |       .-|     ||    |    ..
                 \     |      /  |     ||    |`..'||            Nadir @CA
                  \    |     /   |     o     |    ||              ----->
                   \   |    /    |     ||    |    ||
-                   \  |   /     |     ||    |    ||  
+                   \  |   /     |     ||    |    ||
               HGA   \ |  /      |     ||    |    ||
                      \| /       |     ||    |    ||
                       --        |     |     |    ||
@@ -3390,13 +3641,13 @@ PIMS Frames
                                 |     ^     |       +Ynadir
                                 |     ||    |     ^
                             .===|     ||    |     |
-                           //   |     ||    |     |            
-     ==================== //=.------- ||-------.==|=================== 
+                           //   |     ||    |     |
+     ==================== //=.------- ||-------.==|===================
                     ..--''   |        |.       |--x-----> +Ylmech
               ..--''         `------- o---------> |       +Ylower
         ..--''                    +Xsc |    +Ysc  |       +Ya-ram
      -''                               |          |       +Znadir
-                                      .|          v 
+                                      .|          v
                                       ||            +Zlmech
                                       `'            +Zlower
                                                     +Za-ram
@@ -3407,7 +3658,7 @@ PIMS Frames
                                             All PIMS +Xs are into the page
 
    The PIMS frames are defined below as fixed offset frames.
-    
+
    \begindata
 
       FRAME_EUROPAM_PIMS_UPPER_MECH    = -159704
@@ -3497,11 +3748,12 @@ PIMS Frames
       TKFRAME_-159702_ANGLES           = ( 0.0, 90.0, 0.0 )
       TKFRAME_-159702_AXES             = ( 3, 1, 2 )
       TKFRAME_-159702_UNITS            = 'DEGREES'
-      
+
    \begintext
 
 
-EUROPAM Radar for Europa Assessment and Sounding: Ocean to Near-surface (REASON) Frames
+EUROPAM Radar for Europa Assessment and Sounding: Ocean to Near-surface
+(REASON) Frames
 ========================================================================
 
    This section of the file contains the definitions of the REASON
@@ -3522,11 +3774,11 @@ REASON Frame Tree
            V                V         |                          V
       "IAU_CALLISTO"  "IAU_EUROPA"    |                    "IAU_GANYMEDE"
       --------------   -----------    |                    --------------
-                                      |                               
+                                      |
                                       |<-ck
-                                      |                               
-                                      V                               
-                            "EUROPAM_SPACECRAFT"                      
+                                      |
+                                      V
+                            "EUROPAM_SPACECRAFT"
             +-----------------------------------
             |                         |
             |<-fixed                  |<-fixed
@@ -3546,16 +3798,16 @@ REASON Frame Tree
                            V   |   |     |   |   V
      "EUROPAM_REASON_VHF+X_O"  |   |     |   |  "EUROPAM_REASON_VHF-X_O"
      ------------------------  |   |     |   |  ------------------------
-                               |   |     |   |  
-                        fixed->|   |     |   |<-fixed 
-                               |   |     |   |  
-                               V   |     |   V  
+                               |   |     |   |
+                        fixed->|   |     |   |<-fixed
+                               |   |     |   |
+                               V   |     |   V
             "EUROPAM_REASON_HF+X"  |     |  "EUROPAM_REASON_HF-X"
             ---------------------  |     |  ---------------------
-                                   |     |  
-                            fixed->|     |<-fixed  
-                                   |     |  
-                                   V     V  
+                                   |     |
+                            fixed->|     |<-fixed
+                                   |     |
+                                   V     V
              "EUROPAM_REASON_VHF+X_I"   "EUROPAM_REASON_VHF-X_I"
              ------------------------   ------------------------
 
@@ -3567,16 +3819,16 @@ REASON Frames
    EUROPAM_REASON, EUROPAM_REASON_VHF+X_I, EUROPAM_REASON_VHF+X_O,
    EUROPAM_REASON_VHF-X_I, EUROPAM_REASON_VHF-X_O, EUROPAM_REASON_HF+X,
    and EUROPAM_REASON_HF-X.
- 
-   The REASON ``planning'' frame -- EUROPAM_REASON -- is defined 
+
+   The REASON ``planning'' frame -- EUROPAM_REASON -- is defined
    as follows:
 
       -  +Z axis is along the s/c +Y axis, pointing nadir @ CA;
- 
+
       -  +X axis is along the s/c +X axis;
- 
+
       -  +Y axis is defined such that (X,Y,Z) is right handed;
- 
+
       -  the origin of the frame is located at the s/c frame origin;
 
       -  this frame is defined as a fixed offset frame with respect to
@@ -3591,16 +3843,16 @@ REASON Frames
       -  +Z axis is along the solar array normal on the active cell
          side and is nominally co-aligned with the corresponding solar
          array frame's +Z axis;
- 
+
       -  +Y axis is along the solar array rotation axis and is
          nominally co-aligned with the corresponding solar array
          frame's +X axis;
- 
+
       -  +X axis is defined such that (X,Y,Z) is right handed;
- 
+
       -  the origin of the frame is located at the center of the
          antenna's mounting plate;
- 
+
       -  these frames are defined as fixed offset frames relative to
          the corresponding solar array frames and are nominally rotated
          by -90 degrees about +Z with respect to them.
@@ -3630,10 +3882,10 @@ REASON Frames
       +Xvhfo  +Xhf        +Xvhfi      v      +Xvhfi       +Xhf +Xvhfo
                                   +Yreason
 
-                                                    +Ysc and +Zreason 
+                                                    +Ysc and +Zreason
                                                     are out of the page.
 
-                                               +Zsa+/-x, +Zvhfi/o, and +Zhf, 
+                                               +Zsa+/-x, +Zvhfi/o, and +Zhf,
                                                      are into the page.
 
    All REASON frames are defined below as fixed offset frames.
@@ -3716,10 +3968,10 @@ REASON Frames
       TKFRAME_-159806_ANGLES           = ( 90.0, 0.0, 0.0 )
       TKFRAME_-159806_AXES             = ( 3, 1, 2 )
       TKFRAME_-159806_UNITS            = 'DEGREES'
-      
+
    \begintext
-  
-  
+
+
 EUROPAM SUrface Dust Mass Analyzer (SUDA) Frames
 ========================================================================
 
@@ -3741,11 +3993,11 @@ SUDA Frame Tree
            V                V         |                          V
       "IAU_CALLISTO"  "IAU_EUROPA"    |                    "IAU_GANYMEDE"
       --------------   -----------    |                    --------------
-                                      |                               
+                                      |
                                       |<-ck
-                                      |                               
-                                      V                               
-                            "EUROPAM_SPACECRAFT"                      
+                                      |
+                                      V
+                            "EUROPAM_SPACECRAFT"
                             --------------------
                                       |
                                       |<-fixed
@@ -3763,11 +4015,11 @@ SUDA Frames
    The SUDA frame -- EUROPAM_SUDA -- is defined as follows:
 
       -  +Z axis is co-aligned with the instrument boresight;
- 
+
       -  +X axis is along the s/c +Y axis;
- 
+
       -  +Y axis is defined such that (X,Y,Z) is right handed;
- 
+
       -  the origin of the frame is located at the center of the SUDA
          detector;
 
@@ -3784,35 +4036,35 @@ SUDA Frames
                                  ^
                                  |
                                  |
-                              .  |     +Xsuda     ..     
-                              | .x----->      .-'|/  
-                     .--.     |--------------'  ||==   
-                     `--.`-.  |               .-||= 
-                      -- `. `-|               | ||   
+                              .  |     +Xsuda     ..
+                              | .x----->      .-'|/
+                     .--.     |--------------'  ||==
+                     `--.`-.  |               .-||=
+                      -- `. `-|               | ||
                      .| \  `. |       ..      `-|||
               HGA   / |  \   `|       ||        |||----.
-                   /  |   \   |       ||      .-|||    | 
+                   /  |   \   |       ||      .-|||    |
                   /   |    \  `-------||-----'  |||----'
-                 /    |     \   |     ||    |   ||| 
+                 /    |     \   |     ||    |   |||
                 /     |      \  |     ||    |   `'
-               /      |       `-|     ||    |    
-              .       |       | |     ||    |    
-              |       |       | |     ||    |    
-              `       |       | |     ||    |    
-               \`     |       .-|     ||    |    .. 
+               /      |       `-|     ||    |
+              .       |       | |     ||    |
+              |       |       | |     ||    |
+              `       |       | |     ||    |
+               \`     |       .-|     ||    |    ..
                 \     |      /  |     ||    |`..'||            Nadir @CA
                  \    |     /   |     o     |    ||              ----->
                   \   |    /    |     ||    |    ||
-                   \  |   /     |     ||    |    ||  
+                   \  |   /     |     ||    |    ||
                     \ |  /      |     ||    |    ||
                      \| /       |     ||    |    ||
                       --        |     |     |    ||
                                 |      +Zsc |.''.||
                                 |     ^     |    `'
-                                |     ||    |    
-                            .===|     ||    |    
-                           //   |     ||    |                  
-     ==================== //=.------- ||-------.====================== 
+                                |     ||    |
+                            .===|     ||    |
+                           //   |     ||    |
+     ==================== //=.------- ||-------.======================
                     ..--''   |        |.       |--'
               ..--''         `------- o--------->
         ..--''                    +Xsc |    +Ysc
@@ -3839,14 +4091,14 @@ SUDA Frames
       TKFRAME_-159150_ANGLES           = ( -90.0, 0.0, 0.0 )
       TKFRAME_-159150_AXES             = ( 3, 1, 2 )
       TKFRAME_-159150_UNITS            = 'DEGREES'
-      
+
    \begintext
-   
-  
+
+
 EUROPAM Mission NAIF Name-ID Mappings -- Definition Section
 ========================================================================
 
-  
+
 EUROPAM Spacecraft Name-ID Mappings
 -----------------------------------
 
@@ -3900,6 +4152,8 @@ EUROPAM Spacecraft Structures Name-ID Mappings
       EUROPAM_LGA-Z              -159052
       EUROPAM_MGA                -159060
       EUROPAM_HGA                -159070
+      EUROPAM_HGA_X              -159071
+      EUROPAM_HGA_KA             -159072
       EUROPAM_FBA-Y+Z            -159081
       EUROPAM_FBA1               -159081
       EUROPAM_FBA-Y-Z            -159082
@@ -3907,7 +4161,7 @@ EUROPAM Spacecraft Structures Name-ID Mappings
       EUROPAM_FBA+Y-Z            -159083
       EUROPAM_FBA3               -159083
       EUROPAM_RADIATOR           -159090
-            
+
    Name-ID Mapping keywords:
 
    \begindata
@@ -3975,6 +4229,13 @@ EUROPAM Spacecraft Structures Name-ID Mappings
       NAIF_BODY_NAME                  += ( 'EUROPAM_HGA' )
       NAIF_BODY_CODE                  += ( -159070 )
 
+
+      NAIF_BODY_NAME                  += ( 'EUROPAM_HGA_X' )
+      NAIF_BODY_CODE                  += ( -159071 )
+
+      NAIF_BODY_NAME                  += ( 'EUROPAM_HGA_KA' )
+      NAIF_BODY_CODE                  += ( -159072 )
+
       NAIF_BODY_NAME                  += ( 'EUROPAM_FBA-Y+Z' )
       NAIF_BODY_CODE                  += ( -159081 )
 
@@ -4001,7 +4262,7 @@ EUROPAM Spacecraft Structures Name-ID Mappings
 
 EUROPAM Instrument Name-ID Mappings
 -----------------------------------
-      
+
    This table summarizes EUROPAM Instrument name-ID mappings:
 
       Name                       ID
@@ -4009,6 +4270,7 @@ EUROPAM Instrument Name-ID Mappings
       EUROPAM_EIS_NAC_BASE       -159100
 
       EUROPAM_EIS_NAC            -159101
+      EUROPAM_EIS_NAC_FOR        -159106
 
       EUROPAM_EIS_NAC_CLEAR      -159121
       EUROPAM_EIS_NAC_S_AFT      -159122
@@ -4043,16 +4305,18 @@ EUROPAM Instrument Name-ID Mappings
       EUROPAM_EIS_WAC_KOZ        -159113
 
       EUROPAM_ETHEMIS            -159200
-      EUROPAM_ETHEMIS_KOZ        -159201
+      EUROPAM_ETHEMIS_MECH       -159201
       EUROPAM_ETHEMIS_RAD1       -159202
       EUROPAM_ETHEMIS_RAD2       -159203
+      EUROPAM_ETHEMIS_RAD_KOZ    -159204
+      EUROPAM_ETHEMIS_KOZ        -159205
+      EUROPAM_ETHEMIS_DKOZ       -159206
       EUROPAM_ETHEMIS_BAND1      -159210
       EUROPAM_ETHEMIS_BAND2      -159220
       EUROPAM_ETHEMIS_BAND3      -159230
 
       EUROPAM_UVS_AP             -159300
       EUROPAM_UVS_SP             -159301
-      EUROPAM_UVS_RAD            -159310
       EUROPAM_UVS_AP_KOZ_10      -159320
       EUROPAM_UVS_AP_KOZ_20      -159321
       EUROPAM_UVS_SP_KOZ         -159330
@@ -4108,7 +4372,7 @@ EUROPAM Instrument Name-ID Mappings
 
       EUROPAM_SUDA               -159900
       EUROPAM_SUDA_KOZ           -159901
-            
+
    Name-ID Mapping keywords:
 
    \begindata
@@ -4118,6 +4382,9 @@ EUROPAM Instrument Name-ID Mappings
 
       NAIF_BODY_NAME                  += ( 'EUROPAM_EIS_NAC' )
       NAIF_BODY_CODE                  += ( -159101 )
+
+      NAIF_BODY_NAME                  += ( 'EUROPAM_EIS_NAC_FOR' )
+      NAIF_BODY_CODE                  += ( -159106 )
 
       NAIF_BODY_NAME                  += ( 'EUROPAM_EIS_NAC_CLEAR' )
       NAIF_BODY_CODE                  += ( -159121 )
@@ -4200,17 +4467,26 @@ EUROPAM Instrument Name-ID Mappings
       NAIF_BODY_NAME                  += ( 'EUROPAM_EIS_WAC_KOZ' )
       NAIF_BODY_CODE                  += ( -159113 )
 
+      NAIF_BODY_NAME                  += ( 'EUROPAM_ETHEMIS_MECH' )
+      NAIF_BODY_CODE                  += ( -159201 )
+
       NAIF_BODY_NAME                  += ( 'EUROPAM_ETHEMIS' )
       NAIF_BODY_CODE                  += ( -159200 )
 
       NAIF_BODY_NAME                  += ( 'EUROPAM_ETHEMIS_KOZ' )
-      NAIF_BODY_CODE                  += ( -159201 )
+      NAIF_BODY_CODE                  += ( -159205 )
+
+      NAIF_BODY_NAME                  += ( 'EUROPAM_ETHEMIS_DKOZ' )
+      NAIF_BODY_CODE                  += ( -159206 )
 
       NAIF_BODY_NAME                  += ( 'EUROPAM_ETHEMIS_RAD1' )
       NAIF_BODY_CODE                  += ( -159202 )
 
       NAIF_BODY_NAME                  += ( 'EUROPAM_ETHEMIS_RAD2' )
       NAIF_BODY_CODE                  += ( -159203 )
+
+      NAIF_BODY_NAME                  += ( 'EUROPAM_ETHEMIS_RAD_KOZ' )
+      NAIF_BODY_CODE                  += ( -159204 )
 
       NAIF_BODY_NAME                  += ( 'EUROPAM_ETHEMIS_BAND1' )
       NAIF_BODY_CODE                  += ( -159210 )

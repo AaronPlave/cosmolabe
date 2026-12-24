@@ -20,7 +20,10 @@ async function fixture(mode='auto') {
   const upstream=createHttpServer((req,res)=>{
     requests.push({url:req.url,method:req.method});
     if(req.url.endsWith('not-present.json')){res.writeHead(404);res.end('remote missing');return;}
-    const body=JSON.stringify({hosted:true});
+    if(req.url.endsWith('/objects/__dev-streamed-test.bsp.gz')){res.writeHead(200,{'content-type':'application/gzip','content-length':6});res.end('kernel');return;}
+    const body=JSON.stringify(req.url.endsWith('/coverage.json')
+      ?{schema:'cosmolabe.kernel-manifest/1',kernels:[{name:'__dev-streamed-test.bsp',url:'objects/__dev-streamed-test.bsp.gz'}]}
+      :{hosted:true});
     res.writeHead(200,{'content-type':'application/json','content-length':Buffer.byteLength(body)});res.end(body);
   });servers.push(upstream);
   await new Promise(resolve=>upstream.listen(0,'127.0.0.1',resolve));
@@ -77,3 +80,36 @@ it('keeps whole-product hosted selections same-origin and bypasses local files o
   expect(requests.at(-1).url).toBe(manifestUrl.pathname.split('/__hosted/')[1].replace(/^/, '/'));
 
 });
+
+const datasetRegistry = JSON.parse(readFileSync(resolve('scripts/data-hosting/datasets.json'), 'utf8'));
+const cassini = datasetRegistry.datasets['streamed-kernels/cassini-mission'];
+
+it('routes the registered Cassini catalog through its pinned coverage manifest and relative kernel objects', async () => {
+  const { base, requests } = await fixture();
+  expect(cassini.build).toBeTruthy();
+  const catalog = await (await fetch(base + 'cassini-mission.json')).json();
+  const pinned = `streamed-kernels/cassini-mission/${cassini.build}/coverage.json`;
+  expect(catalog.kernelStreaming.manifest).toBe(`/viewer/test-catalogs/__hosted/${pinned}`);
+  expect(catalog.kernelStreaming.attitude).toBeDefined();
+
+  const manifestUrl = new URL(catalog.kernelStreaming.manifest, base);
+  expect(manifestUrl.origin).toBe(new URL(base).origin);
+  const manifest = await (await fetch(manifestUrl)).json();
+  expect(requests.at(-1).url).toBe(`/${pinned}`);
+
+  const kernelUrl = new URL(manifest.kernels[0].url, manifestUrl);
+  expect(kernelUrl.pathname).toBe(`/viewer/test-catalogs/__hosted/streamed-kernels/cassini-mission/${cassini.build}/objects/__dev-streamed-test.bsp.gz`);
+  const kernel = await fetch(kernelUrl);
+  expect(kernel.status).toBe(200);
+  expect(await kernel.text()).toBe('kernel');
+  expect(requests.at(-1).url).toBe(`/streamed-kernels/cassini-mission/${cassini.build}/objects/__dev-streamed-test.bsp.gz`);
+}, 30000);
+
+it('keeps the local prepared Cassini manifest in local mode', async () => {
+  const { base, requests } = await fixture('local');
+  const catalog = await (await fetch(base + 'cassini-mission.json')).json();
+  const source = JSON.parse(readFileSync(resolve('apps/viewer/test-catalogs/cassini-mission.json'), 'utf8'));
+  expect(catalog.kernelStreaming.manifest).toBe(source.kernelStreaming.manifest);
+  expect(catalog.kernelStreaming.manifest).toBe('cassini-mission.prepared.kernels.json');
+  expect(requests).toHaveLength(0);
+}, 30000);

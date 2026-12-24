@@ -1,0 +1,106 @@
+{
+ "zero": "EUROPAM_SA_BASE",
+ "positive": "right-handed about spacecraft +X",
+ "stepSeconds": 600,
+ "withinHours": 6,
+ "flown": {
+  "array +X": {
+   "angleDegrees": [-179.99, 180],
+   "axisOffDegrees": 0,
+   "largestTurns": [
+    {
+     "start": "2025-09-09T02:21:54Z",
+     "end": "2025-09-09T08:21:54Z",
+     "fromDegrees": 131.1,
+     "toDegrees": -154.88
+    },
+    {
+     "start": "2025-07-01T00:42:03Z",
+     "end": "2025-07-01T06:42:03Z",
+     "fromDegrees": -82.99,
+     "toDegrees": 120
+    },
+    {
+     "start": "2025-11-03T11:31:47Z",
+     "end": "2025-11-03T17:31:47Z",
+     "fromDegrees": -185.12,
+     "toDegrees": 7.11
+    }
+   ]
+  },
+  "array -X": {
+   "angleDegrees": [-179.99, 180],
+   "axisOffDegrees": 0,
+   "largestTurns": [
+    {
+     "start": "2025-09-09T02:21:54Z",
+     "end": "2025-09-09T08:21:54Z",
+     "fromDegrees": 131.1,
+     "toDegrees": -154.88
+    },
+    {
+     "start": "2025-07-01T00:42:03Z",
+     "end": "2025-07-01T06:42:03Z",
+     "fromDegrees": -82.99,
+     "toDegrees": 119.99
+    },
+    {
+     "start": "2025-11-03T11:31:47Z",
+     "end": "2025-11-03T17:31:47Z",
+     "fromDegrees": -185.24,
+     "toDegrees": 7.11
+    }
+   ]
+  }
+ },
+ "planned": {
+  "array +X": {
+   "angleDegrees": [-90, 11.8],
+   "axisOffDegrees": 0,
+   "largestTurns": [
+    {
+     "start": "2026-12-16T09:08:30Z",
+     "end": "2026-12-16T15:08:30Z",
+     "fromDegrees": -90,
+     "toDegrees": 0
+    },
+    {
+     "start": "2027-01-25T06:08:23Z",
+     "end": "2027-01-25T12:08:23Z",
+     "fromDegrees": -90,
+     "toDegrees": 0
+    },
+    {
+     "start": "2027-01-17T06:58:25Z",
+     "end": "2027-01-17T12:58:25Z",
+     "fromDegrees": -90,
+     "toDegrees": 0
+    }
+   ]
+  },
+  "array -X": {
+   "angleDegrees": [-90, 11.8],
+   "axisOffDegrees": 0,
+   "largestTurns": [
+    {
+     "start": "2026-12-16T09:08:30Z",
+     "end": "2026-12-16T15:08:30Z",
+     "fromDegrees": -90,
+     "toDegrees": 0
+    },
+    {
+     "start": "2027-01-25T06:08:23Z",
+     "end": "2027-01-25T12:08:23Z",
+     "fromDegrees": -90,
+     "toDegrees": 0
+    },
+    {
+     "start": "2027-01-17T06:58:25Z",
+     "end": "2027-01-17T12:58:25Z",
+     "fromDegrees": -90,
+     "toDegrees": 0
+    }
+   ]
+  }
+ }
+}

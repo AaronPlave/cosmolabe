@@ -62,10 +62,10 @@ describe.skipIf(!built)('build-kernel-manifest: frame-closure facts', () => {
 
   it('records each CK structure with its base frames and TDB coverage', () => {
     const bus = manifest.kernels.find((k) => k.name === 'bus.bc');
-    expect(bus.ck).toEqual([expect.objectContaining({ id: -82000, clock: -82, references: [1] })]);
+    expect(bus.ck).toEqual([expect.objectContaining({ id: -82000, clock: -82, refs: [1] })]);
     expect(bus.ck[0].windows).toHaveLength(1);
     const arm = manifest.kernels.find((k) => k.name === 'arm.bc');
-    expect(arm.ck).toEqual([expect.objectContaining({ id: -82100, references: [-82000] })]);
+    expect(arm.ck).toEqual([expect.objectContaining({ id: -82100, refs: [-82000] })]);
   });
 
   it("identifies a legacy NAIF/DAF kernel by CSPICE's reading, and records its chains", () => {
@@ -127,7 +127,7 @@ describe.skipIf(!built)('prepare-streamed-kernels: frame-closure facts survive p
     const chunks = kernels.filter((k) => k.preparedFrom === 'bus.bc');
     expect(chunks.map((c) => c.name)).toEqual(['bus.p01.bc']);
     for (const c of chunks) {
-      expect(c.ck).toEqual([expect.objectContaining({ id: -82000, references: [1] })]);
+      expect(c.ck).toEqual([expect.objectContaining({ id: -82000, refs: [1] })]);
       expect(c.structures).toEqual([-82000]);
       expect(c.coverage).toEqual(c.ck[0].windows);
     }
@@ -139,11 +139,11 @@ describe.skipIf(!built)('prepare-streamed-kernels: frame-closure facts survive p
     const index = JSON.parse(readFileSync(indexFile, 'utf8'));
     const entry = index.files['bus.bc'];
     delete entry.factsVersion;
-    for (const p of entry.pieces) p.ck = p.ck.map(({ references: _r, ...c }) => c);
+    for (const p of entry.pieces) p.ck = p.ck.map(({ refs: _r, ...c }) => c);
     writeFileSync(indexFile, JSON.stringify(index));
     prepare();
     for (const c of prepared().kernels.filter((k) => k.preparedFrom === 'bus.bc')) {
-      expect(c.ck).toEqual([expect.objectContaining({ references: [1] })]);
+      expect(c.ck).toEqual([expect.objectContaining({ refs: [1] })]);
     }
     expect(JSON.parse(readFileSync(indexFile, 'utf8')).files['bus.bc'].factsVersion).toBeGreaterThan(0);
   });

@@ -47,9 +47,15 @@ export class PersistentLabels {
     }
     const items = new Map(candidates.filter(c => !invalidated.has(c.id)).map(c => [c.id, c]));
     for (const [id, old] of this.states) if (!items.has(id)) items.set(id, { ...old, eligibility: 0, selected: false });
+    // Equal priorities (common once apparent size saturates the priority
+    // bonus) go to the larger apparent size. Two fixed features keep the same
+    // size ratio through a zoom, so the same one keeps winning: an id-order
+    // tie-break let a name about to fade evict a fully eligible incumbent,
+    // and the evicted name then re-entered when its rival left.
     const sorted = [...items.values()].sort((a,b) => Number(!!b.selected) - Number(!!a.selected)
       || (b.priority + (this.states.get(b.id)?.accepted ? this.takeoverMargin : 0))
-       - (a.priority + (this.states.get(a.id)?.accepted ? this.takeoverMargin : 0)) || a.id.localeCompare(b.id));
+       - (a.priority + (this.states.get(a.id)?.accepted ? this.takeoverMargin : 0))
+      || b.eligibility - a.eligibility || a.id.localeCompare(b.id));
     const occupied: { box: ScreenRect; hard: boolean; text?: ScreenRect }[] = obstacles.map(box => ({ box, hard: true }));
     const spacingOnly = new Set<string>();
     const winners: PersistentLabel[] = [];

@@ -9,6 +9,18 @@ describe('CatalogLoader', () => {
     expect(result.bodies[0].frame).toBe('BODY_FIXED');
   });
 
+  it('reads the display cache limit in kilometers, and refuses a value it cannot use', () => {
+    const load = (cacheMaxDeviationKm: number) => new CatalogLoader().load({ items: [{ name: 'Long tour', trajectory: { type: 'FixedPoint', position: [1, 2, 3] }, trajectoryPlot: { cacheMaxDeviationKm } }] });
+    expect(load(5).bodies[0].trajectoryPlot).toEqual({ cacheMaxDeviationKm: 5 });
+    for (const bad of [0, -1, NaN, Infinity]) expect(() => load(bad)).toThrow(/cacheMaxDeviationKm/);
+  });
+
+  it('starts a body out of view only when the catalog says so', () => {
+    const at = { trajectory: { type: 'FixedPoint', position: [1, 2, 3] } };
+    const { bodies } = new CatalogLoader().load({ items: [{ name: 'Shown', ...at }, { name: 'Also shown', visible: true, ...at }, { name: 'Hidden', visible: false, ...at }] });
+    expect(bodies.map(b => b.startsHidden)).toEqual([false, false, true]);
+  });
+
   it('loads simple FixedPoint bodies', () => {
     const loader = new CatalogLoader();
     const result = loader.load({

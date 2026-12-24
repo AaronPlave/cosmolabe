@@ -614,6 +614,11 @@
         "displacementMap": "textures/moon-displacement-2k.jpg",
         "displacementScale": 20,
         "displacementBias": -9,
+        "textureVariants": {
+          "baseMap": [{ "source": "textures/moon-4k.jpg", "width": 4096, "height": 2048 }],
+          "normalMap": [{ "source": "textures/moon-normal-4k.jpg", "width": 4096, "height": 2048 }],
+          "displacementMap": [{ "source": "textures/moon-displacement-2k.jpg", "width": 2048, "height": 1024 }]
+        },
         "terrain": {
           "type": "3dtiles",
           "frame": "MOON_ME_DE421",

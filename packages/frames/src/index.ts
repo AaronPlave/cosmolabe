@@ -38,6 +38,8 @@ export {
   type HCkCoverageOptions,
   type HSpkSegment,
   type HCkSegment,
+  type HKernelCoverage,
+  type HFrameInfo,
   type HGfReport,
   type HDskShape,
 } from './heritage-spice.js';

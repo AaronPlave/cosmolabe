@@ -57,7 +57,7 @@ const keys = (...k: string[]): KeySet => new Set(k);
 
 const CATALOG_KEYS = keys(
   'name', 'version', 'require', 'items', 'spiceKernels', 'spkImport', 'displayNote',
-  'activities', 'defaultTime', 'defaultViewpoint', 'defaultGeographicNames', 'observationArchives', 'frames', 'geographicLayers', 'geographicCoordinates', 'surfaceRasters',
+  'activities', 'missionExtent', 'defaultTime', 'defaultViewpoint', 'defaultGeographicNames', 'observationArchives', 'frames', 'geographicLayers', 'geographicCoordinates', 'surfaceRasters',
   // Experimental (#440): read by the viewer's loader, which streams the
   // listed kernels by epoch instead of furnishing them all up front.
   'kernelStreaming',
@@ -66,7 +66,7 @@ const CATALOG_KEYS = keys(
 );
 
 const ITEM_KEYS = keys(
-  'description',
+  'description', 'visible',
   'name', 'type', 'class', 'center', 'attached', 'trajectoryFrame', 'trajectory', 'trajectoryPlot',
   'rotationModel', 'bodyFrame', 'geometry', 'label', 'naifId', 'mass', 'radii', 'surfaceTrajectory',
   'startTime', 'endTime', 'items', 'arcs', 'spiceKernels', 'trajectoryOverview',
@@ -86,7 +86,7 @@ const ARC_KEYS = keys(
 
 const TRAJECTORY_PLOT_KEYS = keys(
   'duration', 'lead', 'fade', 'color', 'opacity', 'visible', 'sampleCount',
-  'frame', 'sampleInterval', 'cacheToleranceKm', 'timelineLabel',
+  'frame', 'sampleInterval', 'cacheToleranceKm', 'cacheMaxDeviationKm', 'timelineLabel',
 );
 
 const LABEL_KEYS = keys('color', 'visible');
@@ -145,7 +145,7 @@ const ROTATION_KEYS: Record<string, KeySet> = {
   Fixed: keys('type', 'quaternion', 'inclination', 'ascendingNode', 'meridianAngle', 'inertialFrame', 'bodyFixedFrame'),
   FixedEuler: keys('type', 'sequence', 'angles', 'inertialFrame'),
   Interpolated: keys('type', 'source', 'records', 'inertialFrame'),
-  Spice: keys('type', 'bodyFrame', 'inertialFrame', 'fallbackFrame', 'coverage'),
+  Spice: keys('type', 'bodyFrame', 'inertialFrame', 'fallbackFrame', 'coverage', 'ckId'),
   Nadir: keys('type', 'target', 'center', 'inertialFrame'),
   SurfaceUp: keys('type'),
 };
@@ -170,11 +170,12 @@ const GEOMETRY_KEYS: Record<string, KeySet> = {
   Globe: keys(
     ...GEOMETRY_COMMON, 'baseMap', 'normalMap', 'displacementMap', 'displacementScale',
     'displacementBias', 'bumpMap', 'bumpScale', 'atmosphere', 'imagery', 'terrain', 'surfaceTiles', 'surfaceMaterial',
+    'textureVariants',
   ),
   Mesh: keys(...GEOMETRY_COMMON, 'source', 'size', 'scale', 'meshRotation', 'meshOffset', 'bumpMapType', 'requireAttitude'),
   Sensor: keys(
     ...GEOMETRY_COMMON, 'target', 'spiceId', 'shape', 'horizontalFov', 'verticalFov', 'range',
-    'orientation', 'frustumColor', 'frustumOpacity', 'mounting',
+    'orientation', 'frustumColor', 'frustumOpacity', 'mounting', 'displayLength', 'spiceFrame',
   ),
   Rings: keys(...GEOMETRY_COMMON, 'innerRadius', 'outerRadius', 'texture'),
   // A position with no physical extent (a ground station, a waypoint), drawn as its glyph.
@@ -227,10 +228,21 @@ const IMAGERY: NestedSpec = {
 };
 
 const SURFACE_LOCK: NestedSpec = { keys: keys('mode') };
+const TEXTURE_VARIANT: NestedSpec = { keys: keys('source', 'width', 'height') };
 
 const GEOMETRY_NESTED: Record<string, Record<string, NestedSpec>> = {
   Globe: {
     baseMap: { keys: keys('type', 'template', 'topLayer') },
+    // Lower-resolution copies of the maps, for devices with a texture budget (#88).
+    textureVariants: {
+      keys: keys('baseMap', 'normalMap', 'displacementMap', 'bumpMap'),
+      children: {
+        baseMap: TEXTURE_VARIANT,
+        normalMap: TEXTURE_VARIANT,
+        displacementMap: TEXTURE_VARIANT,
+        bumpMap: TEXTURE_VARIANT,
+      },
+    },
     atmosphere: {
       keys: keys(
         'mieCoeff', 'mieScaleHeight', 'rayleighCoeff', 'heightKm', 'rayleighScaleHeightKm',
