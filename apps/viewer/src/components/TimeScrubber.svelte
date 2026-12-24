@@ -37,10 +37,6 @@
      * dock sets the bounds and range control in its own caption row.
      */
     layout?: 'inline' | 'stacked';
-    /** Pan the zoom window by a fraction of the full range (minimap drag). */
-    onViewportPan?: (deltaFraction: number) => void;
-    /** Centre the zoom window on a fraction of the full range (minimap click). */
-    onViewportCenter?: (fraction: number) => void;
     /** The track element, for rows that must share its horizontal extent. */
     trackEl?: HTMLDivElement;
     /** Start date label. Empty hides it — the compact layout drops both
@@ -127,7 +123,6 @@
     buffer = null, requestedFraction = null, nowFraction = null, ruler = null, onReadinessTip,
     range, overview = true, trackHeight = 12, markers = [], bands = 1, dense = false,
     hoverFraction = null, hoverLabel = '', ghostLine = true, layout = 'inline',
-    onViewportPan, onViewportCenter,
     trackEl = $bindable(),
   }: Props = $props();
 
@@ -166,28 +161,7 @@
   //
   // Drag the viewport to pan the zoom window; press elsewhere on the line to
   // bring the window there, then keep dragging.
-  let minimapEl: HTMLDivElement | undefined = $state();
-  let minimapDrag: { id: number; x: number } | null = null;
-  function onMinimapDown(e: PointerEvent) {
-    if (!isZoomed || !minimapEl || e.button !== 0) return;
-    e.stopPropagation();
-    const rect = minimapEl.getBoundingClientRect();
-    const f = (e.clientX - rect.left) / rect.width;
-    if (f < viewportStart || f > viewportEnd) onViewportCenter?.(clampFraction(f));
-    minimapEl.setPointerCapture(e.pointerId);
-    minimapDrag = { id: e.pointerId, x: e.clientX };
-  }
-  function onMinimapMove(e: PointerEvent) {
-    if (!minimapDrag || minimapDrag.id !== e.pointerId || !minimapEl) return;
-    const width = minimapEl.getBoundingClientRect().width;
-    if (width > 0) onViewportPan?.((e.clientX - minimapDrag.x) / width);
-    minimapDrag.x = e.clientX;
-  }
-  function onMinimapUp(e: PointerEvent) {
-    if (minimapDrag?.id !== e.pointerId) return;
-    minimapDrag = null;
-    if (minimapEl?.hasPointerCapture(e.pointerId)) minimapEl.releasePointerCapture(e.pointerId);
-  }
+
 
   function onKeyDown(e: KeyboardEvent) {
     let newFraction: number | null = null;
@@ -284,7 +258,9 @@
           {#if ghostLine && hoverFraction != null && !dragMode && hoverFraction >= 0 && hoverFraction <= 1}
             <div class="ghost-playhead" style="left: {hoverFraction * 100}%"></div>
           {/if}
-          {#if inWindow(displayFraction)}
+          <!-- Where the dock draws one playhead through the ruler and rows,
+               the ruler draws none of its own (#344 re-review). -->
+          {#if ghostLine && inWindow(displayFraction)}
             <div class="playhead" style="left: {displayFraction * 100}%"></div>
           {/if}
         </div>
@@ -292,22 +268,16 @@
         <!-- Minimap: the whole mission, the visible window as a neutral
              viewport — full width until zoomed, then a draggable segment —
              and the playhead. Navigation context, not an event. -->
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <!-- Passive context (#344 re-review): where the window sits in the
+             mission, with no drag target of its own, so a press here is the
+             ruler's (seek, pan, scrub). The expanded dock's overview is the
+             interactive one. -->
         {#if overview}
-        <div
-          bind:this={minimapEl}
-          class="minimap"
-          class:interactive={isZoomed}
-          data-tl-no-axis
-          onpointerdown={onMinimapDown}
-          onpointermove={onMinimapMove}
-          onpointerup={onMinimapUp}
-          onpointercancel={onMinimapUp}
-        >
+        <div class="minimap" aria-hidden="true">
           <div class="minimap-line">
             <div
               class="minimap-viewport"
-              style="left: {(isZoomed ? viewportStart : 0) * 100}%; width: {(isZoomed ? viewportEnd - viewportStart : 1) * 100}%"
+              style="left: {(isZoomed ? viewportStart : 0) * 100}%; width: {(isZoomed ? viewportEnd - viewportStart : 1) * 100}%; {isZoomed ? 'background: rgba(220, 224, 232, 0.4)' : ''}"
             ></div>
             <div class="minimap-playhead" style="left: {globalPlayhead * 100}%"></div>
           </div>
@@ -626,12 +596,7 @@
     left: 0;
     height: var(--mini);
   }
-  .minimap.interactive {
-    z-index: 2;
-    height: calc(var(--mini) + 3px);
-    cursor: pointer;
-    touch-action: none;
-  }
+  .minimap { pointer-events: none; }
 
   .minimap-line {
     position: absolute;
@@ -650,13 +615,6 @@
     min-width: 4px;
     background: rgba(220, 224, 232, 0.2);
     transition: background var(--duration-chrome) var(--ease-chrome);
-  }
-  .minimap.interactive .minimap-viewport {
-    background: rgba(220, 224, 232, 0.4);
-    cursor: grab;
-  }
-  .minimap.interactive:hover .minimap-viewport {
-    background: rgba(220, 224, 232, 0.6);
   }
 
   .minimap-playhead {

@@ -32,7 +32,6 @@
   import { tick } from 'svelte';
   import type { ContinuousProfileConfiguration } from '@cosmolabe/core';
   import * as Popover from '$lib/components/ui/popover';
-  import { buttonVariants } from '$lib/components/ui/button';
   import {
     TRACK_SIZE_SHORTCUTS, isDefaultTrackLayout, type ArrangedTracks, type TrackDescriptor, type TrackGrouping,
   } from '../../lib/timeline-tracks';
@@ -252,7 +251,7 @@
 </script>
 
 <Popover.Root bind:open>
-  <Popover.Trigger class="{buttonVariants({ variant: 'outline', size: compact ? 'icon' : 'xs' })} track-manager-btn {compact ? 'compact' : ''}" aria-label="Timeline tracks: add and manage" title="Tracks: add, show, hide, order, size and group">
+  <Popover.Trigger class="tl-control track-manager-btn {compact ? 'compact' : ''}" aria-label="Timeline tracks: add and manage" title="Tracks: add, show, hide, order, size and group">
     <SlidersHorizontal size={13} />{#if !compact}<span>Tracks</span><ChevronDown size={12} />{/if}
   </Popover.Trigger>
   <Popover.Portal>
@@ -294,7 +293,7 @@
                     <GripVertical size={14} />
                   </button>
                   <span class="m-name" title={track.entity ? `${track.entity} · ${track.label}` : track.label}>
-                    {track.label}{#if showEntity && entityOf(track)}<span class="m-entity"> · {entityOf(track)}</span>{/if}
+                    {track.label}{#if showEntity && entityOf(track)}<span class="m-entity tl-sep-before">{entityOf(track)}</span>{/if}
                   </span>
                   <button class="m-icon" aria-label="Hide {track.label}" title="Hide (keeps it listed here)" onclick={() => setTimelineTrackHidden(track.id, true)}><Eye size={14} /></button>
                   <TrackMenu {track} size={13} extra={rowActions(track.id, i, group.tracks.length)} />
@@ -307,7 +306,7 @@
                 <li class="m-row is-hidden">
                   <span class="grip-space"></span>
                   <span class="m-name" title={track.entity ? `${track.entity} · ${track.label}` : track.label}>
-                    {track.label}{#if entityOf(track)}<span class="m-entity"> · {entityOf(track)}</span>{/if}
+                    {track.label}{#if entityOf(track)}<span class="m-entity tl-sep-before">{entityOf(track)}</span>{/if}
                   </span>
                   <button class="m-icon" aria-label="Show {track.label}" title="Show" onclick={() => setTimelineTrackHidden(track.id, false)}><EyeOff size={14} /></button>
                   <TrackMenu {track} size={13} hidden />
@@ -396,9 +395,7 @@
   /* The shared ghost button; only the timeline's colour and the phone's
      touch size are local. */
   /* The shared outline button: a real control, not floating text. */
-  :global(.track-manager-btn) { height: 24px; color: var(--color-text-secondary); font-size: var(--text-label); border-color: var(--color-chrome-divider); background: rgb(255 255 255 / 3%); }
-  :global(.track-manager-btn:hover), :global(.track-manager-btn[data-state='open']) { color: var(--color-text-primary); background: var(--color-control-hover); }
-  :global(.track-manager-btn.compact) { min-width: 34px; min-height: 34px; }
+  :global(.track-manager-btn.compact) { min-width: 34px; min-height: 34px; justify-content: center; }
   .manager { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; font-size: var(--text-body, 13px); }
   .m-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px 6px; }
   .m-title { flex: 1; margin: 0; font-size: var(--text-body, 13px); font-weight: 600; color: var(--color-text-primary); }

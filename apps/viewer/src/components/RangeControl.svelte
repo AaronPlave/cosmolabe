@@ -59,7 +59,7 @@
 
 <Popover.Root bind:open>
   <Popover.Trigger
-    class="icon-btn range-btn font-mono justify-center {variant === 'inline' ? 'inline' : 'caption'}"
+    class="tl-control range-btn justify-center {variant === 'inline' ? 'inline' : 'caption'}"
     title={`${extent ? `${extent} · ` : ''}Set the time range (pinch or Ctrl/⌘+scroll over the timeline, or scroll over the time bar, to zoom)`}
     aria-label={`Time range: ${name}${extent ? `, ${extent}` : ''}`}
   >
@@ -135,9 +135,6 @@
   }
   :global(.range-btn.caption) {
     justify-content: flex-end;
-    padding: 0 6px;
-    font-size: var(--text-xs);
-    color: var(--color-text-muted);
   }
   .range-name {
     color: var(--color-text-secondary);

@@ -26,7 +26,7 @@
   } from '../../lib/viewer-state.svelte';
   import { navigatorPosition, nearestAcrossTracks } from '../../lib/timeline-navigator';
   import {
-    timeline, timelineSurface, ghostEt, timelineFraction, clockLines,
+    timeline, timelineSurface, ghostEt, timelineFraction, clockLines, timelineTimestamp,
     eventKey, eventHoverTargets, focusTrack, registerTimelineNavigator, registerRecordChooser, chooseTimelineRecord, profileRowHeight, selectTimelineInterval,
     type ProfileEventTick, type TimelineGestureOptions,
   } from '../../lib/timeline.svelte';
@@ -816,8 +816,8 @@
     const half = (calloutSize.w || 200) / 2;
     const anchor = toWorkspace(timeline.anchor.x, timeline.anchor.y);
     const x = Math.max(half + 8, Math.min(workspaceSize().width - half - 8, anchor.x));
-    const below = anchor.y - (calloutSize.h || 60) - 8 < 8;
-    return { title, lines, x, y: below ? anchor.y + 24 : anchor.y, below, kind: hoveredEvent?.kind ?? 'observation', state: hoveredEvent?.state };
+    const { y, below } = calloutY(anchor.y, calloutSize.h || 60);
+    return { title, lines, x, y, below, kind: hoveredEvent?.kind ?? 'observation', state: hoveredEvent?.state, timestamp: false };
   });
 
   // ── The one timeline tooltip (#344 re-review) ──
@@ -834,15 +834,27 @@
     if (hoverTip) {
       const half = (calloutSize.w || 160) / 2;
       const at = toWorkspace(hoverTip.x, hoverTip.y);
-      const below = at.y - (calloutSize.h || 48) - 8 < 8;
+      const { y, below } = calloutY(at.y, calloutSize.h || 48);
       return {
         title: hoverTip.title, lines: hoverTip.lines, below,
         x: Math.max(half + 8, Math.min(workspaceSize().width - half - 8, at.x)),
-        y: below ? at.y + 24 : at.y, kind: null, state: undefined,
+        y, kind: null, state: undefined, timestamp: !!hoverTip.timestamp,
       };
     }
     return callout;
   });
+  /**
+   * Where a callout sits (#344 re-review): above the whole dock when there is
+   * room, so it never covers the rows being read; otherwise at its anchor,
+   * flipped below near the top of the viewport. Profile values keep their own
+   * readout beside the line.
+   */
+  function calloutY(anchorY: number, h: number): { y: number; below: boolean } {
+    const top = rootEl ? toWorkspace(0, rootEl.getBoundingClientRect().top).y : anchorY;
+    if (top - h - 8 >= 8) return { y: top, below: false };
+    const below = anchorY - h - 8 < 8;
+    return { y: below ? anchorY + 24 : anchorY, below };
+  }
 
   /** Moves an element to the end of the page, out of every clipping ancestor. */
   function portal(node: HTMLElement) {
@@ -893,7 +905,7 @@
   // The tooltip carries the time when it shows; the bare timestamp would
   // only collide with it.
   const hoverLabel = $derived(
-    ghost == null || tooltip ? '' : etToUtcString(ghost).replace(' UTC', ''),
+    ghost == null || tooltip ? '' : timelineTimestamp(ghost),
   );
 
   // ── Framing presets ──
@@ -1007,17 +1019,6 @@
     }
     return options;
   });
-
-  // Minimap navigation: drag the viewport to pan, press elsewhere to go there.
-  function onViewportPan(deltaFraction: number) {
-    detachTimelineFollow();
-    panScrubberBy(deltaFraction * baseRange);
-  }
-  function onViewportCenter(fraction: number) {
-    detachTimelineFollow();
-    const center = vs.scrubBaseMin + fraction * baseRange;
-    setScrubberWindow(center - currentRange / 2, center + currentRange / 2);
-  }
 
   // ── Analysis region height ──
   //
@@ -1192,10 +1193,13 @@
   // The supported rates, from the clock's own tiers: each speed once, its
   // direction set apart (#344 re-review: pick a speed, don't cycle to it).
   const SPEEDS = TimeController.rateTiers.filter(r => r > 0);
-  const speedText = $derived(rateLabel(Math.abs(vs.rate)));
+  // Forward reads as the plain rate ("1 day/s"); reverse carries a minus
+  // ("−1 day/s"), so the normal state needs no arrow to parse.
+  const speedText = $derived(`${vs.rate < 0 ? '\u2212' : ''}${rateLabel(Math.abs(vs.rate))}`);
+  // Choosing a speed or a direction never starts or stops playback: a
+  // paused clock stays paused at its new rate.
   function chooseSpeed(speed: number) {
     setTimeRate(vs.rate < 0 ? -speed : speed);
-    if (!vs.playing) setPlaying(true);
     speedOpen = false;
   }
   function setDirection(sign: 1 | -1) {
@@ -1302,6 +1306,7 @@
       use:portal
       class="event-callout"
       class:below={tooltip.below}
+      class:timestamp={tooltip.timestamp}
       style="left: {tooltip.x}px; top: {tooltip.y}px"
       role="tooltip"
       bind:clientWidth={calloutSize.w}
@@ -1341,12 +1346,14 @@
     bind:clientWidth={transportWidth}
   >
     <div class="transport-controls flex shrink-0 items-center gap-1.5" bind:clientWidth={controlsWidth}>
+      <!-- Playback is one group: step, play, step and the speed beside them. -->
+      <div class="playback-group">
       <div class="flex shrink-0 gap-px">
         {#if !secondaryHidden}
           <button class="tl-btn" onclick={stepBackward} title="Step back (Left)" aria-label="Step back"><ChevronLeft size={14} /></button>
         {/if}
         <button class="tl-btn play-btn mx-0.5 border px-2" onclick={togglePlay} title="Play/Pause (Space)" aria-label={vs.playing ? 'Pause' : 'Play'} aria-pressed={vs.playing}>
-          {#if vs.playing}<Pause fill="currentColor" size={14} />{:else}<Play fill="currentColor" size={14} />{/if}
+          {#if vs.playing}<Pause fill="currentColor" size={14} />{:else}<Play fill="currentColor" size={14} class={vs.rate < 0 ? 'play-reverse' : ''} />{/if}
         </button>
         {#if !secondaryHidden}
           <button class="tl-btn" onclick={stepForward} title="Step forward (Right)" aria-label="Step forward"><ChevronRight size={14} /></button>
@@ -1361,32 +1368,41 @@
           <!-- The closed trigger shows the direction and the whole rate, in a
                slot wide enough for every supported rate: a new rate never
                truncates or moves the timeline. -->
-          <Popover.Trigger class="speed-btn" aria-label="Playback speed {speedText}, {vs.rate < 0 ? 'reverse' : 'forward'}: choose speed and direction" title="Speed and direction (Up, Down, R)">
-            {#if vs.rate < 0}<ArrowLeft size={12} strokeWidth={1.75} />{:else}<ArrowRight size={12} strokeWidth={1.75} />{/if}
+          <Popover.Trigger class="speed-btn tl-control" aria-label="Playback speed {rateLabel(Math.abs(vs.rate))}, {vs.rate < 0 ? 'reverse' : 'forward'}{vs.playing ? '' : ', paused'}" title="Playback speed and direction">
             <span class="speed-text">{speedText}</span><ChevronDown size={12} />
           </Popover.Trigger>
           <Popover.Portal>
-            <Popover.Content side="top" sideOffset={8} class="speed-menu w-44 p-1">
-              <div class="speed-dir" role="radiogroup" aria-label="Direction">
+            <!-- Sized to its content within the viewport, scrolling at short
+                 heights; nothing in it spills out. -->
+            <Popover.Content side="top" sideOffset={8} collisionPadding={8} class="speed-menu tl-popover p-1">
+              <p class="speed-heading">Playback speed</p>
+              <p class="speed-label" id="speed-direction-label">Direction</p>
+              <div class="speed-dir" role="radiogroup" aria-labelledby="speed-direction-label">
                 <button role="radio" aria-checked={vs.rate >= 0} class:on={vs.rate >= 0} onclick={() => setDirection(1)}><ArrowRight size={12} strokeWidth={1.75} />Forward</button>
                 <button role="radio" aria-checked={vs.rate < 0} class:on={vs.rate < 0} onclick={() => setDirection(-1)}><ArrowLeft size={12} strokeWidth={1.75} />Reverse</button>
               </div>
-              <div role="menu" aria-label="Playback speed">
+              <p class="speed-label" id="speed-rate-label">Rate</p>
+              <div role="menu" aria-labelledby="speed-rate-label">
                 {#each SPEEDS as s (s)}
                   <button role="menuitemradio" aria-checked={Math.abs(vs.rate) === s} class="speed-item" class:on={Math.abs(vs.rate) === s} onclick={() => chooseSpeed(s)}>
                     <span class="speed-check">{#if Math.abs(vs.rate) === s}<Check size={12} />{/if}</span>{rateLabel(s)}
                   </button>
                 {/each}
               </div>
-              <p class="speed-keys">Up and Down step the speed, R reverses.</p>
+              <div class="speed-keys">
+                <p class="speed-label">Keyboard shortcuts</p>
+                <p><kbd>↑</kbd><kbd>↓</kbd> Faster, slower</p>
+                <p><kbd>R</kbd> Reverse</p>
+              </div>
             </Popover.Content>
           </Popover.Portal>
         </Popover.Root>
       {/if}
+      </div>
       {#if gridded}
-        <!-- One toolbar: Tracks sits with the playback controls over the label
-             gutter, so no second row is spent on it. -->
-        <span class="transport-add"><TimelineTrackManager bind:this={trackManager} tracks={trackDescriptors} {arranged} {sourceEntities} onAddSource={id => setTimelineSourceTrack(id, true)} /></span>
+        <!-- One toolbar: Tracks ends the label gutter, apart from playback,
+             so no second row is spent on it; a narrow gutter keeps its icon. -->
+        <span class="transport-add"><TimelineTrackManager bind:this={trackManager} tracks={trackDescriptors} {arranged} {sourceEntities} compact={controlsWidth > 0 && controlsWidth < 270} onAddSource={id => setTimelineSourceTrack(id, true)} /></span>
       {/if}
     </div>
 
@@ -1399,11 +1415,9 @@
         dragMode={timeline.dragMode}
         {hoverFraction}
         {hoverLabel}
-        ghostLine={!gridded}
+        ghostLine={!lines}
         layout={expanded ? 'stacked' : 'inline'}
         bind:trackEl
-        {onViewportPan}
-        {onViewportCenter}
         startLabel=""
         endLabel=""
         {isZoomed}
@@ -1562,10 +1576,13 @@
         ></div>
       {/if}
       {#if inWindow(currentFraction)}
+        <!-- One playhead, with a forgiving grab target along its whole
+             length: grabbing it anywhere (ruler, rows or the chrome between
+             them) scrubs, data ready or a seek still pending. -->
         <div
           class="axis-line playhead"
           style="left: {lines.left + currentFraction * lines.width}px; top: {lines.top}px; height: {lines.bottom - lines.top}px"
-        ></div>
+        ><div class="playhead-grab" data-tl-playhead title="Drag to scrub"></div></div>
       {/if}
     {/if}
   {/if}
@@ -1700,6 +1717,17 @@
   .event-callout.below {
     transform: translate(-50%, 0);
   }
+  /* A bare time: the one timestamp style, as on the ruler. */
+  .event-callout.timestamp {
+    padding: 1px 6px;
+  }
+  .event-callout.timestamp .callout-title {
+    font-family: var(--font-mono);
+    font-size: var(--text-section);
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-text-secondary);
+  }
   .callout-title {
     display: flex;
     align-items: center;
@@ -1761,11 +1789,19 @@
     min-width: 24ch;
     text-align: right;
   }
-  /* Tracks ends the controls column, before the axis. */
+  .playback-group {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 4px;
+  }
+  /* Tracks ends the controls column, before the axis, with room between it
+     and playback. */
   .transport-add {
     display: flex;
     align-items: center;
     margin-left: auto;
+    padding-left: 12px;
     padding-right: 8px;
   }
   /* A phone, expanded: a header line over a full-width track. */
@@ -1810,6 +1846,17 @@
     width: 2px;
     background: var(--color-text-primary);
     opacity: 0.85;
+  }
+  .playhead-grab {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    width: 14px;
+    transform: translateX(-50%);
+    pointer-events: auto;
+    cursor: ew-resize;
+    touch-action: none;
   }
 
   .track-slot {
@@ -1880,39 +1927,29 @@
   /* Collapsed on a desktop: the stamp without " UTC", reserved at its width. */
   .transport:not(.gridded) :global(.current-time:not(.compact-current)) { min-width: calc(19ch + 16px); }
   /* A compact control that reads as one: border, chevron, states. */
+  /* The speed trigger: the shared toolbar control, sized for the longest
+     rate with its minus ("−1 day/s") so a new rate never moves the axis. */
   :global(.speed-btn) {
-    display: inline-flex;
-    align-items: center;
     justify-content: space-between;
-    gap: 2px;
-    /* Wide enough for every supported rate ("1 day/s"), the arrow and chevron. */
-    width: calc(8ch + 34px);
-    height: 24px;
+    width: calc(9ch + 22px);
     padding: 0 4px 0 6px;
-    border: 1px solid var(--color-chrome-divider);
-    border-radius: 4px;
-    background: rgb(255 255 255 / 3%);
-    color: var(--color-text-secondary);
-    font-family: var(--font-mono);
-    font-size: var(--text-label);
-    font-variant-numeric: tabular-nums;
-    cursor: pointer;
-    transition: background var(--duration-chrome) var(--ease-chrome), color var(--duration-chrome) var(--ease-chrome);
   }
-  :global(.speed-btn:hover) { background: var(--color-control-hover); color: var(--color-text-primary); }
-  :global(.speed-btn:active) { transform: translateY(1px); }
-  :global(.speed-btn[data-state='open']) { background: var(--color-control-hover); color: var(--color-text-primary); border-color: var(--color-chrome-border); }
-  :global(.speed-btn:focus-visible) { outline: 2px solid var(--color-accent); outline-offset: 1px; }
   :global(.speed-btn .speed-text) { flex: 1; text-align: left; white-space: nowrap; }
-  :global(.speed-menu .speed-dir) { display: flex; gap: 2px; padding: 2px; margin-bottom: 4px; border: 1px solid var(--color-chrome-border); border-radius: 5px; background: var(--color-surface-1); }
-  :global(.speed-menu .speed-dir button) { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 3px 6px; border-radius: 3px; color: var(--color-text-secondary); font-size: var(--text-label); }
+  :global(.play-reverse) { transform: scaleX(-1); }
+  :global(.speed-menu) { width: max-content; min-width: 11rem; max-width: calc(100vw - 16px); max-height: min(28rem, var(--bits-popover-content-available-height, 28rem)); overflow-y: auto; }
+  :global(.speed-menu .speed-heading) { margin: 2px 6px 6px; color: var(--color-text-primary); font-size: var(--text-label); font-weight: 600; }
+  :global(.speed-menu .speed-label) { margin: 6px 6px 3px; color: var(--color-text-muted); font-size: var(--text-metadata); }
+  :global(.speed-menu .speed-dir) { display: flex; gap: 2px; padding: 2px; margin: 0 2px 4px; border: 1px solid var(--color-chrome-border); border-radius: 5px; background: var(--color-surface-1); }
+  :global(.speed-menu .speed-dir button) { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 3px 10px; border-radius: 3px; color: var(--color-text-secondary); font-size: var(--text-label); white-space: nowrap; }
   :global(.speed-menu .speed-dir button:hover) { background: var(--color-control-hover); }
   :global(.speed-menu .speed-dir button.on) { background: var(--color-surface-3); color: var(--color-text-primary); }
-  :global(.speed-menu .speed-item) { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 8px; border-radius: 3px; color: var(--color-text-secondary); font-family: var(--font-mono); font-size: var(--text-label); font-variant-numeric: tabular-nums; text-align: left; }
+  :global(.speed-menu .speed-item) { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 8px; border-radius: 3px; color: var(--color-text-secondary); font-size: var(--text-label); font-variant-numeric: tabular-nums; text-align: left; white-space: nowrap; }
   :global(.speed-menu .speed-item:hover), :global(.speed-menu .speed-item:focus-visible) { background: var(--color-control-hover); color: var(--color-text-primary); outline: none; }
   :global(.speed-menu .speed-item.on) { color: var(--color-text-primary); }
   :global(.speed-menu .speed-check) { display: inline-flex; width: 12px; }
-  :global(.speed-menu .speed-keys) { margin: 4px 0 0; padding: 4px 8px 2px; border-top: 1px solid var(--color-chrome-divider); color: var(--color-text-muted); font-size: var(--text-metadata); }
+  :global(.speed-menu .speed-keys) { margin-top: 4px; padding: 0 0 4px; border-top: 1px solid var(--color-chrome-divider); }
+  :global(.speed-menu .speed-keys p:not(.speed-label)) { display: flex; align-items: center; gap: 4px; margin: 3px 8px; color: var(--color-text-secondary); font-size: var(--text-metadata); }
+  :global(.speed-menu kbd) { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 4px; border: 1px solid var(--color-chrome-border); border-bottom-width: 2px; border-radius: 4px; background: var(--color-surface-2); color: var(--color-text-primary); font-family: var(--font-sans); font-size: 10px; }
   :global(.current-time.compact-current) {
     font-size: 12px;
     min-width: 0;

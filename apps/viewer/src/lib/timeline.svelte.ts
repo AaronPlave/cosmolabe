@@ -8,7 +8,7 @@
  * ghost playhead the timeline's one interaction surface sets and every row
  * reads, the event it is snapped to, if any, and the row being inspected.
  */
-import { vs, scrubTo, cancelScrub, zoomScrubberBy, panScrubberBy, detachTimelineFollow } from './viewer-state.svelte';
+import { vs, scrubTo, cancelScrub, zoomScrubberBy, panScrubberBy, detachTimelineFollow, etToUtcString } from './viewer-state.svelte';
 import { clampFraction, snapFraction, windowFraction } from './scrubber-math';
 import { resettable } from './session.svelte';
 
@@ -495,7 +495,18 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
   };
 
   const down = (e: PointerEvent) => {
-    if (e.button !== 0 || isTimelineControl(e.target)) return;
+    if (e.button !== 0) return;
+    // The playhead's own grab target, wherever along the line: scrub, even
+    // over chrome that opts out of the axis's other gestures.
+    if ((e.target as Element | null)?.closest?.('[data-tl-playhead]')) {
+      const b = opts.bounds(e);
+      if (!b) return;
+      e.preventDefault();
+      holdSelection(true);
+      beginDrag(e, 'scrub', e.clientX, b);
+      return;
+    }
+    if (isTimelineControl(e.target)) return;
     const bounds = opts.bounds(e);
     if (!bounds || fractionAt(e, false, bounds) == null) return;
     const touch = e.pointerType === 'touch';
@@ -696,4 +707,13 @@ export function registerRecordChooser(fn: RecordChooser): () => void {
 /** Choose a track's record from its mark; false when no track lists it. */
 export function chooseTimelineRecord(trackId: string, recordId: string): boolean {
   return recordChooser?.(trackId, recordId) ?? false;
+}
+
+/**
+ * The timeline's one timestamp text (#344 re-review): the ruler's ghost
+ * label, the overview's date tips and the drag's requested time all read
+ * the same, with the UTC suffix, in the one monospace timestamp style.
+ */
+export function timelineTimestamp(et: number): string {
+  return etToUtcString(et);
 }

@@ -366,6 +366,48 @@
     font-size: var(--text-metadata);
     line-height: 14px;
   }
+  /* One separator between a name and its secondary part ("Encounters ·
+     Cassini"), drawn by layout rather than by text whitespace, so its
+     spacing survives nested spans and flex gaps. */
+  .tl-sep-before::before {
+    content: '\00B7';
+    display: inline-block;
+    margin: 0 0.4em;
+    color: var(--color-text-muted);
+  }
+  .tl-label-main .tl-primary + .tl-secondary { margin-left: -4px; }
+  .tl-label-main .tl-primary + .tl-secondary::before {
+    content: '\00B7';
+    display: inline-block;
+    margin: 0 0.4em;
+    color: var(--color-text-muted);
+  }
+  /* The timeline toolbar's one control style (#344 re-review): speed,
+     Tracks, range and the date display share height, spacing, hover, focus
+     and the open state, with no persistent outline, so the ruler, the clock
+     and the play button carry the emphasis. UI sans with tabular digits;
+     monospace stays for timestamps. */
+  .tl-control {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 6px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--color-text-secondary);
+    font-family: var(--font-sans);
+    font-size: var(--text-label);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background var(--duration-chrome) var(--ease-chrome), color var(--duration-chrome) var(--ease-chrome);
+  }
+  .tl-control:hover { background: var(--color-control-hover); color: var(--color-text-primary); }
+  .tl-control[data-state='open'] { background: var(--color-control-hover); color: var(--color-text-primary); border-color: var(--color-chrome-border); }
+  .tl-control:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+  .tl-control:active { transform: translateY(1px); }
   /* A cluster of records too close to tell apart (#344): one vocabulary in
      every lane and the transport. A capsule only where its count fits (the
      aggregation decides, with the renderer's own budget); elsewhere a

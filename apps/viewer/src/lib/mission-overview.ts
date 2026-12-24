@@ -61,6 +61,8 @@ export interface OverviewModel {
   encounters: {
     id: string; label: string; short: string; x: number; labelled: boolean; labelWidth: number;
     anchor: 'center' | 'start' | 'end'; members: string[];
+    /** The exact time of the record the tick stands for: where activating it seeks. */
+    et: number;
   }[];
   /** Density bins, 0..1 of the busiest bin, for activities/events and observations. */
   activityDensity: number[];
@@ -135,17 +137,17 @@ export function missionOverviewModel(input: OverviewInput, widthPx: number): Ove
 
   // Encounters: heaviest first get labels where they don't collide. One
   // tick per pixel, with every candidate there kept as a member.
-  type Tick = { id: string; label: string; short: string; x: number; weight: number; members: { label: string; weight: number }[] };
+  type Tick = { id: string; label: string; short: string; x: number; et: number; weight: number; members: { label: string; weight: number }[] };
   const byPx = new Map<number, Tick>();
   for (const e of input.encounters) {
     if (!(e.et >= input.start && e.et <= input.end)) continue;
     const x = frac(e.et), px = Math.round(x * width), w = e.weight ?? 1;
     const had = byPx.get(px);
     const member = { label: e.label, weight: w };
-    if (!had) byPx.set(px, { id: e.id, label: e.label, short: e.short ?? e.label, x, weight: w, members: [member] });
+    if (!had) byPx.set(px, { id: e.id, label: e.label, short: e.short ?? e.label, x, et: e.et, weight: w, members: [member] });
     else {
       had.members.push(member);
-      if (w > had.weight) Object.assign(had, { id: e.id, label: e.label, short: e.short ?? e.label, x, weight: w });
+      if (w > had.weight) Object.assign(had, { id: e.id, label: e.label, short: e.short ?? e.label, x, et: e.et, weight: w });
     }
   }
   const ticks = [...byPx.values()];
@@ -165,7 +167,7 @@ export function missionOverviewModel(input: OverviewInput, widthPx: number): Ove
     if (taken.slice(2).every(o => box.to <= o.from || box.from >= o.to)) { taken.push(box); placed.set(t.id, anchor); }
   }
   const encounters = ticks.sort((a, b) => a.x - b.x).map(t => ({
-    id: t.id, label: t.label, short: t.short, x: t.x, labelled: placed.has(t.id), labelWidth: widthOf(t.short),
+    id: t.id, label: t.label, short: t.short, x: t.x, et: t.et, labelled: placed.has(t.id), labelWidth: widthOf(t.short),
     anchor: placed.get(t.id) ?? 'center',
     members: [...t.members].sort((a, b) => b.weight - a.weight).map(m => m.label),
   }));

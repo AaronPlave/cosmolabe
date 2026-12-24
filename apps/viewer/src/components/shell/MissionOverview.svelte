@@ -6,6 +6,8 @@
     /** Client coordinates of the anchor: the pointer's x, just above the strip. */
     x: number;
     y: number;
+    /** The title is a bare timestamp: shown in the timeline's one timestamp style. */
+    timestamp?: boolean;
   }
 </script>
 
@@ -31,6 +33,7 @@
   import { bandPaint } from '../../lib/label-contrast';
   import { missionOverviewModel, overviewWindow, type OverviewInput } from '../../lib/mission-overview';
   import { etToUtcString } from '../../lib/viewer-state.svelte';
+  import { timelineTimestamp } from '../../lib/timeline.svelte';
   import { setTimelineHover, wheelGesture } from '../../lib/timeline.svelte';
 
   interface Props {
@@ -118,16 +121,19 @@
 
   // ── Gestures ──
   const SLOP = 3;
-  type Mode = 'pan' | 'start' | 'end' | 'pending' | 'range' | 'seek';
+  type Mode = 'pan' | 'start' | 'end' | 'pending' | 'range' | 'seek' | 'event';
   // A gesture keeps the plot's mapping from its press: nothing that moves
   // or resizes during the drag changes what a pointer x means.
-  let drag = $state<{ id: number; mode: Mode; x: number; fromEt: number; window: { start: number; end: number }; moved: boolean; offset: number; rect: { left: number; width: number } } | null>(null);
+  let drag = $state<{ id: number; mode: Mode; x: number; fromEt: number; window: { start: number; end: number }; moved: boolean; offset: number; rect: { left: number; width: number }; eventEt?: number } | null>(null);
   const etAt = (clientX: number, rect: { left: number; width: number } = drag?.rect ?? plot!.getBoundingClientRect()) =>
     input.start + clamp01((clientX - rect.left) / Math.max(1, rect.width)) * span;
   function down(e: PointerEvent) {
     if (e.button !== 0 || !plot || !(span > 0)) return;
     const target = e.target as Element;
+    const eventEl = target.closest('[data-mo-event]') as HTMLElement | null;
+    const eventEt = eventEl ? model.encounters.find(t => t.id === eventEl.dataset.moEvent)?.et : undefined;
     const mode: Mode = target.closest('.mo-grip') && onSeek ? 'seek'
+      : eventEt != null && onSeek ? 'event'
       : target.closest('[data-edge="start"]') ? 'start' : target.closest('[data-edge="end"]') ? 'end'
       : target.closest('.mo-brush-hit') ? 'pan' : 'pending';
     const r = plot.getBoundingClientRect();
@@ -136,7 +142,7 @@
     // An edge keeps the pointer's offset from it: the edge moves with the
     // pointer from where it is, not to the pointer.
     const offset = mode === 'start' ? windowStart - fromEt : mode === 'end' ? windowEnd - fromEt : 0;
-    drag = { id: e.pointerId, mode, x: e.clientX, fromEt, window: { start: windowStart, end: windowEnd }, moved: false, offset, rect };
+    drag = { id: e.pointerId, mode, x: e.clientX, fromEt, window: { start: windowStart, end: windowEnd }, moved: false, offset, rect, ...(eventEt != null ? { eventEt } : {}) };
     tip(null);
     plot.setPointerCapture(e.pointerId);
     e.preventDefault();
@@ -145,7 +151,19 @@
     if (!drag || drag.id !== e.pointerId) { hover(e); return; }
     const at = etAt(e.clientX);
     if (Math.abs(e.clientX - drag.x) >= SLOP) drag.moved = true;
-    if (drag.mode === 'seek') { if (drag.moved) onSeek?.(at); return; }
+    if (drag.mode === 'seek') {
+      if (drag.moved) {
+        onSeek?.(at);
+        // The requested time, while the clock may still hold for data.
+        tip({ title: timelineTimestamp(at), lines: ['Requested time'], timestamp: true, x: e.clientX, y: plot!.getBoundingClientRect().top - 14 });
+      }
+      return;
+    }
+    // A press on an event that turns into a drag is a range drag, as on empty space.
+    if (drag.mode === 'event') {
+      if (!drag.moved) return;
+      drag.mode = 'range';
+    }
     if (drag.mode === 'pending') {
       if (!drag.moved) return;
       drag.mode = 'range';
@@ -161,6 +179,9 @@
     const d = drag;
     finish(e);
     if (d.mode === 'seek' && !d.moved) onSeek?.(etAt(e.clientX, d.rect));
+    if (d.mode === 'seek') tip(null);
+    // A click on an event or its label seeks to that record's exact time.
+    if (d.mode === 'event' && !d.moved && d.eventEt != null) { onSeek?.(d.eventEt); return; }
     const click = d.mode === 'pending' || (d.mode === 'pan' && !d.moved);
     if (!click) return;
     // A click: centre the window there (outside it); a second click on the
@@ -257,7 +278,7 @@
       }
     }
     // Axis row: the time at the pointer.
-    if (y >= L.axis.top) { tip({ title: etToUtcString(input.start + f * span), lines: [], ...anchor }); return; }
+    if (y >= L.axis.top) { tip({ title: timelineTimestamp(input.start + f * span), lines: [], timestamp: true, ...anchor }); return; }
     // Marks and labels: the nearest encounter within reach.
     const reach = 5 / Math.max(1, r.width);
     let near: (typeof model.encounters)[number] | null = null;
@@ -287,7 +308,7 @@
       if (notAsked.length) lines.push(unqueried.all && !unqueried.failed.length ? 'Observations not queried here, so unknown' : `Not queried by ${notAsked.join(', ')}`);
     }
     else if (o && !inAct) lines.push(counted(o, 'observation loaded', 'observations loaded'));
-    if (!lines.length) { tip({ title: etToUtcString(input.start + f * span), lines: [], ...anchor }); return; }
+    if (!lines.length) { tip({ title: timelineTimestamp(input.start + f * span), lines: [], timestamp: true, ...anchor }); return; }
     tip({ title: range(from, to, (to - from) * 2), lines, ...anchor });
   }
 
@@ -328,12 +349,18 @@
     {/if}
     {#if model.encounters.length}
       <div class="mo-ticks" style="top:{layout.marks.top}px; height:{layout.marks.h}px" aria-hidden="true">
-        {#each model.encounters as t (t.id)}<div class="mo-tick" class:labelled={t.labelled} style="left:{t.x * 100}%"></div>{/each}
+        {#each model.encounters as t (t.id)}<div class="mo-tick" class:labelled={t.labelled} data-mo-event={t.id} style="left:{t.x * 100}%"></div>{/each}
       </div>
     {/if}
     {#if layout.labels}
-      <div class="mo-labels" style="top:{layout.labels.top}px; height:{layout.labels.h}px" aria-hidden="true">
-        {#each labelled as t (t.id)}<span class="mo-label" data-anchor={t.anchor} style="left:{t.x * 100}%; max-width:{t.labelWidth}px">{t.short}</span>{/each}
+      <!-- Each labelled event is a control: hover and focus show it, a click
+           or Enter seeks to its exact time. -->
+      <div class="mo-labels" style="top:{layout.labels.top}px; height:{layout.labels.h}px">
+        {#each labelled as t (t.id)}<button type="button" class="mo-label" data-anchor={t.anchor} data-mo-event={t.id} style="left:{t.x * 100}%; max-width:{t.labelWidth}px"
+          aria-label="{t.label}, {etToUtcString(t.et)}: go to this time"
+          onfocus={() => tip({ title: t.label, lines: [etToUtcString(t.et)], x: (plot?.getBoundingClientRect().left ?? 0) + t.x * width, y: (plot?.getBoundingClientRect().top ?? 0) - 14 })}
+          onblur={() => tip(null)}
+          onclick={(ev) => { if (ev.detail === 0) onSeek?.(t.et); }}>{t.short}</button>{/each}
       </div>
     {/if}
     <!-- Outside the window the plot dims; text stays readable above it. -->
@@ -388,9 +415,16 @@
   .mo-unqueried.failed { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--color-error) 30%, transparent) 0 2px, transparent 2px 5px); }
   /* Encounters: thin full-height pins, brighter where labelled. */
   .mo-ticks { position: absolute; left: 0; right: 0; pointer-events: none; }
+  /* An event's tick is a target: a few px either side, hover and focus. */
+  .mo-tick { pointer-events: auto; cursor: pointer; }
+  .mo-tick::after { content: ''; position: absolute; top: -2px; bottom: -2px; left: -4px; right: -4px; }
+  .mo-tick:hover { background: var(--color-text-primary); }
   .mo-tick { position: absolute; top: 0; bottom: 0; width: 1px; background: rgb(255 255 255 / 30%); }
   .mo-tick.labelled { background: rgb(255 255 255 / 65%); }
   .mo-labels { position: absolute; left: 0; right: 0; z-index: 2; pointer-events: none; }
+  .mo-labels .mo-label { pointer-events: auto; cursor: pointer; padding: 0; border: 0; background: none; border-radius: 2px; }
+  .mo-labels .mo-label:hover, .mo-labels .mo-label:focus-visible { color: var(--color-text-primary); background: rgb(255 255 255 / 8%); outline: none; }
+  .mo-labels .mo-label:focus-visible { box-shadow: 0 0 0 1px var(--color-accent); }
   .mo-label[data-anchor="start"] { transform: translateX(-2px); }
   .mo-label[data-anchor="end"] { transform: translateX(calc(-100% + 2px)); }
   .mo-label { position: absolute; transform: translateX(-50%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); font-size: var(--text-section); line-height: 11px; }
