@@ -847,6 +847,21 @@ export class BodyMesh extends THREE.Object3D {
     return this.dskTiles?.suspendedAt ?? null;
   }
 
+  /**
+   * How far the irregular shape this view asks for has got: its on-demand DSK
+   * and the refinement tiles over it. Null for a body with neither.
+   */
+  get dskViewStatus(): { shape: 'idle' | 'loading' | 'ready' | 'failed'; pending: number; failed: number } | null {
+    if (!this.hasViewDependentDsk) return null;
+    const tiles = this.dskTiles?.tiles as { stats?: Record<string, number> } | undefined;
+    const stats = tiles?.stats ?? {};
+    return {
+      shape: !this.deferredDsk || this.dskPhysical ? 'ready' : this.dskRetry?.failedAt != null ? 'failed' : this.dskRequest ? 'loading' : 'idle',
+      pending: (stats.queued ?? 0) + (stats.downloading ?? 0) + (stats.parsing ?? 0),
+      failed: stats.failed ?? 0,
+    };
+  }
+
   releaseDskRefinement(): void {
     this.dskTiles?.dispose();
     this.dskTiles = null;

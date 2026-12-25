@@ -104,9 +104,25 @@ export interface SceneHooks {
   bindUniverse?(universe: Universe | null): void;
 }
 let hooks: SceneHooks = {};
+let initialAssetTimeoutMs: number | undefined;
+/** How long a scene waits for its models and textures before it is shown without them; the renderer's default unless set. */
+export function setInitialAssetTimeout(ms: number | undefined): void {
+  initialAssetTimeoutMs = ms;
+}
 export function setSceneHooks(next: SceneHooks): void {
   hooks = next;
 }
+
+/** A file the last catalog load needed and went on without. The viewer only warns; a capture must know. */
+export interface LoadProblem { kind: 'kernel' | 'trajectory'; url: string; message: string }
+let loadReport: { catalogs: string[]; problems: LoadProblem[] } = { catalogs: [], problems: [] };
+/** The catalogs the last URL load read, requirements first, and what it could not load for them. */
+export function getLoadReport(): { readonly catalogs: readonly string[]; readonly problems: readonly LoadProblem[] } {
+  return loadReport;
+}
+const noteLoadProblem = (kind: LoadProblem['kind'], url: string, err: unknown) => {
+  loadReport.problems.push({ kind, url, message: err instanceof Error ? err.message : String(err) });
+};
 
 let geographicImport: AbortController | null = null;
 function beginGeographicImport(): AbortController {
@@ -132,6 +148,12 @@ let cacheWorker: TrajectoryCacheWorker | null = null;
 reportPreviousStartup();
 /** The scene's kernel streaming, when its catalog opts in (#440). */
 let streaming: KernelStreaming | null = null;
+/** Why the epoch the clock was asked for cannot be drawn in a streamed scene: kernels that failed, or are still on their way. */
+export function streamedEpochStatus(): { failed: string[]; pending: string[] } | null {
+  if (!streaming || !renderer) return null;
+  const r = streaming.residency.readiness(renderer.timeController.requestedEt);
+  return { failed: r.status === 'failed' ? [...r.failed] : [], pending: r.status === 'pending' ? [...r.missing] : renderer.timeController.holding ? ['kernel commit'] : [] };
+}
 /** A streamed scene's analysis plan: working sets from the full manifest, not the playback pool. */
 let streamPlan: StreamedAnalysisPlan | null = null;
 /** The shared worker for profiles and acquisition geometry. Event Finder owns its search worker. */
@@ -468,6 +490,7 @@ async function plannedFromGraph(graph: ResolvedCatalogGraph): Promise<PlannedKer
         for (const exp of expanded) flat.push({ source: { url: absoluteKernelUrl(exp) } });
       } catch (err) {
         console.warn(`[Cosmolabe] Failed to expand meta-kernel ${k.url}:`, err);
+        noteLoadProblem('kernel', k.url, err);
       }
     } else {
       flat.push({ source: { url: absoluteKernelUrl(k.url) }, size: k.size, label: k.label });
@@ -544,6 +567,7 @@ async function buildSceneSpice(catalogKernels: readonly PlannedKernel[], signal?
     } catch (err) {
       signal?.throwIfAborted();
       console.warn(`[Cosmolabe] Failed to load ${name}:`, err);
+      noteLoadProblem('kernel', 'url' in k.source ? k.source.url : name, err);
       dropUserKernel(k.source);
     }
     doneBytes += sizeOf(k);
@@ -1025,6 +1049,7 @@ function initScene(
     minBodyPixels: 0,
     antialias: !TEST_MODE,
     deviceBudget: DEVICE_BUDGET_OPTION,
+    initialAssetTimeoutMs,
     cacheWorker: cacheWorker ?? undefined,
     // A streamed scene rebuilds trails whenever kernels change: bake only
     // around the clock so a rebuild stays short (#440).
@@ -1242,8 +1267,10 @@ export async function loadCatalogUrl(canvas: HTMLCanvasElement, entryUrl: string
   beginSceneRecord(name);
   const recordId = startupRecordId;
 
+  loadReport = { catalogs: [], problems: [] };
   try {
     const graph = await loadCatalogFromUrl(entryUrl, fetcher);
+    loadReport.catalogs = graph.catalogs.map(c => c.url);
     geographicController.signal.throwIfAborted();
     beginLoad('Preparing mission data', {
       kernelBytes: graph.kernels.reduce((sum, k) => sum + (k.size ?? 0), 0),
@@ -1342,6 +1369,7 @@ async function fetchCatalogDataFiles(graph: ResolvedCatalogGraph): Promise<Map<s
     const res = await fetch(absUrl);
     if (!res.ok) {
       console.warn(`[Cosmolabe] Failed to fetch trajectory data ${absUrl}: ${res.status}`);
+      noteLoadProblem('trajectory', absUrl, `HTTP ${res.status}`);
       return;
     }
     files.set(sourcePath, await res.text());
