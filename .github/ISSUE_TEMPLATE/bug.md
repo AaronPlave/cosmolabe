@@ -4,6 +4,9 @@ about: Something is broken or behaving unexpectedly
 labels: bug
 ---
 
+<!-- A small fix needs nothing beyond this form. A larger one also needs the sections in
+     docs/development-workflow.md before it is implemented. -->
+
 ## What happened
 
 <!-- A clear description of the bug. -->

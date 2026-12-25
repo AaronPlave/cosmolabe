@@ -1,0 +1,33 @@
+name: PR acceptance tests
+
+on:
+  pull_request:
+    paths:
+      - '.github/pr-acceptance.json'
+      - '.github/rulesets/**'
+      - '.github/workflows/**'
+      - '.github/PULL_REQUEST_TEMPLATE.md'
+      - '.github/ISSUE_TEMPLATE/**'
+      - 'docs/development-workflow.md'
+      - 'docs/examples/acceptance/**'
+      - 'scripts/pr-acceptance/**'
+      - 'scripts/ingest-issue-relationships.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test the acceptance gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          lfs: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Gate, event and template tests
+        run: node --test scripts/pr-acceptance/*.test.mjs
