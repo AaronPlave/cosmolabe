@@ -62,9 +62,19 @@
     return (el?.getRootNode() as Document | ShadowRoot | undefined)?.activeElement ?? null;
   }
 
-  /** Entering that scope again must not pull focus back to the first row. */
+  /**
+   * Focus the first row, once. The popover enters its focus scope twice as it
+   * opens, and can queue the second focus for the frame after the first. An
+   * arrow key pressed in between would then be undone, so whether focus is
+   * already inside is decided when the frame comes, not when it is queued.
+   */
   function takeFocus(e: Event, id: CategoryId) {
-    if (focusedNear(refs[id])?.closest('[data-popover-content]')) e.preventDefault();
+    e.preventDefault();
+    requestAnimationFrame(() => {
+      const launcher = refs[id];
+      if (shell.launcher !== id || !launcher || focusedNear(launcher)?.closest('[data-popover-content]')) return;
+      (launcher.getRootNode() as Document | ShadowRoot).querySelector<HTMLElement>(`[data-flyout="${id}"] [data-tool-row]`)?.focus();
+    });
   }
 
   /**
@@ -128,6 +138,7 @@
       onCloseAutoFocus={(e) => returnFocus(e, c.id)}
       class="block max-h-(--bits-popover-content-available-height) w-[320px] overflow-y-auto border border-border-default bg-popover p-1.5 shadow-xl"
       aria-label={c.label}
+      data-flyout={c.id}
       data-scene-occluder
     >
       <ToolFlyout category={c.id} {onDone} />
