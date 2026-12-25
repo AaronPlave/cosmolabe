@@ -1198,6 +1198,7 @@ export interface ScriptObservationRecord {
   projectionNote: string | null;
   /** Basis and known limits of the image's registration, when an image is supplied. */
   registration: readonly string[] | null;
+  /** Source of a record added after load, or null. `archive:` is the user's; `auto-archive:` is transient automatic discovery's. */
   runtimeSource: string | null;
   provenance: 'observed' | 'planned' | 'simulated' | null;
   startEt: number;

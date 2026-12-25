@@ -424,6 +424,23 @@ describe('computeFootprint (Cassini ISS, SOI, IK + CK)', () => {
     }
   });
 
+  it('sees Rhea whole between the boresight and the edges, drawn as a shape model (co-iss-n1467496822)', () => {
+    const radii = spice.bodvcd(spice.bodn2c('RHEA')!, 'RADII') as Vec3;
+    // The kernel set has no Rhea DSK, so the ellipsoid answers for it. Only the ray choice differs.
+    const shape: FootprintGeometryProvider = {
+      getfov: provider.getfov.bind(provider), spkpos: provider.spkpos!.bind(provider), ilumin: provider.ilumin.bind(provider),
+      sincpt: (_method, ...args) => provider.sincpt('ELLIPSOID', ...args),
+    };
+    const fp = computeFootprint(shape, {
+      instrumentId: INSTRUMENT_ID.ISSNA, target: 'RHEA', observer: 'CASSINI', fixref: 'IAU_RHEA',
+      et: spice.str2et('2004-07-02T21:36:06.275'), abcorr: 'LT+S', radii, method: 'DSK/UNPRIORITIZED',
+    });
+    expect(fp.boresight).toBeNull();
+    expect(fp.boundary.every(p => p === null)).toBe(true);
+    expect(fp.interior).toBeDefined();
+    expect(fp.interior!.reduce((sum, value, i) => sum + (value / radii[i]!) ** 2, 0)).toBeCloseTo(1, 8);
+  });
+
   it('does not invent coverage on an associated geometry body outside the FOV', () => {
     const fp = computeFootprint(provider, {
       instrumentId: INSTRUMENT_ID.ISSNA, target: 'SATURN', observer: 'CASSINI', fixref: 'IAU_SATURN',
@@ -614,6 +631,32 @@ describe('computeFootprint on a DSK (Arrokoth low-poly shape, runtime engine)', 
       expect(Math.hypot(ours[0] - truth[0], ours[1] - truth[1], ours[2] - truth[2])).toBeLessThan(1e-6);
     }
     expect(f.illumination!.phaseDeg).toBeCloseTo(45, 4); // Sun at 45° from the camera, by construction
+  });
+
+  it.each([
+    { offBoresight: 20, inView: true },
+    { offBoresight: 60, inView: false },
+  ])('finds a whole body between the boresight and the edges, $offBoresight° off axis', ({ offBoresight, inView }) => {
+    const turn = offBoresight * Math.PI / 180;
+    const ray = (x: number, y: number): V => [
+      x * Math.cos(turn) + Math.sin(turn), y, -x * Math.sin(turn) + Math.cos(turn),
+    ];
+    const half = Math.tan(40 * Math.PI / 180);
+    const wide: FootprintGeometryProvider = {
+      getfov: () => ({ shape: 'RECTANGLE', frame: 'J2000', boresight: ray(0, 0),
+        bounds: [ray(half, half), ray(-half, half), ray(-half, -half), ray(half, -half)] }),
+      spkpos: provider.spkpos!.bind(provider), sincpt: provider.sincpt.bind(provider), ilumin: provider.ilumin.bind(provider),
+    };
+    const f = computeFootprint(wide, {
+      instrumentId: CAMERA, target: String(ARROKOTH), observer: 'DSK_TEST_CRAFT', fixref: 'IAU_ARROKOTH',
+      et, abcorr: 'NONE', method: 'DSK/UNPRIORITIZED',
+    });
+    expect(f.boresight).toBeNull();
+    expect(f.boundary.every(p => p === null)).toBe(true);
+    expect(!!f.interior).toBe(inView);
+    if (!f.interior) return;
+    const truth = rayMesh([0, 0, -100], [f.interior[0], f.interior[1], f.interior[2] + 100])!;
+    expect(Math.hypot(f.interior[0] - truth[0], f.interior[1] - truth[1], f.interior[2] - truth[2])).toBeLessThan(1e-6);
   });
 
   it('mutation guard: the ellipsoid method lands somewhere else on this body', () => {

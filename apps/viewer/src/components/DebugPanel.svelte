@@ -3,6 +3,8 @@
   import { TERRAIN_DEBUG_MODES, type TerrainDebugMode, type TerrainPerformanceMetrics, type SolarShadowDebugMode } from '@cosmolabe/three';
   import { vs, getRenderer } from '../lib/viewer-state.svelte';
   import { toolDef } from '../lib/shell.svelte';
+  import { AUTO_LIMITS } from '../lib/observation-auto-discovery';
+  import { autoDiscoverySnapshot } from '../lib/observation-auto.svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
   import ViewerLogPanel from './shell/ViewerLogPanel.svelte';
 
@@ -11,6 +13,7 @@
   }
 
   let { onClose }: Props = $props();
+  const auto = $derived(autoDiscoverySnapshot());
 
   // Rolling history for sparkline charts
   const HISTORY_LEN = 60;
@@ -227,6 +230,13 @@
       <div class="row"><span class="label">Geometries</span><span class="val">{info.geometries}</span></div>
       <div class="row"><span class="label">Textures</span><span class="val">{info.textures}</span></div>
       <div class="row"><span class="label">Programs</span><span class="val">{info.programs}</span></div>
+
+      {#if auto}
+        {@const m = auto.metrics}
+        <div class="ui-section-label mt-3">Automatic discovery</div>
+        <div class="row" data-auto-metrics={JSON.stringify(m)}><span class="label">Archive requests</span><span class="val">{m.searches} searches &middot; {m.inspections} checks{#if m.aborted}&nbsp;&middot; {m.aborted} aborted{/if}{#if m.failures}&nbsp;&middot; {m.failures} failed{/if}</span></div>
+        <div class="row" title="Records in the scene · images whose pixels are held · records drawn in the last frame"><span class="label">Records</span><span class="val">{m.placed} / {AUTO_LIMITS.geometry} placed &middot; {m.resident} / {AUTO_LIMITS.images} images held &middot; {m.drawn} drawn</span></div>
+      {/if}
 
       <div class="ui-section-label mt-3">Camera</div>
       <div class="row"><span class="label">Mode</span><span class="val">{info.mode}</span></div>

@@ -8,6 +8,7 @@
   import {
     loadedObservations, matchesObservation, observationKey, observationUtc, parseObservationUtc, type LoadedObservation,
   } from '../lib/observation-control.svelte';
+  import { isAutomaticSource } from '../lib/observation-archives';
 
   interface Props {
     compact?: boolean;
@@ -28,7 +29,9 @@
   let through = $state('');
   let page = $state(0);
   const pageSize = 25;
-  const rows = $derived(loadedObservations());
+  // What automatic discovery placed is listed on its own; a selected one still shows its details here.
+  const loaded = $derived(loadedObservations());
+  const rows = $derived(loaded.filter(row => !isAutomaticSource(row.record.runtimeSource)));
   const targets = $derived([...new Set(rows.map(row => row.record.target))].sort());
   const instruments = $derived([...new Set(rows.flatMap(row => row.record.instrument ?? []))].sort());
   const fromEt = $derived(parseObservationUtc(from));
@@ -51,7 +54,7 @@
       return missing.every(word => utc.includes(word.replace('t', ' ').replace(/z$/, '')));
     });
   });
-  const selectedRow = $derived(rows.find(row => row.selections.some(part => matchesObservation(vs.selectedObservation, part))));
+  const selectedRow = $derived(loaded.find(row => row.selections.some(part => matchesObservation(vs.selectedObservation, part))));
   const filtersActive = $derived(!!(target || instrument || from || through));
   const dateFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
   function dateLabel(et: number): string {

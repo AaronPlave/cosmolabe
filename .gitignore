@@ -127,6 +127,7 @@ __pycache__/
 
 # Generated trajectory-clearance acceptance outputs; retain only reviewed captures.
 /work/issue-329/
+/work/observation-auto-discovery/
 /docs/validation/issue-329/raw/
 /docs/validation/issue-329/acceptance.json
 /docs/validation/issue-329/ingenuity-acceptance.json
