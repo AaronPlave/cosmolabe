@@ -254,6 +254,8 @@ export class BodyMesh extends THREE.Object3D {
   private dskTiles: DskVisualTiles | null = null;
   private dskTileAssets?: IrregularTileAssets;
   private dskQuery?: IrregularSurfaceQuery;
+  /** Bumped whenever the canonical DSK product is replaced, so held answers from the old one are never reused. */
+  private dskQueryRevision = 0;
   private deferredDsk: { url: string; source: string; provider: DskShapeProvider } | null = null;
   private dskProxy: THREE.Object3D | null = null;
   private dskRequest: AbortController | null = null;
@@ -424,6 +426,17 @@ export class BodyMesh extends THREE.Object3D {
   /** Async access to the canonical packed source, independent of camera residency.
    * Exact mission DSK workflows use intersectDskRay explicitly. */
   get hasCanonicalDskQuery(): boolean { return this.dskQuery !== undefined; }
+
+  /**
+   * Identity of the canonical DSK product behind `requestDskRadialSurface`:
+   * its source and version, and a revision that changes whenever the product
+   * is replaced (a new catalog, a re-registered refinement). Camera residency
+   * and level of detail never change it. Null without a canonical product.
+   */
+  get dskCanonicalSource(): { readonly id: string; readonly version: string; readonly revision: number; readonly deviationKm: number } | null {
+    const q = this.dskQuery;
+    return q ? { id: q.metadata.source.id, version: q.metadata.source.version ?? '', revision: this.dskQueryRevision, deviationKm: q.deviationKm } : null;
+  }
 
   requestDskIntersections(query: SurfaceRay, options: SurfaceQueryOptions & { allHits?: boolean },
     signal: AbortSignal): Promise<IrregularQueryResult | null> {
@@ -762,6 +775,7 @@ export class BodyMesh extends THREE.Object3D {
       this.dskQuery?.dispose();
       this.dskTileAssets?.dispose();
       this.dskTileAssets = new IrregularTileAssets();
+      this.dskQueryRevision++;
       this.dskQuery = new IrregularSurfaceQuery(config.url, product, { bodyId: this.body.name, frame: config.frame,
         shape: { kind: 'mesh' }, source: { id: config.sourceVersion, version: product.version, kind: 'triangle-mesh' },
         coverage: 'partial-product' }, this.dskTileAssets);

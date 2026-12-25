@@ -337,7 +337,8 @@ try {
     assert(/No samples within 30 s/.test(opened), opened);
     await status.locator('[data-state-notice="position"] summary').click();
     // The mesh keeps its last drawn position through a gap; no height may be measured from it.
-    const heights = async (s) => { await seek(s); await page.waitForTimeout(100); return (await page.locator('#viewer .ui-label').allInnerTexts()).filter((t) => /^Above \S+ (ref|terrain)$/.test(t.trim())); };
+    // Object heights (not camera heights) carry data-readout-kind="height"; a dash is no measurement.
+    const heights = async (s) => { await seek(s); await page.waitForTimeout(100); return (await page.locator('#viewer [data-readout-kind="height"] [data-readout-value]').allInnerTexts()).filter((t) => /^-?\d/.test(t.trim())); };
     assert((await heights(3600)).length > 0, 'no height readout while SC-1 is available');
     const inGap = await heights(3750);
     assert(inGap.length === 0, `height readout during SC-1's position gap: ${inGap}`);
@@ -355,9 +356,12 @@ try {
       const notice = root.querySelector('[data-state-notice="position"]');
       const rows = new Map([...root.querySelectorAll('.ui-data-row')].map(row =>
         [row.querySelector('.ui-label')?.textContent.trim(), row.querySelector('.ui-readout')?.textContent.trim()]));
-      const orbitLabels = ['Earth distance', 'Speed', 'SPE angle', 'Eccentricity'];
+      // Inspector readouts by quantity id: a gap shows a dash or no row, never a stale number.
+      const readout = (id) => root.querySelector(`[data-readout="${id}"] [data-readout-value]`)?.textContent.trim();
+      const measured = ['center-distance', 'relative-speed', 'spe'].map(readout);
       return (available ? notice === null : notice?.dataset.availability === 'gap')
-        && orbitLabels.every(label => available ? /^\d/.test(rows.get(label) ?? '') : !rows.has(label));
+        && measured.every(v => available ? /^\d/.test(v ?? '') : !/^\d/.test(v ?? ''))
+        && (available ? /^\d/.test(rows.get('Eccentricity') ?? '') : !rows.has('Eccentricity'));
     }, available, { timeout: 10000 });
 
     await expectReadout(false);

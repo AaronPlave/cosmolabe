@@ -88,6 +88,7 @@
       "name": "Bennu",
       "description": "OSIRIS-REx OLA v21 relief with near-global OCAMS PolyCam photography or v6 normal albedo. Unmapped areas show neutral relief. OLA v21 mesh queries and the pinned OLA v20 mission DSK are available separately.",
       "naifId": 2101955,
+      "mass": "7.329e10 kg",
       "class": "asteroid",
       "center": "Sun",
       "trajectoryFrame": "EclipticJ2000",

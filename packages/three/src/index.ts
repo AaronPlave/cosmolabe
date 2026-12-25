@@ -1,4 +1,4 @@
-export { ReadoutTerrain } from './ReadoutTerrain.js';
+export { ReadoutTerrain, type ReadoutStatus, type TerrainReadout } from './ReadoutTerrain.js';
 export type { SolarExposurePolicy } from './SolarRadiometry.js';
 
 /** @internal Shared by the viewer's streamed kernel loader. */
@@ -218,7 +218,7 @@ export { CommLinkPlugin } from './plugins/stock/CommLinkPlugin.js';
 export type { CommLink } from './plugins/stock/CommLinkPlugin.js';
 export { ScreenshotPlugin } from './plugins/stock/ScreenshotPlugin.js';
 export { VideoRecordPlugin } from './plugins/stock/VideoRecordPlugin.js';
-export { OrbitalInfoPlugin } from './plugins/stock/OrbitalInfoPlugin.js';
+export { OrbitalInfoPlugin, conicElements, gravitationalParameter, type OrbitalElements } from './plugins/stock/OrbitalInfoPlugin.js';
 export { AsteroidSwarmPlugin } from './plugins/AsteroidSwarmPlugin.js';
 export type { AsteroidSwarmPluginOptions } from './plugins/AsteroidSwarmPlugin.js';
 

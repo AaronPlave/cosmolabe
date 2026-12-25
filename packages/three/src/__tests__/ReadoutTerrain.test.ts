@@ -114,3 +114,26 @@ describe('informational terrain reads', () => {
     expect(value).toBeCloseTo(9.5, 9);
   });
 });
+
+describe('readout status', () => {
+  it('says whether a reading is current, held, pending or uncovered', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    const readout = new ReadoutTerrain();
+    let covered = true;
+    const body = { terrainRevision: 1, sampleResidentTerrainSteps: () => (function* () {
+      yield; return covered ? { elevationKm: 1 } : null;
+    })() } as unknown as BodyMesh;
+    expect(readout.read(body, { latDeg: 0, lonDeg: 0, heightKm: 3 }, 0)).toMatchObject({ status: 'current', altitudeKm: 2 });
+    // Moving within the jump distance before a refresh: the old ground is held.
+    expect(readout.read(body, { latDeg: 0.01, lonDeg: 0, heightKm: 3 }, 50).status).toBe('held');
+    readout.reset();
+    covered = false;
+    // A completed query with no decoded terrain is uncovered, not still sampling.
+    expect(readout.read(body, { latDeg: 5, lonDeg: 5, heightKm: 3 }, 1000)).toMatchObject({ status: 'uncovered', altitudeKm: null });
+    // A jump away before any reading there completes is pending.
+    const slow = { terrainRevision: 1, sampleResidentTerrainSteps: () => (function* () {
+      for (let i = 0; i < 1000; i++) yield; return { elevationKm: 1 };
+    })() } as unknown as BodyMesh;
+    expect(new ReadoutTerrain().read(slow, { latDeg: 9, lonDeg: 9, heightKm: 3 }, 0).status).toBe('pending');
+  });
+});
