@@ -230,6 +230,7 @@ export class SensorFrustum extends THREE.Object3D {
     // Explicit dynamic geometry: once clipped, rays have individual lengths, so
     // a uniformly scaled cone/pyramid can no longer represent the FOV.
     const material = new THREE.MeshBasicMaterial({
+      toneMapped: false,
       color,
       transparent: true,
       opacity,
@@ -240,6 +241,7 @@ export class SensorFrustum extends THREE.Object3D {
     this.add(this.frustumMesh);
 
     const wireMat = new THREE.LineBasicMaterial({
+      toneMapped: false,
       color,
       transparent: true,
       opacity: Math.min(1, opacity * 2.5),
@@ -248,12 +250,13 @@ export class SensorFrustum extends THREE.Object3D {
     this.add(this.wireframe);
 
     // Opaque, so the area on the ground reads even where the fill is faint.
-    this.footprint = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color }));
+    this.footprint = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ toneMapped: false, color }));
     this.add(this.footprint);
 
     // Label sprite at the far end of the frustum
     const labelTexture = createTextTexture(body.name, color);
     const labelMat = new THREE.SpriteMaterial({
+      toneMapped: false,
       map: labelTexture,
       transparent: true,
       depthTest: false,

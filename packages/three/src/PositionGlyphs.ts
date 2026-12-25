@@ -327,6 +327,7 @@ export class PositionGlyphs {
 
   private makeSprite(map: THREE.Texture, renderOrder: number): THREE.Sprite {
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+      toneMapped: false,
       map,
       transparent: true,
       // Anchor occlusion applies to the whole glyph as opacity. A per-fragment depth

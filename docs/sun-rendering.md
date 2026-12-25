@@ -16,11 +16,12 @@ two-source occlusion regression before enabling that feature.
 The disk uses a broadband linear limb-darkening profile, `0.4 + 0.6 * mu`, and
 warm-white linear HDR radiance `(3.2, 3.08, 2.88)`. `mu` is the normal/view cosine
 at the actual sphere surface, including perspective at close range. Direct solar
-and scattered atmospheric radiance share the display response
-`0.94 * exposedRadiance / (1 + exposedRadiance)`, with one observer exposure
-for the disk, atmosphere shells, and terrain aerial perspective. The resolved disk applies its limb profile after
-that response to preserve visualization contrast; atmospheric attenuation uses
-the same response as sky light. Low-contrast procedural granulation
+and scattered atmospheric radiance use the scene's one unit and exposure, described
+in the [exposure contract](exposure-policy.md). The photosphere has its own display
+curve, `0.94 c / (c + 2)` per channel: the shared response would ease a low,
+reddened Sun to white. The resolved disk applies its limb profile after that curve
+to preserve visualization contrast. Without this the whole disk would be nearly
+flat. Low-contrast procedural granulation
 fades in between 512 and 1400 physical pixels, with derivative filtering to avoid
 aliasing. It is illustrative surface detail, not an epoch-specific observation,
 and does not affect the HDR source used for glare.
@@ -90,7 +91,7 @@ The full footprint fits even as the Sun crosses a display edge. The viewport
 clips the final optical output.
 Original solar rays are tested against the terrain depth mask and up to eight
 nearby sphere/ellipsoid occluders. The physical sphere retains its catalog radius.
-The reduction integrates visible texels using the same exposure response and limb
+The reduction integrates visible texels using the same exposure, disk curve and limb
 profile as the disk. It also measures the center of light so the core follows
 the visible side of a partly occulted disk.
 
@@ -100,7 +101,7 @@ setting. The core-only path uses the 10 × 10 source and 2 × 1 reduction target
 The full-resolution source and three half-resolution blur targets are allocated
 on the first frame that draws a halo and released when bloom is switched off.
 
-This is an adapted-exposure visualization, not calibrated photometry. It uses the
+This is a display rendering, not calibrated photometry. It uses the
 first atmosphere crossed on the viewing ray; simultaneous transmission through
 multiple planetary atmospheres and eclipse corona are outside this first pass.
 The Gaussian core approximates the display optics. Its reduction uses two texels
@@ -169,17 +170,14 @@ allocated no full-size solar source or half-resolution blur targets.
 irradiance as `centerRadiance * 0.8 * pi * (solarRadius / distance)^2`. The 0.8 is
 the disk integral of the limb profile. Shell single/multiple scattering and
 terrain aerial-perspective inscatter use that irradiance instead of an unrelated
-unit light source. Both LUT and numerical shell paths apply the shared display
-response; the HDR optical source remains linear. This establishes a common
-direct-source/sky convention without introducing a low-altitude solar gain.
-Exposure is the inverse red-channel solar irradiance at the observer. This
-matches the viewer's normalized surface lighting: outer-system textures remain
-normally lit, so their atmospheres must not become disproportionately dark.
-Physical HDR irradiance still falls with distance squared; exposure affects only
-the shared display response. The same exposure applies to direct sunlight and
-scattered light, rather than adding a low-altitude Sun-only gain.
-It is a scoped relative-unit visualization, not a scene-wide HDR compositor or
-an absolute luminance calibration of every existing body material.
+unit light source. The HDR optical source for glare stays in those relative units.
+
+For display, solar and sky radiance are multiplied by `2 / irradiance` at the lit
+body. That is the unit lit surfaces use, so sky and ground keep their physical
+ratio. Seen through an atmosphere, the disk takes that body's distance; otherwise
+1 AU. The camera's distance from the Sun is never used, and there is no
+low-altitude Sun-only gain. In `fixed-reference` the reference is always 1 AU,
+and irradiance falls with distance squared for surfaces and sky alike.
 
 Venus's former red-heavy Rayleigh/absorption coefficients were atmosphere-color
 tuning that produced an inverted direct filter. They now increase toward blue.
@@ -227,8 +225,7 @@ visible tile and atmosphere pixels, solar-to-tile camera layer restoration, and
 the size of the explicit solar occluder set and scissored source region. It also
 uses the production `TrajectoryLine` and `SensorFrustum` materials to check
 foreground content crossing the solar disk and occlusion behind it, comparing
-rendered pixels against an overlay-free frame. It
-also approaches the coarse Earth globe's horizon at three viewing angles, using
+rendered pixels against an overlay-free frame. It also approaches the coarse Earth globe's horizon at three viewing angles, using
 a zero-extinction atmosphere to isolate geometric visibility. Every visible
 solar pixel must match the atmosphere-hidden reference depth boundary; this
 explicitly catches a second analytic horizon even when density is zero. It
@@ -240,8 +237,7 @@ and a 126×126 source region (4.04% of the target).
 The same production check renders Titan from the front and back at both 1 AU
 and 9.5 AU. A black surface isolates scattered haze from surface lighting.
 Front-disk and back-limb output pixels must remain visible and match within
-three channel levels between distances, while HDR irradiance still decreases
-by more than 80×. This catches the outer-system exposure regression that a
+three channel levels between distances, and the shell must receive the same light. This catches the outer-system exposure regression that a
 1 AU sunrise capture missed.
 
 These images are synthetic GPU scenes using the production shaders, not
@@ -333,12 +329,14 @@ Earth/Venus/Titan. Mars's moderate blue direct filtering is retained.
 
 | Preset | Sun RGB | Adjacent sky RGB |
 | --- | --- | --- |
-| Earth | 241, 241, 222 | 32, 21, 5 |
-| Venus | 240, 177, 89 | 22, 3, 2 |
-| Mars | 236, 240, 241 | 10, 14, 14 |
-| Titan | 58, 59, 57 | 0, 0, 0 |
+| Earth | 241, 241, 224 | 49, 34, 10 |
+| Venus | 240, 178, 93 | 35, 6, 4 |
+| Mars | 236, 240, 241 | 19, 25, 26 |
+| Titan | 226, 228, 219 | 20, 23, 4 |
 
-These are sampled output pixels, not physical radiance measurements. The camera
+These are sampled output pixels, not physical radiance measurements. Even Venus's
+strongly reddened Sun is about 28 times display white, so its shown hue depends on
+the disk curve. The camera
 poses and sample coordinates are reproducible through the capture script.
 
 ![Venus grazing direct sunlight](images/sun-app-venus-sunrise.png)

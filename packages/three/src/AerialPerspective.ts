@@ -4,7 +4,7 @@ import { RING_VISIBILITY_GLSL, makeRingShadowUniforms, type RingShadowUniforms }
 import type { AtmosphereModel } from './AtmosphereModel.js';
 import { ATMOSPHERE_PROFILES_GLSL, makeAtmosphereProfileUniforms, type AtmosphereProfileUniforms } from './AtmosphereProfiles.js';
 import { SKY_IRRADIANCE_EVAL_GLSL } from './SkyIrradianceLUT.js';
-import { SOLAR_DISPLAY_GLSL, solarIrradiance, SOLAR_REFERENCE_DISTANCE_KM, makeSolarDisplayUniforms } from './SolarRadiometry.js';
+import { SCENE_SOLAR_IRRADIANCE } from './SolarRadiometry.js';
 
 // ---- Aerial perspective GLSL injection ----
 // Injected into body / terrain material shaders via onBeforeCompile.
@@ -109,11 +109,10 @@ export const AERIAL_PERSPECTIVE_FRAG_PARS = /* glsl */`
 ${ATMOSPHERE_INCIDENT_LIGHT_GLSL}
 uniform vec3  uAPPlanetWorldPos;
 uniform float uAPMieK;               // Schlick phase parameter
-uniform vec3  uAPLightColor;
+uniform vec3  uAPLightColor;         // solar irradiance at the body, scene-linear
 uniform sampler2D uAPMultiScatterLUT; // shared with the parent AtmosphereMesh
 ${ECLIPSE_VISIBILITY_GLSL}
 ${RING_VISIBILITY_GLSL}
-${SOLAR_DISPLAY_GLSL}
 
 // View-ray samples for the camera→fragment integral. Lower than typical
 // because the LUT covers the all-bounce ambient and the path is generally
@@ -197,7 +196,7 @@ AerialPerspectiveResult computeAerialPerspective(vec3 fragWorldPos) {
     opticalDepth += extinction * stepLen;
   }
 
-  vec3 color = radianceToDisplay(uAPLightColor * inscatter);
+  vec3 color = uAPLightColor * inscatter;
 
   // Physically correct view transmittance — no floor.
   vec3 viewT = exp(-opticalDepth);
@@ -214,7 +213,6 @@ AerialPerspectiveResult computeAerialPerspective(vec3 fragWorldPos) {
 `;
 
 export type AerialPerspectiveUniforms = AtmosphereProfileUniforms & ShadowUniforms & RingShadowUniforms & {
-  uSolarExposure: { value: number };
   uAPCameraWorldPos:    { value: THREE.Vector3 };
   uAPSunWorldPos:       { value: THREE.Vector3 };
   uAPPlanetWorldPos:    { value: THREE.Vector3 };
@@ -250,7 +248,6 @@ export function makeAerialPerspectiveUniforms(
   transmittanceLUT: THREE.Texture | null,
 ): AerialPerspectiveUniforms {
   return {
-    ...makeSolarDisplayUniforms(),
     ...makeShadowUniforms(),
     ...makeRingShadowUniforms(),
     ...makeAtmosphereProfileUniforms(
@@ -263,7 +260,7 @@ export function makeAerialPerspectiveUniforms(
     uAPPlanetRadius:    { value: 0 },
     uAPShellRadius:     { value: 0 },
     uAPMieK:            { value: 0 },
-    uAPLightColor:      { value: new THREE.Vector3(...solarIrradiance(SOLAR_REFERENCE_DISTANCE_KM)) },
+    uAPLightColor:      { value: new THREE.Vector3().setScalar(SCENE_SOLAR_IRRADIANCE) },
     uAPStrength:        { value: 0 },
     uAPMultiScatterLUT: { value: null },
     uAPWorldToPlanet:    { value: new THREE.Matrix4() },
@@ -300,6 +297,9 @@ function injectIncidentLight(shader: { fragmentShader: string }, directFactor: s
 #if defined( RE_IndirectDiffuse ) && NUM_DIR_LIGHTS > 0
 {
   vec3 apSkyLight = directionalLights[ 0 ].color;
+#ifdef COSMOLABE_SOLAR_ILLUMINANCE
+  apSkyLight *= uSolarIlluminance;
+#endif
 #ifdef SURFACE_BAKED_DISPLAY
   // A fully acquisition-lit fragment shows none of its lit diffuse share.
   if (surfaceLayered > 0.5 ? all(lessThanEqual(surfaceRelitRgb, vec3(0.0))) : surfaceAsIs >= 1.0) apSkyLight = vec3(0.0);
@@ -344,6 +344,7 @@ export function injectAerialPerspectiveIntoShader(
       '#include <opaque_fragment>',
       'AerialPerspectiveResult _ap = computeAerialPerspective(vAPWorldPos);\n' +
       'outgoingLight = outgoingLight * _ap.transmittance + _ap.inscatter;\n' +
+      '#ifdef SURFACE_BAKED_DISPLAY\nsurfaceShownAsIs *= _ap.transmittance;\n#endif\n' +
       '#include <opaque_fragment>',
     );
 }

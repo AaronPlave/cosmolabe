@@ -1323,6 +1323,9 @@ if (uSsEnabled > 0.5 && uSsDebug < 5.5 && needsVisibility) {
     outgoingLight = vec3(0.03 + 0.85 * nl * (uSsDebug > 4.5 ? 1.0 : solarVis));
   }
 #endif
+#ifdef SURFACE_BAKED_DISPLAY
+  surfaceShownAsIs = outgoingLight; // A diagnostic, exact at any exposure.
+#endif
 }
 ${opaque}`);
 }

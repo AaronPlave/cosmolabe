@@ -1,3 +1,5 @@
+import { DISPLAY_RESPONSE_NAME } from './DisplayResponse.js';
+
 /** Relative radiance units: the photosphere center is the reference white.
  * Irradiance is its disk integral, not another independently tuned light source.
  */
@@ -11,91 +13,123 @@ export function solarIrradiance(distanceKm: number, radiusKm = SOLAR_RADIUS_KM):
   return SOLAR_CENTER_RADIANCE.map(c => c * SOLAR_MEAN_LIMB * projectedSolidAngle) as [number, number, number];
 }
 
-/** Body lighting is normalized rather than inverse-square dimmed. Adapt the
- * solar/atmospheric display to the observer's incident irradiance as well,
- * instead of leaving outer-system haze dark beside normally lit textures.
- * Apply this one exposure to both direct and scattered light; HDR stays linear.
+/** Intensity of the Sun DirectionalLight: the irradiance a surface receives, in scene-linear units. */
+export const SCENE_SOLAR_IRRADIANCE = 2;
+
+/**
+ * Presentation exposure for everything the scene lights or emits: surfaces,
+ * models, rings, sky, haze, the Sun and, in fixed mode, stars.
+ *
+ * - `normalized` (default): each body and its atmosphere are lit as at their own
+ *   distance from the Sun, so Titan and Earth are equally bright. Nothing
+ *   depends on where the camera is. The multiplier is 1.
+ * - `fixed-reference`: one multiplier for the whole scene. Surfaces, sky and the
+ *   Sun keep their physical ratios (surfaces dim by (1 AU / d)²) and stars use
+ *   their physical flux. The effective multiplier is `multiplier * 2^stops`; 1
+ *   shows a body at 1 AU exactly as `normalized` does.
+ *
+ * `legacy-observer-adapted` is accepted as an alias of `normalized`. The old
+ * policy adapted to the camera's Sun distance, which brightened distant
+ * atmospheres by up to (d_camera / d_body)²; that behaviour is gone.
+ *
+ * `exposure` is the old fixed-mode number, in relative-solar-centre units
+ * (`FIXED_REFERENCE_SOLAR_EXPOSURE` = multiplier 1). It is accepted for old
+ * callers and cannot be combined with `multiplier` or `stops`.
  */
-export function solarDisplayExposure(distanceKm: number, radiusKm = SOLAR_RADIUS_KM): number {
-  return 1 / solarIrradiance(Math.max(radiusKm, distanceKm), radiusKm)[0];
+export type SolarExposurePolicy =
+  | { mode: 'normalized' }
+  | { mode: 'legacy-observer-adapted' }
+  | { mode: 'fixed-reference'; multiplier?: number; stops?: number; /** @deprecated Use `multiplier` or `stops`. */ exposure?: number };
+
+export const DEFAULT_SOLAR_EXPOSURE_POLICY: SolarExposurePolicy = { mode: 'normalized' };
+
+/** The deprecated fixed-mode `exposure` value that equals a multiplier of 1. */
+export const FIXED_REFERENCE_SOLAR_EXPOSURE = 1 / solarIrradiance(SOLAR_REFERENCE_DISTANCE_KM)[0];
+
+export interface ResolvedSolarExposure {
+  policy: 'normalized' | 'fixed-reference';
+  /** Factor applied to scene-linear light before the display response. */
+  multiplier: number;
+  /** The same factor as photographic stops, log2(multiplier). */
+  stops: number;
+}
+
+/** Validate a policy and reduce it to one multiplier. Throws rather than letting a bad number reach a shader. */
+export function resolveSolarExposure(policy: SolarExposurePolicy): ResolvedSolarExposure {
+  if (policy.mode === 'normalized' || policy.mode === 'legacy-observer-adapted') {
+    return { policy: 'normalized', multiplier: 1, stops: 0 };
+  }
+  if (policy.mode !== 'fixed-reference') throw new Error('Unknown solar exposure policy');
+  const { multiplier, stops, exposure } = policy;
+  if (exposure !== undefined && (multiplier !== undefined || stops !== undefined)) {
+    throw new Error('Fixed solar exposure: the deprecated `exposure` cannot be combined with `multiplier` or `stops`');
+  }
+  const effective = exposure !== undefined
+    ? exposure / FIXED_REFERENCE_SOLAR_EXPOSURE
+    : (multiplier ?? 1) * 2 ** (stops ?? 0);
+  if (!Number.isFinite(effective) || effective <= 0) {
+    throw new Error('Fixed solar exposure must be finite and greater than zero');
+  }
+  return { policy: 'fixed-reference', multiplier: effective, stops: Math.log2(effective) };
 }
 
 /**
- * Scene presentation exposure for Sun, scattering shells and aerial perspective.
- *
- * "legacy-observer-adapted" preserves existing catalog appearance by
- * normalizing to the camera's inverse-square solar irradiance. It is NOT a
- * reproducible fixed-exposure capture and can brighten outer-system views.
- * "fixed-reference" holds one multiplier for every observer and epoch.
- *
- * The physical source and LUT radiances are never multiplied by this value.
- * Stars, unlit materials and generic bloom do not yet participate in this
- * response: see issue #212's HDR compositor migration.
+ * Sunlight on a body relative to 1 AU, as the scene draws it: 1 for every body
+ * in `normalized`, (1 AU / d)² in `fixed-reference`.
  */
-export type SolarExposurePolicy =
-  | { mode: 'legacy-observer-adapted' }
-  | { mode: 'fixed-reference'; exposure?: number };
-
-export const DEFAULT_SOLAR_EXPOSURE_POLICY: SolarExposurePolicy =
-  { mode: 'legacy-observer-adapted' };
-
-/** Fixed 1 AU reference: the same RGB signal always maps to the same display RGB. */
-export const FIXED_REFERENCE_SOLAR_EXPOSURE = solarDisplayExposure(SOLAR_REFERENCE_DISTANCE_KM);
-
-export function resolveSolarDisplayExposure(
-  policy: SolarExposurePolicy,
-  observerDistanceKm: number,
-  solarRadiusKm = SOLAR_RADIUS_KM,
-): number {
-  if (policy.mode === 'legacy-observer-adapted') {
-    return solarDisplayExposure(observerDistanceKm, solarRadiusKm);
-  }
-  if (policy.mode !== 'fixed-reference') {
-    throw new Error('Unknown solar exposure policy');
-  }
-  const exposure = policy.exposure ?? FIXED_REFERENCE_SOLAR_EXPOSURE;
-  if (!Number.isFinite(exposure) || exposure <= 0) {
-    throw new Error('Fixed solar exposure must be finite and greater than zero');
-  }
-  return exposure;
+export function solarIlluminance(policy: ResolvedSolarExposure['policy'], distanceKm: number): number {
+  return policy === 'fixed-reference'
+    ? (SOLAR_REFERENCE_DISTANCE_KM / Math.max(SOLAR_RADIUS_KM, distanceKm)) ** 2 : 1;
 }
 
-/** Data attached to a reference screenshot/export; no camera-adaptation state. */
-export function solarExposureMetadata(policy: SolarExposurePolicy): {
-  mode: SolarExposurePolicy['mode'];
+/**
+ * Factor from relative-solar-centre radiance to scene-linear radiance, per
+ * channel, for light seen from a body at this distance: 2 / E. In
+ * `fixed-reference` the distance is always 1 AU, since radiance does not fall
+ * off with distance.
+ */
+export function solarRadianceToScene(distanceKm = SOLAR_REFERENCE_DISTANCE_KM, radiusKm = SOLAR_RADIUS_KM): [number, number, number] {
+  return solarIrradiance(distanceKm, radiusKm).map(e => SCENE_SOLAR_IRRADIANCE / e) as [number, number, number];
+}
+
+/** Apparent V magnitude of the Sun at 1 AU, the zero point of the physical star flux. */
+export const SOLAR_V_MAGNITUDE = -26.74;
+
+/** Scene-linear irradiance of a star of apparent magnitude `v` (2 at the Sun's -26.74). */
+export function stellarIrradiance(v: number): number {
+  return SCENE_SOLAR_IRRADIANCE * 10 ** (-0.4 * (v - SOLAR_V_MAGNITUDE));
+}
+
+export interface SolarExposureMetadata {
+  /** Effective policy. The `legacy-observer-adapted` alias reads `normalized`. */
+  mode: 'normalized' | 'fixed-reference';
+  policy: 'normalized' | 'fixed-reference';
+  multiplier: number;
+  stops: number;
+  response: typeof DISPLAY_RESPONSE_NAME;
+  /** Scene-linear unit the multiplier applies to. */
+  unit: 'white-lambertian-normal-incidence=2/pi';
+  /** `display-boost`: today's legible stars, not physical. `physical-flux`: V magnitudes against the Sun, times the multiplier. */
+  starPolicy: 'display-boost' | 'physical-flux';
+  /** The multiplier in the old relative-solar-centre units; null in `normalized`. */
   exposure: number | null;
-  response: 'reinhard-0.94';
-  radianceUnits: 'relative-solar-center';
   referenceDistanceKm: number;
-} {
+  /** Always `display`: pixels are a rendering for the eye, not simulated sensor counts, in every view. */
+  rendering: 'display';
+}
+
+/** Data to attach to a screenshot or export. It never depends on the camera or the time. */
+export function solarExposureMetadata(policy: SolarExposurePolicy): SolarExposureMetadata {
+  const resolved = resolveSolarExposure(policy);
+  const fixed = resolved.policy === 'fixed-reference';
   return {
-    mode: policy.mode,
-    exposure: policy.mode === 'fixed-reference'
-      ? resolveSolarDisplayExposure(policy, SOLAR_REFERENCE_DISTANCE_KM)
-      : null, // Legacy exposure changes with the observing camera and time.
-    response: 'reinhard-0.94',
-    radianceUnits: 'relative-solar-center',
+    mode: resolved.policy,
+    ...resolved,
+    response: DISPLAY_RESPONSE_NAME,
+    unit: 'white-lambertian-normal-incidence=2/pi',
+    starPolicy: fixed ? 'physical-flux' : 'display-boost',
+    exposure: fixed ? resolved.multiplier * FIXED_REFERENCE_SOLAR_EXPOSURE : null,
     referenceDistanceKm: SOLAR_REFERENCE_DISTANCE_KM,
+    rendering: 'display',
   };
 }
-
-/** CPU counterpart of SOLAR_DISPLAY_GLSL for fixed-exposure numeric regressions. */
-export function solarRadianceToDisplay(radiance: readonly number[], exposure: number): number[] {
-  return radiance.map(value => {
-    const x = Math.max(0, value) * exposure;
-    return 0.94 * x / (1 + x);
-  });
-}
-
-export function makeSolarDisplayUniforms() {
-  return { uSolarExposure: { value: solarDisplayExposure(SOLAR_REFERENCE_DISTANCE_KM) } };
-}
-
-/** Shared Reinhard display shoulder in normalized-light units. */
-export const SOLAR_DISPLAY_GLSL = /* glsl */ `
-uniform float uSolarExposure;
-vec3 radianceToDisplay(vec3 radiance) {
-  vec3 exposed = max(vec3(0.0), radiance) * uSolarExposure;
-  return 0.94 * exposed / (vec3(1.0) + exposed);
-}
-`;

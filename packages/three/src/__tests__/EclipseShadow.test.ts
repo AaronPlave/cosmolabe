@@ -4,6 +4,7 @@ import {
   MAX_SHADOW_OCCLUDERS,
   SHADOW_FRAG_PARS,
   injectShadowIntoShader,
+  injectSolarIlluminance,
   makeShadowUniforms,
   selectShadowOccluders,
   type ShadowOccluder,
@@ -211,9 +212,11 @@ describe('injectShadowIntoShader', () => {
       expect(shader.uniforms).toHaveProperty(decl);
     }
     expect(shader.fragmentShader).toContain('float computeEclipseShadow()');
-    expect(shader.fragmentShader).toContain('outgoingLight *= computeEclipseShadow();');
+    expect(shader.fragmentShader).toContain('float surfaceSunVisibility = computeEclipseShadow();');
+    // An as-is photograph is kept apart from scene light, so it takes the same visibility separately.
+    expect(shader.fragmentShader).toContain('surfaceShownAsIs *= surfaceSunVisibility;');
     // Attenuation must precede the write to gl_FragColor.
-    expect(shader.fragmentShader.indexOf('outgoingLight *= computeEclipseShadow();'))
+    expect(shader.fragmentShader.indexOf('outgoingLight *= surfaceSunVisibility;'))
       .toBeLessThan(shader.fragmentShader.indexOf('#include <opaque_fragment>'));
   });
 
@@ -229,6 +232,21 @@ describe('injectShadowIntoShader', () => {
   // material, the atmosphere shell and the sky-view LUT. They are fed from one
   // occluder list, so a setter that caps at its own literal would either write
   // past its uniform array or silently ignore slots the others use.
+  it('dims the Sun and ambient on one receiver, and an unlit sunlit surface as a whole', () => {
+    const illuminance = { value: 0.25 };
+    const lit = { fragmentShader: THREE.ShaderLib.standard.fragmentShader, uniforms: {} as Record<string, unknown> };
+    injectSolarIlluminance(lit, illuminance);
+    injectSolarIlluminance(lit, illuminance);
+    expect(lit.uniforms.uSolarIlluminance).toBe(illuminance);
+    expect(lit.fragmentShader.match(/#define getDirectionalLightInfo/g)).toHaveLength(1);
+    expect(lit.fragmentShader).toContain('#define getAmbientLightIrradiance');
+    // Local plugin lights keep their own accessors.
+    expect(lit.fragmentShader).not.toContain('#define getPointLightInfo');
+    const unlit = { fragmentShader: THREE.ShaderLib.basic.fragmentShader, uniforms: {} as Record<string, unknown> };
+    injectSolarIlluminance(unlit, illuminance);
+    expect(unlit.fragmentShader).toContain('outgoingLight *= uSolarIlluminance;');
+  });
+
   it('caps every setter at the number of slots its uniforms actually have', () => {
     const many: ShadowOccluder[] = Array.from({ length: MAX_SHADOW_OCCLUDERS + 3 }, (_, i) => ({
       pos: v(km(1000 * (i + 1))), radius: km(100),
@@ -260,7 +278,7 @@ describe('injectShadowIntoShader', () => {
     injectRingShadowIntoShader(shader, makeRingShadowUniforms() as unknown as Record<string, { value: unknown }>);
 
     expect(shader.fragmentShader).toContain('float computeEclipseShadow()');
-    expect(shader.fragmentShader).toContain('outgoingLight *= computeEclipseShadow() * computeRingShadow();');
+    expect(shader.fragmentShader).toContain('float surfaceSunVisibility = computeEclipseShadow() * computeRingShadow();');
     expect(shader.fragmentShader).toContain('computeAerialPerspective(vAPWorldPos)');
     expect(shader.fragmentShader).toContain('directLight.color *= computeSurfaceSunTransmittance(vAPWorldPos);');
     // Ring shadow reads vShadowWorldPos / uSunWorldPos, so its function must be

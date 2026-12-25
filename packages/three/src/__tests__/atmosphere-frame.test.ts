@@ -7,7 +7,7 @@ import { AtmosphereMesh, getAtmospherePreset } from '../AtmosphereMesh.js';
 import { SkyViewLUT } from '../SkyViewLUT.js';
 import { normalizeAtmosphere } from '../AtmosphereModel.js';
 import type { SolarExposurePolicy } from '../index.js';
-import { FIXED_REFERENCE_SOLAR_EXPOSURE } from '../SolarRadiometry.js';
+import { resolveSolarExposure, solarIlluminance } from '../SolarRadiometry.js';
 import { makeAerialPerspectiveUniforms } from '../AerialPerspective.js';
 
 // Exercise the actual per-view refresh without constructing a WebGL renderer.
@@ -64,10 +64,10 @@ describe('atmosphere planet frame', () => {
   });
 
   it.each<SolarExposurePolicy>([
-    { mode: 'legacy-observer-adapted' },
+    { mode: 'normalized' },
     { mode: 'fixed-reference' },
-    { mode: 'fixed-reference', exposure: 123 },
-  ])('refreshes transport matrices and exposure for $mode ($exposure)', solarExposurePolicy => {
+    { mode: 'fixed-reference', stops: 3 },
+  ])('refreshes transport matrices and sunlight for $mode ($stops)', solarExposurePolicy => {
     const scaleFactor = 1e-6;
     const model = normalizeAtmosphere(getAtmospherePreset('Saturn')!);
     const body = new BodyMesh(new Body({ name: 'Saturn', geometryType: 'Globe',
@@ -80,9 +80,8 @@ describe('atmosphere planet frame', () => {
     const update = vi.spyOn(atmosphere, 'update');
     scene.add(atmosphere);
     const ap = makeAerialPerspectiveUniforms(model, 60268, scaleFactor, null);
-    const methods = UniverseRenderer.prototype as unknown as { fixedSolarExposure: () => number | undefined };
-    const state = { solarExposurePolicy, fixedSolarExposure: methods.fixedSolarExposure,
-      scaleFactor, bodyMeshes: new Map([['Saturn', body]]),
+    const solarExposure = resolveSolarExposure(solarExposurePolicy);
+    const state = { solarExposure, scaleFactor, bodyMeshes: new Map([['Saturn', body]]),
       atmosphereMeshes: new Map([['Saturn', { atm: atmosphere, parentName: 'Saturn' }]]),
       aerialPerspectiveUniforms: new Map([['Saturn', ap]]),
       _shadowOccluderCache: new Map(), _sunRadiusKm: 695000 };
@@ -97,13 +96,12 @@ describe('atmosphere planet frame', () => {
         body.updatePosition(position as [number, number, number], 0, scaleFactor);
         body.mesh.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), 0.7);
         refresh.call(state, camera);
-        const fixed = solarExposurePolicy.mode === 'fixed-reference'
-          ? solarExposurePolicy.exposure ?? FIXED_REFERENCE_SOLAR_EXPOSURE : undefined;
-        expect(update.mock.lastCall?.[8]).toBe(fixed);
-        const exposure = (atmosphere.material as THREE.ShaderMaterial).uniforms.uSolarExposure.value;
-        expect(exposure).toBeGreaterThan(0);
-        if (fixed !== undefined) expect(exposure).toBe(fixed);
-        expect(ap.uSolarExposure.value).toBe(exposure);
+        expect(update.mock.lastCall?.[8]).toBe(solarExposure.policy);
+        // Sunlight at the body, wherever the camera is; the multiplier belongs to the display response.
+        const light = (atmosphere.material as THREE.ShaderMaterial).uniforms.lightColor.value as THREE.Vector3;
+        const expected = 2 * solarIlluminance(solarExposure.policy, Math.hypot(...position));
+        expect(light.x / expected).toBeCloseTo(1, 6);
+        expect(ap.uAPLightColor.value.toArray()).toEqual(light.toArray());
         // Rendering now updates the hierarchy. The transport matrices must
         // already describe exactly this frame, rather than catching up next time.
         scene.updateMatrixWorld(true);

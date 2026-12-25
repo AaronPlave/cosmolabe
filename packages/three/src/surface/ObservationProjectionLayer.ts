@@ -590,6 +590,7 @@ export class ObservationProjectionLayer {
     const gpu: Gpu = {
       texture: null, generation: -1, depth: null, depthFrame: -1,
       drape: new THREE.ShaderMaterial({
+        toneMapped: false,
         uniforms: drapeUniforms(), vertexShader: SURFACE_DRAPE_VERTEX, fragmentShader: DRAPE_FRAGMENT,
         transparent: true, depthTest: true, depthWrite: false, depthFunc: THREE.LessEqualDepth, side: THREE.FrontSide,
       }),
@@ -1060,6 +1061,7 @@ export class ObservationProjectionLayer {
     const strip = (src: string) => src.replace('#include <logdepthbuf_pars_vertex>', '').replace('#include <logdepthbuf_vertex>', '')
       .replace('#include <logdepthbuf_pars_fragment>', '').replace('#include <logdepthbuf_fragment>', '');
     const material = new THREE.ShaderMaterial({
+      toneMapped: false,
       uniforms: gpu.drape.uniforms, vertexShader: strip(SURFACE_DRAPE_VERTEX), fragmentShader: strip(DRAPE_FRAGMENT),
       defines: { PROJ_MODEL_PASS: '' },
       transparent: true, depthTest: true, depthWrite: false, depthFunc: THREE.LessEqualDepth, side: THREE.FrontSide,

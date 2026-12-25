@@ -57,11 +57,12 @@ import { siteSelfToleranceKm, surfaceHitHides } from './site-occlusion.js';
 import { BodyMesh, type SurfaceBasemapOptions } from './BodyMesh.js';
 import type { DskBaseMapDetails } from './DskBaseMap.js';
 import { patchLogDepthCoverage, patchLogDepthPrecision } from './LogDepth.js';
+import { applyDisplayResponse } from './DisplayResponse.js';
 import { SunGlareEffect } from './SunGlareEffect.js';
 import { SOLAR_LAYER, type SunVisual } from './SunVisual.js';
 import {
-  DEFAULT_SOLAR_EXPOSURE_POLICY, SOLAR_REFERENCE_DISTANCE_KM,
-  resolveSolarDisplayExposure, solarExposureMetadata, type SolarExposurePolicy,
+  DEFAULT_SOLAR_EXPOSURE_POLICY,
+  resolveSolarExposure, solarExposureMetadata, solarIlluminance, type ResolvedSolarExposure, type SolarExposurePolicy,
 } from './SolarRadiometry.js';
 import { RingMesh } from './RingMesh.js';
 import { RING_TEXTURE_PENDING } from './RingShadow.js';
@@ -242,8 +243,9 @@ export interface UniverseRendererOptions {
    *  solar photospheres use a dedicated HDR source; other emissive bodies bloom.
    *  Default: disabled. */
   bloom?: BloomConfig;
-  /** Presentation exposure policy for Sun and atmosphere. Defaults to legacy
-   * camera-adapted behavior; fixed-reference is opt-in for repeatable captures. */
+  /** Presentation exposure of everything the scene lights. Defaults to `normalized`:
+   *  each body lit as at its own Sun distance, whatever the camera does.
+   *  `fixed-reference` uses one multiplier for the whole scene. See docs/exposure-policy.md. */
   solarExposure?: SolarExposurePolicy;
   /** Deadline in ms for the initial asset set (the models and textures the
    *  catalog names up front, plus the worker-built trajectory caches its
@@ -612,7 +614,7 @@ export class UniverseRenderer {
   private bloomEffect: BloomEffect | null = null;
   private sunGlareEffect: SunGlareEffect | null = null;
   private readonly solarSources = new Map<THREE.Mesh, SunVisual>();
-  private solarExposurePolicy: SolarExposurePolicy = DEFAULT_SOLAR_EXPOSURE_POLICY;
+  private solarExposure: ResolvedSolarExposure = resolveSolarExposure(DEFAULT_SOLAR_EXPOSURE_POLICY);
   /** Current global show-sensors state — applied to every sensor frustum. */
   private _sensorFrustumMode: SensorFrustumMode = 'all';
   private _sensorEnabledMode: Exclude<SensorFrustumMode, 'off'> = 'all';
@@ -733,7 +735,8 @@ export class UniverseRenderer {
     this.deviceBudget = resolveDeviceBudget(options.deviceBudget);
     this.globeTextureLimiter = new LoadLimiter(this.deviceBudget.maxConcurrentGlobeTextureLoads);
     const antialias = (options.antialias ?? true) && this.deviceBudget.antialias;
-    this.setSolarExposurePolicy(options.solarExposure ?? DEFAULT_SOLAR_EXPOSURE_POLICY);
+    // Reject a bad policy before any GPU resource exists; applied once the renderer does.
+    this.solarExposure = resolveSolarExposure(options.solarExposure ?? DEFAULT_SOLAR_EXPOSURE_POLICY);
 
     // Renderer
     patchLogDepthPrecision();
@@ -750,11 +753,10 @@ export class UniverseRenderer {
       antialias,
       logarithmicDepthBuffer: true,
     });
-    // Document the existing default explicitly: physical display shaders own
-    // their Reinhard response; a second renderer tone curve would double-map
-    // Sun/atmosphere/AP. This is not yet a scene-wide HDR compositing pipeline.
+    // One response for every lit or emitting material, once per fragment (#212).
+    // It applies only to the canvas; render targets stay scene-linear.
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.NoToneMapping;
+    applyDisplayResponse(this.renderer, this.solarExposure.multiplier);
     this.renderer.setPixelRatio(this.budgetedPixelRatio());
     this.renderer.setSize(canvas.clientWidth, canvas.clientHeight);
     // The backing store follows the canvas's device-pixel box (see
@@ -1711,6 +1713,7 @@ export class UniverseRenderer {
     }
 
     this.updateShadowOccluders();
+    this.updateSolarIlluminance();
 
     // Adapt camera speeds to altitude above nearest body (before controls process input)
     this.cameraController.adaptSpeeds(this.bodyMeshes.values(), this.scaleFactor, (bm) => this.groundRadiusUnderCameraKm(bm));
@@ -1900,7 +1903,7 @@ export class UniverseRenderer {
     for (const [mesh, solar] of this.solarSources) {
       const center = mesh.getWorldPosition(new THREE.Vector3());
       const owner = mesh.parent as BodyMesh;
-      solar.update(this.camera, center, owner.displayRadius * this.scaleFactor, bufferHeight, owner.displayRadius, this.fixedSolarExposure());
+      solar.update(this.camera, center, owner.displayRadius * this.scaleFactor, bufferHeight, owner.displayRadius, this.solarExposure);
       solar.selectAtmosphere(this.camera, center, atmospheres);
       if (!showOptics) solar.uniforms.resolvedWeight.value = 1;
       if (showOptics && mesh.visible && (solarHaloStrength > 0 || solar.uniforms.resolvedWeight.value < 1)) {
@@ -2353,7 +2356,7 @@ export class UniverseRenderer {
             atm.shellRadius * this.scaleFactor,
             camera === this.instrumentView?.camera ? 'instrument' : 'main',
             renderSkyView,
-            this.fixedSolarExposure(),
+            this.solarExposure.policy,
           );
           const b = atm.getDaytimeSkyBrightness();
           if (b > maxSkyBrightness) maxSkyBrightness = b;
@@ -2363,7 +2366,6 @@ export class UniverseRenderer {
           const apu = this.aerialPerspectiveUniforms.get(parentName);
           if (apu) {
             apu.uAPLightColor.value.copy((atm.material as THREE.ShaderMaterial).uniforms.lightColor.value);
-            apu.uSolarExposure.value = (atm.material as THREE.ShaderMaterial).uniforms.uSolarExposure.value;
             const sf = this.scaleFactor;
             apu.uAPCameraWorldPos.value.copy(camera.position);
             apu.uAPSunWorldPos.value.copy(sunPos);
@@ -2455,26 +2457,39 @@ export class UniverseRenderer {
   }
 
   /**
-   * Fixed mode freezes the HDR-to-display solar response across camera moves
-   * and time seeking. Legacy catalogs continue to use observer normalization.
-   * This does not calibrate detector imagery or the non-solar material pipeline.
+   * How bright scene light is shown (see `SolarExposurePolicy`): `normalized`,
+   * the default, or `fixed-reference` with one multiplier for surfaces, sky,
+   * Sun and stars. Applies to the main and instrument views from the next
+   * frame. Annotations and photographs displayed as-is never change.
    */
   setSolarExposurePolicy(policy: SolarExposurePolicy): void {
     // Validate before mutating, so a bad external configuration cannot poison a frame.
-    resolveSolarDisplayExposure(policy, SOLAR_REFERENCE_DISTANCE_KM);
-    this.solarExposurePolicy = policy.mode === 'fixed-reference'
-      ? { mode: 'fixed-reference', exposure: policy.exposure }
-      : { mode: 'legacy-observer-adapted' };
+    this.solarExposure = resolveSolarExposure(policy);
+    this.renderer.toneMappingExposure = this.solarExposure.multiplier;
+    this.starField?.setPhysicalExposure(this.physicalStarExposure());
   }
 
+  /** The exposure contract of the current frame, for screenshots and exports. */
   getSolarExposureMetadata(): ReturnType<typeof solarExposureMetadata> {
-    return solarExposureMetadata(this.solarExposurePolicy);
+    const { policy, multiplier } = this.solarExposure;
+    return solarExposureMetadata(policy === 'fixed-reference' ? { mode: policy, multiplier } : { mode: policy });
   }
 
-  private fixedSolarExposure(): number | undefined {
-    return this.solarExposurePolicy.mode === 'fixed-reference'
-      ? resolveSolarDisplayExposure(this.solarExposurePolicy, SOLAR_REFERENCE_DISTANCE_KM)
-      : undefined;
+  /** Stars are physical only in fixed mode; the default keeps the display boost. */
+  private physicalStarExposure(): number | null {
+    return this.solarExposure.policy === 'fixed-reference' ? this.solarExposure.multiplier : null;
+  }
+
+  /** Sunlight per body: 1 everywhere in `normalized`, (1 AU / d)² in `fixed-reference`. */
+  private updateSolarIlluminance(): void {
+    const sun = this.bodyMeshes.get('Sun');
+    const { policy } = this.solarExposure;
+    const at = (position: THREE.Vector3) => sun ? solarIlluminance(policy, position.distanceTo(sun.position) / this.scaleFactor) : 1;
+    for (const bm of this.bodyMeshes.values()) if (bm !== sun) bm.setSolarIlluminance(at(bm.position));
+    for (const [, { ring, parentName }] of this.ringMeshes) {
+      const parent = this.bodyMeshes.get(parentName);
+      if (parent) ring.setSolarIlluminance(at(parent.position));
+    }
   }
 
   /** Get the bloom effect (null when disabled). */
@@ -5847,6 +5862,7 @@ export class UniverseRenderer {
     // Star field
     if (this.options.showStars !== false) {
       this.starField = new StarField(this.options.starFieldOptions);
+      this.starField.setPhysicalExposure(this.physicalStarExposure());
       this.scene.add(this.starField);
     }
 

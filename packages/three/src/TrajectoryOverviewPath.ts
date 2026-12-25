@@ -40,7 +40,7 @@ export class TrajectoryOverviewPath extends THREE.Line {
     const colors = new Float32Array(n * 4);
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 4).setUsage(THREE.DynamicDrawUsage));
-    const material = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
+    const material = new THREE.LineBasicMaterial({ toneMapped: false, vertexColors: true, transparent: true, depthWrite: false });
     super(geometry, material);
     this.offsets = offsetsKm;
     this.epochs = Float64Array.from(epochs);

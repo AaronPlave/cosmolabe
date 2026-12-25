@@ -16,6 +16,7 @@ import { cubeFaceToDirection, cubeTileId } from './surface/CubeSphere.js';
 import { isMesh } from './internal/three-typeguards.js';
 import type { SolarShadowQuality } from './SolarShadowClipmap.js';
 import type { IrregularShadowCaster, IrregularSolarShadow } from './IrregularSolarShadow.js';
+import { injectSolarIlluminance } from './EclipseShadow.js';
 import {
   createSurfaceAsIsUniforms, injectAirlessPhotometry, injectAsIsDisplayIntoShader, LIGHTING_MODES,
   type AirlessPhotometry, type ImageryIllumination, type ImageryLightingMode, type LightingMode,
@@ -66,6 +67,8 @@ export class DskVisualTiles {
   readonly imagery: CubeImageryLayer | null;
   private readonly abort = new AbortController();
   private readonly asIs = createSurfaceAsIsUniforms();
+  /** Sunlight on the body relative to 1 AU, as drawn. Tiles take no eclipse injection, so they carry their own. */
+  readonly solarIlluminance = { value: 1 };
   private readonly photometryActive = { value: false };
   private localShadows = true;
   private readonly cameras = [new THREE.PerspectiveCamera(), new THREE.PerspectiveCamera()];
@@ -259,7 +262,7 @@ export class DskVisualTiles {
           if (this.baseMap) injectDskBaseMap(shader, this.fallbackOpacity, this.baseMap.nearest, { meshToBody, texture: this.fallbackMap });
           this.solarShadow?.inject(shader, meshToBody, tileId, coverageKey);
         };
-        material.customProgramCacheKey = () => `dsk_visual/${!!this.baseMap}/${!!this.solarShadow}/${!!this.config.photometry}`;
+        material.customProgramCacheKey = () => `dsk_visual_v2/${!!this.baseMap}/${!!this.solarShadow}/${!!this.config.photometry}`;
         this.imagery?.bindRadialMaterial(material, meshToBody);
       });
       if (!renderable) return;
@@ -624,6 +627,7 @@ export class DskVisualTiles {
 
   applyDisplay(shader: Parameters<typeof injectAirlessPhotometry>[0]): void {
     injectAsIsDisplayIntoShader(shader, this.asIs);
+    injectSolarIlluminance(shader, this.solarIlluminance);
     if (this.config.photometry) injectAirlessPhotometry(shader, this.config.photometry, this.photometryActive);
   }
 

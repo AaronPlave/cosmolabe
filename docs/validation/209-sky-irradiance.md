@@ -168,6 +168,10 @@ Qualitative references: [Curiosity Mastcam approaching Dingo Gap](https://scienc
 
 ## Why the daytime sky and ground still look dark
 
+> Measured before #212. Point 2 is resolved: sky and ground now share one unit and
+> response, and the displayed ratios equal the physical ones. See the
+> [exposure contract](../exposure-policy.md). Points 1 and 3 still apply.
+
 The sky light and the visible sky come from one shared atmosphere model. Each part of the darkness was measured separately, in linear units before display.
 
 ### 1. The atmosphere presets are optically thin (#134 / #208)

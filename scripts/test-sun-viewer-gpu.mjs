@@ -327,7 +327,7 @@ try {
       }
       const a=[...v.atmosphereMeshes.values()][0].atm;
       results.push({au,...views,irradiance:a.material.uniforms.lightColor.value.x,
-        exposure:a.material.uniforms.uSolarExposure.value});
+        response:v.renderer.toneMappingExposure});
       v.dispose();
     }
     return results;
@@ -336,8 +336,8 @@ try {
   assert.ok(titan[1].front[0]>15,'Titan front haze must remain visible at Saturn distance');
   assert.ok(titan[1].back[0]>8,'Titan backlit limb must remain visible at Saturn distance');
   for(const view of ['front','back']) titan[0][view].forEach((v,i)=>
-    assert.ok(Math.abs(v-titan[1][view][i])<3,'shared exposure must preserve outer-system haze presentation'));
-  assert.ok(titan[0].irradiance/titan[1].irradiance>80,'physical irradiance must still dim with distance');
+    assert.ok(Math.abs(v-titan[1][view][i])<3,'normalized light must present a body alike at any Sun distance'));
+  assert.equal(titan[0].irradiance,titan[1].irradiance,'normalized atmosphere light must not depend on Sun distance');
   const points = await page.evaluate(async () => {
     const { Universe, UniverseRenderer } = await import('/bundle.js');
     const u = new Universe();

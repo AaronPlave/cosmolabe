@@ -675,6 +675,7 @@ export class SurfaceExplorerMode implements ICameraMode {
       // Flat ring billboard — no perspective distortion at screen edges
       const geo = new THREE.RingGeometry(0.75, 1.0, 32);
       const mat = new THREE.MeshBasicMaterial({
+        toneMapped: false,
         color: 0xffffff, depthTest: false, transparent: true, opacity: 0.85,
         side: THREE.DoubleSide,
       });

@@ -311,6 +311,7 @@ export class TrajectoryLine extends THREE.Object3D {
     trailGeometry.setDrawRange(0, 0);
 
     const trailMaterial = this.trailMaterial = new THREE.LineBasicMaterial({
+      toneMapped: false,
       vertexColors: true,
       transparent: true,
       opacity: options.opacity ?? 0.8,
@@ -339,6 +340,7 @@ export class TrajectoryLine extends THREE.Object3D {
       );
 
       const orbitMaterial = new THREE.LineBasicMaterial({
+        toneMapped: false,
         color: colorHex,
         transparent: true,
         opacity: options.orbitOpacity ?? 0.35,

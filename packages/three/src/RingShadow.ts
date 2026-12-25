@@ -92,7 +92,7 @@ export function injectRingShadowIntoShader(
       RING_SHADOW_FRAG_PARS + '\nfloat computeEclipseShadow()',
     )
     .replace(
-      'outgoingLight *= computeEclipseShadow();',
-      'outgoingLight *= computeEclipseShadow() * computeRingShadow();',
+      'float surfaceSunVisibility = computeEclipseShadow();',
+      'float surfaceSunVisibility = computeEclipseShadow() * computeRingShadow();',
     );
 }

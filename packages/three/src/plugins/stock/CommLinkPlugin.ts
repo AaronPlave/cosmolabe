@@ -133,6 +133,7 @@ export class CommLinkPlugin implements RendererPlugin {
       geometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0, 0, 0], 3));
 
       const material = new THREE.LineBasicMaterial({
+        toneMapped: false,
         color: this.contacts ? PLUGIN_DATA_COLORS.host : PLUGIN_DATA_COLORS.exploratory,
         transparent: true,
         opacity: 0.6,

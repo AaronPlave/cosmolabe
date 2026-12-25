@@ -361,6 +361,10 @@ loads normally; a plugin whose disposer throws is reported, and teardown goes on
 Plugins are disposed before the rest of the scene, while what they release into
 still exists. Catalogs stay data: they never name or load a plugin.
 
+Set `toneMapped: false` on materials that must keep their authored colours, such as
+lines and labels. Three.js defaults to `true`, which makes a material follow the
+scene's [exposure and display response](exposure-policy.md).
+
 The stock communication-link plugin is in the optional
 `@cosmolabe/viewer/renderer-plugins` entry. It draws a line between two bodies
 for each of the host's contact windows, as host data:

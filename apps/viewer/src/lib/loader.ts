@@ -1035,8 +1035,9 @@ function initScene(
       // relative (a catalog built in code) resolves against the page.
       : (source: string) => new URL(source, location.href).href,
     bloom: { enabled: !TEST_MODE },
-    // Reference capture opt-in: ?solarExposure=fixed holds the same response
-    // through camera moves and time seeking. Default catalogs remain unchanged.
+    // ?solarExposure=fixed gives surfaces, sky, Sun and stars one 1 AU exposure,
+    // so bodies dim with their distance from the Sun. The default lights each
+    // body as at its own distance. See docs/exposure-policy.md.
     solarExposure: new URLSearchParams(location.search).get('solarExposure') === 'fixed'
       ? { mode: 'fixed-reference' }
       : undefined,

@@ -73,7 +73,7 @@ describe('UniverseRenderer physical Sun illumination (#204)', () => {
     });
     expect(results.map(result => result.matte)).toEqual([true, false]);
     expect(results[0].key).not.toBe(results[1].key);
-    expect(results.every(result => result.key.endsWith('_shadow_v1'))).toBe(true);
+    expect(results.every(result => result.key.endsWith('_shadow_v2'))).toBe(true);
   });
 
   it('aims the shared Sun light at the streamed surface being viewed, not the scene origin', () => {

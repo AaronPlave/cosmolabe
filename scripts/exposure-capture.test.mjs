@@ -1,20 +1,20 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { checkExposureMetadata } from './lib/exposure-capture.mjs';
+import { solarExposureMetadata } from '../packages/three/src/SolarRadiometry.ts';
 
-const fixed = {
-  mode: 'fixed-reference', exposure: 1 / (3.2 * 0.8 * Math.PI * (695000 / 149597870) ** 2),
-  response: 'reinhard-0.94', radianceUnits: 'relative-solar-center', referenceDistanceKm: 149597870,
-};
-test('accepts the fixed 1 AU contract and the distinct legacy contract', () => {
+const fixed = solarExposureMetadata({ mode: 'fixed-reference' });
+const normalized = solarExposureMetadata({ mode: 'normalized' });
+test('accepts the live fixed and normalized contracts, and the legacy alias', () => {
   checkExposureMetadata(fixed, 'fixed');
-  checkExposureMetadata({ ...fixed, mode: 'legacy-observer-adapted', exposure: null }, 'legacy');
+  checkExposureMetadata(normalized, 'normalized');
+  checkExposureMetadata(solarExposureMetadata({ mode: 'legacy-observer-adapted' }), 'normalized');
 });
 test('rejects a missing hook result, wrong policy, changed multiplier or display contract', () => {
-  for (const metadata of [undefined, { ...fixed, mode: 'legacy-observer-adapted' },
-    { ...fixed, exposure: fixed.exposure * 2 }, { ...fixed, response: 'aces' },
-    { ...fixed, referenceDistanceKm: 1 }, { ...fixed, radianceUnits: 'SI' }]) {
+  for (const metadata of [undefined, normalized, { ...fixed, exposure: fixed.exposure * 2 },
+    { ...fixed, multiplier: 2 }, { ...fixed, response: 'reinhard-0.94' },
+    { ...fixed, referenceDistanceKm: 1 }, { ...fixed, unit: 'SI' }]) {
     assert.throws(() => checkExposureMetadata(metadata, 'fixed'));
   }
-  assert.throws(() => checkExposureMetadata(fixed, 'legacy'));
+  assert.throws(() => checkExposureMetadata(fixed, 'normalized'));
 });

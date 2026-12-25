@@ -28,9 +28,11 @@ try {
     const { SunVisual, SOLAR_LAYER } = await import('/SunVisual.js');
     const { SunGlareEffect } = await import('/SunGlareEffect.js');
     const { AtmosphereMesh, getAtmospherePreset } = await import('/AtmosphereMesh.js');
+    const { solarDiskResponse, displayResponse, applyDisplayResponse } = await import('/DisplayResponse.js');
     const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true, preserveDrawingBuffer: true });
     renderer.setSize(768, 512);
     renderer.autoClear = false;
+    applyDisplayResponse(renderer);
     document.body.appendChild(renderer.domElement);
     const camera = new THREE.PerspectiveCamera(40, 1.5, 0.01, 1e9);
     camera.position.z = 10;
@@ -51,9 +53,10 @@ try {
     const overlay = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0xff0000, transparent: true, depthWrite: false }));
     overlay.position.set(-2, 0, 5);
     scene.add(overlay);
+    let exposure = { policy: 'normalized', multiplier: 1 };
     function draw(useGlare = true, haloStrength = 1) {
       sun.updateMatrixWorld(true);
-      solar.update(camera, sun.getWorldPosition(new THREE.Vector3()), 1, renderer.domElement.height);
+      solar.update(camera, sun.getWorldPosition(new THREE.Vector3()), 1, renderer.domElement.height, undefined, exposure);
       renderer.setRenderTarget(null);
       renderer.clear();
       camera.layers.set(0);
@@ -109,7 +112,21 @@ try {
     const horizonHDR = sourcePixel();
     draw();
     const horizonDisk = pixel(384, 256);
-    const horizonExposure = solar.uniforms.uSolarExposure.value;
+    const diskExpected = () => solarDiskResponse(solar.uniforms.uSolarExposure.value.toArray().map((e, i) => e * horizonHDR[i]));
+    draw(false);
+    const plainDisk = pixel(384, 256), plainExpected = diskExpected();
+    exposure = { policy: 'fixed-reference', multiplier: 2 ** -10 };
+    draw(false);
+    const dimmedDisk = pixel(384, 256);
+    const dimmedExpected = diskExpected();
+    // Brightest channel at 28 times display white, like a low Venus Sun at normal exposure.
+    const light = solar.uniforms.uSolarExposure.value.toArray().map((e, i) => e * horizonHDR[i] / exposure.multiplier);
+    exposure = { policy: 'fixed-reference', multiplier: 28 / Math.max(...light) };
+    draw(false);
+    const lowSun = { shown: pixel(384, 256), expected: diskExpected(),
+      shared: displayResponse(light.map(v => v * exposure.multiplier)) };
+    exposure = { policy: 'normalized', multiplier: 1 };
+    draw();
     const horizonHalo = pixel(Math.round(384 + radius + 3), 256);
     const horizonHiddenHalo = pixel(384, Math.round(256 - radius - 3));
     const horizonVisibleHalo = pixel(384, Math.round(256 + radius + 3));
@@ -147,7 +164,7 @@ try {
     camera.updateMatrixWorld();
     draw();
     window.solarTest = { camera, solar, sun, glare, scene, renderer, draw, blocker, atm, overlay };
-    return { center, limb, halo, tail, occulted, occultedDisk, partialHalo, partialVisibleHalo, closeProfile, unresolvedOcculted, hdr, horizonHDR, horizonLUT, horizonDisk, horizonExposure, horizonHalo, horizonHiddenHalo, horizonVisibleHalo, transition, noSun, stateRestored, physicalScale: sun.scale.toArray() };
+    return { center, limb, halo, tail, occulted, occultedDisk, partialHalo, partialVisibleHalo, closeProfile, unresolvedOcculted, hdr, horizonHDR, horizonLUT, horizonDisk, plainDisk, plainExpected, dimmedDisk, dimmedExpected, lowSun, horizonHalo, horizonHiddenHalo, horizonVisibleHalo, transition, noSun, stateRestored, physicalScale: sun.scale.toArray() };
   });
   console.log(JSON.stringify(result, null, 2));
   assert.equal(errors.length, 0, errors.join('\n'));
@@ -166,10 +183,16 @@ try {
   assert.deepEqual(result.occulted, [0, 0, 0], 'complete occultation must hide all glare');
   assert.ok(result.horizonHDR[0] < result.hdr[0] * 0.6, 'grazing atmosphere must dim source');
   assert.ok(result.horizonHDR[2] / result.horizonHDR[0] < result.hdr[2] / result.hdr[0] * 0.5, 'grazing atmosphere must redden source');
-  assert.ok(result.horizonDisk[0] > result.horizonDisk[2], 'display disk retains atmospheric reddening');
+  // This grazing Earth Sun is still thousands of times display white; 10 stops down shows its colour.
+  assert.ok(result.dimmedDisk[0] > result.dimmedDisk[2] + 20, 'display disk retains atmospheric reddening');
   const encode = v => 255 * (v <= 0.0031308 ? 12.92*v : 1.055*v**(1/2.4)-0.055);
-  result.horizonDisk.forEach((v,i) => assert.ok(Math.abs(v-encode(0.94*result.horizonHDR[i]*result.horizonExposure/(1+result.horizonHDR[i]*result.horizonExposure))) < 3,
-    'direct display must use the shared radiance response, not a low-altitude gain'));
+  assert.ok(result.lowSun.shown[2] / result.lowSun.shown[0] < encode(result.lowSun.shared[2]) / encode(result.lowSun.shared[0]) - 0.01,
+    'the disk curve keeps more colour than the shared response');
+  for (const [shown, expected] of [[result.plainDisk, result.plainExpected], [result.dimmedDisk, result.dimmedExpected],
+    [result.lowSun.shown, result.lowSun.expected]]) {
+    shown.forEach((v,i) => assert.ok(Math.abs(v-encode(expected[i])) < 3,
+      'direct display must use the disk response at the scene exposure, not a low-altitude gain'));
+  }
   assert.ok(result.horizonHalo[0] < result.halo[0] && result.horizonHalo[2] < result.horizonHalo[0], 'glare follows atmospheric dimming/reddening');
   assert.ok(result.horizonLUT.every((v, i) => Math.abs(v - result.horizonHDR[i]) < 0.1), 'LUT and numerical profile paths agree');
   assert.ok(result.transition.every(t => t.value > 0), 'unresolved Sun remains visible');

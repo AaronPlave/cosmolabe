@@ -1,5 +1,6 @@
 export { ReadoutTerrain } from './ReadoutTerrain.js';
-export type { SolarExposurePolicy } from './SolarRadiometry.js';
+export type { SolarExposurePolicy, SolarExposureMetadata } from './SolarRadiometry.js';
+export { displayResponse, DISPLAY_RESPONSE_NAME } from './DisplayResponse.js';
 
 /** @internal Shared by the viewer's streamed kernel loader. */
 export { fetchWithRetry } from './fetchWithRetry.js';
