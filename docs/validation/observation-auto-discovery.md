@@ -2,30 +2,45 @@
 
 `scripts/test-observation-auto-discovery.mjs` plays three real encounters in the Cassini Full Mission scene with live OPUS metadata, calibrated images and streamed kernels. No acquisition is authored in advance. Each scenario plays forward, plays back, seeks, hides, keeps an image and turns discovery off. "Drawn" is what the renderer reports it drew in a frame.
 
-## Run of 24 December 2026, commit `f26755e7`
+## Runs of 24 December 2026
 
-| | `sky` | `moons` | `e2` |
+| | `moons` | `sky` | `e2` |
 | --- | --- | --- | --- |
-| Window (UTC) | 2008-10-31 17:15 to 17:20 | 2004-07-02 21:00 to 22:00 | 2005-07-14 19:30 to 20:10 |
-| Result | passed | **failed: Rhea not drawn** | passed |
-| Drawn forward | 10 on Enceladus | `n1467495142` on Mimas, `n1467495982` on Dione | 7 on Enceladus |
-| Drawn in reverse | 10 on Enceladus | the same two | 8 on Enceladus |
-| Seek | `n1604166875` | `n1467495142` | `n1500062262` |
-| Kept with discovery off | `n1604166875` | `n1467495142` | `n1500062262` |
-| Pointing | `08302_08307ra.bc` | `04183_04185ra.bc` | USGS 2019 control network, then `05192_05197ra.bc` |
-| Most images drawn at once | 3 | 1 | 3 |
-| Peak resident pixels | 33.6 MB | 11.2 MB | 16.8 MB |
-| Peak depth maps | 25.2 MB | 8.4 MB | 25.2 MB |
-| OPUS searches, whole run | 13 | 16 | 20 |
-| Product checks, whole run | 21 | 4 | 24 |
+| Window (UTC) | 2004-07-02 21:00 to 22:00 | 2008-10-31 17:15 to 17:20 | 2005-07-14 19:30 to 20:10 |
+| `f26755e7` | failed: Rhea not drawn | passed | passed |
+| `5ffc60ca`, slower machine | passed at 20x | failed: `n1604167059` not drawn forward | passed |
 
-OPUS files the six `sky` narrow-angle exposures from 17:16 to 17:19 under an intended target of Sky, and its surface geometry names Enceladus in each. All six are drawn there, in both directions. A first attempt at `sky` stopped when the dev server reloaded the page after a fresh install. The run above is the second attempt on the same code.
+The second row is from a copy of the script with a 600 s limit on product checks and a longer wait after each jump. The committed script failed there on all three scenarios, for reasons in the script and the machine that are given below. The figures are from that run.
 
-**Rhea.** `co-iss-n1467496822` was refused with "no surface intercept". The moon is 129 pixels in radius and centred 144 pixels from the detector centre, so the boresight and all the edge rays pass beside it. Bodies drawn on an ellipsoid were also tried at their apparent centre, but bodies drawn on a shape model were not. They now are. The exposure's own kernels are a unit test. The live `moons` run has not been repeated since that change.
+| | `moons` | `sky` | `e2` |
+| --- | --- | --- | --- |
+| Drawn forward | `n1467495142` on Mimas, `n1467495982` on Dione, `n1467496822` on Rhea | 8 on Enceladus | 5 on Enceladus |
+| Drawn in reverse | the same three | 10 on Enceladus | 9 on Enceladus |
+| Seek, and kept with discovery off | `n1467495142` | `n1604166875` | `n1500062262` |
+| Pointing | `04183_04185ra.bc` | `08302_08307ra.bc` | USGS 2019 control network |
+| Most images drawn at once | 1 | 2 | 3 |
+| Peak resident pixels | 11.2 MB | 33.6 MB | 16.8 MB |
+| Peak depth maps | 8.4 MB | 16.8 MB | 25.2 MB |
+| OPUS searches, whole run | 14 | 13 | 20 |
+| Product checks, whole run | 5 | 22 | 22 |
+
+Pointing in `sky` and `e2` is as recorded in the first run.
+
+**Intended target.** OPUS files the six `sky` narrow-angle exposures from 17:16 to 17:19 under an intended target of Sky, and its surface geometry names Enceladus in each. The first run drew all six on Enceladus in both directions. The second drew all six in reverse and five forward. The clock passed the sixth, `n1604167059`, before its check had finished.
+
+**Rhea.** The first run refused `co-iss-n1467496822` with "no surface intercept". The moon is 129 pixels in radius and centred 144 pixels from the detector centre, so the boresight and all the edge rays pass beside it. Bodies drawn on an ellipsoid were also tried at their apparent centre, but bodies drawn on a shape model were not. They now are, and the second run drew it on Rhea in both directions. The exposure's own kernels are a unit test.
+
+**Slow machines.** Playback does not wait for the archive, so an exposure can go by before it is checked. The second machine drew 147 frames in the forward `moons` pass, against 855, and took about 28 s over each check. At 60x it drew nothing forward in `moons`, with this change or without. The script now plays such a pass again at a third of the rate, twice at most, and records what the faster pass missed.
+
+**Camera.** A jump to Rhea or Enceladus lands on the reference ellipsoid and follows the surface when the shape model arrives, 3 to 8 s later and by up to 0.6 km. It happens with discovery off too. The script took this for discovery moving the camera. It now allows a hundredth of the range.
+
+**Locate.** The first press on Rhea's image went to Rhea in general, because its shape model had not loaded. The image is now framed on the reference ellipsoid until it has.
+
+The changes to the script and to Locate came after these runs and are covered by unit tests or a local check, not by a live run.
 
 ## Limb placement
 
-The limb was fitted in the archive previews of the `moons` exposures and compared with the pose used to draw them. Nothing is corrected by these measurements.
+The limb was fitted in the archive previews of the `moons` exposures and compared with the pose used to draw them, in both runs, with the same result. Nothing is corrected by these measurements.
 
 | Exposure | Body radius | Offset (sample, line) | Distance |
 | --- | ---: | ---: | ---: |

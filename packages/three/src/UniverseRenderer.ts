@@ -671,22 +671,28 @@ export class UniverseRenderer {
       catch { /* A declared image without a resolved pose supplies no coverage. */ }
     }
     const radii = body.body.radii;
-    if (projection?.pose.frame === body.bodyFixedFrame && (source === 'dsk' || body.body.geometryType === 'Globe' && radii)) {
-      const reference = source === 'ellipsoid' && radii ? new ReferenceEllipsoidSurface(target, body.bodyFixedFrame, radii) : null;
-      const registeredProjection = projection;
+    const registeredProjection = projection?.pose.frame === body.bodyFixedFrame ? projection : null;
+    let shapePending = false;
+    const registeredFocus = (shape: 'dsk' | 'ellipsoid') => {
+      if (!registeredProjection) return null;
+      const reference = shape === 'ellipsoid' && radii ? new ReferenceEllipsoidSurface(target, body.bodyFixedFrame, radii) : null;
       const intercepts = (pixels: [number, number][]) => pixels.flatMap(([x, y]): Vec3[] => {
         const { originKm: [xKm, yKm, zKm], direction } = pixelRayInTarget(registeredProjection, x, y);
         const ray = { origin: { xKm, yKm, zKm }, direction, nearKm: 0, farKm: Math.hypot(xKm, yKm, zKm) * 2 };
         const options = { maxMeshErrorKm: 0.001 };
         const hit = reference ? reference.intersectRay(ray, options) : body.intersectDskRay(ray, options);
+        if (hit?.kind === 'unavailable') shapePending = true;
         return hit?.kind === 'hit' ? [[hit.position.xKm, hit.position.yKm, hit.position.zKm]] : [];
       });
       // Use the registered detector centre and edges, including edge midpoints
       // when corners miss the limb. All rays share the frozen acquisition pose.
-      let points = intercepts(detectorFocusPixels(projection));
+      let points = intercepts(detectorFocusPixels(registeredProjection));
       // A whole body can sit between them.
-      if (points.length < 2 && radii) points = intercepts(bodyFocusPixels(projection, Math.max(...radii)));
-      const focus = points.length > 1 ? extent(points[0], points, source) : null;
+      if (points.length < 2 && radii) points = intercepts(bodyFocusPixels(registeredProjection, Math.max(...radii)));
+      return points.length > 1 ? extent(points[0], points, shape) : null;
+    };
+    if (source === 'dsk' || body.body.geometryType === 'Globe' && radii) {
+      const focus = registeredFocus(source);
       if (focus) {
         this.observationImageFocus.set(selection, focus);
         return focus;
@@ -695,7 +701,8 @@ export class UniverseRenderer {
 
     const visual = this._customVisuals.get(name) ?? this._standaloneObservations.get(name);
     const computed = visual && this._observations.exposureFootprint(visual, exposure, body.bodyFixedFrame);
-    if (!computed) return null;
+    // The shape model loads as the camera nears it. Until then its reference ellipsoid shows where to go.
+    if (!computed) return shapePending && radii ? registeredFocus('ellipsoid') : null;
     const { footprint } = computed;
     const points = footprint.contour ?? footprint.boundary.filter((point): point is Vec3 => point !== null);
     const center = footprint.interior ?? footprint.boresight ?? points[0];

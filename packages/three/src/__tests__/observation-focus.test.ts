@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createImageProjection, lookAtCameraToTarget, pixelRayInTarget } from '@cosmolabe/core';
 import type { SpiceInstance, Vec3 } from '@cosmolabe/core';
 import { acquisitionFootprint } from '../acquisition-geometry.js';
 import { bodyFocusPixels, detectorFocusPixels } from '../observation-focus.js';
+import { UniverseRenderer } from '../UniverseRenderer.js';
 
 /** Cassini NAC on Rhea, co-iss-n1467496822: 129 px in radius, 144 px from the detector centre. */
 const radiusKm = 763.5;
@@ -37,15 +38,16 @@ describe('a whole body between the detector centre and its edges', () => {
     expect(footprint.intersects).toBe(true);
   });
 
+  // The same offset, seen from the body.
+  const position: Vec3 = [0, 0, -rangeKm];
+  const projection = createImageProjection({
+    id: 'rhea', provenance: 'observed',
+    camera: { kind: 'pinhole', widthPx: 1024, heightPx: 1024, focalLengthPx: [focal, focal], principalPointPx: [512, 512], calibration: { source: 'test' } },
+    pose: { target: 'Rhea', frame: 'IAU_RHEA', acquisitionEt: 0, targetEpochEt: 0, positionKm: position, correction: 'NONE', source: 'explicit',
+      cameraToTarget: lookAtCameraToTarget(position, [16.4 / focal * rangeKm, 143.5 / focal * rangeKm, 0], [0, 1, 0]) },
+  });
+
   it('can be framed from its registered image', () => {
-    // The same offset, seen from the body.
-    const position: Vec3 = [0, 0, -rangeKm];
-    const projection = createImageProjection({
-      id: 'rhea', provenance: 'observed',
-      camera: { kind: 'pinhole', widthPx: 1024, heightPx: 1024, focalLengthPx: [focal, focal], principalPointPx: [512, 512], calibration: { source: 'test' } },
-      pose: { target: 'Rhea', frame: 'IAU_RHEA', acquisitionEt: 0, targetEpochEt: 0, positionKm: position, correction: 'NONE', source: 'explicit',
-        cameraToTarget: lookAtCameraToTarget(position, [16.4 / focal * rangeKm, 143.5 / focal * rangeKm, 0], [0, 1, 0]) },
-    });
     const hits = (pixels: [number, number][]) => pixels.filter(([x, y]) => {
       const { originKm, direction } = pixelRayInTarget(projection, x, y);
       return hitSphere(originKm, direction, [0, 0, 0]);
@@ -54,5 +56,31 @@ describe('a whole body between the detector centre and its edges', () => {
     const pixels = bodyFocusPixels(projection, radiusKm);
     expect(hits(pixels)).toHaveLength(5);
     expect(Math.hypot(pixels[0]![0] - 512, pixels[0]![1] - 512)).toBeCloseTo(144.4, 0);
+  });
+
+  it('is framed on its reference ellipsoid until its shape model loads, then on the model', () => {
+    const shape = vi.fn<(ray: unknown) => unknown>(() => ({ kind: 'unavailable', reason: 'not-resident' }));
+    const mesh = { bodyFixedFrame: 'IAU_RHEA', body: { radii: [765, 763.1, 762.4], geometryType: 'Dsk' }, dskPhysicalMetadata: {}, intersectDskRay: shape };
+    const renderer = {
+      bodyMeshes: new Map([['Rhea', mesh]]), observationImageFocus: new WeakMap(),
+      observationProjections: { residency: { get: () => ({ projection }) } }, getObservation: () => undefined,
+      _customVisuals: new Map(), _standaloneObservations: new Map(),
+    };
+    const selection = { name: 'rhea', target: 'Rhea', exposure: { recordId: 'co-iss-n1467496822', groupIndex: 0, sampleIndex: 0 } };
+    const focus = () => UniverseRenderer.prototype.getObservationSurfaceFocus.call(renderer as never, selection as never);
+
+    const first = focus()!;
+    expect(first.source).toBe('ellipsoid');
+    // The side the spacecraft saw, and most of the disk.
+    expect(first.positionKm[2]).toBeCloseTo(-762.4, 0);
+    expect(first.extentKm).toBeGreaterThan(600);
+
+    let n = 0;
+    shape.mockImplementation(() => ({ kind: 'hit', position: { xKm: 100 * n++, yKm: 0, zKm: -760 } }));
+    expect(focus()).toMatchObject({ source: 'dsk', positionKm: [0, 0, -760] });
+    // A miss on a loaded model is a miss.
+    shape.mockImplementation(() => ({ kind: 'miss' }));
+    renderer.observationImageFocus = new WeakMap();
+    expect(focus()).toBeNull();
   });
 });

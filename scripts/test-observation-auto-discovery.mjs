@@ -10,7 +10,9 @@
  * - e2: 2005-07-14 19:30-20:10 UTC, the second targeted Enceladus flyby, at closest approach.
  *
  * Each plays forward, then back, then seeks, then hides, keeps and turns off. CL_START, CL_MINUTES,
- * CL_RATE, CL_TARGETS (least number of bodies to see images on) and CL_CATALOG change one.
+ * CL_RATE, CL_TARGETS (least number of bodies to see images on) and CL_CATALOG change one. A pass that
+ * outran a slow machine or connection is played again at a third of the rate, twice at most. The result
+ * says at which rate each pass was made, and what the faster ones missed.
  * CL_CHROMIUM names a browser. Body textures and models are in Git LFS.
  *
  * "Drawn" here is what the renderer says it drew in its last frame, never what was asked of it, and
@@ -40,6 +42,7 @@ const catalog = process.env.CL_CATALOG ?? 'test-catalogs/cassini-mission';
 const start = process.env.CL_START ?? chosen.start;
 const minutes = Number(process.env.CL_MINUTES ?? chosen.minutes);
 const rate = Number(process.env.CL_RATE ?? chosen.rate);
+const expected = process.env.CL_START ? [] : chosen.expect;
 const leastTargets = Number(process.env.CL_TARGETS ?? (process.env.CL_START ? 1 : chosen.targets));
 /** AUTO_LIMITS, and the layer's own limit on what is drawn. One record more while the next is being placed. */
 const limits = { records: 13, images: 6, drawn: 3 };
@@ -71,8 +74,19 @@ const utc = et => page.evaluate(t => window.renderer.getContext().universe.spice
 const time = () => page.evaluate(() => window.cosmo.getTime());
 const pose = () => page.evaluate(() => {
   const { position, target } = window.cosmo.getCamera();
-  return JSON.stringify([window.cosmo.getTracked(), position.map(n => +n.toPrecision(9)), target.map(n => +n.toPrecision(9))]);
+  return { tracked: window.cosmo.getTracked(), position, target };
 });
+/**
+ * The camera is where it was. A jump to a moon with a shape model lands on its reference ellipsoid, and
+ * follows the surface by a kilometre or so when the model arrives, many seconds later on a slow
+ * machine. Discovery moving the camera would be a flight, so only a hundredth of the range is let pass.
+ */
+const samePose = (now, before, message) => {
+  assert.equal(now.tracked, before.tracked, message);
+  const apart = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
+  const shift = Math.max(apart(now.position, before.position), apart(now.target, before.target));
+  assert.ok(shift <= 0.01 * apart(before.position, before.target), `${message}, by ${shift} scene units`);
+};
 const automatic = () => page.evaluate(() => window.cosmo.listObservations().filter(r => r.runtimeSource?.startsWith('auto-archive:')).length);
 const seek = et => page.evaluate(t => window.cosmo.setTime({ kind: 'et', et: t }), et);
 const play = on => page.evaluate(x => { if (x) window.cosmo.setTimeRate(x); window.cosmo.setPlaying(!!x); }, on);
@@ -81,7 +95,7 @@ const rows = page.getByRole('list', { name: 'Automatic observations' });
 /** Searches and product checks near a stopped clock are finished, or the archive is failing. */
 const settled = async () => {
   await page.waitForTimeout(1000); // it lets the clock settle first
-  await page.locator('[data-auto-status="ready"]').waitFor({ timeout: 180_000 });
+  await page.locator('[data-auto-status="ready"]').waitFor({ timeout: 600_000 });
 };
 
 /** Sample the renderer after every frame. Everything here is read from it, none of it from discovery. */
@@ -150,7 +164,7 @@ const lookAt = id => page.evaluate(record => {
 }, id);
 
 /** Play until the mission clock has gone `minutes` past `from`, turning to each body as it is imaged, with a picture of the first. */
-async function playThrough(label, from, direction) {
+async function playThrough(label, from, direction, rate) {
   await play(0);
   const before = requests.length;
   await seek(from);
@@ -182,7 +196,7 @@ async function playThrough(label, from, direction) {
         const still = await pose();
         await shot(`${label}-${next.target.toLowerCase()}-${next.id}`);
         await page.waitForTimeout(1000);
-        assert.equal(await pose(), still, 'Discovery moved the camera');
+        samePose(await pose(), still, 'Discovery moved the camera');
       }
       assert.equal(await time(), at, 'Discovery moved the clock');
       tracked = await page.evaluate(() => window.cosmo.getTracked());
@@ -193,7 +207,23 @@ async function playThrough(label, from, direction) {
   await play(0);
   await note();
   const w = await endWatch();
-  return { ...w, settleSeconds, requests: counted(before) };
+  return { rate, ...w, settleSeconds, requests: counted(before) };
+}
+
+/** What this pass should have drawn and did not. */
+const missedBy = ({ drawn }) => {
+  const bodies = new Set(Object.values(drawn).map(d => d.target)).size;
+  return [...expected.filter(id => !drawn[id]), ...bodies < leastTargets ? [`${bodies} of ${leastTargets} bodies`] : []];
+};
+/** A pass at the scenario's rate, or slower if exposures went by before they were checked and loaded. */
+async function pass(label, from, direction) {
+  const outran = [];
+  for (let speed = rate; ; speed /= 3) {
+    const run = await playThrough(label, from, direction, speed);
+    const missed = missedBy(run);
+    if (!missed.length || outran.length === 2) return { ...run, ...outran.length ? { outran } : {} };
+    outran.push({ rate: speed, frames: run.frames, missed: missed.map(id => found[id] ?? id) });
+  }
 }
 
 /** What OPUS's surface geometry index lists in the window for each moon in the scene: what Discover would find by body. */
@@ -211,7 +241,6 @@ const indexed = (from, to) => page.evaluate(async ({ from, to }) => {
   return list;
 }, { from, to });
 
-const expected = process.env.CL_START ? [] : chosen.expect;
 const result = { scenario, catalog, start, minutes, rate, commit: process.env.CL_COMMIT, at: new Date().toISOString() };
 try {
   await page.goto(new URL(`?catalog=${catalog}`, base).href);
@@ -234,7 +263,8 @@ try {
   await toggle.check();
   await settled();
   await note();
-  assert.deepEqual([await time(), await pose()], [from, camera], 'Turning discovery on moved the clock or the camera');
+  assert.equal(await time(), from, 'Turning discovery on moved the clock');
+  samePose(await pose(), camera, 'Turning discovery on moved the camera');
   const paused = requests.length;
   await page.waitForTimeout(5000);
   assert.equal(requests.length, paused, 'Discovery went on asking the archive with the clock stopped');
@@ -242,14 +272,14 @@ try {
   result.paused = counted(0);
 
   result.indexed = await indexed(from, to);
-  result.forward = await playThrough('3-forward', from, 1);
-  result.reverse = await playThrough('4-reverse', to, -1);
+  result.forward = await pass('3-forward', from, 1);
+  result.reverse = await pass('4-reverse', to, -1);
 
   // By seeking: straight to the middle of an exposure already known, held or not, asks nothing new of the archive index.
   const [seekId, seekShot] = Object.entries(result.forward.drawn)[0] ?? [];
   assert.ok(seekId, 'No image was drawn while playing forward');
   const searches = requests.filter(r => r.kind === 'search').length;
-  await page.evaluate(x => window.cosmo.setTimeRate(x), rate);
+  await page.evaluate(x => window.cosmo.setTimeRate(x), result.forward.rate);
   await seek(seekShot.first);
   await page.waitForFunction(id => window.autoImages().some(s => s.recordId === id && s.state === 'ready'), seekId, { timeout: 60_000 });
   await lookAt(seekId);
