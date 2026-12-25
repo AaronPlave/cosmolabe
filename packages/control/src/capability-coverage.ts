@@ -15,7 +15,7 @@ const UI: Readonly<Record<string, string>> = {
   analysis: 'EventFinder / EventDetails / TimelineDock',
   spatial: 'Point Probe / DrawToolbar',
   scene: 'BodyDrawer / NavigationView / ScriptConsole', camera: 'NavigationActions / NavigationView / ScriptConsole',
-  time: 'TimeScrubber / TimelineDock / ScriptConsole', activities: 'MissionActivityTimeline / SelectedEventInspector',
+  time: 'TimeScrubber / TimelineDock / ScriptConsole', activities: 'MissionActivityTimeline / TimelineNavigator / SelectedEventInspector',
   places: 'NavigatePanel', surface: 'SurfaceLayersPanel / ImageryLayersSection', grids: 'SurfaceLayersPanel / ScriptConsole',
   measurements: 'MeasurementPanel', geographic: 'SurfaceLayersPanel / DrawToolbar', readiness: 'Scene loading / SurfaceLayersPanel',
   events: 'EventFinder / EventDetails / TimelineDock', instruments: 'InstrumentViewPanel', bookmarks: 'DisplaySettings / view-link',
@@ -40,6 +40,8 @@ const RECEIPT_STATE = 'Observed by describeScene and every receipt’s viewer ob
 
 /** Existing port methods which have no catalog operation. A new method must be classified here or registered. */
 export const CONTROL_CONTRACT_GAPS = {
+  getTimelineLayout: hostOnly('Trusted host read of the timeline track layout (#344); the same layout shared views carry in their validated timeline envelope.'),
+  setTimelineLayout: hostOnly('Trusted host write of the personal timeline track layout (#344): presentation only, never analysis or the 3D scene.'),
   listObservations: hostOnly('Raw records carry source and preview URLs and runtime source identities. Agents read declared images and projections instead; a bounded observation list is part of the missing observation browser operations.', 'listObservationImages', 'listObservationProjections'),
   selectObservation: missing('The Observations browser and timeline select, seek to and fly to an observation; no agent operation does.'),
   replayObservation: missing('The Observations browser replays an acquisition with live geometry; no agent operation does.'),

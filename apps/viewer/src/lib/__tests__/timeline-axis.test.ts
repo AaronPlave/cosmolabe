@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { vs, zoomScrubber } from '../viewer-state.svelte';
 import { timelineFraction } from '../timeline.svelte';
-import { inWindow, windowFollowing, windowFraction } from '../scrubber-math';
+import { inWindow, windowDuringPlayback, windowFollowing, windowFraction } from '../scrubber-math';
 
 /**
  * One axis, one playhead: every row derives the playhead's position from the
@@ -69,5 +69,26 @@ describe('window following a jump', () => {
     expect(windowFollowing(20_000, { min: 1000, max: 2000 }, base)).toBeNull();
     expect(windowFollowing(NaN, { min: 1000, max: 2000 }, base)).toBeNull();
     expect(windowFollowing(500, { min: 0, max: 0 }, { min: 0, max: 0 })).toBeNull();
+  });
+});
+
+describe('windowDuringPlayback', () => {
+  const base = { min: 0, max: 10_000 };
+  const win = { min: 1000, max: 2000 };
+  it('lets the playhead move freely up to the leading edge', () => {
+    expect(windowDuringPlayback(1500, win, base, 1)).toEqual(win);
+    expect(windowDuringPlayback(1800, win, base, 1)).toEqual(win);
+    expect(windowDuringPlayback(1200, win, base, -1)).toEqual(win);
+  });
+  it('then slides by just the overshoot, at the same scale, never to centre', () => {
+    expect(windowDuringPlayback(1850, win, base, 1)).toEqual({ min: 1050, max: 2050 });
+    expect(windowDuringPlayback(1150, win, base, -1)).toEqual({ min: 950, max: 1950 });
+    // A fast step that leaves the window still lands at the leading edge.
+    expect(windowDuringPlayback(2300, win, base, 1)).toEqual({ min: 1500, max: 2500 });
+  });
+  it('treats a far jump as a seek, and clamps to the base range', () => {
+    expect(windowDuringPlayback(6000, win, base, 1)).toEqual({ min: 5500, max: 6500 });
+    expect(windowDuringPlayback(9990, { min: 9000, max: 10_000 }, base, 1)).toEqual({ min: 9000, max: 10_000 });
+    expect(windowDuringPlayback(20_000, win, base, 1)).toBeNull();
   });
 });

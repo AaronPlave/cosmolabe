@@ -58,22 +58,25 @@ type Readiness = 'ready' | 'pending' | 'failed';
 export function viewpointReadiness(
   stream: {
     residency: { readiness(epoch: number, opts?: { positions?: boolean }): { status: Readiness } };
-    attitudeReadiness(epoch: number, frames: readonly string[]): Readiness;
+    attitudeReadiness(epoch: number, frames: readonly string[]): Readiness | 'not-loaded';
   },
   epoch: number,
   frames: readonly string[] | null,
 ): Readiness {
   const positions = stream.residency.readiness(epoch, { positions: true }).status;
   if (!frames || positions !== 'ready') return positions;
-  return frames.length ? stream.attitudeReadiness(epoch, frames) : stream.residency.readiness(epoch).status;
+  if (!frames.length) return stream.residency.readiness(epoch).status;
+  // A viewpoint waits for its attitude either way: asking registers the frames.
+  const a = stream.attitudeReadiness(epoch, frames);
+  return a === 'not-loaded' ? 'pending' : a;
 }
 
 /** Guard CSPICE entry points individually: native calls do not go through the JS pxform wrapper. */
 export function guardStreamedAttitude(
   spice: HeritageSpice,
   attitude: Attitude,
-  /** Readiness of the attitude `frames` need at `et` (only the CKs those frames depend on). */
-  readiness: (et: number, frames: readonly string[]) => 'ready' | 'pending' | 'failed',
+  /** Readiness of the attitude `frames` need at `et` (only the CKs those frames depend on); `not-loaded` where nothing has asked for them yet. */
+  readiness: (et: number, frames: readonly string[]) => 'ready' | 'pending' | 'not-loaded' | 'failed',
 ): void {
   if (!attitude) return;
   const check = (et: number, ...frames: (string | undefined)[]) => {
@@ -81,10 +84,14 @@ export function guardStreamedAttitude(
     if (!needed.length) return;
     const status = readiness(et, needed);
     if (status === 'ready') return;
+    // The scientific guard is unchanged (no attitude until resident); only
+    // the words say whether anything is actually on its way.
     throw new StateUnavailableError({
       available: false,
-      reason: status === 'pending' ? 'pending' : 'load-failed',
-      message: status === 'pending' ? 'Attitude kernels are loading.' : 'Attitude kernels failed to load.',
+      reason: status === 'failed' ? 'load-failed' : status === 'not-loaded' ? 'not-loaded' : 'pending',
+      message: status === 'pending' ? 'Attitude kernels are loading.'
+        : status === 'not-loaded' ? 'Attitude kernels for this time are not loaded yet.'
+        : 'Attitude kernels failed to load.',
       epoch: et,
     });
   };

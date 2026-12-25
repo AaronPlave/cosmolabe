@@ -1,4 +1,6 @@
 import type { CartesianState, Trajectory } from './Trajectory.js';
+import type { StateAvailability } from '../availability.js';
+import { composeInventories, usableSpans, type CoverageInventory } from '../coverage-inventory.js';
 import type { TrajectoryPlotConfig } from '../Body.js';
 
 export interface TrajectoryArc {
@@ -45,6 +47,45 @@ export class CompositeTrajectory implements Trajectory {
   displayStateAt(et: number): CartesianState {
     const trajectory = this.arcAt(et).trajectory;
     return trajectory.displayStateAt?.(et) ?? trajectory.stateAt(et);
+  }
+
+  /**
+   * Coverage from each arc's own trajectory, clipped at the arc boundaries,
+   * each span carrying the arc's centre (Cassini: the Sun in cruise, Saturn
+   * after). An arc whose trajectory reports no inventory but declares bounds
+   * is `declared` there; one that reports nothing is `unknown`.
+   */
+  coverageInventory(): CoverageInventory {
+    return composeInventories(this.arcs.map(arc => {
+      const t = arc.trajectory;
+      const inventory = t.coverageInventory?.() ?? (t.startTime != null && t.endTime != null && t.endTime >= t.startTime
+        ? { basis: 'bounds' as const, revision: `bounds:${t.startTime}:${t.endTime}`, spans: usableSpans([{ start: t.startTime, end: t.endTime }]) }
+        : null);
+      return { start: arc.startTime, end: arc.endTime, inventory, ...(arc.centerName ? { center: arc.centerName } : {}) };
+    }));
+  }
+
+  /**
+   * The active arc's own answer, with its reason (indexed and not loaded,
+   * loading, failed, outside its coverage), never a generic "unavailable"
+   * (#344). A child with no structured answer is judged by its state.
+   */
+  availabilityAt(et: number): StateAvailability {
+    return this.stateWithAvailabilityAt(et).availability;
+  }
+
+  stateWithAvailabilityAt(et: number): { state: CartesianState | null; availability: StateAvailability } {
+    const t = this.arcAt(et).trajectory;
+    if (t.stateWithAvailabilityAt) return t.stateWithAvailabilityAt(et);
+    const own = t.availabilityAt?.(et);
+    if (own && !own.available) return { state: null, availability: own };
+    let state: CartesianState | null = null;
+    let error: unknown;
+    try { state = t.stateAt(et); } catch (err) { error = err; }
+    if (!state || !state.position.every(Number.isFinite)) {
+      return { state: null, availability: own?.available === false ? own : { available: false, reason: 'error', message: error instanceof Error ? error.message : 'Ephemeris unavailable at this epoch.' } };
+    }
+    return { state, availability: own ?? { available: true } };
   }
 
   /** Return the active arc for a given time */

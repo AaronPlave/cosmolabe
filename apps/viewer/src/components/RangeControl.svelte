@@ -1,41 +1,55 @@
-<script lang="ts">
-  /**
-   * The timeline's range control: names the span it is framing ("Full
-   * mission · 7.9 yr", or a zoomed "10.9 hr") and opens the duration presets
-   * and framing options. Beside the track when collapsed, in the axis caption
-   * when expanded.
-   */
-  import { ChevronDown } from 'lucide-svelte';
-  import * as Popover from '$lib/components/ui/popover';
-
-  interface Props {
-    /** The visible span, e.g. "43 d". */
-    label: string;
-    /** What the span is, when not just a zoom: "Full mission". */
-    context?: string;
-    /** `caption`: quiet, sized for the axis caption. */
-    variant?: 'inline' | 'caption';
-    /** Framing presets offered above "Fit mission". */
+<script lang="ts" module>
+  export interface RangeControlProps {
+    /** Visible window span, seconds. */
+    span: number;
+    /** The whole navigable range, seconds. */
+    baseSpan: number;
+    /** The window's actual extent, e.g. "2005-01-14 09:10 – 11:10". */
+    extent?: string;
+    /** The preset span last chosen, seconds; a manual zoom clears it. */
+    chosen?: number | null;
+    /** The base range is a mission's extent, not plain data coverage: names it "Mission" rather than "Full range". */
+    baseIsMission?: boolean;
+    /** Framing presets offered under the named ranges. */
     fitOptions?: readonly { label: string; onSelect: () => void }[];
+    /** The mission overview strip along the track; omitted where it has no toggle. */
+    overview?: boolean;
+    onOverviewChange?: (on: boolean) => void;
+    /** Follow playhead, a setting of the view; omitted where it has none. */
+    follow?: boolean;
+    onFollowChange?: (on: boolean) => void;
+    onRecenter?: () => void;
     onSetZoom?: (seconds: number) => void;
     onResetZoom?: () => void;
   }
+</script>
 
-  let { label, context = '', variant = 'inline', fitOptions = [], onSetZoom, onResetZoom }: Props = $props();
+<script lang="ts">
+  /**
+   * The timeline's one range control (#344): names the window it frames
+   * with a real name — Hour, Day, Week, Month, Year, Mission, or the span
+   * itself after a manual zoom — and its actual extent; its menu holds the
+   * named ranges, the fit options and the overview toggle. Beside the track
+   * when collapsed, in the axis caption when expanded.
+   */
+  import { CalendarRange, Check, ChevronDown } from 'lucide-svelte';
+  import * as Popover from '$lib/components/ui/popover';
+  import { activeRange, availablePresets, rangeName } from '../lib/timeline-range';
+
+  interface Props extends RangeControlProps {
+    /** `caption`: quiet, sized for the axis caption, and shows the extent. */
+    variant?: 'inline' | 'caption';
+  }
+
+  let {
+    span, baseSpan, extent = '', chosen = null, baseIsMission = true, variant = 'inline', fitOptions = [],
+    overview, onOverviewChange, follow, onFollowChange, onRecenter, onSetZoom, onResetZoom,
+  }: Props = $props();
 
   let open = $state(false);
-
-  const ZOOM_PRESETS = [
-    { label: '1 min', seconds: 60 },
-    { label: '10 min', seconds: 600 },
-    { label: '1 hr', seconds: 3600 },
-    { label: '6 hr', seconds: 21600 },
-    { label: '1 day', seconds: 86400 },
-    { label: '1 wk', seconds: 604800 },
-    { label: '1 mo', seconds: 2592000 },
-    { label: '6 mo', seconds: 15552000 },
-    { label: '1 yr', seconds: 31556952 },
-  ];
+  const name = $derived(rangeName(span, baseSpan, chosen, baseIsMission));
+  const active = $derived(activeRange(span, baseSpan, chosen));
+  const presets = $derived(availablePresets(baseSpan));
 
   function choose(fn: (() => void) | undefined) {
     open = false;
@@ -45,48 +59,119 @@
 
 <Popover.Root bind:open>
   <Popover.Trigger
-    class="icon-btn range-btn font-mono justify-center {variant === 'inline' ? 'min-w-16' : 'caption'}"
-    title="Set time range (scroll over the timeline to zoom)"
+    class="tl-control range-btn justify-center {variant === 'inline' ? 'inline' : 'caption'}"
+    title={`${extent ? `${extent} · ` : ''}Set the time range (pinch or Ctrl/⌘+scroll over the timeline, or scroll over the time bar, to zoom)`}
+    aria-label={`Time range: ${name}${extent ? `, ${extent}` : ''}`}
   >
-    {context ? `${context} · ${label}` : label}
+    <span class="range-icon" aria-hidden="true"><CalendarRange size={13} /></span>
+    <span class="range-name">{name}</span>
     <ChevronDown size={10} />
   </Popover.Trigger>
   <Popover.Portal>
-    <Popover.Content side="top" sideOffset={8} class="w-max min-w-36 max-w-[calc(100cqw-16px)] p-1">
-      <div class="flex flex-col gap-0.5">
-        {#each ZOOM_PRESETS as preset}
-          <button class="zoom-preset" onclick={() => choose(() => onSetZoom?.(preset.seconds))}>
-            {preset.label}
+    <Popover.Content side="top" sideOffset={8} class="w-max min-w-40 max-w-[calc(100cqw-16px)] p-1">
+      <div class="flex flex-col gap-0.5" role="menu" aria-label="Time range">
+        {#if extent}<p class="range-heading">{extent}</p>{/if}
+        {#each presets as preset (preset.id)}
+          <button class="zoom-preset" role="menuitemradio" aria-checked={active === preset.id}
+            onclick={() => choose(() => onSetZoom?.(preset.seconds))}>
+            <span>{preset.label}</span>{#if active === preset.id}<Check size={12} />{/if}
           </button>
         {/each}
-        <div class="border-t border-border mt-0.5 pt-0.5">
-          {#each fitOptions as option}
-            <button class="zoom-preset" onclick={() => choose(option.onSelect)}>
-              {option.label}
-            </button>
-          {/each}
-          <button class="zoom-preset text-accent" onclick={() => choose(onResetZoom)}>
-            Fit mission
-          </button>
-        </div>
+        <button class="zoom-preset" role="menuitemradio" aria-checked={active === 'mission'} onclick={() => choose(onResetZoom)}>
+          <span>{baseIsMission ? 'Mission' : 'Full range'}</span>{#if active === 'mission'}<Check size={12} />{/if}
+        </button>
+        {#if fitOptions.length}
+          <div class="border-t border-border mt-0.5 pt-0.5">
+            {#each fitOptions as option}
+              <button class="zoom-preset" role="menuitem" onclick={() => choose(option.onSelect)}>{option.label}</button>
+            {/each}
+          </div>
+        {/if}
+        {#if overview !== undefined || follow !== undefined}
+          <div class="border-t border-border mt-0.5 pt-0.5">
+            {#if follow !== undefined}
+              <button class="zoom-preset" role="menuitemcheckbox" aria-checked={follow}
+                title="While playing, the window slides to keep the playhead in view"
+                onclick={() => choose(() => onFollowChange?.(!follow))}>
+                <span>Follow playhead</span>{#if follow}<Check size={12} />{/if}
+              </button>
+              {#if !follow}
+                <button class="zoom-preset" role="menuitem" onclick={() => choose(onRecenter)}>
+                  <span>Recenter on playhead</span><span class="range-key">.</span>
+                </button>
+              {/if}
+            {/if}
+            {#if overview !== undefined}
+              <button class="zoom-preset" role="menuitemcheckbox" aria-checked={overview}
+                onclick={() => choose(() => onOverviewChange?.(!overview))}>
+                <span>Mission overview</span>{#if overview}<Check size={12} />{/if}
+              </button>
+            {/if}
+          </div>
+        {/if}
       </div>
     </Popover.Content>
   </Popover.Portal>
 </Popover.Root>
 
 <style>
+  /* The range is a control, not microcopy: 12 px beside the track, 11 px in
+     the quieter axis caption (10 px stays for the caption's date labels). */
   :global(.range-btn) {
-    gap: 3px;
-    font-size: 10px;
+    gap: 4px;
+    font-size: var(--text-label);
     white-space: nowrap;
   }
+  /* A fixed slot: "Mission", "Day" or "3 hr 20 min" never resizes the
+     axis beside it. The full extent is in the title and the menu. */
+  :global(.range-btn.inline),
   :global(.range-btn.caption) {
-    padding: 0 6px;
-    font-size: var(--text-metadata);
+    flex: none;
+    width: 11ch;
+  }
+  :global(.range-btn) .range-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  :global(.range-btn.caption) {
+    justify-content: flex-end;
+  }
+  /* Beside the collapsed scrubber the axis comes first: no inset padding or
+     border, and a narrower slot on a phone (the full name is in the title
+     and the menu). */
+  :global(.range-btn.inline) {
+    padding: 0 2px;
+    border-width: 0;
+  }
+  .range-icon { display: none; }
+  /* On a phone the collapsed scrubber needs the room: beside it the range
+     is an icon (its name is in the title, the label and the menu). */
+  @media (max-width: 480px) {
+    :global(.range-btn.inline) { width: auto; gap: 1px; }
+    :global(.range-btn.inline) .range-name { display: none; }
+    :global(.range-btn.inline) .range-icon { display: inline-flex; }
+  }
+  .range-name {
+    color: var(--color-text-secondary);
+  }
+  .range-key {
     color: var(--color-text-muted);
   }
+  .range-heading {
+    margin: 0;
+    padding: 3px 8px;
+    color: var(--color-text-muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-metadata);
+    white-space: nowrap;
+  }
   .zoom-preset {
+    display: flex;
     width: 100%;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
     padding: 3px 8px;
     border: none;
     border-radius: 3px;

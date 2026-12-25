@@ -2,7 +2,7 @@ import { applyViewState, validateViewState, ViewStateError } from '@cosmolabe/co
 import { resolveCameraViewpoint } from '@cosmolabe/three';
 import { catalogLocation, allEntries, requestedCatalog } from './catalog-nav';
 import { catalogs } from './catalogs.svelte';
-import { getRenderer, vs } from './viewer-state.svelte';
+import { getRenderer, vs, setScrubberWindow, extendTimelineBase } from './viewer-state.svelte';
 import { createViewerControl } from './viewer-control';
 import { getUniverse } from './loader';
 import { validateEventLinkState } from './event-link-state';
@@ -12,6 +12,10 @@ import { sharedProfileOf, validateProfileLinkState, type ProfileLinkState } from
 import { viewLink, type ViewerViewState } from './view-state-url';
 import { captureSharedMeasurements, restoreSharedMeasurements } from './spatial-measurements.svelte';
 import { validateMeasurementLinkState, validateMeasurementReferences } from './measurement-link-state';
+import { configuredEventQueries } from './event-finder.svelte';
+import { shareTrackLayout, sharedTrackOverlay, trackRefMap, validateTimelineLinkState, type TimelineLinkState } from './timeline-link-state';
+import { trackLayout, applySharedTimelineLayout } from './timeline-layout.svelte';
+import { timeline, focusTrack } from './timeline.svelte';
 
 export function captureViewState(pageUrl = location.href): ViewerViewState {
   const r = getRenderer();
@@ -58,7 +62,42 @@ export function captureViewState(pageUrl = location.href): ViewerViewState {
   const measurements = captureSharedMeasurements();
   return { ...state, ...(events ? { events } : {}),
     ...(profiles.length ? { profiles: validateProfileLinkState({ version: 1, profiles: profiles.map(sharedProfileOf) }) } : {}),
-    ...(measurements ? { measurements } : {}) };
+    ...(measurements ? { measurements } : {}),
+    timeline: captureSharedTimeline() };
+}
+
+/** The current analysis tracks' portable refs: shared searches and profiles by place. */
+function currentTrackRefs() {
+  return trackRefMap(configuredEventQueries().map(q => q.id), configuredProfiles().map(p => p.id));
+}
+
+/** The timeline's window, Follow, focus and track layout, for a link (#344). */
+export function captureSharedTimeline(): TimelineLinkState {
+  const map = currentTrackRefs();
+  const tracks = shareTrackLayout(trackLayout.layout, map);
+  const focused = timeline.focusedTrack ? map.toRef(timeline.focusedTrack) : null;
+  return validateTimelineLinkState({
+    version: 1,
+    ...(vs.scrubMax > vs.scrubMin ? { window: { start: vs.scrubMin, end: vs.scrubMax } } : {}),
+    follow: vs.followPlayhead,
+    ...(focused ? { focused } : {}),
+    ...(tracks ? { tracks } : {}),
+  });
+}
+
+/** Lay a link's timeline over this session: after its searches and profiles exist. */
+function restoreSharedTimeline(input: TimelineLinkState | undefined) {
+  if (!input) { applySharedTimelineLayout(null); return; }
+  const state = validateTimelineLinkState(input);
+  const map = currentTrackRefs();
+  applySharedTimelineLayout(state.tracks ? sharedTrackOverlay(state.tracks, map) : null);
+  if (state.window) {
+    extendTimelineBase(state.window.start, state.window.end);
+    setScrubberWindow(state.window.start, state.window.end);
+  }
+  if (state.follow !== undefined) vs.followPlayhead = state.follow;
+  const focused = state.focused ? map.toId(state.focused) : null;
+  if (focused) focusTrack(focused);
 }
 
 /** Replace the timeline profiles with the shared ones (none when the link has none).
@@ -99,6 +138,7 @@ export async function restoreView(state: ViewerViewState, signal?: AbortSignal, 
   validateViewState(state);
   const eventState = state.events ? validateEventLinkState(state.events) : undefined;
   const profileState = state.profiles ? validateProfileLinkState(state.profiles) : undefined;
+  const timelineState = state.timeline ? validateTimelineLinkState(state.timeline) : undefined;
   for (const bodies of [...(eventState?.queries.map(q => q.query.bodies) ?? []), ...(profileState?.profiles.map(p => p.profile.bodies ?? {}) ?? [])]) {
     for (const body of Object.values(bodies)) if (!getUniverse()?.getBody(body!)) throw new ViewStateError(`Analysis context: body "${body}" is unavailable in this catalog.`);
   }
@@ -111,6 +151,8 @@ export async function restoreView(state: ViewerViewState, signal?: AbortSignal, 
   } finally {
     if (!signal?.aborted && getRenderer() === r) {
       applyViewState(createViewerControl(), state, { afterSeek: () => r?.renderFrame() });
+      // Last: the seek above may have moved the window to follow the clock.
+      if (timelineState !== undefined || !opts.preserveAbsent) restoreSharedTimeline(timelineState);
       r?.renderFrame();
     }
   }

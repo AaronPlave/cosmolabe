@@ -44,6 +44,8 @@
   --color-accent: #6eaaff;
   --color-accent-hover: #88bbff;
   --color-accent-muted: rgba(110, 170, 255, 0.12);
+  /* A selected or focused row in a list or the timeline: one quiet tint. */
+  --row-selected-bg: rgba(110, 170, 255, 0.075);
   --color-success: #4ade80;
   --color-warning: #fbbf24;
   --color-error: #f87171;
@@ -364,6 +366,94 @@
     font-size: var(--text-metadata);
     line-height: 14px;
   }
+  /* One separator between a name and its secondary part ("Encounters ·
+     Cassini"), drawn by layout rather than by text whitespace, so its
+     spacing survives nested spans and flex gaps. */
+  .tl-sep-before::before {
+    content: '\00B7';
+    display: inline-block;
+    margin: 0 0.4em;
+    color: var(--color-text-muted);
+  }
+  .tl-label-main .tl-primary + .tl-secondary { margin-left: -4px; }
+  .tl-label-main .tl-primary + .tl-secondary::before {
+    content: '\00B7';
+    display: inline-block;
+    margin: 0 0.4em;
+    color: var(--color-text-muted);
+  }
+  /* The timeline toolbar's one control style (#344 re-review): speed,
+     Tracks, range and the date display share height, spacing, hover, focus
+     and the open state, with no persistent outline, so the ruler, the clock
+     and the play button carry the emphasis. UI sans with tabular digits;
+     monospace stays for timestamps. */
+  .tl-control {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 6px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--color-text-secondary);
+    font-family: var(--font-sans);
+    font-size: var(--text-label);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background var(--duration-chrome) var(--ease-chrome), color var(--duration-chrome) var(--ease-chrome);
+  }
+  .tl-control:hover { background: var(--color-control-hover); color: var(--color-text-primary); }
+  .tl-control[data-state='open'] { background: var(--color-control-hover); color: var(--color-text-primary); border-color: var(--color-chrome-border); }
+  .tl-control:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+  .tl-control:active { transform: translateY(1px); }
+  /* A cluster of records too close to tell apart (#344): one vocabulary in
+     every lane and the transport. A capsule only where its count fits (the
+     aggregation decides, with the renderer's own budget); elsewhere a
+     low-profile density mark at the members' true extent, never a blob
+     that reads as one record. Counts and extents are in its tooltip. */
+  .tl-cluster {
+    /* The one cluster primitive: these win over any lane's own mark styles
+       (a point glyph's centring transform, a bar's fade or radius), so a
+       counted cluster looks and sits the same in every lane, the activity
+       lanes and the ruler included (#344 re-review). The box is the
+       aggregation's computed extent: never shifted, never widened. */
+    display: flex !important;
+    align-items: center;
+    justify-content: center;
+    padding: 0 !important;
+    border: 0;
+    border-radius: 4px !important;
+    transform: none !important;
+    opacity: 1 !important;
+    background: color-mix(in srgb, var(--ev, var(--bar, #8ab)) 34%, var(--color-surface-1, #0c0d10)) !important;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ev, var(--bar, #8ab)) 70%, transparent) !important;
+    color: var(--color-text-primary) !important;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    overflow: hidden;
+    cursor: pointer;
+  }
+  .tl-cluster span { padding: 0 4px; pointer-events: none; }
+  /* Low-profile density where a readable count can't fit: a quiet solid
+     strip at the members' true extent, not a lone record and not ticks. */
+  .tl-cluster.density {
+    top: auto !important;
+    bottom: 1px !important;
+    height: 4px !important;
+    min-width: 2px;
+    border-radius: 2px !important;
+    box-shadow: none !important;
+    background: color-mix(in srgb, var(--ev, var(--bar, #8ab)) 60%, transparent) !important;
+  }
+  .tl-cluster.active { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ev, var(--bar, #8ab)) 100%, white 20%) !important; }
+  .tl-cluster.selected { box-shadow: inset 0 0 0 2px var(--color-text-primary) !important; z-index: 2; }
+  .tl-cluster:hover, .tl-cluster:focus-visible, .tl-cluster.previewed { box-shadow: inset 0 0 0 1px rgb(255 255 255 / 75%) !important; z-index: 1; }
+
   /* The readout token (12 px). Only the clock is sized up, explicitly. */
   .tl-num {
     font-family: var(--font-mono);
@@ -395,6 +485,16 @@
     border-top: 1px solid rgba(255, 255, 255, 0.06);
     transition: background var(--duration-chrome) var(--ease-chrome);
   }
+  /* A timeline drag in progress: no text selection anywhere until release. */
+  html[data-tl-dragging], html[data-tl-dragging] * {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  /* The timeline's labels and gaps are manipulation surface, not text. */
+  .timeline .tl-label, .timeline .tl-readout, .timeline .track-group {
+    -webkit-user-select: none;
+    user-select: none;
+  }
   .tl-row.inspected {
     background: rgba(255, 255, 255, 0.022);
   }
@@ -425,6 +525,7 @@
      Profiles heading) uses the same token. */
   .tl-label {
     --tl-label-pad: 4px;
+    position: relative;
     display: flex;
     align-items: center;
     gap: 2px;
@@ -453,8 +554,35 @@
   button.tl-label-main {
     cursor: pointer;
   }
-  button.tl-label-main:hover {
-    background: var(--color-control-hover);
+  /* The whole left cell selects its track (#344 re-review), whitespace and
+     row height included: the name's button covers the cell, and the row's
+     own controls (menus, chevrons, legend) sit above it as their own
+     targets. Selection stays apart from collapse. */
+  button.tl-label-main::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+  }
+  .tl-label-controls { position: relative; z-index: 1; }
+  .tl-label:hover button.tl-label-main .tl-primary,
+  button.tl-label-main:hover .tl-primary {
+    color: var(--color-text-primary) !important;
+  }
+  /* The focused track — the one the navigator and [ / ] step — has one
+     treatment on every kind of row (#344 re-review): a quiet full-row tint
+     across gutter, plot and readout, and a brighter name. No border, no
+     filled label: the marks keep their own selected, active and hover
+     states on top of it. `.row-selected` is the same treatment for any
+     other list in the app. */
+  .tl-row.focused,
+  .activity-lane.focused,
+  .row-selected {
+    background: var(--row-selected-bg);
+  }
+  .tl-row.focused .tl-label-main .tl-primary,
+  .activity-lane.focused .tl-label-main .tl-primary,
+  .row-selected .tl-primary {
+    color: var(--color-text-primary) !important;
   }
   /* The first character is never clipped; long labels ellipsize right. */
   .tl-label-main .tl-primary {
@@ -571,6 +699,7 @@
   [data-tl-cursor='playhead'],
   [data-tl-cursor='playhead'] .tl-row,
   [data-tl-cursor='playhead'] .tl-plot,
+  [data-tl-cursor='playhead'] .tl-axis,
   [data-tl-cursor='scrub'],
   [data-tl-cursor='scrub'] * {
     cursor: ew-resize;

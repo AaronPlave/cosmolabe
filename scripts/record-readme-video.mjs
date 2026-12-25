@@ -141,7 +141,9 @@ export async function recordMissionVideo(page, scene, output) {
             .locator('.track').boundingBox();
           assert.ok(track, 'Timeline track must be visible');
           const fraction = (recipe.scrubWindow[0] - scene.timeline[0]) / (scene.timeline[1] - scene.timeline[0]);
-          await page.mouse.move(track.x + fraction * track.width, track.y + track.height / 2);
+          // Seek there with a click, then drag from the playhead: a drag from
+          // the ruler's background pans the window instead of scrubbing.
+          await page.mouse.click(track.x + fraction * track.width, track.y + track.height / 2);
           await page.mouse.down();
         }
         if (frame >= stageFrames.scrubStartAt && frame <= stageFrames.scrubEndAt) {

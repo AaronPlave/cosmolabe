@@ -18,7 +18,7 @@
   import { getSpice } from '../lib/loader';
   import {
     EVENT_KINDS, cancelSearch, ef, clearSelection, currentKind, resetForm, runSearch,
-    selectEvent, previewEvent, removeConfiguredQuery, setKind, setParam, setRole, setSort, setStep, setWindow, resetWindow,
+    selectEvent, previewEvent, removeConfiguredQuery, setKind, streamedKindUnsupported, setParam, setRole, setSort, setStep, setWindow, resetWindow,
     currentConfiguredQuery, setCurrentQueryVisible,
     configuredEventQueries, createNewSearch, openConfiguredQuery, moveEventQuery,
     setConfiguredQueryEnabled, setConfiguredQueryVisible, isSelectedEvent, currentSearchUnavailable,
@@ -289,10 +289,11 @@
       </Select.Trigger>
       <Select.Content align="start" class="w-[320px] max-w-[calc(100cqw-24px)] rounded-md border border-border bg-panel p-1">
         {#each familyItems as item (item.value)}
-          <Select.Item value={item.value} label={item.label} class="event-kind-option items-start py-1.5 pr-8 [&>span:last-child]:items-start [&>span:last-child]:whitespace-normal">
+          {@const unsupported = streamedKindUnsupported(item.value.startsWith('kind:') ? item.value.slice(5) : familyDefaultKind(item.value as EventFamily))}
+          <Select.Item value={item.value} label={item.label} disabled={!!unsupported} class="event-kind-option items-start py-1.5 pr-8 [&>span:last-child]:items-start [&>span:last-child]:whitespace-normal">
             <div class="flex min-w-0 flex-col">
               <span class="event-kind-label ui-body font-medium text-text-primary">{item.label}</span>
-              <span class="event-kind-description ui-helper whitespace-normal">{item.description}</span>
+              <span class="event-kind-description ui-helper whitespace-normal">{unsupported ?? item.description}</span>
             </div>
           </Select.Item>
         {/each}

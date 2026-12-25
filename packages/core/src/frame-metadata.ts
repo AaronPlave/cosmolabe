@@ -46,8 +46,12 @@ export type CkResolution =
   | { readonly kind: 'not-ck'; readonly frameClass: number }
   | { readonly kind: 'unknown'; readonly why: 'undefined-frame' | 'derived-frame' | 'unsupported' | 'lookup-failed'; readonly detail?: string };
 
-const INERTIAL = 1;
-const PCK = 2;
+/** SPICE frame classes (frinfo): inertial and PCK body-fixed. */
+export const INERTIAL_FRAME_CLASS = 1;
+/** SPICE frame class of a PCK body-fixed frame (IAU_SATURN): orientation from the PCK's rotation elements. */
+export const PCK_FRAME_CLASS = 2;
+const INERTIAL = INERTIAL_FRAME_CLASS;
+const PCK = PCK_FRAME_CLASS;
 const CK = 3;
 
 /** Resolve `frame`'s CK structure from the pool's frame definitions. */

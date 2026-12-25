@@ -204,6 +204,7 @@ export type {
   InfoRow,
   InfoSectionResult,
   PluginTimelineTrack,
+  BoundedTrackSource,
   TimeInterval,
   PluginCommand,
   PluginToolbarItem,

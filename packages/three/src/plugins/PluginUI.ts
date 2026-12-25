@@ -52,6 +52,30 @@ export interface PluginTimelineTrack {
   color: string;
   /** Compute intervals for a given time range. Called when the timeline range changes. */
   getIntervals(startEt: number, endEt: number, ctx: RendererContext): TimeInterval[];
+  /**
+   * Set when records can only be fetched over a bounded window — a streamed
+   * archive, a live feed, a remote catalog. The viewer then never asks for
+   * more than `maxSpan` seconds at once, never resolves the whole mission to
+   * learn the track's membership, and counts only what it has loaded (with
+   * `knownCount` when the provider knows the total). `neighbor` lets
+   * previous / next reach past the loaded window. Absent: the track is eager
+   * and may be asked for any range.
+   */
+  bounded?: BoundedTrackSource;
+}
+
+/** How a window-limited timeline track is read (see `PluginTimelineTrack.bounded`). */
+export interface BoundedTrackSource {
+  /** The widest window one `getIntervals` call may cover, seconds. */
+  maxSpan: number;
+  /** Total records the provider knows of; null or absent when unknown. */
+  knownCount?(ctx: RendererContext): number | null;
+  /**
+   * The nearest record starting strictly after (`direction` 1) or before (-1)
+   * `et`, outside what has been loaded; null at either end. May be async;
+   * honour `signal`, which is aborted when the request is superseded.
+   */
+  neighbor?(et: number, direction: -1 | 1, ctx: RendererContext, signal: AbortSignal): TimeInterval | null | Promise<TimeInterval | null>;
 }
 
 /** A single time interval for a timeline track */

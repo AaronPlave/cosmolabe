@@ -170,8 +170,9 @@ describe('streamed Cassini pointing while the clock is held', () => {
     expect(failed.kernels?.some((c) => c.residency === 'failed')).toBe(true);
     expect(tc.et).toBe(e3);
 
-    // Back to e1 across residency changes: its files were evicted or kept; either way never a gap.
-    expect(['pending', undefined]).toContain(rotation.availabilityAt(e1).available ? undefined : rotation.availabilityAt(e1).reason);
+    // Back to e1 across residency changes: its files were evicted (not loaded, or loading once
+    // asked for again) or kept; either way never a gap.
+    expect(['not-loaded', 'pending', undefined]).toContain(rotation.availabilityAt(e1).available ? undefined : rotation.availabilityAt(e1).reason);
     stream.dispose();
   });
 });

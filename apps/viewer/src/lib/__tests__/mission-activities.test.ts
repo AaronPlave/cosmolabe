@@ -156,8 +156,10 @@ describe('mission activities independent of trajectory storage', () => {
       const [k] = marks([act('Fault', 50)], 0, 100);
       expect(k).toMatchObject({ point: true, count: 1 });
       expect(k.labelRoom).toBeGreaterThan(0);
+      // Near the axis end there is no room after it: the name runs before it instead.
       const [edge] = marks([act('Fault near the end', 99.5)], 0, 100);
-      expect(edge.labelRoom).toBeUndefined();
+      expect(edge).toMatchObject({ labelSide: 'end' });
+      expect(edge.labelLeft! + edge.labelRoom!).toBeLessThanOrEqual(edge.left);
     });
     it('merges coincident and nearly coincident events into one point on one row, members intact', () => {
       const specs = [act('f1', 50), act('f2', 50), act('f3', 50), act('f4', 50), act('f5', 50.2), act('later', 80)];
@@ -181,33 +183,62 @@ describe('mission activities independent of trajectory storage', () => {
       expect(narrow.map(k => k.count)).toEqual([1, 1, 1, 1, 1, 1]);
       expect(narrow.every(k => !k.point)).toBe(true);
     });
+    it('keeps consecutive phases on one row at any window edge, with no phantom bar', () => {
+      const phase = (id: string, start: number, end: number) => act(id, start, end, { kind: 'phase' });
+      const specs = [phase('Cruise', 0, 1000), phase('Prime', 1000, 2000), phase('Equinox', 2000, 3000)];
+      // A sub-pixel sliver of Cruise at the left edge, a pixel, an exact boundary, a tiny window.
+      for (const [min, max] of [[999.9, 1500], [999, 1500], [1000, 1500], [1999.999, 2000.001], [500, 2500]] as const) {
+        const m = marks(specs, min, max);
+        expect(m.every(k => k.row === 0), `${min}–${max}`).toBe(true);
+        expectDrawable(m, parseMissionActivities(specs), min, max, 1000);
+      }
+      // A phase ending exactly where the window starts is not drawn.
+      expect(marks(specs, 1000, 1500).map(k => k.item.id)).toEqual(['Prime']);
+      // The sliver is drawn at its true width, flagged for its wider hit area.
+      const sliver = marks(specs, 999.9, 1500).find(k => k.item.id === 'Cruise')!;
+      expect(sliver).toMatchObject({ left: 0, sliver: true });
+      expect(sliver.width).toBeLessThan(MIN_BAR_PX);
+    });
+    it('labels a bar inside only when its whole name fits, never a clipped letter', () => {
+      const m = marks([act('Saturn Orbit Insertion', 100, 104), act('Long phase name here', 400, 900)], 0, 1000);
+      expect(m.find(k => k.item.id === 'Long phase name here')).toMatchObject({ insideLabel: true });
+      const narrow = m.find(k => k.item.id === 'Saturn Orbit Insertion')!;
+      expect(narrow.insideLabel).toBeUndefined();
+      expect(narrow.labelRoom).toBeDefined();
+    });
     it('keeps marks that start before or end after the window', () => {
       const m = marks([act('before', -10, 5), act('after', 95, 120)], 0, 100);
       expect(m.map(k => k.item.id)).toEqual(['before', 'after']);
     });
     /** What the timeline draws: nothing overlaps on a row, names stay in their room, every record is listed once. */
     const expectDrawable = (m: ActivityMark[], records: { id: string; start: number; end: number }[], min: number, max: number, width: number) => {
-      const visible = records.filter(a => a.end >= min && a.start <= max).map(a => a.id).sort();
+      // An instant at either edge is in the window; an interval only touching it is not.
+      const visible = records.filter(a => a.end === a.start ? a.end >= min && a.start <= max : a.end > min && a.start < max).map(a => a.id).sort();
       expect(m.flatMap(k => k.members.map(a => a.id)).sort()).toEqual(visible);
       for (const k of m) {
         expect(k.count).toBe(k.members.length);
         expect(k.row).toBeGreaterThanOrEqual(0);
         expect(k.row).toBeLessThan(4);
-        expect(k.width).toBeGreaterThanOrEqual(k.point && k.count > 1 ? clusterPx(k.count) - 1e-9 : MIN_BAR_PX - 1e-9);
+        // A bar is drawn at its true clipped width (a sliver is drawn a pixel wide, with an invisible hit area).
+        expect(k.width).toBeGreaterThanOrEqual(k.point && k.count > 1 ? clusterPx(k.count) - 1e-9 : k.sliver ? 0 : MIN_BAR_PX - 1e-9);
         // Every mark is drawn (and clickable) whole inside the axis, whatever its true time bounds.
         expect(k.left, `${k.item.id} left`).toBeGreaterThanOrEqual(-1e-9);
         expect(k.left + k.width, `${k.item.id} right`).toBeLessThanOrEqual(width + 1e-9);
         if (k.labelRoom !== undefined) {
-          expect(k.labelLeft!).toBeGreaterThanOrEqual(k.left + k.width);
+          if (k.labelSide === 'end') expect(k.labelLeft! + k.labelRoom).toBeLessThanOrEqual(k.left + 1e-9);
+          else expect(k.labelLeft!).toBeGreaterThanOrEqual(k.left + k.width);
+          expect(k.labelLeft!).toBeGreaterThanOrEqual(-1e-9);
           expect(k.labelLeft! + k.labelRoom).toBeLessThanOrEqual(width + 1e-9);
         }
       }
       for (let row = 0; row < 4; row++) {
         const onRow = m.filter(k => k.row === row).sort((a, b) => a.left - b.left);
+        // Each mark with its label, on either side, as one box: no two boxes on a row overlap.
+        const box = (k: ActivityMark) => k.labelRoom === undefined ? [k.left, k.left + k.width]
+          : k.labelSide === 'end' ? [k.labelLeft!, k.left + k.width] : [k.left, k.labelLeft! + k.labelRoom];
         for (let i = 1; i < onRow.length; i++) {
           const prev = onRow[i - 1];
-          const end = prev.labelRoom !== undefined ? prev.labelLeft! + prev.labelRoom : prev.left + prev.width;
-          expect(end, `row ${row}: ${prev.item.id} reaches ${onRow[i].item.id}`).toBeLessThanOrEqual(onRow[i].left + 1e-9);
+          expect(box(prev)[1], `row ${row}: ${prev.item.id} reaches ${onRow[i].item.id}`).toBeLessThanOrEqual(box(onRow[i])[0] + 1e-9);
         }
       }
     };
@@ -243,11 +274,11 @@ describe('mission activities independent of trajectory storage', () => {
         const records = parseMissionActivities(specs);
         const m = marks(specs, 0, 100, width);
         expectDrawable(m, records, 0, 100, width);
-        // True times are kept: only the drawn extent moves.
-        expect(m.flatMap(k => k.members).find(a => a.id === 'starts-at-end')!.start).toBe(100);
+        expect(m.flatMap(k => k.members).map(a => a.id).sort()).toEqual(['end-instant', 'start-instant']);
       }
-      const [lone] = marks([act('starts-at-end', 100, 130)], 0, 100);
-      expect(lone).toMatchObject({ left: 1000 - MIN_BAR_PX, width: MIN_BAR_PX });
+      // An interval only touching the window is not drawn: no phantom bar.
+      expect(marks([act('starts-at-end', 100, 130)], 0, 100)).toEqual([]);
+      expect(marks([act('ends-at-start', -5, 0)], 0, 100)).toEqual([]);
       const [instant] = marks([act('end-instant', 100)], 0, 100);
       expect(instant.left + instant.width).toBeLessThanOrEqual(1000);
     });

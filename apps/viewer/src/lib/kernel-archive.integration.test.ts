@@ -117,11 +117,12 @@ describe('a streamed Cassini pool, real CSPICE', () => {
     expect(() => rotation.rotationAt(soi)).not.toThrow();
     expect(trajectory.availabilityAt(soi)).toMatchObject({ available: true });
 
-    // A seek far away evicts the SOI files. Going back is "loading", never a gap.
+    // A seek far away evicts the SOI files. Going back reads "not loaded" until
+    // it is asked for again: never a gap, and never "loading" with no request out.
     residency.update(ckEnd + 35 * DAY, 0);
     await settle();
     expect(residency.state(SOI_CK)).toBe('absent');
-    expect(rotation.availabilityAt(soi)).toMatchObject({ available: false, reason: 'pending' });
+    expect(rotation.availabilityAt(soi)).toMatchObject({ available: false, reason: 'not-loaded' });
     expect(trajectory.availabilityAt(soi)).toMatchObject({ available: false });
     expect(trajectory.availabilityAt(soi).reason).not.toBe('gap');
 
@@ -171,7 +172,7 @@ describe('the full Cassini mission manifest as the archive', () => {
     expect(older.spkIndex(699)?.complete ?? false).toBe(false);
   });
 
-  it('classifies real mission epochs before a byte is fetched: pending where the archive has pointing, a gap outside it', async () => {
+  it('classifies real mission epochs before a byte is fetched: not loaded where the archive has pointing, a gap outside it', async () => {
     const spice = await createHeritageSpice();
     spice.frames.furnish('cas_v43.tf', bytes(`${CAS}/cas_v43.tf`));
     const engine = spice;
@@ -180,7 +181,7 @@ describe('the full Cassini mission manifest as the archive', () => {
     const bus = archive.ckIndex(-82000)!;
     const covered = bus.coverage[Math.floor(bus.coverage.length / 2)]!;
     const atCovered = rotation.availabilityAt((covered.start + covered.end) / 2);
-    expect(atCovered.reason).toBe('pending');
+    expect(atCovered.reason).toBe('not-loaded');
     expect(atCovered.kernels?.every((c) => c.relation === 'covers-epoch' && c.residency === 'absent')).toBe(true);
 
     // Outside everything the complete CK index holds is a true gap in the source, named by the files at its ends.
@@ -224,12 +225,13 @@ describe('mixed baseline and temporal kernels, and missing object metadata', () 
     const trajectory = new SpiceTrajectory(spice, 'CASSINI', 'SATURN', 'J2000');
     // SOI is outside every indexed file for -82, yet the baseline file answers: available.
     expect(trajectory.availabilityAt((soi.start + soi.end) / 2)).toMatchObject({ available: true });
-    // The indexed tour file is still waited for where it covers.
-    expect(trajectory.availabilityAt(soi.end + 105 * DAY)).toMatchObject({ available: false, reason: 'pending' });
+    // The indexed tour file is still waited for where it covers: not loaded, nobody asked for it.
+    expect(trajectory.availabilityAt(soi.end + 105 * DAY)).toMatchObject({ available: false, reason: 'not-loaded' });
     // Between them nothing loaded answers: SPICE's own after-coverage, never a claimed source gap.
     const between = trajectory.availabilityAt(soi.end + 50 * DAY);
     expect(between.available).toBe(false);
     expect(between.reason).not.toBe('pending');
+    expect(between.reason).not.toBe('not-loaded');
     setKernelArchive(spice, null);
   });
 

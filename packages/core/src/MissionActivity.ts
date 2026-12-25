@@ -11,6 +11,19 @@ export interface ActivityProvenance {
   timing: 'exact' | 'estimated' | 'bounded';
   uncertaintySeconds?: number;
 }
+/**
+ * How an activity is curated in the mission overview. `landmark`: always a
+ * labelled candidate first (launch, arrival, end of mission); `major`: before
+ * ordinary records; `minor`: a mark, labelled only where nothing else wants
+ * the room. `shortLabel` is the overview label where room is tight; the full
+ * name stays in hover and everywhere else.
+ */
+export const OVERVIEW_PRIORITIES = ['landmark', 'major', 'minor'] as const;
+export type OverviewPriority = typeof OVERVIEW_PRIORITIES[number];
+export interface ActivityOverview {
+  priority?: OverviewPriority;
+  shortLabel?: string;
+}
 export interface MissionActivity {
   version: 1;
   /** Retained for discovery but unavailable for selection/seeking when false. */
@@ -29,8 +42,14 @@ export interface MissionActivity {
   site?: string;
   parent?: string;
   group?: string;
-  /** Set to false to omit the activity mark from the collapsed timeline overview. */
+  /**
+   * Set to false to omit the activity mark from the collapsed timeline's
+   * marks and from the mission overview's milestones (a phase still draws its
+   * band). An explicit `overview.priority` puts it back in the overview.
+   */
   showInSummary?: boolean;
+  /** Mission overview curation: milestone priority and a short label. */
+  overview?: ActivityOverview;
   /** Scene object to highlight alongside the vehicle when selected. */
   target?: string;
   references?: { trajectory?: string; sourceSegment?: string; location?: string; viewpoint?: string; objects?: string[] };
@@ -67,6 +86,11 @@ export function parseMissionActivities(input: unknown, utcToEt = etFromCalendarS
     if (a.version !== 1) fail('unsupported version');
     if (a.enabled !== undefined && typeof a.enabled !== 'boolean') fail('invalid enabled flag');
     if (a.showInSummary !== undefined && typeof a.showInSummary !== 'boolean') fail('invalid showInSummary flag');
+    if (a.overview !== undefined) {
+      if (!a.overview || typeof a.overview !== 'object' || Array.isArray(a.overview)) fail('invalid overview');
+      if (a.overview.priority !== undefined && !OVERVIEW_PRIORITIES.includes(a.overview.priority)) fail('invalid overview priority');
+      if (a.overview.shortLabel !== undefined && !nonempty(a.overview.shortLabel)) fail('invalid overview shortLabel');
+    }
     if (ids.has(a.id)) fail('duplicate id');
     ids.add(a.id);
     if (!ACTIVITY_KINDS.includes(a.kind)) fail('invalid kind');
@@ -95,7 +119,7 @@ export function parseMissionActivities(input: unknown, utcToEt = etFromCalendarS
     const { timeSystem: _system, ...record } = a;
     const { outcome: _outcome, ...rest } = record;
     // An unknown outcome stays absent: a key set to undefined would read as a stated one.
-    return { ...rest, start, end, provenance: { ...p }, references: a.references ? { ...a.references, objects: a.references.objects?.slice() } : undefined,
+    return { ...rest, start, end, provenance: { ...p }, ...(a.overview ? { overview: { ...a.overview } } : {}), references: a.references ? { ...a.references, objects: a.references.objects?.slice() } : undefined,
       ...(a.outcome ? { outcome: { status: a.outcome.status, ...(a.outcome.reason !== undefined ? { reason: a.outcome.reason } : {}) } } : {}) } as MissionActivity;
   }).sort(compareActivities);
 }
@@ -115,6 +139,7 @@ export class MissionActivityStore {
     for (const a of validated) {
       Object.freeze(a.provenance);
       if (a.outcome) Object.freeze(a.outcome);
+      if (a.overview) Object.freeze(a.overview);
       if (a.references) { if (a.references.objects) Object.freeze(a.references.objects); Object.freeze(a.references); }
       Object.freeze(a);
     }

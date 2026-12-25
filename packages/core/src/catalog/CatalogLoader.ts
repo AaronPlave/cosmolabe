@@ -1,3 +1,4 @@
+import type { DataProvenance } from '../plugins/PluginData.js';
 import type { SurfaceRasterDefinition } from './SurfaceRaster.js';
 import { parseMissionActivities, type MissionActivity, type MissionActivitySpec } from '../MissionActivity.js';
 import { validateSurfaceTrajectoryProvenance, type SurfaceTrajectoryProvenance } from '../geometry/surface-trajectory.js';
@@ -229,6 +230,8 @@ export interface BodyFrameSpec {
 
 export interface TrajectorySpec {
   type: string;
+  /** Spice: the product's declared classification, for data coverage (#344). */
+  classification?: string;
   // FixedPoint
   position?: number[];
   // Keplerian — elements MUST be referenced to the ecliptic J2000 plane (the scene coordinate system).
@@ -308,6 +311,8 @@ export interface WaypointSpec {
 
 export interface RotationModelSpec {
   type: string;
+  /** Spice: the product's declared classification, for data coverage (#344). */
+  classification?: string;
   name?: string;
   period?: number;
   epoch?: string;
@@ -1264,6 +1269,7 @@ export class CatalogLoader {
           spec.target ?? item.name,
           spec.center ?? item.center ?? 'SUN',
           this.spiceFrame(frameName(item.trajectoryFrame), spec.center ?? item.center ?? 'SUN'),
+          productClassification(spec.classification, item.name),
         );
 
       case 'InterpolatedStates': {
@@ -1574,7 +1580,7 @@ export class CatalogLoader {
           this.spiceFrame(spec.inertialFrame ?? frameName(item.trajectoryFrame), item.center),
           spec.fallbackFrame,
           coverage,
-          { ckId: spec.ckId },
+          { ckId: spec.ckId, classification: productClassification(spec.classification, item.name) },
         );
       }
 
@@ -1883,4 +1889,15 @@ export function normalizeGeometry(spec: GeometrySpec): Record<string, unknown> {
     });
   }
   return out;
+}
+
+/**
+ * A catalog's declared product classification for a SPICE trajectory or
+ * rotation (#344): what the timeline's data coverage reports as its source.
+ * Only what the catalog states; never inferred from file names or dates.
+ */
+function productClassification(value: unknown, name: string): DataProvenance['classification'] | undefined {
+  if (value === undefined) return undefined;
+  if (value === 'reconstructed' || value === 'planned' || value === 'synthetic' || value === 'authoritative' || value === 'exploratory') return value;
+  throw new Error(`Invalid classification for "${name}": ${String(value)}`);
 }

@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { viewerBrowserOptions } from './lib/viewer-browser.mjs';
+import { navigateTrack } from './lib/timeline-navigator.mjs';
 
 const url = new URL('?catalog=test-catalogs/osiris-rex&profileLoad=1', process.env.CL_VIEWER_URL ?? 'http://127.0.0.1:5426/');
 const browser = await chromium.launch(viewerBrowserOptions());
@@ -159,7 +160,11 @@ try {
   });
   if (process.env.CL_MISSION_CAPTURE) await page.screenshot({ path: process.env.CL_MISSION_CAPTURE });
 
-  await page.getByRole('button', { name: '8 exposures', exact: true }).click();
+  // The transport's exposures chip is gone (#344): expand the timeline itself.
+  // Exposure stepping is on the timeline navigator; a step selects the
+  // exposure and moves the clock to its acquisition.
+  await page.getByRole('button', { name: 'Expand timeline', exact: true }).click();
+  await navigateTrack(page, 'exposure');
   await page.getByRole('button', { name: 'Previous exposure', exact: true }).click();
   await coverageReady();
 
@@ -506,6 +511,7 @@ try {
   assert.equal(await page.getByText('Unknown', { exact: true }).count(), 0);
   const expand = page.getByRole('button', { name: 'Expand timeline', exact: true });
   if (await expand.count()) await expand.first().click();
+  await navigateTrack(page, 'exposure');
   await page.getByRole('button', { name: 'Next exposure', exact: true }).click();
   await live.waitFor();
   const infoPanel = page.locator('[data-scene-occluder]').filter({ has: archive });

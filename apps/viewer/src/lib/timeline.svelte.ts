@@ -8,7 +8,7 @@
  * ghost playhead the timeline's one interaction surface sets and every row
  * reads, the event it is snapped to, if any, and the row being inspected.
  */
-import { vs, scrubTo, zoomScrubber, panScrubberBy } from './viewer-state.svelte';
+import { vs, scrubTo, cancelScrub, zoomScrubberBy, panScrubberBy, detachTimelineFollow, etToUtcString } from './viewer-state.svelte';
 import { clampFraction, snapFraction, windowFraction } from './scrubber-math';
 import { resettable } from './session.svelte';
 
@@ -49,6 +49,26 @@ export const timeline = $state({
    * by the hard scene-preserving maximum. Ignored while `laneHeight` is set.
    */
   laneFit: false,
+  /**
+   * The track the contextual navigator acts on (#344), by track id. Set by
+   * deliberate timeline actions only — clicking a mark (which also selects it)
+   * or a row label (which does not) — never by hover, playback or selection
+   * made elsewhere.
+   */
+  focusedTrack: null as string | null,
+  /**
+   * The selected record of a plain plugin track (one with no domain
+   * selection of its own): set by a bar click and by the navigator alike,
+   * so Seek acts on the interval that was clicked.
+   */
+  /** A plain plugin interval selected on a track; `record` remembers it while it is outside a window-limited track's loaded span. */
+  selectedInterval: null as { trackId: string; recordId: string; record?: { label: string; et: number; end?: number } } | null,
+  /**
+   * What a drag on the timeline axis is doing right now, if anything: `pan`
+   * moves the window, `scrub` moves the clock. Hover and tooltips stand down
+   * while it is set, and the ruler shows a scrub as a preview.
+   */
+  dragMode: null as 'pan' | 'scrub' | null,
 });
 resettable(timeline);
 
@@ -164,6 +184,28 @@ export function resetTimeline() {
   timeline.hoverRow = null;
   timeline.linkedEt = null;
   timeline.expandedRows = {};
+  timeline.focusedTrack = null;
+  timeline.selectedInterval = null;
+}
+
+/** Select a plain plugin interval (no clock change), and focus its track. */
+export function selectTimelineInterval(trackId: string, recordId: string, record?: { label: string; et: number; end?: number }) {
+  timeline.selectedInterval = { trackId, recordId, ...(record ? { record } : {}) };
+  focusTrack(trackId);
+}
+
+/** Focus a track for the navigator: from a mark click or a row label. */
+export function focusTrack(id: string | null) {
+  if (timeline.focusedTrack !== id) timeline.focusedTrack = id;
+}
+
+/**
+ * A row label's press: focus that track, or clear the focus when it is
+ * already the focused one. Only the row focus changes; a selected event,
+ * observation or body, the scene and the clock are left alone.
+ */
+export function toggleTrackFocus(id: string) {
+  focusTrack(timeline.focusedTrack === id ? null : id);
 }
 
 export interface TimelineGestureOptions {
@@ -202,7 +244,8 @@ const TOUCH_SLOP = 6;
 /**
  * Wheel input to timeline action: a mostly-horizontal wheel (a trackpad's
  * sideways swipe) or Shift+wheel pans, by that many pixels of the row; any
- * other wheel zooms.
+ * other wheel zooms. The one-event reading; `wheelGesture` is what the
+ * surface uses.
  */
 export function wheelIntent(e: Pick<WheelEvent, 'deltaX' | 'deltaY' | 'shiftKey'>):
   { pan: number } | { zoomIn: boolean } | null {
@@ -212,9 +255,70 @@ export function wheelIntent(e: Pick<WheelEvent, 'deltaX' | 'deltaY' | 'shiftKey'
   return { zoomIn: e.deltaY < 0 };
 }
 
+export type WheelInput = Pick<WheelEvent, 'deltaX' | 'deltaY' | 'deltaMode' | 'shiftKey' | 'ctrlKey' | 'metaKey'>;
+
+/** A wheel event's deltas in pixels, whatever unit the device reported. */
+export function wheelPixels(e: Pick<WheelEvent, 'deltaX' | 'deltaY' | 'deltaMode'>, pagePx: number): { dx: number; dy: number } {
+  const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? pagePx : 1;
+  return { dx: e.deltaX * k, dy: e.deltaY * k };
+}
+
+/**
+ * The zoom factor for a vertical wheel delta in pixels: exponential, so a
+ * trackpad's run of tiny events and its inertia add up to the same steady
+ * zoom as a mouse notch (about 16 % per 100 px), and never a fixed jump per
+ * event. A pinch (reported as Ctrl+wheel) sends small deltas, scaled up.
+ */
+export function wheelZoomFactor(dy: number, pinch: boolean): number {
+  return Math.min(2, Math.max(0.5, Math.exp(dy * (pinch ? 0.01 : 0.0015))));
+}
+
+/** A wheel gesture's quiet gap, ms: longer and the next event starts a new gesture. */
+const WHEEL_GESTURE_GAP_MS = 160;
+
+export type WheelAction = { kind: 'pan'; px: number } | { kind: 'zoom'; factor: number } | { kind: 'scroll' };
+
+/**
+ * Reads a stream of wheel events as gestures (#344 owner review). A
+ * gesture's intent is fixed by its first event and kept until the input
+ * goes quiet, so a diagonal drift or inertia's tail never flips a pan into
+ * a zoom:
+ *
+ * - pinch (Ctrl+wheel, as macOS reports it), Ctrl/⌘+wheel: zoom about the
+ *   pointer, smoothly;
+ * - mostly horizontal, or Shift+wheel: pan, by the gesture's pixels;
+ * - plain vertical over the time bar (`overRuler`): zoom — there is nothing
+ *   there to scroll;
+ * - plain vertical anywhere else: ordinary scrolling, left to the browser.
+ *
+ * Holding Ctrl/⌘ mid-gesture switches it to a zoom.
+ */
+export function wheelGesture(gapMs = WHEEL_GESTURE_GAP_MS) {
+  let lock: 'pan' | 'zoom' | 'scroll' | null = null;
+  let last = -Infinity;
+  return (e: WheelInput, opts: { now: number; overRuler: boolean; pagePx: number }): WheelAction | null => {
+    const { dx, dy } = wheelPixels(e, opts.pagePx);
+    const zoomKey = e.ctrlKey || e.metaKey;
+    if (opts.now - last > gapMs) lock = null;
+    last = opts.now;
+    if (dx === 0 && dy === 0) return null;
+    if (zoomKey) lock = 'zoom';
+    else if (!lock) lock = Math.abs(dx) > Math.abs(dy) || e.shiftKey ? 'pan' : opts.overRuler ? 'zoom' : 'scroll';
+    if (lock === 'scroll') return { kind: 'scroll' };
+    if (lock === 'pan') {
+      // Shift+wheel on a mouse reports vertical deltas; a trackpad's swipe, horizontal.
+      const px = Math.abs(dx) >= Math.abs(dy) || !e.shiftKey ? dx : dy;
+      return px ? { kind: 'pan', px } : null;
+    }
+    return dy ? { kind: 'zoom', factor: wheelZoomFactor(dy, e.ctrlKey) } : null;
+  };
+}
+
 /** Pans the shared window by `px` of a row `widthPx` wide (positive = later). */
 export function panTimelineByPixels(px: number, widthPx: number) {
   if (!(widthPx > 0)) return;
+  // A deliberate manual pan: the window stops following the playhead.
+  detachTimelineFollow();
   panScrubberBy((px / widthPx) * (vs.scrubMax - vs.scrubMin));
 }
 
@@ -278,9 +382,11 @@ export function isTimelineControl(target: EventTarget | null): boolean {
  *   scrubs, from the playhead) like any press on the plot, and the click that
  *   would follow is swallowed so the drag does not also select.
  *
- * Presses on the transport track are the track's own (they scrub, as they
- * always have; the track opts out of the axis). The transport manipulates time, the analysis background
- * manipulates the view, and the playhead manipulates time everywhere.
+ * The ruler (the transport track) is part of the same axis, collapsed or
+ * expanded (#344 re-review): a click seeks, a background drag pans, a drag
+ * from the playhead scrubs. The background manipulates the view and the
+ * playhead manipulates time, everywhere; the overview minimap and the
+ * readiness strip under the ruler are chrome with their own handling.
  *
  * Touch reads direction before committing: the lanes sit in a region that
  * scrolls vertically, so horizontal travel pans (or scrubs, from the
@@ -300,6 +406,13 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
   /** The pointer driving a drag, what it drives, and where it was last. */
   // The axis a drag started on is the one it keeps, wherever it wanders.
   let drag: { id: number; x: number; mode: 'pan' | 'scrub'; bounds: AxisBounds } | null = null;
+  /**
+   * The time a scrub drag last asked for. A cancelled scrub withdraws it if
+   * the clock is still holding for it (a streamed seek not yet shown); a seek
+   * already shown stays, as a released one would. The window never moves on
+   * cancel, and Follow is left as the scrub set it.
+   */
+  let scrubRequest: number | undefined;
 
   /**
    * Cursor state as a data attribute, which the stylesheet applies to the
@@ -332,7 +445,9 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
     const row = rowOf(e.target);
     if (timeline.hoverRow !== (row?.id ?? null)) timeline.hoverRow = row?.id ?? null;
     const b = opts.bounds(e);
-    const f = fractionAt(e, false, b);
+    // Chrome under the pointer (the readiness strip, a control, a label) has
+    // its own hover, if any: it never also previews the event at that x.
+    const f = isTimelineControl(e.target) ? null : fractionAt(e, false, b);
     if (f == null || !b) {
       if (timeline.hoverEt != null) setTimelineHover(null);
       setCursor(null);
@@ -344,15 +459,29 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
     setCursor(!isTimelineControl(e.target) && nearPlayhead(e) ? 'playhead' : null);
   };
 
+  // No native text selection while a press on the surface may become a
+  // drag, wherever it started (labels, header gaps, rows), for the whole
+  // gesture, even when the pointer leaves the dock (#344 re-review).
+  const holdSelection = (on: boolean) => {
+    if (typeof document === 'undefined') return;
+    if (on) document.documentElement.dataset.tlDragging = '';
+    else delete document.documentElement.dataset.tlDragging;
+  };
   const endDrag = () => {
     drag = null;
+    scrubRequest = undefined;
+    timeline.dragMode = null;
     setCursor(null);
+    if (!pending) holdSelection(false);
   };
 
   const reset = () => {
+    // An interrupted scrub (cancel, lost capture) withdraws its held request.
+    if (drag?.mode === 'scrub') cancelScrub(scrubRequest);
     pending = null;
     swallowClick = false;
     endDrag();
+    holdSelection(false);
     setTimelineHover(null);
   };
 
@@ -362,10 +491,22 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
     setCursor(mode);
     setTimelineHover(null);
     drag = { id: e.pointerId, x: fromX, mode, bounds };
+    timeline.dragMode = mode;
   };
 
   const down = (e: PointerEvent) => {
-    if (e.button !== 0 || isTimelineControl(e.target)) return;
+    if (e.button !== 0) return;
+    // The playhead's own grab target, wherever along the line: scrub, even
+    // over chrome that opts out of the axis's other gestures.
+    if ((e.target as Element | null)?.closest?.('[data-tl-playhead]')) {
+      const b = opts.bounds(e);
+      if (!b) return;
+      e.preventDefault();
+      holdSelection(true);
+      beginDrag(e, 'scrub', e.clientX, b);
+      return;
+    }
+    if (isTimelineControl(e.target)) return;
     const bounds = opts.bounds(e);
     if (!bounds || fractionAt(e, false, bounds) == null) return;
     const touch = e.pointerType === 'touch';
@@ -373,10 +514,18 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
     const mark = onEventMark(e.target);
     if (onPlayhead && !touch && !mark) {
       // Grabbing the playhead scrubs at once, like the transport track.
+      e.preventDefault();
+      holdSelection(true);
       beginDrag(e, 'scrub', e.clientX, bounds);
       return;
     }
     pending = { id: e.pointerId, x: e.clientX, y: e.clientY, touch, onPlayhead, mark, row: rowOf(e.target)?.id ?? null, bounds };
+    // Mouse and pen: no text selection from this press. Touch keeps its
+    // default, so a vertical swipe still scrolls the rows.
+    if (!touch) {
+      if (!mark) e.preventDefault();
+      holdSelection(true);
+    }
     // Mouse and pen: capture now, so a release outside the plot still ends
     // the press here. Not on a mark, whose click must still land on it if
     // this turns out to be one; a drag captures when it starts. Touch is
@@ -387,7 +536,7 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
     if (drag && drag.id === e.pointerId) {
       if (drag.mode === 'scrub') {
         const f = fractionAt(e, true, drag.bounds);
-        if (f != null) scrubTo(f);
+        if (f != null) scrubRequest = scrubTo(f);
       } else {
         // Content follows the pointer: dragging right shows earlier time.
         panTimelineByPixels(drag.x - e.clientX, drag.bounds.width);
@@ -421,6 +570,7 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
     if (pending && pending.id === e.pointerId) {
       const start = pending;
       pending = null;
+      holdSelection(false);
       if (node.hasPointerCapture(e.pointerId)) node.releasePointerCapture(e.pointerId);
       // A click on a mark is the mark's: it selects.
       if (start.mark) return;
@@ -451,16 +601,21 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
     timeline.hoverRow = null;
     setCursor(null);
   };
-  // Non-passive, so the page does not scroll while the timeline zooms or pans.
+  // Non-passive, so the page does not scroll while the timeline zooms or
+  // pans; an ordinary vertical scroll over the tracks is left alone.
+  const readWheel = wheelGesture();
   const wheel = (e: WheelEvent) => {
     const b = opts.bounds(e);
     const f = fractionAt(e, false, b);
     if (f == null || !b) return;
-    const intent = wheelIntent(e);
-    if (!intent) return;
+    const action = readWheel(e, { now: e.timeStamp || performance.now(), overRuler: rowOf(e.target)?.id === 'transport', pagePx: b.width });
+    if (!action || action.kind === 'scroll') return;
     e.preventDefault();
-    if ('pan' in intent) panTimelineByPixels(intent.pan, b.width);
-    else zoomScrubber(intent.zoomIn, timelineEt(f));
+    if (action.kind === 'pan') panTimelineByPixels(action.px, b.width);
+    else {
+      const anchor = timelineEt(f);
+      if (zoomScrubberBy(action.factor, anchor)) detachTimelineFollow();
+    }
   };
 
   const listeners: [string, EventListener, AddEventListenerOptions?][] = [
@@ -475,6 +630,7 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
     ['pointerleave', leave as EventListener],
     ['wheel', wheel as EventListener, { passive: false }],
     ['click', click, { capture: true }],
+    ['selectstart', (e) => { if (pending || drag) e.preventDefault(); }],
   ];
   for (const [type, fn, o] of listeners) node.addEventListener(type, fn, o);
   return {
@@ -483,6 +639,7 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
     },
     destroy() {
       for (const [type, fn, o] of listeners) node.removeEventListener(type, fn, o);
+      holdSelection(false);
       setTimelineHover(null);
       timeline.hoverRow = null;
     },
@@ -510,4 +667,53 @@ export function clockLines(timeText: string, roomPx: number): string[] {
     if (text.length * CLOCK_CHAR_PX + CLOCK_PAD_PX <= roomPx) return [text];
   }
   return [date, hm];
+}
+
+// ── Navigator keys (#344) ──
+//
+// Shift+[ / Shift+] (previous / next record) are global shortcuts, dispatched
+// from the app's keymap; the dock registers the navigator that answers them,
+// on whichever track has focus. A step selects the record and moves the clock
+// to it; `seek: false` selects only (the selection-only host call).
+type TimelineNavigate = (direction: -1 | 1, seek: boolean) => boolean;
+let navigator: TimelineNavigate | null = null;
+
+export function registerTimelineNavigator(fn: TimelineNavigate): () => void {
+  navigator = fn;
+  return () => { if (navigator === fn) navigator = null; };
+}
+
+/** Step the timeline navigator; false when there is nothing to step to. */
+export function navigateTimeline(direction: -1 | 1, seek: boolean): boolean {
+  return navigator?.(direction, seek) ?? false;
+}
+
+// ── Choosing a record from its mark (#344 owner review) ──
+//
+// A deliberate click on an identifiable mark — an activity, an event, an
+// observation, a plugin interval — focuses that record's track, selects it
+// and moves the clock to it, through the track's adapter: the same
+// operation as the navigator's Previous / Next, so a lane, the overview and
+// the navigator never disagree on what "choose" means. It never moves the
+// camera or replays. The dock registers the chooser.
+type RecordChooser = (trackId: string, recordId: string) => boolean;
+let recordChooser: RecordChooser | null = null;
+
+export function registerRecordChooser(fn: RecordChooser): () => void {
+  recordChooser = fn;
+  return () => { if (recordChooser === fn) recordChooser = null; };
+}
+
+/** Choose a track's record from its mark; false when no track lists it. */
+export function chooseTimelineRecord(trackId: string, recordId: string): boolean {
+  return recordChooser?.(trackId, recordId) ?? false;
+}
+
+/**
+ * The timeline's one timestamp text (#344 re-review): the ruler's ghost
+ * label, the overview's date tips and the drag's requested time all read
+ * the same, with the UTC suffix, in the one monospace timestamp style.
+ */
+export function timelineTimestamp(et: number): string {
+  return etToUtcString(et);
 }

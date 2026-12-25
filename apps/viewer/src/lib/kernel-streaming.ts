@@ -396,8 +396,10 @@ export class KernelStreaming {
    * Whether attitude in `frames` can be answered at `et`, from the CKs those
    * frames need. Asking registers them as wanted, so the pool plans them.
    */
-  attitudeReadiness(et: number, frames: readonly string[]): 'ready' | 'pending' | 'failed' {
-    if (!this.hasCkRefs) return this.residency.readiness(et).status;
+  attitudeReadiness(et: number, frames: readonly string[]): 'ready' | 'pending' | 'not-loaded' | 'failed' {
+    // Loading only for an actual request; files nobody asked for are not loaded (#344).
+    const word = (r: ReturnType<KernelResidency['readiness']>) => (r.status === 'pending' && !r.requested ? 'not-loaded' as const : r.status);
+    if (!this.hasCkRefs) return word(this.residency.readiness(et));
     const structures = this.structuresFor(frames);
     const now = performance.now();
     let added = false;
@@ -415,7 +417,7 @@ export class KernelStreaming {
     const key = frames.join('|');
     const memo = this.attitudeMemo.get(key);
     if (memo && memo.revision === this.residency.revision && memo.et === et) return 'ready';
-    const status = this.residency.readiness(et, structures ? { structures } : {}).status;
+    const status = word(this.residency.readiness(et, structures ? { structures } : {}));
     // Failed or staged fetches can change readiness without a pool revision.
     if (status === 'ready') {
       if (this.attitudeMemo.size > 256) this.attitudeMemo.clear();

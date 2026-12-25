@@ -396,7 +396,9 @@ export type KernelState = 'absent' | 'pending' | 'staged' | 'resident' | 'failed
  */
 export type EpochReadiness =
   | { readonly status: 'ready' }
-  | { readonly status: 'pending'; readonly missing: readonly string[] }
+  /** `requested`: some missing kernel is queued, in flight or staged (actually
+   *  loading); false when nothing it needs has been asked for yet. */
+  | { readonly status: 'pending'; readonly missing: readonly string[]; readonly requested: boolean }
   | { readonly status: 'failed'; readonly failed: readonly string[] };
 
 /** What the residency controller drives. Both calls are synchronous, as CSPICE's are. */
@@ -714,7 +716,9 @@ export class KernelResidency {
     const failed = need.filter((n) => this.failed.has(n));
     if (failed.length) return { status: 'failed', failed };
     const missing = need.filter((n) => !this.loadedList.includes(n));
-    return missing.length ? { status: 'pending', missing } : { status: 'ready' };
+    if (!missing.length) return { status: 'ready' };
+    const requested = missing.some((n) => { const st = this.state(n); return st === 'pending' || st === 'staged'; });
+    return { status: 'pending', missing, requested };
   }
 
   /** Temporal kernels whose coverage contains `epoch`: none means a true source gap there. */

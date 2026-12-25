@@ -1,3 +1,4 @@
+import { ANALYTIC_INVENTORY, type CoverageInventory } from '../coverage-inventory.js';
 import type {
   InertialFrameName,
   Quaternion,
@@ -5,6 +6,9 @@ import type {
 } from './RotationModel.js';
 
 export class UniformRotation implements RotationModel {
+  /** Closed form at any time: no data to load (see `CoverageInventory.basis`). */
+  coverageInventory(): CoverageInventory { return ANALYTIC_INVENTORY; }
+
   /** Pole RA/Dec are interpreted in this inertial frame. Cosmographia
    *  convention (and IAU 2009 pole tables) puts these in J2000-equatorial
    *  — hence the default. Override only if your catalog explicitly
