@@ -83,6 +83,17 @@ def coverage(segments):
     return windows
 
 
+def chains(segments):
+    """Each (body, center, frame) chain with its merged windows: the facts a
+    search's frame closure walks (#361). A set, not an order: the viewer
+    assumes any of a file's overlapping segments may be the one SPICE uses."""
+    grouped = {}
+    for bounds, (target, center, frame, _) in segments:
+        grouped.setdefault((target, center, frame), []).append((bounds, None))
+    return [{"body": body, "center": center, "frame": frame, "windows": coverage(items)}
+            for (body, center, frame), items in sorted(grouped.items())]
+
+
 def extract(source, output, lo, hi, *, types_to_copy=SAFE_TYPES):
     """Clip Chebyshev segments with SPKSUB and copy type 17 at full coverage."""
     with read_segments(source) as (handle, segments):
@@ -121,6 +132,7 @@ def index_sources(data, annual):
             "coverage": coverage(descriptors),
             "types": sorted({fields[3] for _, fields in descriptors}),
             "bodies": sorted({fields[0] for _, fields in descriptors}),
+            "spk": chains(descriptors),
         }
     return sources
 
@@ -180,6 +192,7 @@ def build(args):
                 "bytes": size, "transferBytes": size, "sha256": digest(output),
                 "coverage": coverage(descriptors), "extractionEt": extraction,
                 "types": sorted({fields[3] for _, fields in descriptors}),
+                "spk": chains(descriptors),
             })
 
         if 17 in source["types"]:
@@ -210,7 +223,8 @@ def build(args):
     original["spkArchive"] = {
         "annual": {year: {**item, "paths": [p for p in item["paths"] if p in sources]}
                    for year, item in annual.items()},
-        "precedence": order, "sources": sources,
+        "precedence": order,
+        "sources": {path: {k: v for k, v in source.items() if k != "spk"} for path, source in sources.items()},
         "extraction": {"toolkit": spice.tkvrsn("TOOLKIT"), "command": "scripts/build-cassini-archive-spks.py (spiceypy.spksub)",
                        "type17": "retain complete segments", "padSeconds": PAD},
     }

@@ -1,0 +1,891 @@
+{
+  "name": "LRO Full Mission (streamed kernels)",
+  "description": "LRO from lunar orbit insertion in June 2009 to September 2026: reconstructed ephemeris and attitude streamed from a prepared copy of NAIF's PDS archive. Bus attitude is thinned within 10 arcsec, solar array and antenna articulation within 60 arcsec, LROC pointing native. Lunar surface as in 'LRO at the Moon' (MOON_ME_DE421 cube terrain and imagery). See docs/lro-mission.md.",
+  "observationArchives": [
+    "ode:lro-lroc-nac"
+  ],
+  "defaultGeographicNames": [
+    "Moon"
+  ],
+  "defaultTime": "2025-01-15T00:00:00Z",
+  "defaultViewpoint": "Track LRO",
+  "require": [
+    "places/moon.json",
+    "moonfall-science.json"
+  ],
+  "kernelStreaming": {
+    "manifest": "../naif-publication/lro-mission/coverage.json",
+    "attitude": {
+      "frames": [
+        "LRO_SC_BUS"
+      ],
+      "framePrefixes": [
+        "LRO_"
+      ],
+      "bodies": [
+        "LRO"
+      ]
+    },
+    "trajectoryWindows": [
+      {
+        "before": "2h",
+        "after": "20m"
+      }
+    ],
+    "nativeArchive": {
+      "archive": "https://naif.jpl.nasa.gov/pub/naif/",
+      "mirror": "../naif/pub/naif/"
+    }
+  },
+  "activities": [
+    {
+      "version": 1,
+      "id": "lro:phase:commissioning",
+      "name": "Commissioning orbit",
+      "kind": "phase",
+      "vehicle": "LRO",
+      "body": "Moon",
+      "mission": "LRO",
+      "temporality": "interval",
+      "timeSystem": "UTC",
+      "start": "2009-06-27T12:37:00Z",
+      "end": "2009-09-15T19:35:00Z",
+      "provenance": {
+        "source": "NAIF PDS reconstructed LRO trajectory (lrorg_2009169_2010001_v01.bsp)",
+        "version": "lrosp_1000",
+        "authority": "observed",
+        "timing": "estimated",
+        "limitations": "Boundaries approximate the orbit changes seen in reconstructed Moon-relative velocity, sampled every 30 s.",
+        "uncertaintySeconds": 60
+      },
+      "group": "Mission phases",
+      "references": {
+        "viewpoint": "Commissioning orbit (2009-07-15)"
+      }
+    },
+    {
+      "version": 1,
+      "id": "lro:phase:exploration",
+      "name": "Exploration mission (ESMD), 50 km mapping orbit",
+      "kind": "phase",
+      "vehicle": "LRO",
+      "body": "Moon",
+      "mission": "LRO",
+      "temporality": "interval",
+      "timeSystem": "UTC",
+      "start": "2009-09-15T19:35:00Z",
+      "end": "2010-09-17T00:00:00Z",
+      "provenance": {
+        "source": "NAIF PDS lrorg_2009169_2010001_v01.bsp; NASA LRO mission history",
+        "version": "lrosp_1000",
+        "authority": "authored",
+        "timing": "estimated",
+        "limitations": "Start approximates the final mapping-orbit maneuver seen in reconstructed velocity. The phase end is rounded from the mission chronology.",
+        "uncertaintySeconds": 86400
+      },
+      "group": "Mission phases",
+      "references": {
+        "viewpoint": "Mapping orbit (2010-03-01)"
+      }
+    },
+    {
+      "version": 1,
+      "id": "lro:phase:science",
+      "name": "Science mission",
+      "kind": "phase",
+      "vehicle": "LRO",
+      "body": "Moon",
+      "mission": "LRO",
+      "temporality": "interval",
+      "timeSystem": "UTC",
+      "start": "2010-09-17T00:00:00Z",
+      "end": "2012-09-16T00:00:00Z",
+      "provenance": {
+        "source": "NASA LRO mission summaries (public)",
+        "version": "2026-12",
+        "authority": "authored",
+        "timing": "estimated",
+        "limitations": "Rounded from public mission summaries, not derived from SPICE; for navigation only.",
+        "uncertaintySeconds": 86400
+      },
+      "group": "Mission phases"
+    },
+    {
+      "version": 1,
+      "id": "lro:phase:extended",
+      "name": "Extended science missions",
+      "kind": "phase",
+      "vehicle": "LRO",
+      "body": "Moon",
+      "mission": "LRO",
+      "temporality": "interval",
+      "timeSystem": "UTC",
+      "start": "2012-09-16T00:00:00Z",
+      "end": "2026-09-15T00:00:00Z",
+      "provenance": {
+        "source": "NASA LRO mission summaries (public)",
+        "version": "2026-12",
+        "authority": "authored",
+        "timing": "estimated",
+        "limitations": "Rounded from public mission summaries, not derived from SPICE; for navigation only.",
+        "uncertaintySeconds": 86400
+      },
+      "group": "Mission phases",
+      "references": {
+        "viewpoint": "Elliptical frozen orbit over the south pole (2013-06-01)"
+      }
+    },
+    {
+      "version": 1,
+      "id": "lro:loi",
+      "name": "Lunar orbit insertion",
+      "kind": "other",
+      "vehicle": "LRO",
+      "body": "Moon",
+      "mission": "LRO",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2009-06-23T09:47:00Z",
+      "end": "2009-06-23T09:47:00Z",
+      "provenance": {
+        "source": "NAIF PDS reconstructed LRO trajectory (lrorg_2009169_2010001_v01.bsp)",
+        "version": "lrosp_1000",
+        "authority": "observed",
+        "timing": "estimated",
+        "limitations": "Initial Moon-relative velocity change above the local ballistic background at a 30 s cadence. Approximate start of the insertion sequence.",
+        "uncertaintySeconds": 60
+      },
+      "group": "Events",
+      "references": {
+        "viewpoint": "Lunar orbit insertion (2009-06-23)"
+      }
+    },
+    {
+      "version": 1,
+      "id": "lro:loi:periapsis",
+      "name": "Lunar orbit insertion periapsis",
+      "kind": "other",
+      "vehicle": "LRO",
+      "body": "Moon",
+      "mission": "LRO",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2009-06-23T10:10:00Z",
+      "end": "2009-06-23T10:10:00Z",
+      "provenance": {
+        "source": "NAIF PDS reconstructed LRO trajectory (lrorg_2009169_2010001_v01.bsp)",
+        "version": "lrosp_1000",
+        "authority": "observed",
+        "timing": "estimated",
+        "limitations": "Minimum Moon-center distance during the first insertion pass on a 30 s grid.",
+        "uncertaintySeconds": 60
+      },
+      "group": "Events"
+    },
+    {
+      "version": 1,
+      "id": "lro:mapping-orbit",
+      "name": "Transition to the mapping orbit",
+      "kind": "other",
+      "vehicle": "LRO",
+      "body": "Moon",
+      "mission": "LRO",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2009-09-15T19:35:00Z",
+      "end": "2009-09-15T19:35:00Z",
+      "provenance": {
+        "source": "NAIF PDS reconstructed LRO trajectory (lrorg_2009169_2010001_v01.bsp)",
+        "version": "lrosp_1000",
+        "authority": "observed",
+        "timing": "estimated",
+        "limitations": "Approximate end of the velocity change into the mapping orbit on a 30 s grid.",
+        "uncertaintySeconds": 60
+      },
+      "group": "Events"
+    },
+    {
+      "version": 1,
+      "id": "lro:frozen-orbit",
+      "name": "Transition to the frozen orbit",
+      "kind": "other",
+      "vehicle": "LRO",
+      "body": "Moon",
+      "mission": "LRO",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2011-12-11T16:04:00Z",
+      "end": "2011-12-11T16:04:00Z",
+      "provenance": {
+        "source": "NAIF PDS reconstructed LRO trajectory (lrorg_2011348_2012077_v01.bsp)",
+        "version": "lrosp_1000",
+        "authority": "observed",
+        "timing": "estimated",
+        "limitations": "Approximate end of the second December 11 velocity change into the elliptical frozen orbit on a 30 s grid.",
+        "uncertaintySeconds": 60
+      },
+      "group": "Events"
+    },
+    {
+      "version": 1,
+      "id": "lro:lcross",
+      "name": "LCROSS impact at Cabeus",
+      "kind": "other",
+      "vehicle": "LRO",
+      "body": "Moon",
+      "mission": "LRO",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2009-10-09T11:31:19Z",
+      "end": "2009-10-09T11:31:19Z",
+      "provenance": {
+        "source": "NASA LRO mission summaries (public)",
+        "version": "2026-12",
+        "authority": "authored",
+        "timing": "estimated",
+        "limitations": "Rounded from public mission summaries, not derived from SPICE; for navigation only.",
+        "uncertaintySeconds": 1
+      },
+      "group": "Events",
+      "references": {
+        "viewpoint": "LCROSS impact: LRO overflight (2009-10-09)"
+      }
+    },
+    {
+      "version": 1,
+      "id": "lro:eclipse-2014",
+      "name": "Total lunar eclipse",
+      "kind": "other",
+      "vehicle": "LRO",
+      "body": "Moon",
+      "mission": "LRO",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2014-04-15T07:46:00Z",
+      "end": "2014-04-15T07:46:00Z",
+      "provenance": {
+        "source": "NASA LRO mission summaries (public)",
+        "version": "2026-12",
+        "authority": "authored",
+        "timing": "estimated",
+        "limitations": "Rounded from public mission summaries, not derived from SPICE; for navigation only.",
+        "uncertaintySeconds": 60
+      },
+      "group": "Events",
+      "references": {
+        "viewpoint": "Total lunar eclipse (2014-04-15)"
+      }
+    }
+  ],
+  "items": [
+    {
+      "name": "Track LRO",
+      "type": "Viewpoint",
+      "center": "LRO",
+      "distance": 500,
+      "latitude": 20,
+      "longitude": 0
+    },
+    {
+      "name": "LRO close-up",
+      "type": "Viewpoint",
+      "center": "LRO",
+      "distance": 0.02,
+      "latitude": 15,
+      "longitude": 35
+    },
+    {
+      "name": "LROC NAC: along the boresight",
+      "type": "Viewpoint",
+      "center": "LRO",
+      "from": {
+        "kind": "axis",
+        "axis": "-Z",
+        "frame": "LRO_LROCNACL"
+      },
+      "up": {
+        "kind": "axis",
+        "axis": "-Y",
+        "frame": "LRO_LROCNACL"
+      },
+      "distance": 0.012
+    },
+    {
+      "name": "Lunar orbit insertion (2009-06-23)",
+      "type": "Viewpoint",
+      "center": "LRO",
+      "time": "2009-06-23T10:00:00Z",
+      "distance": 3000,
+      "latitude": 25,
+      "longitude": 30
+    },
+    {
+      "name": "Commissioning orbit (2009-07-15)",
+      "type": "Viewpoint",
+      "center": "Moon",
+      "time": "2009-07-15T00:00:00Z",
+      "distance": 6000,
+      "latitude": 20,
+      "longitude": -30
+    },
+    {
+      "name": "LCROSS impact: LRO overflight (2009-10-09)",
+      "type": "Viewpoint",
+      "center": "LRO",
+      "time": "2009-10-09T11:32:50Z",
+      "distance": 200,
+      "latitude": 30,
+      "longitude": 160
+    },
+    {
+      "name": "Mapping orbit (2010-03-01)",
+      "type": "Viewpoint",
+      "center": "LRO",
+      "time": "2010-03-01T12:00:00Z",
+      "distance": 400,
+      "latitude": 25,
+      "longitude": 20
+    },
+    {
+      "name": "Elliptical frozen orbit over the south pole (2013-06-01)",
+      "type": "Viewpoint",
+      "center": "Moon",
+      "time": "2013-06-01T00:00:00Z",
+      "distance": 5500,
+      "latitude": -35,
+      "longitude": 0
+    },
+    {
+      "name": "Total lunar eclipse (2014-04-15)",
+      "type": "Viewpoint",
+      "center": "LRO",
+      "time": "2014-04-15T07:46:00Z",
+      "distance": 0.03,
+      "latitude": 10,
+      "longitude": 60
+    },
+    {
+      "name": "Moon overview",
+      "type": "Viewpoint",
+      "center": "Moon",
+      "distance": 10000,
+      "latitude": 30,
+      "longitude": -45
+    },
+    {
+      "name": "Lunar north pole",
+      "type": "Viewpoint",
+      "center": "Moon",
+      "distance": 5000,
+      "latitude": 85,
+      "longitude": 0
+    },
+    {
+      "name": "Sun",
+      "class": "star",
+      "trajectory": {
+        "type": "FixedPoint",
+        "position": [
+          0,
+          0,
+          0
+        ]
+      },
+      "geometry": {
+        "type": "Globe",
+        "radius": 695000
+      },
+      "label": {
+        "color": [
+          1.0,
+          0.9,
+          0.3
+        ]
+      }
+    },
+    {
+      "name": "Earth",
+      "class": "planet",
+      "center": "Sun",
+      "trajectory": {
+        "type": "Spice",
+        "target": "EARTH",
+        "center": "SUN"
+      },
+      "geometry": {
+        "type": "Globe",
+        "radius": 6378,
+        "baseMap": "textures/earth-5k.jpg",
+        "atmosphere": "Earth"
+      },
+      "label": {
+        "color": [
+          0.4,
+          0.6,
+          1.0
+        ]
+      }
+    },
+    {
+      "name": "Moon",
+      "class": "moon",
+      "center": "Earth",
+      "trajectory": {
+        "type": "Spice",
+        "target": "MOON",
+        "center": "EARTH"
+      },
+      "rotationModel": {
+        "type": "Spice",
+        "bodyFrame": "MOON_ME_DE421",
+        "inertialFrame": "ECLIPJ2000"
+      },
+      "geometry": {
+        "type": "Globe",
+        "radius": 1737.4,
+        "baseMap": "textures/moon-16k.jpg",
+        "normalMap": "textures/moon-normal-16k.jpg",
+        "displacementMap": "textures/moon-displacement-2k.jpg",
+        "displacementScale": 20,
+        "displacementBias": -9,
+        "terrain": {
+          "type": "3dtiles",
+          "frame": "MOON_ME_DE421",
+          "orbitalSolarShadows": {
+            "halfKm": 1500,
+            "size": 256,
+            "maxAltitudeKm": 1150
+          },
+          "url": "data/moon-terrain-cube/tileset.json",
+          "errorTarget": 2,
+          "fadeDurationMs": 0,
+          "datum": {
+            "verticalDatum": "reference-sphere",
+            "heightConvention": "radial"
+          },
+          "sourceMetadata": {
+            "id": "moon-lola-118m+south-pole-lola-10m-residual (scripts/build-moon-terrain/cube.sh)",
+            "kind": "height-grid"
+          },
+          "imagery": [
+            {
+              "type": "cube",
+              "id": "wac",
+              "name": "Moon · WAC context",
+              "description": "LROC global morphology mosaic, June 2013 edition, 100 m/px; source images acquired November 2009–February 2011. Original acquisition shading retained; the context beneath NAC and missing observations.",
+              "attribution": "LROC team / USGS Astrogeology / ASU",
+              "resolutionMeters": 100,
+              "url": "data/moon-imagery-cube-wac/imagery.json",
+              "illumination": "baked"
+            },
+            {
+              "type": "cube",
+              "id": "nac",
+              "name": "Moon · NAC south-pole detail",
+              "description": "The original deployed controlled south-pole NAC source, 1 m/px, independently switchable. Original display pixels and acquisition shading retained; nodata is transparent to WAC. DE421 mean-Earth coordinates; absolute registration accuracy is unknown.",
+              "attribution": "LROC team / USGS Astrogeology / ASU",
+              "resolutionMeters": 1,
+              "url": "data/moon-imagery-cube-nac-independent/imagery.json",
+              "illumination": "baked"
+            },
+            {
+              "type": "cube",
+              "id": "psr-nac",
+              "name": "PSR observations · stretched / indirectly lit",
+              "description": "NAC_POLE_PSR_SOUTH_STRETCH v1.1: actual long-exposure NAC observations, 2012–2017, in reflected indirect light. A 10 m projected grid with elongated native footprints (10–40 m by 1–4 m). Arbitrary stretched display values, not calibrated reflectance or sunlight at the simulation time. Uncontrolled mosaic; absolute registration accuracy unknown. Missing and saturated observations remain transparent.",
+              "attribution": "2012–2017 · indirect light · NASA/LROC/ASU",
+              "resolutionMeters": 10,
+              "url": "data/moon-imagery-cube-psr-nac-stretch/imagery.json",
+              "visible": false,
+              "illumination": "baked",
+              "bounds": [
+                -180,
+                -90,
+                180,
+                -80
+              ]
+            }
+          ],
+          "cubeSphere": {
+            "cpuGrids": "data/moon-terrain-cube/cpu-grids.json",
+            "imagery": {
+              "maxTextureBytes": 536870912
+            }
+          }
+        }
+      },
+      "label": {
+        "color": [
+          0.7,
+          0.7,
+          0.7
+        ]
+      },
+      "items": [
+        {
+          "name": "LRO",
+          "class": "spacecraft",
+          "naifId": -85,
+          "center": "Moon",
+          "startTime": "2009-06-18T22:20:00Z",
+          "trajectory": {
+            "type": "Spice",
+            "target": "LRO",
+            "center": "MOON"
+          },
+          "trajectoryFrame": "J2000",
+          "rotationModel": {
+            "type": "Spice",
+            "bodyFrame": "LRO_SC_BUS",
+            "inertialFrame": "J2000"
+          },
+          "geometry": {
+            "type": "Mesh",
+            "source": "models/lro/bus.glb",
+            "castShadow": true,
+            "requireAttitude": true
+          },
+          "label": {
+            "color": [
+              0.9,
+              0.9,
+              0.9
+            ]
+          },
+          "trajectoryPlot": {
+            "color": [
+              0.2,
+              0.8,
+              1.0
+            ],
+            "duration": "2h",
+            "lead": "20m",
+            "fade": 0.5
+          },
+          "description": "Position from the reconstructed lrorg SPKs (native). Bus attitude from the reconstructed lrosc CKs thinned to within 10 arcsec of the native 10 Hz interpolation; LROC pointing from the native lrolc CKs; Diviner gimbals from the lrodv CKs (records merged exactly). Solar array and high-gain antenna articulate from the lrosa and lrohg CKs (thinned to within 60 arcsec). Where a CK has no data the part it drives is hidden (the bus shows as a marker); nothing is presented as reconstructed there. Model: NASA Science 3D Resources LRO model A, split into bus, array and antenna by scripts/build-lro-model.py.",
+          "items": [
+            {
+              "name": "LROC NAC Left",
+              "class": "instrument",
+              "center": "LRO",
+              "trajectory": {
+                "type": "FixedPoint",
+                "position": [
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "geometry": {
+                "type": "Sensor",
+                "spiceId": -85600,
+                "target": "Moon",
+                "frustumColor": [
+                  0.2,
+                  0.6,
+                  1.0
+                ],
+                "frustumOpacity": 0.4
+              },
+              "label": {
+                "color": [
+                  0.2,
+                  0.6,
+                  1.0
+                ]
+              }
+            },
+            {
+              "name": "LROC NAC Right",
+              "class": "instrument",
+              "center": "LRO",
+              "trajectory": {
+                "type": "FixedPoint",
+                "position": [
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "geometry": {
+                "type": "Sensor",
+                "spiceId": -85610,
+                "target": "Moon",
+                "frustumColor": [
+                  0.3,
+                  0.7,
+                  1.0
+                ],
+                "frustumOpacity": 0.4
+              },
+              "label": {
+                "color": [
+                  0.3,
+                  0.7,
+                  1.0
+                ]
+              }
+            },
+            {
+              "name": "LROC WAC",
+              "class": "instrument",
+              "center": "LRO",
+              "trajectory": {
+                "type": "FixedPoint",
+                "position": [
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "geometry": {
+                "type": "Sensor",
+                "spiceId": -85621,
+                "target": "Moon",
+                "frustumColor": [
+                  1.0,
+                  0.8,
+                  0.2
+                ],
+                "frustumOpacity": 0.15
+              },
+              "label": {
+                "color": [
+                  1.0,
+                  0.8,
+                  0.2
+                ]
+              }
+            },
+            {
+              "name": "LOLA",
+              "class": "instrument",
+              "center": "LRO",
+              "trajectory": {
+                "type": "FixedPoint",
+                "position": [
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "geometry": {
+                "type": "Sensor",
+                "spiceId": -85511,
+                "target": "Moon",
+                "frustumColor": [
+                  0.2,
+                  1.0,
+                  0.4
+                ],
+                "frustumOpacity": 0.6,
+                "horizontalFov": 0.4
+              },
+              "label": {
+                "color": [
+                  0.2,
+                  1.0,
+                  0.4
+                ]
+              }
+            },
+            {
+              "name": "LAMP",
+              "class": "instrument",
+              "center": "LRO",
+              "trajectory": {
+                "type": "FixedPoint",
+                "position": [
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "geometry": {
+                "type": "Sensor",
+                "spiceId": -85300,
+                "target": "Moon",
+                "frustumColor": [
+                  0.6,
+                  0.3,
+                  1.0
+                ],
+                "frustumOpacity": 0.3
+              },
+              "label": {
+                "color": [
+                  0.6,
+                  0.3,
+                  1.0
+                ]
+              }
+            },
+            {
+              "name": "Diviner",
+              "class": "instrument",
+              "center": "LRO",
+              "trajectory": {
+                "type": "FixedPoint",
+                "position": [
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "geometry": {
+                "type": "Sensor",
+                "spiceId": -85211,
+                "target": "Moon",
+                "frustumColor": [
+                  1.0,
+                  0.4,
+                  0.2
+                ],
+                "frustumOpacity": 0.3
+              },
+              "label": {
+                "color": [
+                  1.0,
+                  0.4,
+                  0.2
+                ]
+              }
+            },
+            {
+              "name": "LEND",
+              "class": "instrument",
+              "center": "LRO",
+              "trajectory": {
+                "type": "FixedPoint",
+                "position": [
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "geometry": {
+                "type": "Sensor",
+                "spiceId": -85410,
+                "target": "Moon",
+                "frustumColor": [
+                  0.4,
+                  0.8,
+                  0.8
+                ],
+                "frustumOpacity": 0.15
+              },
+              "label": {
+                "color": [
+                  0.4,
+                  0.8,
+                  0.8
+                ]
+              }
+            },
+            {
+              "name": "CRaTER",
+              "class": "instrument",
+              "center": "LRO",
+              "trajectory": {
+                "type": "FixedPoint",
+                "position": [
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "geometry": {
+                "type": "Sensor",
+                "spiceId": -85110,
+                "target": "Moon",
+                "frustumColor": [
+                  0.8,
+                  0.8,
+                  0.2
+                ],
+                "frustumOpacity": 0.08
+              },
+              "label": {
+                "color": [
+                  0.8,
+                  0.8,
+                  0.2
+                ]
+              }
+            },
+            {
+              "name": "LRO solar array",
+              "attached": true,
+              "class": "spacecraft",
+              "trajectoryFrame": {
+                "type": "BodyFixed",
+                "body": "LRO"
+              },
+              "trajectory": {
+                "type": "FixedPoint",
+                "position": [
+                  -0.00100455,
+                  -0.00080325,
+                  -1.722e-05
+                ]
+              },
+              "rotationModel": {
+                "type": "Spice",
+                "bodyFrame": "LRO_SA",
+                "inertialFrame": "J2000"
+              },
+              "geometry": {
+                "type": "Mesh",
+                "source": "models/lro/sa.glb",
+                "castShadow": true,
+                "requireAttitude": true
+              },
+              "label": {
+                "visible": false
+              },
+              "trajectoryPlot": {
+                "visible": false
+              },
+              "description": "Solar array articulation from the reconstructed lrosa CKs, thinned to within 60 arcsec. Hidden where lrosa has no data: the array is never drawn at an assumed angle."
+            },
+            {
+              "name": "LRO high-gain antenna",
+              "attached": true,
+              "class": "spacecraft",
+              "trajectoryFrame": {
+                "type": "BodyFixed",
+                "body": "LRO"
+              },
+              "trajectory": {
+                "type": "FixedPoint",
+                "position": [
+                  -0.00100058,
+                  -7.218e-05,
+                  -0.00291499
+                ]
+              },
+              "rotationModel": {
+                "type": "Spice",
+                "bodyFrame": "LRO_HGA",
+                "inertialFrame": "J2000"
+              },
+              "geometry": {
+                "type": "Mesh",
+                "source": "models/lro/hga.glb",
+                "castShadow": true,
+                "requireAttitude": true
+              },
+              "label": {
+                "visible": false
+              },
+              "trajectoryPlot": {
+                "visible": false
+              },
+              "description": "High-gain antenna articulation from the reconstructed lrohg CKs, thinned to within 60 arcsec. Hidden where lrohg has no data: the antenna is never drawn at an assumed angle."
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

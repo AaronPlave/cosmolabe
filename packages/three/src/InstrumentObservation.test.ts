@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Vector3 } from 'three';
+import { PerspectiveCamera, Vector3 } from 'three';
 import { UniverseRenderer } from './UniverseRenderer.js';
 
 function fixture() {
@@ -8,6 +8,7 @@ function fixture() {
     camera: { position: new Vector3(), getWorldDirection: () => new Vector3(), far: 1 },
     fov: [1, 1], viewFov: [1, 1], imageRect: null, measure: () => true,
     update() { this.pointing = 'target'; this.unavailableReason = null; },
+    setStatus() {}, presentUnavailable() {},
     markUnavailable(reason: string) { this.pointing = 'unavailable'; this.unavailableReason = reason; } };
   const sf = { body: { name: 'NAC' }, present: true };
   Object.assign(r, { instrumentView: iv, instrumentObservedEt: null, instrumentObservedPointing: 'none',
@@ -55,5 +56,34 @@ describe('instrument observation versus independent playback clock', () => {
       pointingUnavailable: 'NAC or its spacecraft has no state or attitude at this time.' });
     sf.present = true; draw(11);
     expect(r.getInstrumentViewInfo()).toMatchObject({ pointing: 'target', pointingUnavailable: null, observedEt: 11, fresh: true });
+  });
+
+  it('says when the surface at the image centre is on the night side or still loading', () => {
+    const { r, iv, draw } = fixture();
+    const setStatus = vi.spyOn(iv, 'setStatus' as never);
+    const moon = { position: new Vector3(0, 0, -10), surfaceRefining: false };
+    r.bodyMeshes = new Map<string, unknown>([['Moon', moon], ['Sun', { position: new Vector3(0, 0, 1000) }]]);
+    r._sensorClipping.imageCenter = () => ({ hit: { candidateId: 'Moon', surfaceDistanceKm: 9 }, unavailable: false });
+    iv.camera = new PerspectiveCamera() as never; // at the origin, looking at -z
+    draw(10);
+    expect(r.getInstrumentViewInfo().sunElevationDeg).toBeCloseTo(90, 6);
+    moon.surfaceRefining = true; draw(11);
+    expect(r.getInstrumentViewInfo().surfaceRefining).toBe(true);
+    expect(setStatus).toHaveBeenLastCalledWith('Loading surface…');
+    r.bodyMeshes.get('Sun').position.set(0, 0, -1000); draw(12);
+    expect(r.getInstrumentViewInfo().sunElevationDeg).toBeCloseTo(-90, 6);
+    expect(setStatus).toHaveBeenLastCalledWith('Sun 90° below horizon');
+  });
+
+  it("restores every body's main-view surface state when an instrument draw fails", () => {
+    const { r, iv } = fixture();
+    delete r.renderInstrumentScene;
+    const calls: string[] = [], main = { name: 'main' };
+    const body = (name: string) => ({ beginSurfaceView: (c: unknown) => calls.push(`begin ${name} ${c === iv.camera}`),
+      endSurfaceView: (c: unknown) => calls.push(`end ${name} ${c === main}`) });
+    Object.assign(r, { camera: main, updateAtmospheres: () => 0, starField: null, bodyMeshes: new Map([['Moon', body('Moon')], ['Bennu', body('Bennu')]]) });
+    (iv as Record<string, unknown>).render = () => { throw new Error('GPU draw failed'); };
+    expect(() => r.renderInstrumentScene()).toThrow('GPU draw failed');
+    expect(calls).toEqual(['begin Moon true', 'begin Bennu true', 'end Moon true', 'end Bennu true']);
   });
 });

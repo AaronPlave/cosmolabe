@@ -74,7 +74,8 @@ export async function buildStreaming(stack, { root, pieces, catalog, span: [star
       origin.set(cut.name, { sourceUrl: k.sourceUrl, cutFrom: { name: k.name, method: 'CSPICE spksub_c', start: cut.start, end: cut.end } });
     }
   }
-  const manifest = await indexKernels(urls, { base: root, catalog, baseline });
+  // The committed Clipper manifest predates per-structure segment frames (#486); rebuilding it with them needs the NAIF files.
+  const manifest = await indexKernels(urls, { base: root, catalog, baseline, ckRefs: false });
   const missing = manifest.kernels.filter(k => k.residency === 'unindexed').map(k => k.name);
   if (missing.length) throw new Error(`cannot index ${missing.join(', ')}`);
   return { ...manifest, kernels: manifest.kernels.map(k => ({ ...k, ...origin.get(k.name) })) };
