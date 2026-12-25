@@ -1,7 +1,7 @@
 import type { MeasurementDefinition, SpatialEndpoint, ReferenceVector } from '@cosmolabe/core';
 /** Model-visible metadata is a projection, never a serialization of a local resource. */
 import type { ScriptImagery, ScriptImageryLayer, ScriptPlace, ScriptSurfaceData, ScriptSurfaceProduct, ScriptGeographicLayer, ScriptGeographicFeature, ScriptSpatialContext, ScriptGroundProjection, ScriptProbePoint, ScriptObjectState } from './contracts.js';
-import type { TrajectoryExtremum } from '@cosmolabe/interop';
+import type { TrajectoryExtremum, TrajectoryHeightInterval, TrajectoryIntervalBoundary } from '@cosmolabe/interop';
 
 export interface AgentMetadataPolicy {
   /** Trusted host approval of an exact public provenance value. Default: withhold. */
@@ -69,7 +69,7 @@ export function agentMetadata(policy: AgentMetadataPolicy = {}) {
     imageryProducts: s.imageryProducts.map(p => product(p)), overlays: s.overlays.map(layer),
   });
   const trajectoryExtremum = (r: TrajectoryExtremum) => ({
-    id:r.id,object:r.object,activityId:r.activityId,activityName:r.activityName,body:r.body,frame:text(r.frame),
+    id:r.id,...(r.candidate ? {candidate:r.candidate} : {}),object:r.object,activityId:r.activityId,activityName:r.activityName,body:r.body,frame:text(r.frame),
     metric:r.metric,extremum:r.extremum,value:r.value,units:r.units,et:r.et,utc:r.utc,
     location:{positionKm:r.location.positionKm.slice(0,3),latitudeDeg:r.location.latitudeDeg,longitudeDeg:r.location.longitudeDeg,convention:r.location.convention},
     datum:r.datum.kind === 'sphere' ? {kind:'sphere',radiusKm:r.datum.radiusKm} : {kind:'ellipsoid',radiiKm:r.datum.radiiKm.slice(0,3)},
@@ -136,5 +136,19 @@ export function agentMetadata(policy: AgentMetadataPolicy = {}) {
     status: p.status, reason: p.reason === null || ['scene-changed','scene-changing','invalid-surface-policy','no-scene','missing-entity','missing-parent','unsupported-reference-shape','invalid-body-fixed-position','no-surface-renderer','body-fixed-frame-unavailable','surface-unavailable','physical-terrain-unavailable-use-explicit-reference-alternative','position-or-frame-unavailable','position-pending','position-before-coverage','position-after-coverage','position-gap','position-disconnected','position-stale','position-unbound','position-error','position-dependency'].includes(p.reason) ? p.reason : 'unavailable', referenceOnly: p.referenceOnly, point: p.point ? surfacePoint(p.point) : null, annotation: annotation(p.annotation),
     limitations: 'Body-fixed radial projection from current entity state, not a camera pixel or a flight-site guess. Reference, rendered and physical terrain are distinct. Snapshot pin, not a tracker.' });
   const probePoint = (p: ScriptProbePoint | null) => !p ? null : ({ scene: p.scene, observedEt: p.observedEt, placedEt: p.placedEt, drawn: p.drawn, point: surfacePoint(p.point), annotation: annotation(p.annotation) });
-  return { text, place, measurement, objectState, spatialContext, groundProjection, probePoint, imageryLayer: layer, imagery, surface, trajectoryExtremum, geographicLayer, geographicFeature };
+  const boundary = (b: TrajectoryIntervalBoundary) => ({ kind: b.kind, et: b.et, utc: b.utc, bracketSeconds: b.bracketSeconds });
+  // Closed projection of a threshold span or touch; source paths stay local.
+  const trajectoryHeightInterval = (r: TrajectoryHeightInterval) => ({
+    id:r.id,kind:r.kind,object:r.object,activityId:r.activityId,activityName:r.activityName,body:r.body,frame:text(r.frame),
+    metric:r.metric,condition:r.condition,thresholdKm:r.thresholdKm,units:r.units,start:r.start,end:r.end,startUtc:r.startUtc,endUtc:r.endUtc,durationSeconds:r.durationSeconds,
+    startBoundary:boundary(r.startBoundary),endBoundary:boundary(r.endBoundary),
+    extreme:r.extreme ? {kind:r.extreme.kind,value:r.extreme.value,et:r.extreme.et,utc:r.extreme.utc} : null,
+    datum:shape(r.datum),heightConvention:r.heightConvention,window:{start:r.window.start,end:r.window.end},coverage:r.coverage,
+    completeness:r.completeness ? {temporal:r.completeness.temporal,maximumGapSeconds:r.completeness.maximumGapSeconds,unavailableSamples:r.completeness.unavailableSamples,numerical:r.completeness.numerical} : undefined,
+    source:{id:text(r.source.id),revision:text(r.source.revision),classification:r.source.classification},
+    terrain:r.terrain ? {id:text(r.terrain.id),revision:text(r.terrain.revision),sourceUncertaintyKm:r.terrain.sourceUncertaintyKm} : null,
+    method:{guarantee:r.method.guarantee,stepSeconds:r.method.stepSeconds,timeToleranceSeconds:r.method.timeToleranceSeconds,evaluations:r.method.evaluations,heightErrorBoundKm:null,
+      limits:'Crossings bisected to the time tolerance; endpoints are the last verified epochs inside the span. Never bridged across data gaps. No certified global height error; source accuracy is separate.'},
+  });
+  return { text, place, measurement, objectState, spatialContext, groundProjection, probePoint, imageryLayer: layer, imagery, surface, trajectoryExtremum, trajectoryHeightInterval, geographicLayer, geographicFeature };
 }

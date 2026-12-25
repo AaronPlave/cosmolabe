@@ -32,7 +32,9 @@ export const analysis = $state({
   items: [] as ConfiguredAnalysisItem[],
   quantities: [] as AnalysisQuantity[],
   eventResults: {} as Record<string, GeometryEvent[]>,
-  eventResultRuns: {} as Record<string, { revision: number; scene: number; kernels: number | null; query: EventQuery; contextFrame: string; complete: boolean; searched?: SearchedCompleteness }>,
+  eventResultRuns: {} as Record<string, { revision: number; scene: number; kernels: number | null; query: EventQuery; contextFrame: string; complete: boolean; searched?: SearchedCompleteness;
+    /** An empty run's explanation, restored with its results. */
+    hint?: string | null }>,
   /** Catalog activity intervals, independent of computed event searches and
    * their optional 3D explanatory overlays. */
   catalogActivities: [] as GeometryEvent[],
@@ -49,14 +51,17 @@ function queryContext(): AnalysisContext {
 }
 /** A streamed SPICE result belongs to its scene's immutable source inventory. */
 export function eventKernelRevision(kind: string): number | null {
-  return vs.kernelBuffer && kind !== 'trajectory-extremum' ? null : vs.kernelRevision;
+  // A streamed catalog's searches, height analysis included (#338), read the
+  // manifest's own working sets, so the playback pool's revision is irrelevant.
+  void kind;
+  return vs.kernelBuffer ? null : vs.kernelRevision;
 }
 
 export function currentEventResultRun(id: string) {
   const run = analysis.eventResultRuns[id], item = configuredItem(id);
   return run && item?.type === 'event-query' && run.complete && run.scene === sceneId()
     && run.kernels === eventKernelRevision(run.query.kind)
-    && (analysis.eventResults[id] ?? []).every(event => !event.trajectoryAnalysis || analysisResultGuards.get(`${id}/${event.id}`)?.())
+    && (analysis.eventResults[id] ?? []).every(event => !(event.trajectoryAnalysis || event.trajectoryInterval) || analysisResultGuards.get(`${id}/${event.id}`)?.())
     && run.contextFrame === analysis.reference.frame
     && eventQuerySignature(run.query) === eventQuerySignature(resolveViewerEventQuery(item, queryContext())) ? run : null;
 }
@@ -257,7 +262,7 @@ function completeness(faults: readonly EventSearchFault[] | undefined): Searched
   return { complete: gaps.length === 0, gaps };
 }
 
-export function setEventResults(id: string, events: readonly GeometryEvent[], complete = true, faults?: readonly EventSearchFault[]) {
+export function setEventResults(id: string, events: readonly GeometryEvent[], complete = true, faults?: readonly EventSearchFault[], hint?: string | null) {
   analysis.eventResults[id] = [...events];
   const item = configuredItem(id);
   if (item?.type === 'event-query') analysis.eventResultRuns[id] = {
@@ -265,6 +270,8 @@ export function setEventResults(id: string, events: readonly GeometryEvent[], co
     query: JSON.parse(JSON.stringify(resolveViewerEventQuery(item, queryContext()))),
     contextFrame: analysis.reference.frame ?? 'J2000', complete,
     ...(complete ? { searched: completeness(faults) } : {}),
+    // Replaced with every run, so a rerun never keeps another run's explanation.
+    hint: hint ?? null,
   };
   emit('events', {});
 }

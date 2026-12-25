@@ -46,6 +46,7 @@ export function eventPageMetadata(page: ScriptEventResultPage, publicText: (s: s
       ...(e.temporality === 'instant' ? { et: e.et, utc: etToDate(e.et).toISOString() } : { start: e.start, end: e.end, startUtc: etToDate(e.start).toISOString(), endUtc: etToDate(e.end).toISOString() }),
       bodies: Object.fromEntries(EVENT_ROLES.flatMap(role => e.bodies[role] ? [[role, e.bodies[role]]] : [])),
       ...(e.trajectoryAnalysis ? { trajectoryAnalysis: agentMetadata({ publicValue: value => publicText(value) === value }).trajectoryExtremum(e.trajectoryAnalysis) } : {}),
+      ...(e.trajectoryInterval ? { trajectoryInterval: agentMetadata({ publicValue: value => publicText(value) === value }).trajectoryHeightInterval(e.trajectoryInterval) } : {}),
       metrics: (e.metrics ?? []).filter(m => ['range', 'altitude', 'duration', 'radialHeightAboveReferenceSphere', 'heightAboveReferenceEllipsoid', 'heightAbovePhysicalTerrain'].includes(m.key) && ['km', 's'].includes(m.unit ?? '') && Number.isFinite(m.value))
         .map(m => ({ key: m.key, value: m.value, unit: m.unit })),
       // A range minimum is not by itself a flyby: say which criterion applies and whether this one meets it.

@@ -445,9 +445,11 @@ exactly over its own closed coverage.
 
 ## The kinds that ship
 
-Five SPICE kinds ship. Closest approach and distance/range use `gfdist` with
-`observer`/`target`; eclipse/occultation uses `gfoclt` with
-`observer`/`front`/`back`; angular separation uses `gfsep` and phase angle `gfpa`:
+Five SPICE kinds ship, plus a trajectory-analysis kind. Closest approach and
+distance/range use `gfdist` with `observer`/`target`; eclipse/occultation uses
+`gfoclt` with `observer`/`front`/`back`; angular separation uses `gfsep` and
+phase angle `gfpa`; altitude / terrain clearance uses the shared
+trajectory-analysis service (catalog states, SPICE and physical terrain), not GF:
 
 | Kind | Yields | Params |
 | --- | --- | --- |
@@ -456,6 +458,7 @@ Five SPICE kinds ship. Closest approach and distance/range use `gfdist` with
 | `occultation` | Classified partial, full, and annular intervals from `GFOCLT`; using the Sun as `back` gives eclipse/shadow windows. | `state` (all classified states, or one state). |
 | `angular-separation` | Intervals for `<`/`>`, instants for `=` and for the `LOCMIN`/`LOCMAX`/`ABSMIN`/`ABSMAX` extrema. Vertex at the observer, between `target` and `secondary`, point shapes, the search's correction on both directions. | `relation`, `angleDeg` (threshold relations only). |
 | `phase-angle` | The same shapes of result. Vertex at the target: `illuminator` (default Sun) → `target` → `observer`. | `relation`, `angleDeg`. |
+| `trajectory-extremum` | Instants for highest/lowest and every local peak/valley; intervals for above/below a height, with exact touches as instants. Sampled and locally refined, not certified. | `metric` (radial sphere, ellipsoid or physical terrain clearance), `extremum` (Highest, Lowest, All local peaks, All local valleys, Above…, Below…), `thresholdKm` (above/below), `candidateThresholdKm` (optional peak/valley filter), scope. |
 
 A closest approach carries its altitude above the target's surface, when SPICE
 knows the target's shape, ahead of the centre-to-centre range; the max-range
@@ -465,6 +468,27 @@ on the threshold by construction, so the interesting number is how close it got
 (or how far it went), found with one nested extremum search. All three distance
 metrics need the provider's `range`; without it the events still list.
 
+Altitude events mirror those two semantics with height instead of range. *All
+local peaks above 200 m* is every local maximum higher than 200 m, one instant
+each; *Above 200 m* is every continuous span with height strictly greater than
+200 m, carrying its duration and its own peak. A span's endpoints are the last
+epochs at which the condition was verified (each boundary says whether it is a
+bisected crossing, the search-window edge, a data gap or a numerical limit), so
+a span never includes unverified time and is never bridged across missing state
+or terrain: a gap splits it and marks both pieces partial. Reaching the
+threshold exactly without crossing it is an instant, not a zero-length span.
+A run of samples exactly at the threshold (a vehicle parked at that height) is
+a plateau, neither a span nor a series of touches. A span the work budget
+sampled more coarsely than requested, or whose refinement it stopped, is
+partial too (`partialReasons: ['undersampled']`); other spans in the same
+search keep their own verified status, and the response's `searches` list
+says which searched intervals were complete, however many events each found.
+Typed callers set `find` (`best`, `local`, `above`, `below`) and `thresholdKm`
+on `TrajectoryExtremaQuery`; spans come back in the response's `intervals`.
+In a streamed catalog the same solver reads vehicle states and body-fixed
+orientations in the analysis worker from the manifest's working sets, chunk by
+chunk, as surface-site analysis does, so results do not depend on what
+playback has resident; a state the furnished kernels cannot give is a gap.
 An angular window carries its threshold, its duration and the extreme angle
 inside it; an angular instant carries the angle at that moment. Angles are
 measured through the provider's optional `angle`: separation from two

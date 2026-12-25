@@ -150,6 +150,8 @@ export type EventTemporality = 'instant' | 'interval';
 
 interface GeometryEventBase {
   trajectoryAnalysis?: TrajectoryExtremum;
+  /** Height threshold span or equality touch from the same trajectory analysis. */
+  trajectoryInterval?: import('@cosmolabe/interop').TrajectoryHeightInterval;
   /** Unique within one search result. Not an identity across searches. */
   id: string;
   /** The query that produced this event. */

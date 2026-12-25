@@ -89,6 +89,7 @@ import {
   analysisContext,
   eventKernelRevision,
   configuredItem,
+  currentEventResultRun,
   createConfiguredEventQuery,
   moveConfiguredEventQuery,
   removeConfiguredItem,
@@ -609,7 +610,8 @@ function selectedActivityId(): string | null {
 // Read the selected identity before applying validity guards: a stale source
 // must clear that identity, rather than hiding it from the cleanup handler.
 function selectedNumericalResult() {
-  return ef.selectedQueryId ? analysis.eventResults[ef.selectedQueryId]?.find(event => event.id === ef.selectedId)?.trajectoryAnalysis : undefined;
+  const event = ef.selectedQueryId ? analysis.eventResults[ef.selectedQueryId]?.find(event => event.id === ef.selectedId) : undefined;
+  return event?.trajectoryAnalysis ?? event?.trajectoryInterval;
 }
 
 // An activity whose record went (its source was replaced or removed) is no
@@ -1169,10 +1171,14 @@ function openQuery(id: string) {
   const form=configuredQueryForm(kind,item);
   ef.form = form;
   ef.configuredId = id;
-  ef.events = [...(analysis.eventResults[id] ?? [])];
-  ef.searched = ef.searchOutcomes[id] ? ef.searchOutcomes[id].status === 'complete' : Object.prototype.hasOwnProperty.call(analysis.eventResults, id);
+  // Rows, their explanation and their unsearched stretches (eventResultCompleteness)
+  // all come from one validated run: a stale run (changed sources, scene or query)
+  // restores none of them, so old rows never show without the warnings that qualified them.
+  const run = currentEventResultRun(id);
+  ef.events = run ? [...(analysis.eventResults[id] ?? [])] : [];
+  ef.searched = !!run && (ef.searchOutcomes[id] ? ef.searchOutcomes[id].status === 'complete' : true);
   ef.fault = null;
-  ef.hint = null;
+  ef.hint = run?.hint ?? null;
   // Opening a search to edit leaves the selection alone: it may belong to
   // any query, and stays until it is cleared or replaced.
   // Old saved items have no provenance. Treat them as automatic: every
@@ -1420,15 +1426,17 @@ export async function runSearch() {
     if (token !== inFlight || running.cancelled) return;
 
     if (result.ok) {
-      if (currentKind().engine === 'trajectory-analysis') ef.sort = 'metric';
+      // Highest/lowest ranks by value; peaks, valleys and spans read in time order.
+      if (currentKind().engine === 'trajectory-analysis') ef.sort = query.params?.extremum === 'maximum' || query.params?.extremum === 'minimum' ? 'metric' : 'time';
       ef.events = result.events;
-      // Unsearched stretches stay with the results (not in the transient
-      // hint), so the list still says it is incomplete after switching away.
-      setEventResults(item.id, result.events, true, result.faults);
-      ef.fault = null;
       // Only an empty result's explanation is shown; a kind's standing caveats are under its help,
       // and unsearched stretches show as Incomplete.
-      ef.hint = result.events.length === 0 && !result.faults?.length ? result.hint ?? null : null;
+      const hint = result.events.length === 0 && !result.faults?.length ? result.hint ?? null : null;
+      // Unsearched stretches and the explanation stay with the results (not in transient
+      // panel state), so the list still says it is incomplete after switching away.
+      setEventResults(item.id, result.events, true, result.faults, hint);
+      ef.fault = null;
+      ef.hint = hint;
     } else {
       ef.events = [];
       setEventResults(item.id, [], false);
@@ -1488,8 +1496,10 @@ export function cancelSearch() {
  * exist yet.
  */
 export function selectEvent(event: GeometryEvent, anchor: 'start' | 'end' | 'middle' | number = 'start', options: { frame?: boolean } = {}) {
-  if (event.trajectoryAnalysis && !analysisResultGuards.get(`${event.queryId}/${event.id}`)?.()) return false;
-  if (event.trajectoryAnalysis) setPlaying(false);
+  // Height extrema and height spans share the same stale-source guards.
+  const measured = event.trajectoryAnalysis ?? event.trajectoryInterval;
+  if (measured && !analysisResultGuards.get(`${event.queryId}/${event.id}`)?.()) return false;
+  if (measured) setPlaying(false);
   // Overview marks and shared inspectors use the same operations as scripts.
   // Stale activity projections never seek a fallback epoch.
   if (event.kind === 'mission-activity') {
@@ -1511,7 +1521,7 @@ export function selectEvent(event: GeometryEvent, anchor: 'start' | 'end' | 'mid
     selectBody,
     highlightBodies,
   });
-  const framed = event.trajectoryAnalysis && options.frame !== false ? frameBody(event.trajectoryAnalysis.object) : true;
+  const framed = measured && options.frame !== false ? frameBody(measured.object) : true;
   syncEventResultsInScene();
   syncOccultationGeometryAtTime();
   return framed;
@@ -1531,7 +1541,7 @@ export function seekToMetric(event: GeometryEvent, metric: EventMetric) {
 
 /** Shared inspection path; never seeks or moves the camera. */
 export function selectEventForInspection(event: GeometryEvent) {
-  if (event.trajectoryAnalysis && !analysisResultGuards.get(`${event.queryId}/${event.id}`)?.()) return;
+  if ((event.trajectoryAnalysis ?? event.trajectoryInterval) && !analysisResultGuards.get(`${event.queryId}/${event.id}`)?.()) return;
   setSelection(event);
   highlightBodies(event.kind === 'mission-activity' && !event.bodies.target ? [] : focusForEvent(event).bodies);
   syncEventResultsInScene();
