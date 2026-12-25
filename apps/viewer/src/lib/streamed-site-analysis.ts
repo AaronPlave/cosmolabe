@@ -86,7 +86,10 @@ export function streamedSiteSource(
    */
   attitude: AttitudeScope | Promise<AttitudeScope | { unsupported: string }> = false,
 ): { source: SiteSampleSource; cancel(): void; readonly cancelled: boolean; readonly chunks: number } {
-  const chunks = plan.chunks(window);
+  // A stretch no split brings under budget stays one chunk, refused with the
+  // budget's reason when it is read (overBudget); the rest is still read.
+  const planned = (a: AttitudeScope) => plan.chunks(window, a, undefined, 0, false);
+  const chunks = planned(false);
   let rotationChunks = chunks;
   let rotationAttitude: AttitudeScope = false;
   let resolved: Promise<void> | null = null;
@@ -94,7 +97,7 @@ export function streamedSiteSource(
     const a = await attitude;
     if (typeof a === 'object' && 'unsupported' in a) throw new Error(a.unsupported);
     rotationAttitude = a;
-    if (a) rotationChunks = plan.chunks(window, a);
+    if (a) rotationChunks = planned(a);
   })();
   let cancelled = false;
   let active: GeometrySearch | null = null;

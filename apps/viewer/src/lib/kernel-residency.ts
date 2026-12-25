@@ -84,16 +84,41 @@ export interface ManifestKernel {
   /** Merged ET coverage over every body/structure in the file. */
   readonly coverage?: readonly (readonly [number, number])[];
   /**
-   * CK structures the file carries, with their segments' reference frame codes
-   * and their own interpolation-interval coverage when recorded.
+   * SPK: (body, center, frame) chains the file carries, with their merged ET
+   * windows. A set, not an order. What a search's frame closure walks (#361);
+   * a chain without its center, frame or windows, or a manifest without
+   * chains, cannot prove a search position-only.
    */
-  readonly ck?: readonly { readonly id: number; readonly refs?: readonly number[]; readonly windows?: readonly (readonly [number, number])[] }[];
-  /** SPK (body, center, frame) chains the file carries, with each chain's coverage when recorded. */
-  readonly spk?: readonly { readonly body: number; readonly center?: number; readonly windows?: readonly (readonly [number, number])[] }[];
+  readonly spk?: readonly ManifestSpkChain[];
+  /**
+   * CK structures the file carries, with their segments' reference frame codes
+   * (`refs`; `references` in manifests from this branch's first builds) and
+   * their own interpolation-interval coverage when recorded.
+   */
+  readonly ck?: readonly ManifestCkStructure[];
   /** CK structures the file carries (`ckobj`), where the manifest records them. */
   readonly structures?: readonly number[];
   /** SPK bodies the file has segments for (`spkobj`), where the manifest records them. */
   readonly bodies?: readonly number[];
+}
+
+export interface ManifestSpkChain {
+  readonly body: number;
+  readonly center?: number;
+  readonly frame?: number;
+  readonly types?: readonly number[];
+  readonly windows?: readonly (readonly [number, number])[];
+}
+
+export interface ManifestCkStructure {
+  readonly id: number;
+  /** Spacecraft clock the coverage was converted through. */
+  readonly clock?: number;
+  readonly windows?: readonly (readonly [number, number])[];
+  /** Base frames of its segments. */
+  readonly refs?: readonly number[];
+  /** The same, under the name this branch's first builds wrote. */
+  readonly references?: readonly number[];
 }
 
 export interface KernelManifest {
@@ -126,16 +151,57 @@ export function parseKernelManifest(json: unknown): KernelManifest {
     }
     if (k.residency === 'temporal') {
       if (!k.coverage?.length) throw new Error(`kernel manifest: temporal kernel ${k.name} has no coverage`);
-      let prev = -Infinity;
-      for (const [s, e] of k.coverage) {
-        if (!(Number.isFinite(s) && Number.isFinite(e) && s <= e && s >= prev)) {
-          throw new Error(`kernel manifest: ${k.name} coverage windows must be finite, ordered and non-overlapping`);
-        }
-        prev = e;
-      }
+      checkWindows(k.name, 'coverage', k.coverage);
     }
+    checkDependencyFacts(k);
   });
   return m as KernelManifest;
+}
+
+function checkWindows(name: string, field: string, windows: unknown): void {
+  if (!Array.isArray(windows)) throw new Error(`kernel manifest: ${name} ${field} must be an array of windows`);
+  let prev = -Infinity;
+  for (const w of windows) {
+    const [s, e] = Array.isArray(w) ? w : [NaN, NaN];
+    if (!(Number.isFinite(s) && Number.isFinite(e) && s <= e && s >= prev)) {
+      throw new Error(`kernel manifest: ${name} ${field} windows must be finite, ordered and non-overlapping`);
+    }
+    prev = e;
+  }
+}
+
+const isId = (v: unknown): v is number => Number.isInteger(v);
+const isIdList = (v: unknown): boolean => Array.isArray(v) && v.every(isId);
+
+/**
+ * The frame-closure facts (#361), when present, must be well formed: a
+ * malformed fact would decide which attitude kernels a search loads. Absence
+ * is allowed and means "unknown" to the closure, never "nothing needed".
+ */
+function checkDependencyFacts(k: ManifestKernel): void {
+  if (k.spk !== undefined) {
+    if (!Array.isArray(k.spk)) throw new Error(`kernel manifest: ${k.name} spk must be an array`);
+    for (const c of k.spk) {
+      // Center, frame and windows are optional; a chain without them is
+      // unknown to the closure, never "nothing needed".
+      if (!isId(c?.body) || (c.center !== undefined && !isId(c.center)) || (c.frame !== undefined && !isId(c.frame))) {
+        throw new Error(`kernel manifest: ${k.name} spk chains need integer body, center and frame`);
+      }
+      if (c.windows !== undefined) checkWindows(k.name, `spk ${c.body}`, c.windows);
+    }
+  }
+  if (k.ck !== undefined) {
+    if (!Array.isArray(k.ck)) throw new Error(`kernel manifest: ${k.name} ck must be an array`);
+    for (const c of k.ck) {
+      if (!isId(c?.id)) throw new Error(`kernel manifest: ${k.name} ck structures need an integer id`);
+      for (const [field, refs] of [['refs', c.refs], ['references', c.references]] as const) {
+        if (refs !== undefined && !isIdList(refs)) throw new Error(`kernel manifest: ${k.name} ck ${c.id} ${field} must be frame ids`);
+      }
+      if (c.windows !== undefined) checkWindows(k.name, `ck ${c.id}`, c.windows);
+    }
+  }
+  if (k.structures !== undefined && !isIdList(k.structures)) throw new Error(`kernel manifest: ${k.name} structures must be ids`);
+  if (k.bodies !== undefined && !isIdList(k.bodies)) throw new Error(`kernel manifest: ${k.name} bodies must be ids`);
 }
 
 /** How the working set is sized. All spans are TDB seconds; budgets decoded bytes. */

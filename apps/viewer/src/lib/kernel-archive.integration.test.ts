@@ -152,16 +152,24 @@ describe('the full Cassini mission manifest as the archive', () => {
   const manifest = parseKernelManifest(JSON.parse(readFileSync(file('apps/viewer/test-catalogs/cassini-mission.prepared.kernels.json'), 'utf8')));
   const archive = residencyArchive(manifest, () => 'absent');
 
-  it('indexes the bus CKs completely, and the SPKs only as candidates because de440s.bsp names no bodies', () => {
+  it('indexes the bus CKs and the SPKs completely: every file records what it holds', () => {
     const bus = archive.ckIndex(-82000)!;
     expect(bus.complete).toBe(true);
     expect(bus.coverage.length).toBeGreaterThan(0);
     const spk = archive.spkIndex(-82)!;
-    // A baseline planetary SPK with no body list could hold any body: no SPK index proves a gap.
-    expect(spk.complete).toBe(false);
-    expect(archive.spkIndex(699)?.complete ?? false).toBe(false);
+    expect(spk.complete).toBe(true);
+    expect(spk.coverage.length).toBeGreaterThan(0);
+    expect(archive.spkIndex(699)?.complete).toBe(true);
     // Nothing the manifest does not index is offered: the loaded pool decides there.
     expect(archive.ckIndex(-82360)).toBeUndefined();
+  });
+
+  it('offers the SPKs only as candidates where de440s.bsp names no bodies, as in manifests before #361', () => {
+    const kernels = manifest.kernels.map((k) => (k.name === 'de440s.bsp' ? { ...k, spk: undefined, bodies: undefined } : k));
+    const older = residencyArchive({ ...manifest, kernels }, () => 'absent');
+    // A baseline planetary SPK with no body list could hold any body: no SPK index proves a gap.
+    expect(older.spkIndex(-82)!.complete).toBe(false);
+    expect(older.spkIndex(699)?.complete ?? false).toBe(false);
   });
 
   it('classifies real mission epochs before a byte is fetched: not loaded where the archive has pointing, a gap outside it', async () => {
