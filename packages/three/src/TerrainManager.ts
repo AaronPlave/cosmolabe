@@ -920,12 +920,12 @@ export class TerrainManager {
 
   get hasAcquiredImagery(): boolean {
     return this.config.illumination === 'baked' || (this.cubeImagery?.hasAcquiredImagery
-      ?? this.layers.some(l => l.visible && l.opacity > 0 && l.illumination === 'baked'));
+      ?? this.layers.some(l => this.layerShown(l) && l.opacity > 0 && l.illumination === 'baked'));
   }
 
   /** What the body's imagery is lit as: the shared provenance, or `mixed` when layers differ (#204). */
   get surfaceIllumination(): SurfaceIlluminationSummary {
-    const layers = this.cubeImagery ? this.cubeImagery.imageryLayers : this.layers;
+    const layers = this.cubeImagery ? this.cubeImagery.imageryLayers : this.layers.filter(l => this.layerShown(l));
     const visible = layers.filter(l => l.visible && l.opacity > 0);
     return visible.length > 0
       ? combineImageryIllumination(visible.map(l => l.illumination))
@@ -2526,6 +2526,7 @@ export class TerrainManager {
     if (!layer?.runtime) return false;
     this.cubeImagery?.removeLayer(id);
     this.detachOverlay(id);
+    this.textureLimitedLayers.delete(id); // no longer waiting for room
     this.layers.splice(this.layers.indexOf(layer), 1);
     this.syncOverlayOrder();
     this.layerConfigs.delete(id);
@@ -2552,7 +2553,13 @@ export class TerrainManager {
   }
 
   get hasImageryLayers(): boolean { return this.layers.length > 0; }
-  get hasVisibleImageryLayers(): boolean { return this.layers.some(layer => layer.visible && layer.opacity > 0); }
+  get hasVisibleImageryLayers(): boolean { return this.layers.some(layer => this.layerShown(layer) && layer.opacity > 0); }
+
+  /**
+   * A layer is drawn: asked for (`visible`, the viewer's choice, kept in snapshots) and not waiting for texture units
+   * (#428), when the budget has switched it off until there is room.
+   */
+  private layerShown(layer: ImageryLayerInfo): boolean { return layer.visible && !this.textureLimitedLayers.has(layer.id); }
 
   /** The imagery stack, bottom → top, with each layer's current load health. */
   get imageryLayers(): ImageryLayerInfo[] {
@@ -2625,9 +2632,9 @@ export class TerrainManager {
       return changed;
     }
     const layer = this.layer(id);
-    // Turned off by hand: the viewer's choice now, so it is no longer waiting for room (`restoreOverlays`).
-    const waiting = !visible && this.textureLimitedLayers.delete(id);
-    if (!layer || !layer.optional || !this.overlayPlugin || layer.visible === visible) return waiting;
+    // Turned off by the viewer: no longer waiting for room (`restoreOverlays`). Turned on while waiting: still waiting.
+    if (!visible) this.textureLimitedLayers.delete(id);
+    if (!layer || !layer.optional || !this.overlayPlugin || layer.visible === visible) return false;
     layer.visible = visible;
     this.refreshIllumination();
     if (visible) {
@@ -3200,9 +3207,8 @@ export class TerrainManager {
     if (!layer?.visible || (this.globeBasemap && layer.opacity === 0)
       || this.overlayGeneration.get(id) !== generation || this.activeOverlays.has(id)) return;
     if (this.activeOverlays.size >= this.overlayCapacity) {
-      this.warnOnce('imagery-layer-limit', `[Cosmolabe:Imagery] At most ${this.overlayCapacity} imagery layers can be shown at once here; "${layer.name}" stays off.`);
-      layer.visible = false;
-      this.textureLimitedLayers.add(id);
+      this.warnOnce('imagery-layer-limit', `[Cosmolabe:Imagery] At most ${this.overlayCapacity} imagery layers can be shown at once here; "${layer.name}" waits for room.`);
+      this.textureLimitedLayers.add(id); // still asked for: it comes back when there is room (`restoreOverlays`)
       return;
     }
     this.textureLimitedLayers.delete(id);
@@ -3358,24 +3364,24 @@ export class TerrainManager {
   }
 
   /**
-   * Overlays switched off because the device's texture units ran out (#428), until there is room again
-   * (`restoreOverlays`) or the layer is shown by hand.
+   * Overlays still asked for (`visible`) but not drawn because the device's texture units ran out (#428), until there is
+   * room again (`restoreOverlays`) or the viewer turns the layer off.
    */
   private readonly textureLimitedLayers = new Set<string>();
 
   /**
-   * Show again, bottom layer first, overlays the budget switched off, once units are free (shadows turned off, a richer
-   * tile gone): their switching off was the budget's choice, not the viewer's. Layers already on their way back count.
+   * Draw again, bottom layer first, overlays waiting for room, once units are free (shadows turned off, a richer tile
+   * gone). Layers already on their way back (asked for, not drawn, not waiting, not failed) count against the room.
    */
   private restoreOverlays(): void {
     if (!this.textureLimitedLayers.size || !this.overlayPlugin) return;
     const pending = this.layers.filter(l => l.optional && l.visible && !this.activeOverlays.has(l.id)
-      && !this.setupFailed.has(l.id) && !(this.globeBasemap && l.opacity === 0)).length;
+      && !this.textureLimitedLayers.has(l.id) && !this.setupFailed.has(l.id) && !(this.globeBasemap && l.opacity === 0)).length;
     const room = this.overlayCapacity - this.activeOverlays.size - pending;
     if (room <= 0) return;
     for (const layer of this.layers.filter(l => this.textureLimitedLayers.has(l.id)).slice(0, room)) {
-      this.textureLimitedLayers.delete(layer.id); // put back if it still finds no room (`attachOverlay`)
-      this.setImageryLayerVisible(layer.id, true);
+      this.textureLimitedLayers.delete(layer.id); // back to waiting if it still finds no room (`attachOverlay`)
+      void this.prepareOverlay(layer.id).then(prepared => this.attachOverlay(prepared));
     }
   }
 
@@ -3384,9 +3390,8 @@ export class TerrainManager {
     const over = [...this.activeOverlays.keys()].slice(this.overlayCapacity);
     for (const id of over) {
       const layer = this.layer(id);
-      this.warnOnce('imagery-layer-limit', `[Cosmolabe:Imagery] At most ${this.overlayCapacity} imagery layers can be shown at once here; "${layer?.name ?? id}" was turned off.`);
-      if (layer) layer.visible = false;
-      this.textureLimitedLayers.add(id);
+      this.warnOnce('imagery-layer-limit', `[Cosmolabe:Imagery] At most ${this.overlayCapacity} imagery layers can be shown at once here; "${layer?.name ?? id}" waits for room.`);
+      this.textureLimitedLayers.add(id); // still asked for (`visible` stays): drawn again when there is room
       this.overlayGeneration.set(id, (this.overlayGeneration.get(id) ?? 0) + 1);
       this.detachOverlay(id);
     }

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { TerrainManager } from '../TerrainManager.js';
 import { SOLAR_SHADOW_SAMPLERS } from '../SolarShadowClipmap.js';
 import { makeAerialPerspectiveUniforms } from '../AerialPerspective.js';
@@ -239,36 +239,48 @@ describe('TerrainManager texture budget (#428)', () => {
     expect([roomy.solarShadowMode, roomy.solarShadowLimit]).toEqual(['medium', null]);
   });
 
-  it('shows overlays the budget switched off again once there is room, unless turned off by hand', () => {
+  it('keeps a layer waiting for room asked for, draws it again once there is room, and stops when it is turned off', async () => {
     // 13 units: base 3 and shadows 3 leave 7 overlays; with shadows off, 10.
     const tm = terrain(13);
-    const internals = tm as unknown as Internals & { activeOverlays: Map<string, object>; layers: { id: string; name: string; optional: boolean; visible: boolean; opacity: number; role: string }[];
-      overlayPlugin: object | null; textureLimitedLayers: Set<string> };
+    type Layer = { id: string; name: string; optional: boolean; visible: boolean; opacity: number; role: string; runtime?: object };
+    const internals = tm as unknown as Internals & { activeOverlays: Map<string, object>; layers: Layer[]; overlayPlugin: object | null;
+      overlayGeneration: Map<string, number>; prepareOverlay(id: string): Promise<unknown>; removeRuntimeImagery(id: string): boolean };
     const ids = Array.from({ length: 9 }, (_, i) => `l${i}`);
     internals.layers.push(...ids.map(id => ({ id, name: id, optional: true, visible: true, opacity: 1, role: 'overlay' })));
     for (const id of ids) internals.activeOverlays.set(id, {});
-    internals.overlayPlugin = { deleteOverlay() {}, addOverlay() {} };
+    const added: string[] = [];
+    internals.overlayPlugin = { deleteOverlay() {}, addOverlay() {}, setOverlayOrder() {} };
+    // Setting an overlay up fetches its capabilities; stand in for that with a ready overlay.
+    internals.prepareOverlay = async (id: string) => {
+      const generation = (internals.overlayGeneration.get(id) ?? 0) + 1;
+      internals.overlayGeneration.set(id, generation);
+      added.push(id);
+      return { id, overlay: {}, generation };
+    };
+    const info = (id: string) => tm.imageryLayers.find(l => l.id === id)!;
+    const settle = () => new Promise(resolve => setTimeout(resolve, 0));
     internals.reconcileTextureBudget();
-    expect([...internals.textureLimitedLayers]).toEqual(['l7', 'l8']);
-    // Showing a layer attaches its overlay once it is set up; stand in for that.
-    const show = vi.spyOn(tm, 'setImageryLayerVisible').mockImplementation((id, visible) => {
-      const layer = internals.layers.find(l => l.id === id)!;
-      layer.visible = visible;
-      if (visible) internals.activeOverlays.set(id, {});
-      return true;
-    });
+    // Still asked for (checked, kept in snapshots), but not drawn, and marked.
+    expect(['l7', 'l8'].map(id => [info(id).visible, info(id).limitedBy, internals.activeOverlays.has(id)])).toEqual([[true, 'texture-units', false], [true, 'texture-units', false]]);
+    expect(tm.setImageryLayerVisible('l7', true)).toBe(false); // already asked for: still waiting
+    expect(info('l7').limitedBy).toBe('texture-units');
     tm.applySolarShadowMode('off');
-    expect(show.mock.calls).toEqual([['l7', true], ['l8', true]]);
-    expect([internals.activeOverlays.size, internals.textureLimitedLayers.size]).toEqual([9, 0]);
-    // Shadows back: two give way again. One is then turned off by hand, and stays off when room comes back.
-    show.mockRestore();
+    await settle();
+    expect(added).toEqual(['l7', 'l8']);
+    expect([internals.activeOverlays.size, info('l7').limitedBy, info('l8').limitedBy]).toEqual([9, null, null]);
+    // Shadows back: two wait again. Unchecking one (the checkbox sends false) stops its wait; it stays off with room.
     tm.applySolarShadowMode(null);
-    expect([...internals.textureLimitedLayers]).toEqual(['l7', 'l8']);
-    tm.setImageryLayerVisible('l8', false);
-    expect([...internals.textureLimitedLayers]).toEqual(['l7']);
-    const again = vi.spyOn(tm, 'setImageryLayerVisible').mockReturnValue(true);
+    expect([info('l7').limitedBy, info('l8').limitedBy]).toEqual(['texture-units', 'texture-units']);
+    expect(tm.setImageryLayerVisible('l8', false)).toBe(true);
+    expect([info('l8').visible, info('l8').limitedBy]).toEqual([false, null]);
+    // A removed layer stops waiting too.
+    internals.layers.find(l => l.id === 'l7')!.runtime = {};
+    expect(internals.removeRuntimeImagery('l7')).toBe(true);
+    added.length = 0;
     tm.applySolarShadowMode('off');
-    expect(again.mock.calls).toEqual([['l7', true]]);
+    await settle();
+    expect(added).toEqual([]);
+    expect(tm.imageryLayers.some(l => l.limitedBy)).toBe(false);
   });
 
   it('reports a base program over the device, gives overlays no room and keeps the static map', () => {

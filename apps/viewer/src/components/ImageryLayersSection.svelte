@@ -20,6 +20,7 @@
   import { classifyImageryCoverage } from '@cosmolabe/three';
   import ImagerySourceDetails, { formatBounds } from './ImagerySourceDetails.svelte';
   import { openImagery } from '../lib/geographic-layers.svelte';
+  import { imageryToggle } from '../lib/imagery-visibility';
   import * as Select from '$lib/components/ui/select/index.js';
   import * as Dialog from '$lib/components/ui/dialog/index.js';
   import { vs, getRenderer, flyToRegion, sceneId } from '../lib/viewer-state.svelte';
@@ -125,9 +126,19 @@
   let topFirst = $derived(surface ? [...surface.layers].reverse().filter(layer =>
     !surface?.basemaps?.choices.some(choice => choice.id === layer.id)) : []);
   let enabledCount = $derived(surface ? surface.layers.filter(l => l.visible).length : 0);
-  let activeCount = $derived(surface?.layers.filter(l => !l.optional || (l.visible && l.opacity > 0)).length ?? 0);
+  let activeCount = $derived(surface?.layers.filter(l => !l.optional || (shown(l) && l.opacity > 0)).length ?? 0);
   let full = $derived(surface?.activeLimit != null && activeCount >= surface.activeLimit);
   $effect(() => { void context; void full; limitNotice = null; });
+
+  /** Asked for but waiting for texture units (#428): the layer stays checked, drawn once there is room. */
+  function waiting(layer: ImageryLayerInfo): boolean { return imageryToggle(layer).waiting; }
+  /** Drawn: asked for and not waiting for room. */
+  function shown(layer: ImageryLayerInfo): boolean { return imageryToggle(layer).shown; }
+  /** A waiting layer's checkbox reads as neither on nor off; unchecking it stops the wait. */
+  function indeterminate(input: HTMLInputElement, on: boolean) {
+    input.indeterminate = on;
+    return { update(next: boolean) { input.indeterminate = next; } };
+  }
 
   function bodyMesh() {
     return surface ? getRenderer()?.getBodyMesh(surface.body) ?? null : null;
@@ -188,9 +199,9 @@
 
   /** Why an enabled layer is not showing, or showing worse than it can; null when it is fine. */
   function badge(layer: ImageryLayerInfo, s: Surface): Badge | null {
-    // Switched off for want of texture units (#428): said on the layer, though it is no longer enabled.
-    if (layer.limitedBy === 'texture-units' && !layer.visible) {
-      return { text: 'No room', tone: 'warn', title: 'This device has no texture units left for another imagery layer on this terrain. Hide another layer, or turn terrain shadows off, to show it.' };
+    // Waiting for texture units (#428): still checked, drawn by itself once there is room.
+    if (waiting(layer)) {
+      return { text: 'No room', tone: 'warn', title: 'This device has no texture units left for another imagery layer on this terrain. It shows once there is room: hide another layer or turn terrain shadows off. Uncheck it to stop waiting.' };
     }
     if (!layer.visible || layer.opacity === 0) return null;
     const t = layer.temporal;
@@ -324,7 +335,7 @@
           {@const bounds = classifyImageryCoverage(layer.bounds)?.localized ? layer.bounds : null}
           <li
             class="layer"
-            class:off={!layer.visible}
+            class:off={!shown(layer)}
             onmouseenter={() => layer.bounds && highlight(layer)}
             onmouseleave={() => highlight(null)}
             ondragover={(event) => {
@@ -336,8 +347,8 @@
           >
             <div class="flex items-center gap-1">
               {#if layer.optional}
-                <input type="checkbox" class="layer-toggle" checked={layer.visible}
-                  aria-label="Show {layer.name}" onchange={(event) => setVisible(layer, event.currentTarget)} />
+                <input type="checkbox" class="layer-toggle" checked={layer.visible} use:indeterminate={waiting(layer)}
+                  aria-label="Show {layer.name}{waiting(layer) ? ' (waiting for room)' : ''}" onchange={(event) => setVisible(layer, event.currentTarget)} />
               {:else}
                 <span class="layer-lock" title="Base layer, always shown" aria-label="Base layer, always shown" role="img">
                   <Lock size={11} />
@@ -401,7 +412,7 @@
                 {#if layer.optional && !basemap}
                   <label for="imagery-layer-visible">Visible</label>
                   <input id="imagery-layer-visible" type="checkbox" class="size-4 justify-self-end" checked={layer.visible}
-                    onchange={(event) => setVisible(layer, event.currentTarget)} />
+                    use:indeterminate={waiting(layer)} onchange={(event) => setVisible(layer, event.currentTarget)} />
                 {/if}
                 {#if layer.interpolation}
                   <span>Pixel interpolation</span>
