@@ -46,6 +46,7 @@
     "test:night-imagery": "node scripts/test-night-imagery.mjs",
     "test:sky-irradiance:webgl": "node scripts/test-sky-irradiance-webgl.mjs",
     "test:terrain-shadow:webgl": "node scripts/test-terrain-solar-shadow-webgl.mjs",
+    "test:atmosphere-atlas:webgl": "node scripts/test-atmosphere-lut-atlas-webgl.mjs",
     "test:image-projection:webgl": "node scripts/test-image-projection-webgl.mjs",
     "test:observation-image:viewer": "node scripts/test-observation-image-viewer.mjs",
     "test:observation-image:terrain": "node scripts/test-observation-image-terrain.mjs",

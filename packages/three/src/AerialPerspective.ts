@@ -4,6 +4,7 @@ import { RING_VISIBILITY_GLSL, makeRingShadowUniforms, type RingShadowUniforms }
 import type { AtmosphereModel } from './AtmosphereModel.js';
 import { ATMOSPHERE_PROFILES_GLSL, makeAtmosphereProfileUniforms, type AtmosphereProfileUniforms } from './AtmosphereProfiles.js';
 import { SKY_IRRADIANCE_EVAL_GLSL } from './SkyIrradianceLUT.js';
+import type { AtmosphereLUTAtlasUniforms } from './AtmosphereLUTAtlas.js';
 import { SOLAR_DISPLAY_GLSL, solarIrradiance, SOLAR_REFERENCE_DISTANCE_KM, makeSolarDisplayUniforms } from './SolarRadiometry.js';
 
 // ---- Aerial perspective GLSL injection ----
@@ -32,7 +33,9 @@ uniform vec3  uAPSunWorldPos;
 uniform float uAPPlanetRadius;       // scene units
 uniform float uAPShellRadius;        // scene units
 uniform float uAPStrength;           // 0..1; 0 disables aerial perspective
+#ifndef COSMOLABE_ATM_ATLAS
 uniform sampler2D uAPSkyIrradianceLUT;
+#endif
 uniform bool uAPHasSkyIrradiance;
 uniform vec2 uAPLightingTerms;       // debug: (direct Sun, sky) incident weights; ambient and view transport stay
 ${ATMOSPHERE_PROFILES_GLSL}
@@ -101,7 +104,11 @@ vec3 computeSkyIrradiance(vec3 fragWorldPos, vec3 worldNormal) {
   vec3 n = normalize(worldNormal * mat3(uAPPlanetToWorld));
   vec3 local = vec3(dot(n, sunward), dot(n, up), 0.0);
   vec2 uv = vec2(dot(up, sun) * 0.5 + 0.5, sqrt(altitude));
+#ifdef COSMOLABE_ATM_ATLAS
+  return skyIrradianceSH(uAtmAtlas, uv, local) * uAPStrength * uAPLightingTerms.y;
+#else
   return skyIrradianceSH(uAPSkyIrradianceLUT, uv, local) * uAPStrength * uAPLightingTerms.y;
+#endif
 }
 `;
 
@@ -110,7 +117,9 @@ ${ATMOSPHERE_INCIDENT_LIGHT_GLSL}
 uniform vec3  uAPPlanetWorldPos;
 uniform float uAPMieK;               // Schlick phase parameter
 uniform vec3  uAPLightColor;
+#ifndef COSMOLABE_ATM_ATLAS
 uniform sampler2D uAPMultiScatterLUT; // shared with the parent AtmosphereMesh
+#endif
 ${ECLIPSE_VISIBILITY_GLSL}
 ${RING_VISIBILITY_GLSL}
 ${SOLAR_DISPLAY_GLSL}
@@ -185,7 +194,11 @@ AerialPerspectiveResult computeAerialPerspective(vec3 fragWorldPos) {
     // Multi-scatter contribution from the LUT — phase already baked into ψ.
     float altNormForLUT = altitude / max(1e-6, uAPShellRadius - uAPPlanetRadius);
     vec2 lutUV = vec2(cosLit * 0.5 + 0.5, altNormForLUT);
+#ifdef COSMOLABE_ATM_ATLAS
+    vec3 psi = texture2D(uAtmAtlas, atmAtlasUv(uAtmAtlasMultiScatter, lutUV)).rgb;
+#else
     vec3 psi = texture2D(uAPMultiScatterLUT, lutUV).rgb;
+#endif
     vec3 msContrib = T_view * psi * atmScatteringSum(density) * weight;
 
     // Visibility belongs to each atmospheric sample, not the surface fragment.
@@ -213,7 +226,7 @@ AerialPerspectiveResult computeAerialPerspective(vec3 fragWorldPos) {
 }
 `;
 
-export type AerialPerspectiveUniforms = AtmosphereProfileUniforms & ShadowUniforms & RingShadowUniforms & {
+export type AerialPerspectiveUniforms = AtmosphereProfileUniforms & ShadowUniforms & RingShadowUniforms & AtmosphereLUTAtlasUniforms & {
   uSolarExposure: { value: number };
   uAPCameraWorldPos:    { value: THREE.Vector3 };
   uAPSunWorldPos:       { value: THREE.Vector3 };
@@ -272,6 +285,13 @@ export function makeAerialPerspectiveUniforms(
     uAPSkyIrradianceLUT: { value: null },
     uAPHasSkyIrradiance: { value: false },
     uAPLightingTerms:   { value: new THREE.Vector2(1, 1) },
+    // The three tables packed in one texture (#428): set by AtmosphereLUTAtlas.bindUniforms,
+    // and while set, injections compile the variant that samples only the atlas.
+    uAtmAtlas:              { value: null },
+    uAtmAtlasSize:          { value: new THREE.Vector2() },
+    uAtmAtlasTransmittance: { value: new THREE.Vector4() },
+    uAtmAtlasMultiScatter:  { value: new THREE.Vector4() },
+    uAtmAtlasSkyIrradiance: { value: new THREE.Vector4() },
   };
 }
 
@@ -338,7 +358,8 @@ export function injectAerialPerspectiveIntoShader(
   // inscatter and view-transmittance. Order is determined by which onBeforeCompile
   // runs second (composed via the prevOBC pattern).
   // Every texture unit counts here: terrain with imagery and #205 shadows sits at the 16-unit limit.
-  shader.fragmentShader = (aerialPerspectiveCacheKey(uniforms) ? '' : '#define COSMOLABE_NO_RING_MAP\n')
+  shader.fragmentShader = (uniforms.uRingMap?.value ? '' : '#define COSMOLABE_NO_RING_MAP\n')
+    + atmosphereLUTAtlasDefine(uniforms)
     + (projectGlobe ? '#define AP_PROJECT_GLOBE\n' : '') + AERIAL_PERSPECTIVE_FRAG_PARS +
     shader.fragmentShader.replace(
       '#include <opaque_fragment>',
@@ -350,10 +371,32 @@ export function injectAerialPerspectiveIntoShader(
 
 /**
  * Program-cache suffix for an aerial-perspective injection: Three keys programs by
- * this, not by the injected source, and a ringless body compiles out the ring lookup.
+ * this, not by the injected source. A ringless body compiles out the ring lookup,
+ * and uniforms with the atmosphere atlas compile the one-sampler table lookups.
  */
 export function aerialPerspectiveCacheKey(uniforms: Record<string, { value: unknown }>): string {
-  return uniforms.uRingMap?.value ? '_ring' : '';
+  return (uniforms.uRingMap?.value ? '_ring' : '') + atmosphereLUTAtlasCacheKey(uniforms);
+}
+
+/**
+ * Program-cache suffix for the atmosphere tables alone: '_atlas' when the uniforms
+ * carry the atlas (#428). Materials given `injectAtmosphericLightingIntoShader`
+ * should include it in their cache key too.
+ */
+export function atmosphereLUTAtlasCacheKey(uniforms: Record<string, { value: unknown }>): string {
+  return uniforms.uAtmAtlas?.value ? '_atlas' : '';
+}
+
+function atmosphereLUTAtlasDefine(uniforms: Record<string, { value: unknown }>): string {
+  return uniforms.uAtmAtlas?.value ? '#define COSMOLABE_ATM_ATLAS\n' : '';
+}
+
+/**
+ * Fragment texture units an aerial-perspective injection samples: the atmosphere
+ * atlas or its three separate tables, and the ring map when the body has one.
+ */
+export function aerialPerspectiveTextureUnits(uniforms: Record<string, { value: unknown }>): number {
+  return (uniforms.uAtmAtlas?.value ? 1 : 3) + (uniforms.uRingMap?.value ? 1 : 0);
 }
 
 /**
@@ -379,6 +422,6 @@ export function injectAtmosphericLightingIntoShader(
   }
   injectWorldPosition(shader);
   injectIncidentLight(shader, 'computeSurfaceSunTransmittance(vAPWorldPos)' + (terrainVisibility ? ' * uTerrainSunVisibility' : ''));
-  shader.fragmentShader = '#define AP_MODEL_RECEIVER\n' + (terrainVisibility ? '#define COSMOLABE_TERRAIN_VISIBILITY_DIRECT\n' : '')
+  shader.fragmentShader = '#define AP_MODEL_RECEIVER\n' + atmosphereLUTAtlasDefine(uniforms) + (terrainVisibility ? '#define COSMOLABE_TERRAIN_VISIBILITY_DIRECT\n' : '')
     + ATMOSPHERE_INCIDENT_LIGHT_GLSL + shader.fragmentShader;
 }

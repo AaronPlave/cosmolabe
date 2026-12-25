@@ -33,7 +33,7 @@ import { injectMatteSurfaceIntoShader, MATTE_SURFACE_CACHE_KEY, usesMatteSurface
  */
 export type SurfaceTransitionState = 'static' | 'preloading' | 'waiting' | 'streamed' | 'fallback';
 import { injectShadowIntoShader, makeShadowUniforms, MAX_SHADOW_OCCLUDERS, type ShadowUniforms } from './EclipseShadow.js';
-import { aerialPerspectiveCacheKey, injectAerialPerspectiveIntoShader, injectAtmosphericLightingIntoShader, type AerialPerspectiveUniforms } from './AerialPerspective.js';
+import { aerialPerspectiveCacheKey, atmosphereLUTAtlasCacheKey, injectAerialPerspectiveIntoShader, injectAtmosphericLightingIntoShader, type AerialPerspectiveUniforms } from './AerialPerspective.js';
 import { injectRingShadowIntoShader, makeRingShadowUniforms, type RingShadowUniforms } from './RingShadow.js';
 import { BLOOM_LAYER } from './BloomEffect.js';
 import { isMesh } from './internal/three-typeguards.js';
@@ -50,6 +50,7 @@ import type { LabelManager } from './LabelManager.js';
 import { dskToBufferGeometry, gunzipIfNeeded, type DskShapeProvider } from './DskShapeProvider.js';
 import { buildIndirectBvh } from './IndirectBvh.js';
 import { DskBaseMap, injectDskBaseMap, type DskBaseMapDetails } from './DskBaseMap.js';
+import type { TerrainTextureLimit } from './TerrainTextureBudget.js';
 import { DskVisualTiles, type DskView, type DskVisualTilesConfig } from './DskVisualTiles.js';
 import { IrregularSurfaceQuery, type IrregularQueryResult } from './surface/IrregularSurfaceQuery.js';
 import { IrregularTileAssets } from './surface/IrregularTileAssets.js';
@@ -1349,7 +1350,7 @@ export class BodyMesh extends THREE.Object3D {
           // After the shadow injection: it owns uTerrainSunVisibility.
           if (atm) injectAtmosphericLightingIntoShader(shader, atm as unknown as Record<string, { value: unknown }>, true);
         };
-        mat.customProgramCacheKey = () => `${logDepth ? 'dsk_logdepth' : 'model_nologdepth'}${dskBaseMap ? '_basemap' : ''}${receiveShadow ? '_shadow_v1' : ''}${atm ? '_atm_v1' : ''}${solar ? (solar.globalOnly ? '_irregular_global_sun' : '_irregular_sun') : ''}${cube ? '_baked_display' : ''}${cube?.config.photometry ? '_photometry' : ''}`;
+        mat.customProgramCacheKey = () => `${logDepth ? 'dsk_logdepth' : 'model_nologdepth'}${dskBaseMap ? '_basemap' : ''}${receiveShadow ? '_shadow_v1' : ''}${atm ? '_atm_v1' + atmosphereLUTAtlasCacheKey(atm as unknown as Record<string, { value: unknown }>) : ''}${solar ? (solar.globalOnly ? '_irregular_global_sun' : '_irregular_sun') : ''}${cube ? '_baked_display' : ''}${cube?.config.photometry ? '_photometry' : ''}`;
         cube?.bindCoarseMaterial(mat);
         if (recompile) mat.needsUpdate = true;
       }
@@ -1868,12 +1869,17 @@ export class BodyMesh extends THREE.Object3D {
     this.terrainManager?.applySolarShadowMode(mode);
     if (mode === 'off') this.dskSolarShadow?.release();
   }
-  /** Whether this body's terrain has heights a shadow can be built from, and the effective mode. */
-  get solarShadowSupport(): { supported: boolean; mode: 'off' | SolarShadowQuality; bakedOnly: boolean } | null {
+  /**
+   * Whether this body's terrain has heights a shadow can be built from, the effective mode, and, when shadows asked for
+   * are off because of the device's texture units (#428), the mode asked for and why.
+   */
+  get solarShadowSupport(): { supported: boolean; mode: 'off' | SolarShadowQuality; bakedOnly: boolean; requested?: 'off' | SolarShadowQuality; limit?: TerrainTextureLimit | null } | null {
     const t = this.terrainManager;
     return t ? {
       supported: t.supportsSolarShadow,
       mode: t.solarShadowMode,
+      requested: t.requestedSolarShadowMode,
+      limit: t.solarShadowLimit,
       bakedOnly: this.visible && this.terrainVisible && t.surfaceStatus.tiles.drawn > 0 && t.surfaceIllumination === 'baked',
     } : this.dskSolarShadow ? {
       supported: true,

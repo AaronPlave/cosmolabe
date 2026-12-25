@@ -71,6 +71,11 @@ export interface SolarShadowConfig {
    * unknown texels a ray is not called clear until it rises above this. Default 10 (lunar/Martian global relief).
    */
   unknownReliefKm?: number;
+  /**
+   * The device's largest texture side (`capabilities.maxTextureSize`); default WebGL 2's minimum, 2048. The level atlases
+   * are up to two of the largest level wide and high (#428), and must fit.
+   */
+  maxTextureSize?: number;
 }
 
 export const DEFAULT_CLIPMAP_LEVELS: readonly ClipmapLevelConfig[] = [
@@ -177,12 +182,18 @@ export interface SolarShadowUniforms {
   texel: { value: THREE.Vector4 };
   valid: { value: THREE.Vector4 };
   off0: { value: THREE.Vector2 }; off1: { value: THREE.Vector2 }; off2: { value: THREE.Vector2 }; off3: { value: THREE.Vector2 };
-  tex0: { value: THREE.Texture }; tex1: { value: THREE.Texture }; tex2: { value: THREE.Texture }; tex3: { value: THREE.Texture };
-  /** Horizon maps (R: terrain angle above the Sun ray in widened Sun radii, G: unknown, B: approximate), one per level, written by `renderHorizons`. */
-  hz0: { value: THREE.Texture }; hz1: { value: THREE.Texture }; hz2: { value: THREE.Texture }; hz3: { value: THREE.Texture };
-  /** Site-move cross-fade: the maps drawn before the move (2×2 atlas of `oldSize`-texel tiles), their centres, and 0→1. */
+  /**
+   * Every level's heights in one texture (#428): level l's `size`² texels at (l % 2, ⌊l / 2⌋) × `atlas.x` texels
+   * (RGBA: height, validity, source spacing km, unused). One sampler instead of one per level.
+   */
+  heights: { value: THREE.Texture };
+  /** Horizon maps (R: terrain angle above the Sun ray in widened Sun radii, G: unknown, B: approximate), laid out as `heights`, written by `renderHorizons`. */
+  horizons: { value: THREE.Texture };
+  /** Site-move cross-fade: the horizon maps drawn before the move (laid out as `horizons`), their centres, and 0→1. */
   oldHz: { value: THREE.Texture }; oldOffA: { value: THREE.Vector4 }; oldOffB: { value: THREE.Vector4 };
-  oldValid: { value: THREE.Vector4 }; oldSize: { value: number }; fade: { value: number };
+  oldValid: { value: THREE.Vector4 }; fade: { value: number };
+  /** Atlas layout of `heights`, `horizons` and `oldHz`: tile size (the largest level's), atlas width and height, texels. */
+  atlas: { value: THREE.Vector3 };
 }
 
 export type SolarShadowState = 'off' | 'out-of-range' | 'building' | 'ready' | 'partial';
@@ -228,11 +239,10 @@ type LevelData = Pick<Level, 'cfg' | 'texelKm' | 'offset' | 'data'>;
 interface Level {
   cfg: ClipmapLevelConfig;
   texelKm: number;
-  texture: THREE.DataTexture;
-  /** Centre in anchor tangent coordinates (km) of the data in `texture`, or null when none. */
+  /** Centre in anchor tangent coordinates (km) of the data in its `heights` tile, or null when none. */
   offset: [number, number] | null;
   back: Float32Array;
-  /** Base level of the texture's data (RGBA: height, validity, source spacing km, unused), or null before the first build. */
+  /** The data in its `heights` tile (RGBA: height, validity, source spacing km, unused), or null before the first build. */
   data: Float32Array | null;
   building: {
     offset: [number, number]; row: number; unknown: number; coarse: number; known: number; sum: number; ms: number;
@@ -321,10 +331,16 @@ export class SolarShadowClipmap {
   /** `SITE_FADE_MS`; 0 swaps at once (for A/B diagnostics). */
   siteFadeMs = SITE_FADE_MS;
   private atlas: { target: THREE.WebGLRenderTarget; material: THREE.ShaderMaterial } | null = null;
+  /** Atlas tile size, texels: the largest level's. */
+  private readonly tileSize: number;
+  /** `uniforms.heights`. Allocated empty; each completed level is copied into its tile on the GPU (`flushHeights`). */
+  private readonly heightAtlas: THREE.DataTexture;
+  /** Completed levels not yet copied into the atlas, by level index: the newest data of each. */
+  private readonly pendingHeights = new Map<number, Float32Array>();
   /** Bumped whenever what the horizon maps depend on changes, other than the Sun. */
   private dataVersion = 0;
   private horizon: {
-    targets: THREE.WebGLRenderTarget[]; scene: THREE.Scene; camera: THREE.Camera; material: THREE.ShaderMaterial;
+    target: THREE.WebGLRenderTarget; scene: THREE.Scene; camera: THREE.Camera; material: THREE.ShaderMaterial;
     /** Per level, what its map was rendered from: its own data/placement, everything else's, and the Sun. */
     at: { own: string; version: number; sun: THREE.Vector3; seq: number }[];
     renders: number;
@@ -347,6 +363,16 @@ export class SolarShadowClipmap {
     this._quality = config.quality ?? 'high';
     this.maxAltitudeKm = config.maxAltitudeKm ?? cfgs[cfgs.length - 1].halfKm;
     this.levels = cfgs.map(cfg => this.makeLevel(cfg));
+    this.tileSize = Math.max(...cfgs.map(l => l.size));
+    const [atlasW, atlasH] = atlasTexels(cfgs.length, this.tileSize);
+    const maxTextureSize = config.maxTextureSize ?? 2048;
+    if (atlasW > maxTextureSize || atlasH > maxTextureSize) {
+      throw new SolarShadowTextureSizeError(`Solar shadow clipmap: its ${atlasW}×${atlasH} level atlas exceeds this device's ${maxTextureSize}-texel textures; use smaller levels.`);
+    }
+    // Zeros (validity 0: unknown) for the allocation only: once the renderer has allocated the atlas, the CPU copy is
+    // dropped, and levels go to the GPU one tile at a time.
+    this.heightAtlas = makeTexture(new Float32Array(atlasW * atlasH * 4), atlasW, atlasH, this.hardwareLinear);
+    this.heightAtlas.onUpdate = () => { (this.heightAtlas.image as { data: Float32Array | null }).data = null; };
     const dummy = () => placeholder();
     const U = this.levels;
     this.uniforms = {
@@ -360,17 +386,16 @@ export class SolarShadowClipmap {
       texel: { value: new THREE.Vector4(U[0]?.texelKm ?? 1, U[1]?.texelKm ?? 1, U[2]?.texelKm ?? 1, U[3]?.texelKm ?? 1) },
       valid: { value: new THREE.Vector4() },
       off0: { value: new THREE.Vector2() }, off1: { value: new THREE.Vector2() }, off2: { value: new THREE.Vector2() }, off3: { value: new THREE.Vector2() },
-      tex0: { value: U[0]?.texture ?? dummy() }, tex1: { value: U[1]?.texture ?? dummy() }, tex2: { value: U[2]?.texture ?? dummy() }, tex3: { value: U[3]?.texture ?? dummy() },
-      hz0: { value: dummy() }, hz1: { value: dummy() }, hz2: { value: dummy() }, hz3: { value: dummy() },
+      heights: { value: this.heightAtlas }, horizons: { value: dummy() },
       oldHz: { value: dummy() }, oldOffA: { value: new THREE.Vector4() }, oldOffB: { value: new THREE.Vector4() },
-      oldValid: { value: new THREE.Vector4() }, oldSize: { value: 1 }, fade: { value: 1 },
+      oldValid: { value: new THREE.Vector4() }, fade: { value: 1 },
+      atlas: { value: new THREE.Vector3(this.tileSize, atlasW, atlasH) },
     };
   }
 
   private makeLevel(cfg: ClipmapLevelConfig): Level {
-    const texture = placeholder();
     return {
-      cfg, texelKm: (2 * cfg.halfKm) / cfg.size, texture, offset: null,
+      cfg, texelKm: (2 * cfg.halfKm) / cfg.size, offset: null,
       back: new Float32Array(cfg.size * cfg.size * 4), data: null, building: null, lastReason: null, lastSampledTexels: 0,
       builtRevision: -1, builtAtMs: -Infinity, unknownFraction: 1, coarseFraction: 0, hMax: 0, cMax: 0, builds: 0, lastBuildMs: 0,
     };
@@ -641,11 +666,9 @@ export class SolarShadowClipmap {
     for (let i = 0; i < l.back.length; i += 4) {
       if (l.back[i + 1] !== 1) l.back[i] = fillValue; else { hMax = Math.max(hMax, l.back[i]); cMax = Math.max(cMax, l.back[i + 2]); }
     }
-    // A fresh array each build: the texture keeps the one it was given, and `back` is the next build's scratch.
+    // A fresh array each build (`back` is the next build's scratch), copied into the level's tile of the atlas.
     const base = l.back.slice();
-    const tex = makeTexture(base, n, this.hardwareLinear);
-    l.texture.dispose();
-    l.texture = tex;
+    this.uploadLevel(this.levels.indexOf(l), base);
     l.data = base;
     l.lastReason = b.reason;
     this.dataVersion++;
@@ -660,6 +683,31 @@ export class SolarShadowClipmap {
     l.lastBuildMs = b.ms;
     l.building = null;
     this.finishState();
+  }
+
+  /** Queue a completed level for its tile of the height atlas (copied by `flushHeights`, before the next draw). */
+  private uploadLevel(i: number, data: Float32Array): void {
+    this.pendingHeights.set(i, data);
+  }
+
+  /**
+   * Copy the levels completed since the last frame into their atlas tiles: one `texSubImage2D` per level, as large as
+   * the level, with no CPU copy of the atlas kept. Runs before the horizon pass and the terrain draw read the heights.
+   */
+  flushHeights(renderer: THREE.WebGLRenderer): number {
+    if (!this.pendingHeights.size) return 0;
+    const at = new THREE.Vector2();
+    let copied = 0;
+    for (const [i, data] of this.pendingHeights) {
+      const n = this.levels[i].cfg.size, [ox, oy] = atlasTile(i, this.tileSize);
+      // Never uploaded itself: three.js sends its data straight into the atlas.
+      const level = new THREE.DataTexture(data, n, n, THREE.RGBAFormat, THREE.FloatType);
+      renderer.copyTextureToTexture(level, this.heightAtlas, null, at.set(ox, oy));
+      level.dispose();
+      copied++;
+    }
+    this.pendingHeights.clear();
+    return copied;
   }
 
   /** Next pass of a waiting build: keep its known texels, sample the rest again (their tiles were requested). */
@@ -681,9 +729,7 @@ export class SolarShadowClipmap {
     const offs = [u.off0.value, u.off1.value, u.off2.value, u.off3.value];
     const valid = [0, 0, 0, 0];
     let hMax = 0, cMax = 0;
-    const tex = [u.tex0, u.tex1, u.tex2, u.tex3];
     for (let i = 0; i < L.length; i++) {
-      tex[i].value = L[i].texture;
       if (L[i].offset) { offs[i].set(L[i].offset![0], L[i].offset![1]); valid[i] = 1; hMax = Math.max(hMax, L[i].hMax); cMax = Math.max(cMax, L[i].cMax); }
     }
     u.valid.value.set(valid[0], valid[1], valid[2], valid[3]);
@@ -728,15 +774,10 @@ export class SolarShadowClipmap {
    * data hold still.
    */
   renderHorizons(renderer: THREE.WebGLRenderer): void {
+    this.flushHeights(renderer);
     if (this.uniforms.enabled.value < 0.5) return;
     if (!this.horizon) {
-      const targets = this.levels.map(l => {
-        const rt = new THREE.WebGLRenderTarget(l.cfg.size, l.cfg.size, {
-          type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false,
-          minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping,
-        });
-        return rt;
-      });
+      const target = horizonTarget(this.uniforms.atlas.value, true);
       const material = new THREE.ShaderMaterial({
         uniforms: { ...shaderUniforms(this.uniforms), uSsLevel: { value: 0 } },
         vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }',
@@ -749,15 +790,15 @@ export class SolarShadowClipmap {
       mesh.frustumCulled = false;
       const scene = new THREE.Scene();
       scene.add(mesh);
-      this.horizon = { targets, scene, camera: new THREE.Camera(), material, renders: 0,
-        at: targets.map(() => ({ own: '', version: -1, sun: new THREE.Vector3(), seq: -1 })) };
-      const hz = [this.uniforms.hz0, this.uniforms.hz1, this.uniforms.hz2, this.uniforms.hz3];
-      targets.forEach((t, i) => { hz[i].value.dispose(); hz[i].value = t.texture; });
+      this.horizon = { target, scene, camera: new THREE.Camera(), material, renders: 0,
+        at: this.levels.map(() => ({ own: '', version: -1, sun: new THREE.Vector3(), seq: -1 })) };
+      this.uniforms.horizons.value.dispose();
+      this.uniforms.horizons.value = target.texture;
     }
     const h = this.horizon;
     // A site move began this frame: copy the maps as drawn, before any is re-rendered for the new site.
     const sun = this.uniforms.sun.value;
-    if (this.transition && !this.transition.copied) { this.copyToAtlas(renderer, h.targets); this.transition.copied = true; this.transition.sun = sun.clone(); }
+    if (this.transition && !this.transition.copied) { this.copyToAtlas(renderer, h.target); this.transition.copied = true; this.transition.sun = sun.clone(); }
     const minAngle = this.uniforms.sunRad.value / 16;
     const own = (i: number) => `${this.anchorResets}:${this.levels[i].builds}`;
     const has = (i: number) => this.levels[i].offset !== null;
@@ -785,7 +826,11 @@ export class SolarShadowClipmap {
     due.forEach((d, i) => {
       if (!d) return;
       h.material.uniforms.uSsLevel.value = i;
-      renderer.setRenderTarget(h.targets[i]);
+      // The level's tile only: the scissor also keeps the renderer's auto-clear off the other levels' maps.
+      const [ox, oy] = atlasTile(i, this.tileSize), n = this.levels[i].cfg.size;
+      h.target.viewport.set(ox, oy, n, n);
+      h.target.scissor.set(ox, oy, n, n);
+      renderer.setRenderTarget(h.target);
       renderer.render(h.scene, h.camera);
       h.at[i] = { own: own(i), version: this.dataVersion, sun: sun.clone(), seq: h.renders };
       h.renders++;
@@ -793,13 +838,10 @@ export class SolarShadowClipmap {
     renderer.setRenderTarget(prev);
   }
 
-  private copyToAtlas(renderer: THREE.WebGLRenderer, targets: THREE.WebGLRenderTarget[]): void {
-    const S = Math.max(...this.levels.map(l => l.cfg.size));
+  /** Copy the horizon atlas as drawn into `oldHz`, for the site-move cross-fade (same layout, one draw). */
+  private copyToAtlas(renderer: THREE.WebGLRenderer, source: THREE.WebGLRenderTarget): void {
     if (!this.atlas) {
-      const target = new THREE.WebGLRenderTarget(2 * S, 2 * S, {
-        type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false,
-        minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping,
-      });
+      const target = horizonTarget(this.uniforms.atlas.value);
       const material = new THREE.ShaderMaterial({
         uniforms: { src: { value: null } }, depthTest: false, depthWrite: false,
         vertexShader: 'varying vec2 vUv; void main() { vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }',
@@ -808,17 +850,13 @@ export class SolarShadowClipmap {
       this.atlas = { target, material };
       this.uniforms.oldHz.value.dispose();
       this.uniforms.oldHz.value = target.texture;
-      this.uniforms.oldSize.value = S;
     }
     const h = this.horizon!, mesh = h.scene.children[0] as THREE.Mesh, own = mesh.material;
     const prev = renderer.getRenderTarget();
     mesh.material = this.atlas.material;
-    targets.forEach((t, i) => {
-      this.atlas!.material.uniforms.src.value = t.texture;
-      this.atlas!.target.viewport.set((i % 2) * S, Math.floor(i / 2) * S, this.levels[i].cfg.size, this.levels[i].cfg.size);
-      renderer.setRenderTarget(this.atlas!.target);
-      renderer.render(h.scene, h.camera);
-    });
+    this.atlas.material.uniforms.src.value = source.texture;
+    renderer.setRenderTarget(this.atlas.target);
+    renderer.render(h.scene, h.camera);
     mesh.material = own;
     renderer.setRenderTarget(prev);
   }
@@ -939,14 +977,14 @@ export class SolarShadowClipmap {
   }
 
   dispose(): void {
-    for (const l of this.levels) l.texture.dispose();
+    this.heightAtlas.dispose();
     // Including placeholders that nothing ever replaced: instruments open and re-anchor many times.
     for (const uniform of Object.values(this.uniforms)) {
       const value = (uniform as { value?: unknown }).value;
       if (value instanceof THREE.Texture) value.dispose();
     }
     if (this.horizon) {
-      for (const t of this.horizon.targets) t.dispose();
+      this.horizon.target.dispose();
       this.horizon.material.dispose();
       (this.horizon.scene.children[0] as THREE.Mesh).geometry.dispose();
     }
@@ -954,8 +992,8 @@ export class SolarShadowClipmap {
   }
 }
 
-function makeTexture(data: Float32Array, size: number, linear: boolean): THREE.DataTexture {
-  const t = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.FloatType);
+function makeTexture(data: Float32Array, width: number, height: number, linear: boolean): THREE.DataTexture {
+  const t = new THREE.DataTexture(data, width, height, THREE.RGBAFormat, THREE.FloatType);
   t.generateMipmaps = false;
   // Taps filter bilinearly in hardware when float textures allow it, else by hand (texelFetch), so the extension is
   // optional.
@@ -969,6 +1007,29 @@ function makeTexture(data: Float32Array, size: number, linear: boolean): THREE.D
 function qualityUniforms(q: SolarShadowQuality) {
   const p = SOLAR_SHADOW_QUALITY[q];
   return { stepTexels: { value: p.stepTexels }, maxSteps: { value: p.maxSteps } };
+}
+
+/** The level atlases would not fit the device's largest texture. */
+export class SolarShadowTextureSizeError extends Error {}
+
+/** Texel origin of level i's tile: 2×2 tiles of `tile` texels, level 0 at the origin. */
+function atlasTile(i: number, tile: number): [number, number] {
+  return [(i % 2) * tile, Math.floor(i / 2) * tile];
+}
+
+/** Atlas width and height for `levels` tiles of `tile` texels (one level: one tile; two: a row; three or four: 2×2). */
+function atlasTexels(levels: number, tile: number): [number, number] {
+  return [(levels > 1 ? 2 : 1) * tile, (levels > 2 ? 2 : 1) * tile];
+}
+
+function horizonTarget(atlas: THREE.Vector3, tiles = false): THREE.WebGLRenderTarget {
+  const target = new THREE.WebGLRenderTarget(atlas.y, atlas.z, {
+    type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false,
+    minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping,
+  });
+  // Drawn one tile at a time (`renderHorizons` sets the scissor to it): a clear must not reach the other tiles.
+  target.scissorTest = tiles;
+  return target;
 }
 
 function placeholder(): THREE.DataTexture {
@@ -1029,21 +1090,17 @@ uniform vec2 uSsOff0;
 uniform vec2 uSsOff1;
 uniform vec2 uSsOff2;
 uniform vec2 uSsOff3;
-uniform sampler2D uSsTex0;
-uniform sampler2D uSsTex1;
-uniform sampler2D uSsTex2;
-uniform sampler2D uSsTex3;
-uniform sampler2D uSsHz0;
-uniform sampler2D uSsHz1;
-uniform sampler2D uSsHz2;
-uniform sampler2D uSsHz3;
-// Site-move cross-fade: the horizon maps drawn before the move (2×2 atlas of uSsOldSize-texel tiles) at their old centres.
+// Three samplers for every level (#428): heights, horizon maps, and the horizon maps drawn before a site move. Each is an
+// atlas: level l's tile at (l % 2, l / 2) * uSsAtlas.x texels of a uSsAtlas.y × uSsAtlas.z texture.
+uniform sampler2D uSsHeights;
+uniform sampler2D uSsHorizons;
+// Site-move cross-fade: the horizon maps drawn before the move at their old centres.
 uniform sampler2D uSsOldHz;
 uniform vec4 uSsOldOffA;
 uniform vec4 uSsOldOffB;
 uniform vec4 uSsOldValid;
-uniform float uSsOldSize;
 uniform float uSsFade;
+uniform vec3 uSsAtlas;
 
 float ssHalf(int l) { return uSsHalf[l]; }
 float ssTexel(int l) { return uSsTexel[l]; }
@@ -1056,22 +1113,22 @@ float ssBox(int l, vec2 g) { vec2 d = abs(g - ssOff(l)); return max(d.x, d.y); }
 // Width of the outer band over which level l fades into the next coarser level (0 when there is none).
 float ssBand(int l) { return l < 3 && ssValidL(l + 1) ? 0.2 * ssHalf(l) : 0.0; }
 
-vec3 ssTexelAt(int l, ivec2 ij) {
-  if (l == 0) return texelFetch(uSsTex0, ij, 0).rgb;
-  if (l == 1) return texelFetch(uSsTex1, ij, 0).rgb;
-  if (l == 2) return texelFetch(uSsTex2, ij, 0).rgb;
-  return texelFetch(uSsTex3, ij, 0).rgb;
+// Texel origin of level l's atlas tile.
+ivec2 ssTile(int l) { return ivec2(l - 2 * (l / 2), l / 2) * int(uSsAtlas.x + 0.5); }
+// Atlas coordinates of uv in level l's tile, held half a texel inside it: filtering never reads a neighbouring tile, and
+// reads exactly what a texture of the level's own with clamp-to-edge wrapping would.
+vec2 ssAtlasUv(int l, vec2 uv) {
+  float n = float(ssSize(l));
+  return (vec2(ssTile(l)) + clamp(uv, 0.5 / n, 1.0 - 0.5 / n) * n) / uSsAtlas.yz;
 }
+
+vec3 ssTexelAt(int l, ivec2 ij) { return texelFetch(uSsHeights, ssTile(l) + ij, 0).rgb; }
 
 // (height above the anchor sphere, validity, source spacing km) of level l at g, bilinear (by hand when float textures
 // do not filter). Validity is below 1 if any of the four texels is unknown.
 vec3 ssTap(int l, vec2 g) {
 #ifdef SS_HW_LINEAR
-  vec2 uv = ssUv(l, g);
-  if (l == 0) return texture(uSsTex0, uv).rgb;
-  if (l == 1) return texture(uSsTex1, uv).rgb;
-  if (l == 2) return texture(uSsTex2, uv).rgb;
-  return texture(uSsTex3, uv).rgb;
+  return texture(uSsHeights, ssAtlasUv(l, ssUv(l, g))).rgb;
 #else
   int n = ssSize(l);
   vec2 x = ssUv(l, g) * float(n) - 0.5;
@@ -1180,22 +1237,12 @@ vec3 ssMarch(vec2 g0, float h0, float c0) {
 }
 
 // (u, unknown, approximate) at g from level l's horizon map.
-vec3 ssHorizonAt(int l, vec2 g) {
-  if (l == 0) return texture(uSsHz0, ssUv(0, g)).xyz;
-  if (l == 1) return texture(uSsHz1, ssUv(1, g)).xyz;
-  if (l == 2) return texture(uSsHz2, ssUv(2, g)).xyz;
-  return texture(uSsHz3, ssUv(3, g)).xyz;
-}
+vec3 ssHorizonAt(int l, vec2 g) { return texture(uSsHorizons, ssAtlasUv(l, ssUv(l, g))).xyz; }
 
 vec2 ssOldOff(int l) { return l == 0 ? uSsOldOffA.xy : (l == 1 ? uSsOldOffA.zw : (l == 2 ? uSsOldOffB.xy : uSsOldOffB.zw)); }
 float ssOldBox(int l, vec2 g) { vec2 d = abs(g - ssOldOff(l)); return max(d.x, d.y); }
 bool ssOldIn(int l, vec2 g) { return uSsOldValid[l] > 0.5 && ssOldBox(l, g) < ssHalf(l) - ssTexel(l); }
-vec3 ssOldTap(int l, vec2 g) {
-  float n = float(ssSize(l));
-  vec2 uv = clamp((g - ssOldOff(l)) / (2.0 * ssHalf(l)) + 0.5, 0.5 / n, 1.0 - 0.5 / n);
-  vec2 q = vec2(float(l - 2 * (l / 2)), float(l / 2));
-  return texture(uSsOldHz, (q * uSsOldSize + uv * n) / (2.0 * uSsOldSize)).xyz;
-}
+vec3 ssOldTap(int l, vec2 g) { return texture(uSsOldHz, ssAtlasUv(l, (g - ssOldOff(l)) / (2.0 * ssHalf(l)) + 0.5)).xyz; }
 // What the horizon maps said before the site moved, read as they were drawn (finest level holding g, cross-faded).
 vec3 ssOldHorizon(vec2 g) {
   for (int l = 0; l < 4; l++) {
@@ -1248,12 +1295,20 @@ float solarShadowVisibility(vec3 viewPos, out float unknown, out float approx, o
 }
 `;
 
+/**
+ * Fragment texture units the shadow adds to a terrain program (#428), counted from its GLSL: every level shares the
+ * height, horizon and previous-horizon atlases.
+ */
+export const SOLAR_SHADOW_SAMPLERS = (solarShadowGlsl.match(/^uniform\s+(?:\w+p\s+)?sampler\w*\s/gm) ?? []).length;
+
 /** The horizon pass: one fragment per texel of level `uSsLevel`, writing `ssMarch` for its centre. */
 const horizonPassFragment = `
 uniform float uSsLevel;
 void main() {
   int l = int(uSsLevel + 0.5);
-  vec2 g = ssOff(l) + ((floor(gl_FragCoord.xy) + 0.5) / float(ssSize(l)) - 0.5) * 2.0 * ssHalf(l);
+  // The pass draws into level l's tile of the horizon atlas (the viewport): texel coordinates within the tile.
+  vec2 ij = floor(gl_FragCoord.xy) - vec2(ssTile(l));
+  vec2 g = ssOff(l) + ((ij + 0.5) / float(ssSize(l)) - 0.5) * 2.0 * ssHalf(l);
   // The receiver stands on the same (cross-faded, finest available) surface the march reads: its own level's texel
   // alone would sit above or below the terrain right beside it wherever levels differ, and shadow itself.
   vec3 f = ssFind(g);
@@ -1265,9 +1320,18 @@ function shaderUniforms(u: SolarShadowUniforms): Record<string, { value: unknown
     uSsEnabled: u.enabled, uSsStrength: u.strength, uSsDebug: u.debug, uSsStepTexels: u.stepTexels, uSsMaxSteps: u.maxSteps, uSsViewToTan: u.viewToTan, uSsOriginView: u.originView, uSsSun: u.sun,
     uSsSunRad: u.sunRad, uSsRc: u.rc, uSsHMax: u.hMax, uSsMaxRange: u.maxRange, uSsBias: u.bias, uSsHalf: u.half,
     uSsTexel: u.texel, uSsValid: u.valid, uSsOff0: u.off0, uSsOff1: u.off1, uSsOff2: u.off2, uSsOff3: u.off3,
-    uSsTex0: u.tex0, uSsTex1: u.tex1, uSsTex2: u.tex2, uSsTex3: u.tex3, uSsHz0: u.hz0, uSsHz1: u.hz1, uSsHz2: u.hz2, uSsHz3: u.hz3,
-    uSsOldHz: u.oldHz, uSsOldOffA: u.oldOffA, uSsOldOffB: u.oldOffB, uSsOldValid: u.oldValid, uSsOldSize: u.oldSize, uSsFade: u.fade,
+    uSsHeights: u.heights, uSsHorizons: u.horizons,
+    uSsOldHz: u.oldHz, uSsOldOffA: u.oldOffA, uSsOldOffB: u.oldOffB, uSsOldValid: u.oldValid, uSsFade: u.fade, uSsAtlas: u.atlas,
   };
+}
+
+/**
+ * Put the shadow's uniforms in a program's uniforms without its code (#428): a tile variant compiled without shadows
+ * still carries the same uniform objects, so if three.js later returns to the cached shadowed program of that material
+ * (which keeps the uniforms of the variant compiled last), the shadow's samplers and values are still bound.
+ */
+export function bindSolarShadowUniforms(shader: { uniforms?: Record<string, unknown> }, u: SolarShadowUniforms): void {
+  if (shader.uniforms) Object.assign(shader.uniforms, shaderUniforms(u));
 }
 
 /** Apply Sun visibility to direct lighting and expose it to the separate baked-imagery gate. */

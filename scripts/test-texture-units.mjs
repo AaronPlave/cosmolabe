@@ -8,7 +8,8 @@
  * names in source) against the device limits, fails on any shader error, and
  * checks what those programs draw:
  *
- *   Gale, Jezero (+ Ingenuity)  imagery + #205 shadows + AP + sky: shadows darken the ground
+ *   Gale, Jezero (+ Ingenuity)  imagery + #205 shadows + AP + sky (one atmosphere atlas, #428): shadows darken the ground, and at least two units
+ *                               stay free for the next optional sampler (#428: the clipmap takes three, not nine)
  *   Saturn                      ring receiver: ring variant compiled, loaded texture bound
  *   Earth GIBS                  imagery overlays: the overlay cap fits the remaining units
  *
@@ -86,6 +87,32 @@ function check(label, result, errors) {
   return worst;
 }
 
+/**
+ * #428 acceptance: the terrain program (the one sampling the shadow clipmap) leaves at least two units free of WebGL 2's
+ * 16, whatever this GPU's own limit, so the next optional sampler fits on any device.
+ */
+function headroom(label, result, worst) {
+  const terrain = result.programs.filter(p => p.names.includes('uSsHeights')).reduce((a, b) => (b.units > a.units ? b : a), { units: 0 });
+  assert.ok(terrain.units > 0, `${label}: no terrain program samples the shadow clipmap`);
+  const baseline = Math.min(result.maxFragment, 16);
+  console.log(label, 'terrain program', terrain.units, 'units:', terrain.names.join(' '), `; headroom ${baseline - terrain.units} of ${baseline}; worst program`, worst.units);
+  assert.ok(terrain.units <= baseline - 2, `${label}: terrain program uses ${terrain.units} units, more than ${baseline - 2} of ${baseline}: ${terrain.names.join(' ')}`);
+}
+
+/**
+ * #428: a program that samples the atmosphere atlas samples none of the three separate tables it packs, so the atlas
+ * really saves their units (the sky shell, sky-view LUT and Sun keep the tables, without the atlas).
+ */
+function atlasOnly(label, result) {
+  const tables = ['uAtmTransmittanceLUT', 'uAPMultiScatterLUT', 'uAPSkyIrradianceLUT'];
+  const atlas = result.programs.filter(p => p.names.includes('uAtmAtlas'));
+  assert.ok(atlas.length > 0, `${label}: no program samples the atmosphere atlas`);
+  for (const p of atlas) {
+    const both = tables.filter(t => p.names.includes(t));
+    assert.deepEqual(both, [], `${label}: ${p.name} samples the atlas and the separate tables: ${p.names.join(' ')}`);
+  }
+}
+
 /** Move the clock to the next sunset passage of `deg` Sun elevation at the camera's ground point (one sol at most). */
 async function lowSun(page, deg) {
   return page.evaluate(deg => {
@@ -146,8 +173,10 @@ try {
     const { page, errors } = await open(galeCatalog, galeView);
     await page.evaluate(() => window.renderer.setTerrainShadowMode('high'));
     await settle(page);
-    const worst = check('Gale', await audit(page), errors);
-    assert.ok(worst.names.includes('uSsOldHz') && worst.names.includes('uAPSkyIrradianceLUT'), 'Gale terrain program has shadows and sky');
+    const result = await audit(page), worst = check('Gale', result, errors);
+    headroom('Gale', result, worst);
+    assert.ok(worst.names.includes('uSsOldHz') && worst.names.includes('uAtmAtlas'), 'Gale terrain program has shadows and sky');
+    atlasOnly('Gale', result);
     console.log('Gale Sun', (await lowSun(page, 2)).toFixed(1), 'deg');
     // At a 2 deg Sun the Mars sky outshines the direct Sun on the ground, so shadowed ground stays
     // visible (#209): assert the drawn shadow and its effect on the frame, not a contrast ratio.
@@ -163,7 +192,7 @@ try {
     await settle(page);
     await page.evaluate(placeJezeroCamera);
     await settle(page);
-    check('Jezero', await audit(page), errors);
+    { const result = await audit(page); headroom('Jezero', result, check('Jezero', result, errors)); atlasOnly('Jezero', result); }
     console.log('Jezero Sun', (await lowSun(page, 3)).toFixed(1), 'deg');
     await page.evaluate(placeJezeroCamera); // the camera is not body-fixed here
     const s = await shadows(page);
@@ -176,8 +205,9 @@ try {
     const { page, errors } = await open('test-catalogs/atmosphere-saturn-shadow');
     const result = await audit(page);
     check('Saturn', result, errors);
-    assert.ok(result.programs.some(p => p.names.includes('uRingMap') && p.names.includes('uAPSkyIrradianceLUT')),
+    assert.ok(result.programs.some(p => p.names.includes('uRingMap') && p.names.includes('uAtmAtlas')),
       'Saturn globe compiles the ring lookup with aerial perspective');
+    atlasOnly('Saturn', result);
     const ring = await page.evaluate(() => window.renderer.aerialPerspectiveUniforms.get('Saturn')?.uRingMap.value?.image?.width);
     assert.ok(ring > 1, `Saturn samples the loaded ring texture (width ${ring})`);
     await page.close();

@@ -1,3 +1,4 @@
+import type { TerrainTextureLimit } from './TerrainTextureBudget.js';
 import { SouthPolarRasterLayer } from './surface/SouthPolarRasterLayer.js';
 import { datumRadiusAtLat } from './TerrainSampler.js';
 import { DEFAULT_GRID_SETTINGS, gridBodyState, normalizeGridSettings, type GridSettings } from '@cosmolabe/control';
@@ -4686,25 +4687,30 @@ export class UniverseRenderer {
   /**
    * What the viewer's control shows: null when no body has terrain a shadow can be built from, else the effective mode
    * (the choice made, or what the catalog configured: `off` when nothing is), and the least-finished clipmap state and
-   * largest unknown fraction across the bodies that have one, and whether their drawn terrain is acquisition-lit.
+   * largest unknown fraction across the bodies that have one, whether their drawn terrain is acquisition-lit, and the
+   * bodies whose shadows, though asked for, are off because of the device's texture units, with why (#428).
    */
-  terrainShadowSummary(): { mode: 'off' | SolarShadowQuality; state: SolarShadowStatus['state'] | null; unknownFraction: number; coarseFraction: number; bakedOnly: boolean } | null {
+  terrainShadowSummary(): { mode: 'off' | SolarShadowQuality; state: SolarShadowStatus['state'] | null; unknownFraction: number; coarseFraction: number; bakedOnly: boolean; limited: { body: string; limit: TerrainTextureLimit }[] } | null {
     const rank: Record<SolarShadowStatus['state'], number> = { off: 0, 'out-of-range': 1, building: 2, partial: 3, ready: 4 };
     const order = ['off', 'low', 'medium', 'high'] as const;
+    const limited: { body: string; limit: TerrainTextureLimit }[] = [];
     let supported = false, bakedOnly = true, mode: 'off' | SolarShadowQuality = 'off', worst: SolarShadowStatus['state'] | null = null, unknown = 0, coarse = 0;
-    for (const bm of this.bodyMeshes.values()) {
+    for (const [name, bm] of this.bodyMeshes) {
       const support = bm.solarShadowSupport;
       if (!support?.supported) continue;
       supported = true;
       bakedOnly &&= support.bakedOnly;
-      if (order.indexOf(support.mode) > order.indexOf(mode)) mode = support.mode;
+      if (support.limit) limited.push({ body: name, limit: support.limit });
+      // The control shows the choice made; the reason a body cannot draw it goes beside it (`limited`).
+      const shown = support.limit ? support.requested ?? support.mode : support.mode;
+      if (order.indexOf(shown) > order.indexOf(mode)) mode = shown;
       const s = bm.solarShadowStatus;
       if (!s || support.mode === 'off') continue;
       if (worst === null || rank[s.state] < rank[worst]) worst = s.state;
       unknown = Math.max(unknown, ...s.levels.map(l => l.unknownFraction));
       coarse = Math.max(coarse, s.levels[0]?.coarseFraction ?? 0);
     }
-    return supported ? { mode, state: worst, unknownFraction: unknown, coarseFraction: coarse, bakedOnly } : null;
+    return supported ? { mode, state: worst, unknownFraction: unknown, coarseFraction: coarse, bakedOnly, limited } : null;
   }
 
   /** Residency and quality of a body's terrain-shadow clipmap, or null when it has none. */
@@ -5799,6 +5805,8 @@ export class UniverseRenderer {
           const apu = makeAerialPerspectiveUniforms(atm.model, radius, this.scaleFactor, atm.transmittanceLUT);
           apu.uAPMultiScatterLUT.value = atm.multiScatterLUT;
           apu.uAPSkyIrradianceLUT.value = atm.skyIrradianceLUT;
+          // AP-injected programs sample the three tables through one atlas (#428).
+          atm.lutAtlas?.bindUniforms(apu);
           apu.uAPHasSkyIrradiance.value = atm.skyIrradianceLUT !== null;
           setAtmosphereLightingTerms(apu, this._atmosphereLightingTerms);
           this.aerialPerspectiveUniforms.set(body.name, apu);

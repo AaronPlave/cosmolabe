@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
-  SolarShadowClipmap, gnomonicCoordinates, gnomonicDirection, injectSolarShadowIntoShader, tangentFrame,
+  SOLAR_SHADOW_SAMPLERS, SolarShadowClipmap, SolarShadowTextureSizeError, gnomonicCoordinates, gnomonicDirection, injectSolarShadowIntoShader, solarShadowGlsl, tangentFrame,
   type ClipmapSource, type SolarShadowFrame,
 } from '../SolarShadowClipmap.js';
 
@@ -109,10 +109,10 @@ describe('SolarShadowClipmap (#205)', () => {
     const slow = new SolarShadowClipmap(source(), { budgetMs: 0, levels: [{ halfKm: 8, size: 64 }] });
     for (let i = 0; i < 80; i++) slow.update(frameAt(-89.5, 0, 2));
     expect(slow.status.state).toBe('ready');
-    const before = slow.uniforms.tex0.value;
+    const before = slow.uniforms.heights.value.version;
     slow.update(frameAt(-89.5 + 9 / R / DEG, 0, 2)); // starts a re-centre, one row per frame
     expect(slow.status.state).toBe('ready');
-    expect(slow.uniforms.tex0.value).toBe(before);
+    expect(slow.uniforms.heights.value.version).toBe(before); // nothing uploaded until the new data swap in
     expect(slow.uniforms.enabled.value).toBe(1);
     expect(c.status.state).toBe('ready');
   });
@@ -195,6 +195,88 @@ describe('SolarShadowClipmap (#205)', () => {
   });
 });
 
+describe('SolarShadowClipmap texture atlases (#428)', () => {
+  type Image = { data: Float32Array; width: number; height: number };
+  const image = (c: SolarShadowClipmap) => c.uniforms.heights.value.image as Image;
+
+  it('declares three samplers for any number of levels', () => {
+    expect(SOLAR_SHADOW_SAMPLERS).toBe(3);
+    expect(solarShadowGlsl.match(/uniform\s+sampler2D\s+\w+/g)).toEqual(['uniform sampler2D uSsHeights', 'uniform sampler2D uSsHorizons', 'uniform sampler2D uSsOldHz']);
+    const shader = { uniforms: {} as Record<string, { value: unknown }>, fragmentShader: 'void main() {\n#include <lights_fragment_end>\n#include <opaque_fragment>\n}' };
+    injectSolarShadowIntoShader(shader, new SolarShadowClipmap(source()).uniforms);
+    const textures = Object.entries(shader.uniforms).filter(([, u]) => (u.value as THREE.Texture | null)?.isTexture).map(([k]) => k);
+    expect(textures.sort()).toEqual(['uSsHeights', 'uSsHorizons', 'uSsOldHz']);
+  });
+
+  it('refuses levels whose atlas would not fit the device\'s largest texture', () => {
+    expect(() => new SolarShadowClipmap(source(), { maxTextureSize: 256 })).toThrow(SolarShadowTextureSizeError);
+    expect(() => new SolarShadowClipmap(source(), { maxTextureSize: 512 })).not.toThrow();
+    expect(() => new SolarShadowClipmap(source(), { levels: [{ halfKm: 8, size: 2048 }, { halfKm: 24, size: 64 }] })).toThrow(/4096×2048/);
+  });
+
+  it('lays out one tile per level, the largest level setting the tile size', () => {
+    const one = new SolarShadowClipmap(source(), { levels: [{ halfKm: 8, size: 64 }] });
+    expect(one.uniforms.atlas.value.toArray()).toEqual([64, 64, 64]);
+    const two = new SolarShadowClipmap(source(), { levels: [{ halfKm: 8, size: 32 }, { halfKm: 24, size: 64 }] });
+    expect(two.uniforms.atlas.value.toArray()).toEqual([64, 128, 64]);
+    const four = new SolarShadowClipmap(source());
+    expect(four.uniforms.atlas.value.toArray()).toEqual([256, 512, 512]);
+    expect([image(four).width, image(four).height]).toEqual([512, 512]);
+  });
+
+  /** A renderer that records `copyTextureToTexture` into a CPU copy of the destination, as WebGL would. */
+  const recorder = (w: number, h: number) => {
+    const atlas = new Float32Array(w * h * 4), copies: { x: number; y: number; n: number }[] = [];
+    const renderer = {
+      copyTextureToTexture(src: THREE.DataTexture, _dst: THREE.Texture, _region: null, at: THREE.Vector2) {
+        const { data, width: n } = src.image as unknown as { data: Float32Array; width: number };
+        copies.push({ x: at.x, y: at.y, n });
+        for (let y = 0; y < n; y++) atlas.set(data.subarray(y * n * 4, (y + 1) * n * 4), ((at.y + y) * w + at.x) * 4);
+      },
+    } as unknown as THREE.WebGLRenderer;
+    return { renderer, atlas, copies };
+  };
+
+  it('copies each completed level into its own tile, as the CPU reads it, once per build', () => {
+    const levels = [{ halfKm: 8, size: 32 }, { halfKm: 24, size: 64 }, { halfKm: 80, size: 16 }];
+    const c = new SolarShadowClipmap(source(), { budgetMs: 1e6, levels });
+    settle(c, frameAt(-89.5, 0, 2));
+    expect(c.status.state).toBe('ready');
+    const S = 64, W = 128, gpu = recorder(W, 128);
+    expect(c.flushHeights(gpu.renderer)).toBe(3);
+    expect(gpu.copies).toEqual([{ x: 0, y: 0, n: 32 }, { x: S, y: 0, n: 64 }, { x: 0, y: S, n: 16 }]);
+    expect(c.flushHeights(gpu.renderer)).toBe(0); // nothing new: nothing sent
+    levels.forEach((cfg, i) => {
+      const n = cfg.size, ox = (i % 2) * S, oy = Math.floor(i / 2) * S, texelKm = 2 * cfg.halfKm / n;
+      const off = c.status.levels[i].offsetKm!;
+      for (const [x, y] of [[0, 0], [n - 1, 0], [n / 2, n / 2], [n - 1, n - 1], [3, n - 2]]) {
+        const k = ((oy + y) * W + ox + x) * 4;
+        expect(gpu.atlas[k + 1]).toBe(1);
+        // heightAt answers from the finest level: level 0 holds every point of its own tile.
+        if (i === 0) expect(gpu.atlas[k]).toBeCloseTo(c.heightAt(off[0] + (x + 0.5 - n / 2) * texelKm, off[1] + (y + 0.5 - n / 2) * texelKm)!.heightKm!, 9);
+      }
+    });
+    // Texels outside every tile stay empty (unknown), so a filter or a stray read there never finds terrain.
+    expect(gpu.atlas[((S + 20) * W + S + 20) * 4 + 1]).toBe(0);
+  });
+
+  it('sends a re-centred level alone, and keeps no CPU copy of the atlas once allocated', () => {
+    const c = new SolarShadowClipmap(source(), { budgetMs: 1e6, levels: [{ halfKm: 8, size: 32 }, { halfKm: 24, size: 32 }] });
+    settle(c, frameAt(-89.5, 0, 2));
+    const t = c.uniforms.heights.value as THREE.DataTexture;
+    t.onUpdate!(t); // the renderer allocated it
+    expect((t.image as unknown as { data: unknown }).data).toBeNull();
+    const gpu = recorder(64, 32);
+    c.flushHeights(gpu.renderer);
+    const version = t.version;
+    c.update(frameAt(-89.5 + 9 / R / DEG, 0, 2)); // re-centre: level 0 rebuilt and swapped in at once
+    gpu.copies.length = 0;
+    expect(c.flushHeights(gpu.renderer)).toBe(1);
+    expect(gpu.copies).toEqual([{ x: 0, y: 0, n: 32 }]);
+    expect(t.version).toBe(version); // no whole-texture upload
+  });
+});
+
 describe('injectSolarShadowIntoShader (#205)', () => {
   const stub = () => ({
     uniforms: {} as Record<string, unknown>,
@@ -208,7 +290,7 @@ describe('injectSolarShadowIntoShader (#205)', () => {
     expect(shader.fragmentShader).toContain('reflectedLight.directSpecular *= shadingVisibility');
     expect(shader.uniforms.uSsStrength).toBe(c.uniforms.strength);
     expect(shader.fragmentShader).not.toContain('indirect');
-    expect(Object.keys(shader.uniforms)).toContain('uSsTex2');
+    expect(Object.keys(shader.uniforms)).toContain('uSsHeights');
     // Idempotent on a second pass.
     const once = shader.fragmentShader;
     injectSolarShadowIntoShader(shader, c.uniforms);

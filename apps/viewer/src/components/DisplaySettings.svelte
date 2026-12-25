@@ -63,9 +63,19 @@
   const shadowSummary = $derived.by(() => {
     void vs.frameTick;
     const s = getRenderer()?.terrainShadowSummary() ?? null;
-    return s && JSON.stringify({ mode: s.mode, state: s.state, unknown: Math.round(s.unknownFraction * 100), coarse: Math.round(s.coarseFraction * 100), baked: s.bakedOnly });
+    return s && JSON.stringify({ mode: s.mode, state: s.state, unknown: Math.round(s.unknownFraction * 100), coarse: Math.round(s.coarseFraction * 100), baked: s.bakedOnly, limited: s.limited });
   });
-  const shadow = $derived(shadowSummary ? JSON.parse(shadowSummary) as { mode: 'off' | 'low' | 'medium' | 'high'; state: string | null; unknown: number; coarse: number; baked: boolean } : null);
+  const shadow = $derived(shadowSummary ? JSON.parse(shadowSummary) as { mode: 'off' | 'low' | 'medium' | 'high'; state: string | null; unknown: number; coarse: number; baked: boolean; limited: { body: string; limit: 'texture-units' | 'base-over-budget' | 'texture-size' }[] } : null);
+  // Bodies whose shadows, though chosen, this device cannot draw (#428), said beside the control whatever the others do.
+  const shadowLimitText = $derived.by(() => {
+    if (!shadow?.limited.length) return '';
+    const names = (limit: string) => shadow.limited.filter(l => l.limit === limit).map(l => l.body).join(', ');
+    const lines = [];
+    if (names('texture-units')) lines.push(`Terrain shadows are off on ${names('texture-units')}: this device has no texture units left for them there.`);
+    if (names('texture-size')) lines.push(`Terrain shadows are off on ${names('texture-size')}: their height maps are larger than this device's textures.`);
+    if (names('base-over-budget')) lines.push(`${names('base-over-budget')} terrain needs more texture units than this device has, so the body keeps its static map.`);
+    return lines.join(' ');
+  });
   const shadowStatusText = $derived.by(() => {
     if (!shadow) return '';
     if (vs.lightingMode === 'flood') return 'Flood shows the imagery without simulated sunlight or terrain shadows.';
@@ -99,7 +109,8 @@
       case 'out-of-range': return original
         ? 'Terrain shadows are out of range. Using the reference-sphere horizon.'
         : 'Terrain shadows are out of range.';
-      default: return 'Starts when the camera is near the surface.';
+      // Every shadow asked for was turned down (#428): the limit line says why, so no promise that they start.
+      default: return shadow.limited.length ? '' : 'Starts when the camera is near the surface.';
     }
   });
 </script>
@@ -292,7 +303,7 @@
         <select
           class="ui-control bg-surface-3 text-text-primary border border-border rounded px-1.5 py-0.5 cursor-pointer outline-none"
           aria-label="Terrain shadows"
-          aria-describedby={shadowStatusText ? 'terrain-shadow-status' : undefined}
+          aria-describedby={[shadowStatusText ? 'terrain-shadow-status' : '', shadowLimitText ? 'terrain-shadow-limit' : ''].filter(Boolean).join(' ') || undefined}
           data-testid="terrain-shadow-mode"
           value={shadow.mode}
           onchange={(e) => setTerrainShadowMode((e.target as HTMLSelectElement).value as 'off' | 'low' | 'medium' | 'high')}
@@ -304,6 +315,7 @@
         </select>
       </div>
       {#if shadowStatusText}<p class="ui-meta text-text-secondary px-3 pb-1" id="terrain-shadow-status" data-testid="terrain-shadow-status">{shadowStatusText}</p>{/if}
+      {#if shadowLimitText}<p class="ui-meta text-text-secondary px-3 pb-1" id="terrain-shadow-limit" role="status" data-testid="terrain-shadow-limit">{shadowLimitText}</p>{/if}
     {/if}
 
     <!-- Capture -->
