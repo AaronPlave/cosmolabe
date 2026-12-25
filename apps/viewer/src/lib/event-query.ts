@@ -32,7 +32,21 @@ import {
   isIntervalEvent,
 } from '@cosmolabe/core';
 
+const ANGLE_EXTREMA: Record<string, string> = { LOCMIN: 'minima', LOCMAX: 'maxima', ABSMIN: 'smallest', ABSMAX: 'largest' };
+
+/** An angular search's condition, short: "< 5°", "maxima". */
+function angleCondition(params: Record<string, unknown> | undefined): string {
+  const relation = String(params?.relation ?? '');
+  if (ANGLE_EXTREMA[relation]) return ANGLE_EXTREMA[relation];
+  const angle = Number(params?.angleDeg);
+  return Number.isFinite(angle) ? `${relation} ${Number(angle.toFixed(3))}°` : relation;
+}
+
 export function eventQueryKindLabel(query: ConfiguredEventQuery['query'], kindLabel: string): string {
+  // Angular searches name their condition, so two saved searches on the same
+  // bodies read differently wherever the search is listed.
+  if (query.kind === 'angular-separation') return `Separation ${angleCondition(query.params)}`;
+  if (query.kind === 'phase-angle') return `Phase ${angleCondition(query.params)}`;
   return query.kind === 'closest-approach' && query.params?.extremum === 'maximum' ? 'Farthest point' : kindLabel;
 }
 
@@ -40,14 +54,40 @@ export function eventQueryKindLabel(query: ConfiguredEventQuery['query'], kindLa
 export function isDefaultEventLabel(item: ConfiguredEventQuery, kindLabel: string): boolean {
   if (item.query.label !== undefined) return false;
   const bodies = Object.values(item.query.bodies ?? {}).join(' / ');
+  const relation = eventLaneRelation(item.query);
   return [kindLabel, eventQueryKindLabel(item.query, kindLabel)]
-    .some(label => item.label === label || item.label === `${label}: ${bodies}`);
+    .some(label => item.label === label || item.label === `${label}: ${bodies}` || item.label === `${label}: ${relation}`);
 }
 
-/** The participant names are shown separately in the timeline lane. */
+/**
+ * The participant names are shown separately in the timeline lane. Angular
+ * searches carry their condition in the title (see `eventQueryKindLabel`).
+ */
 export function eventLaneTitle(item: ConfiguredEventQuery, kindLabel?: string): string {
   if (!kindLabel || !isDefaultEventLabel(item, kindLabel)) return item.label;
   return item.query.kind === 'distance-range' ? 'Range' : eventQueryKindLabel(item.query, kindLabel);
+}
+
+/**
+ * Between whom a lane's search is, in each kind's own grammar: the observer
+ * and target of a distance search, the two bodies an occultation lines up,
+ * the pair whose separation an observer measures ("Earth–Cassini from Sun"),
+ * the target whose phase an observer sees, with a light source other than the
+ * Sun named ("Titan from Cassini, lit by Saturn"). `full` names the Sun too,
+ * for a tooltip that has to say everything a truncated lane cannot.
+ */
+export function eventLaneRelation(query: Pick<ConfiguredEventQuery['query'], 'kind' | 'bodies'>, full = false): string {
+  const b = query.bodies ?? {};
+  if (query.kind === 'angular-separation' && b.target && b.secondary) {
+    return b.observer ? `${b.target}–${b.secondary} from ${b.observer}` : `${b.target}–${b.secondary}`;
+  }
+  if (query.kind === 'phase-angle' && b.target) {
+    const lit = b.illuminator && (full || b.illuminator.toUpperCase() !== 'SUN') ? `, lit by ${b.illuminator}` : '';
+    return `${b.target}${b.observer ? ` from ${b.observer}` : ''}${lit}`;
+  }
+  if (b.observer && b.target) return `${b.observer} → ${b.target}`;
+  if (b.front && b.back) return b.observer ? `${b.front} / ${b.back} from ${b.observer}` : `${b.front} / ${b.back}`;
+  return '';
 }
 
 /**
@@ -71,16 +111,22 @@ export interface EventQueryForm {
  * over whatever the previous form had assigned to roles this kind also uses —
  * switching from closest approach to a range search should not make the user
  * re-pick the same two bodies.
+ *
+ * A role's declared default is a SPICE name ("SUN"); `catalogNames`, when
+ * given, lets it land on the catalog's own entry for that body ("Sun") so the
+ * picker shows it selected.
  */
 export function formForKind(
   kind: EventKind<never>,
   window: EtInterval,
   previous?: EventQueryForm,
+  catalogNames?: readonly string[],
 ): EventQueryForm {
   const bodies: EventParticipants = {};
   for (const spec of kind.roles) {
     const carried = previous?.bodies[spec.role];
-    const body = carried ?? spec.default;
+    const fallback = spec.default && (catalogNames?.find((name) => name.toUpperCase() === spec.default!.toUpperCase()) ?? spec.default);
+    const body = carried ?? fallback;
     if (body) bodies[spec.role] = body;
   }
 
@@ -156,6 +202,8 @@ function parseParam(spec: EventParamSpec, raw: string | undefined): unknown {
       return raw === 'true';
     case 'activities':
       try { return JSON.parse(raw); } catch { return []; }
+    case 'surface-site':
+      try { return JSON.parse(raw); } catch { return undefined; }
     case 'choice':
     case 'text':
       return raw;
@@ -225,6 +273,25 @@ export function formatSeconds(seconds: number): string {
  * closest approach, or the extreme range inside a
  * distance window.
  */
+/**
+ * What following a metric's own instant does, for a tooltip and an accessible
+ * name: "Go to maximum separation". Undefined for a metric with no instant.
+ */
+export function metricSeekTitle(metric: EventMetric): string | undefined {
+  if (metric.et === undefined) return undefined;
+  const label = metric.label.replace(/^Max\b/, 'maximum').replace(/^Min\b/, 'minimum');
+  return `Go to ${label.charAt(0).toLowerCase()}${label.slice(1)}`;
+}
+
+/**
+ * Where following a metric's instant seeks: the instant it was measured at,
+ * held inside the event it belongs to. Undefined for a metric with no instant.
+ */
+export function metricSeekEt(event: GeometryEvent, metric: EventMetric): number | undefined {
+  if (metric.et === undefined || !Number.isFinite(metric.et)) return undefined;
+  return Math.max(eventStart(event), Math.min(metric.et, eventEnd(event)));
+}
+
 export function headlineMetric(event: GeometryEvent): EventMetric | undefined {
   return event.metrics?.find((m) => m.key !== 'threshold' && m.key !== 'duration');
 }
@@ -473,7 +540,9 @@ export function activeEventAtTime(
 
 /** Display precision is a readability choice, not an accuracy claim. Raw result coordinates stay untouched. */
 export function formatCoordinates(latitudeDeg: number, longitudeDeg: number): string {
-  const axis = (value: number, positive: string, negative: string) =>
-    `${Math.abs(value).toFixed(3)}° ${value < 0 ? negative : positive}`;
+  const axis = (value: number, positive: string, negative: string) => {
+    const text = Math.abs(value).toFixed(3);
+    return `${text}° ${value < 0 && Number(text) !== 0 ? negative : positive}`;
+  };
   return `${axis(latitudeDeg, 'N', 'S')}, ${axis(longitudeDeg, 'E', 'W')}`;
 }

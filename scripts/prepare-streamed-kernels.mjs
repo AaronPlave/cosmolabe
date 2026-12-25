@@ -17,10 +17,10 @@ const RECORD = 1024;
 const WORDS = 128;
 /**
  * Version of the facts a cached piece carries (coverage, `ck` structures and
- * their `references`). A cache entry written under another version is
+ * their `refs`). A cache entry written under another version is
  * prepared again: its files may be reusable, but its metadata is not (#361).
  */
-export const PIECE_FACTS_VERSION = 2;
+export const PIECE_FACTS_VERSION = 3;
 
 // ── DAF reading and segment-granular splitting ──
 
@@ -283,10 +283,11 @@ export async function prepare(defaults = {}) {
           spice.furnsh(name, chunk);
           try {
             const ck = [...new Set(segs.map((g) => g.ic[0]))].map((id) => ({
-              id, windows: spice.ckCoverage(name, id, { level: 'INTERVAL', timeSystem: 'TDB' }),
+              id,
               // Base frames of the structure's segments: what a search's frame
               // closure follows next (#361).
-              references: [...new Set(segs.filter((g) => g.ic[0] === id).map((g) => g.ic[1]))].sort((a, b) => a - b),
+              refs: [...new Set(segs.filter((g) => g.ic[0] === id).map((g) => g.ic[1]))].sort((a, b) => a - b),
+              windows: spice.ckCoverage(name, id, { level: 'INTERVAL', timeSystem: 'TDB' }),
             }));
             parts.push({ name, bytes: chunk, coverage: merge(ck.flatMap((c) => c.windows)), ck, segments: segs.length });
           } finally {

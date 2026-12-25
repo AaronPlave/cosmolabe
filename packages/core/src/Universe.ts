@@ -4,9 +4,10 @@ import { StateUnavailableError, type StateAvailability, type UnavailableReason }
 import { surfaceTrajectoryAvailability, type SurfaceTrajectoryAvailability } from './geometry/surface-trajectory.js';
 import type { TerrainDatum } from './geographic/coordinates.js';
 import type { SpiceInstance } from './spice-injection.js';
-import { invalidateSpiceCoverage } from './trajectories/SpiceTrajectory.js';
+import { invalidateSpiceCoverage, invalidateSpiceFrames } from './trajectories/SpiceTrajectory.js';
 import type { CartesianState } from './trajectories/Trajectory.js';
 import { Body } from './Body.js';
+import { timelineExtent, type TimelineExtent } from './timeline-extent.js';
 import { CatalogLoader } from './catalog/CatalogLoader.js';
 import type { CatalogJson, CatalogLoaderOptions, ViewpointDefinition, TrajectoryFactory, RotationFactory } from './catalog/CatalogLoader.js';
 import type { CosmolabePlugin } from './plugins/Plugin.js';
@@ -42,6 +43,7 @@ export interface UniverseOptions {
 export class Universe {
   readonly activities = new MissionActivityStore();
   readonly geographicLayers = new GeographicLayerStore();
+  private readonly missionExtents = new Map<string, readonly [number, number]>();
   private readonly rasterCatalogs = new Map<string, SurfaceRasterDefinition[]>();
   get surfaceRasters(): readonly SurfaceRasterDefinition[] { return [...this.rasterCatalogs.values()].flat(); }
   private geographicCatalogOwners = new WeakMap<CatalogJson, string>();
@@ -127,6 +129,8 @@ export class Universe {
       this.geographicCatalogOwners.set(json, geographicOwner);
     }
     this.activities.replace(geographicOwner, result.activities, json.activities !== undefined);
+    if (result.missionExtent) this.missionExtents.set(geographicOwner, result.missionExtent);
+    else this.missionExtents.delete(geographicOwner);
     const definitions = Array.isArray(json.surfaceRasters) ? json.surfaceRasters : [];
     const rasters = definitions.flatMap(definition => {
       if (!definition || typeof definition.id !== 'string' || typeof definition.source !== 'string' ||
@@ -237,6 +241,16 @@ export class Universe {
   get time(): number { return this.currentEt; }
   get spiceInstance(): SpiceInstance | undefined { return this.spice; }
 
+  /**
+   * Frame or C-kernels changed and SPKs did not (a CK-only commit in a
+   * streamed scene): re-read frame definitions, CK structures and CK coverage,
+   * without touching SPK coverage or anything built from it.
+   */
+  invalidateFrameKernels(): void {
+    if (this.spice) invalidateSpiceFrames(this.spice);
+    this.frames.invalidate();
+  }
+
   /** Notify the scene after furnishing or unloading kernels in its live SPICE pool. */
   invalidateKernelPool(): void {
     if (this.spice) invalidateSpiceCoverage(this.spice);
@@ -265,9 +279,18 @@ export class Universe {
     if (index >= 0) this.plugins.splice(index, 1);
   }
 
+  /**
+   * The span to offer as the whole timeline: the mission's, where the scene has
+   * one, not everything a kernel happens to cover. See {@link TimelineExtent}.
+   */
+  getTimelineExtent(): TimelineExtent | undefined {
+    return timelineExtent(this.bodies.values(), this.activities.list(), [...this.missionExtents.values()], this.getTimeRange(), this.spice);
+  }
+
   /** Compute the time range covered by all loaded body trajectories.
    *  Returns [minEt, maxEt] or undefined if no bodies have finite time bounds.
-   *  Prefers narrow mission-specific ranges over broad planetary ephemeris coverage. */
+   *  Prefers narrow mission-specific ranges over broad planetary ephemeris coverage.
+   *  This is about data; a timeline wants {@link getTimelineExtent}. */
   getTimeRange(): [number, number] | undefined {
     // Collect per-body time spans
     const spans: [number, number][] = [];
@@ -442,7 +465,7 @@ export class Universe {
    */
   stateAvailability(bodyName: string, et: number): { position: StateAvailability; attitude?: StateAvailability } {
     const body = this.getBody(bodyName);
-    if (!body) return { position: { available: false, reason: 'unbound', message: `No body named ${bodyName}.` } };
+    if (!body) return { position: { available: false, reason: 'unbound', message: `No body named ${bodyName}.`, epoch: et } };
     const evaluated = body.trajectory.stateWithAvailabilityAt?.(et);
     let position = evaluated?.availability ?? body.trajectory.availabilityAt?.(et)
       ?? (isNaN(body.stateAt(et).position[0]) ? { available: false, message: 'Ephemeris unavailable at this epoch.' } : { available: true });
@@ -467,7 +490,10 @@ export class Universe {
         }
       }
     }
-    return { position, attitude };
+    // Every answer names the epoch it is about (#43), so a fault read later
+    // (an inspector, a host, a bug report) still says when it was true.
+    const stamp = (a: StateAvailability): StateAvailability => a.epoch === undefined ? { ...a, epoch: et } : a;
+    return { position: stamp(position), attitude: attitude && stamp(attitude) };
   }
 
   /** A body's position relative to its active parent, in the scene frame. */
@@ -585,6 +611,7 @@ export class Universe {
     this.bodies.clear();
     this.geographicLayers.clear();
     this.rasterCatalogs.clear();
+    this.missionExtents.clear();
     this.geographicCatalogOwners = new WeakMap();
     this.nextGeographicCatalogOwner = 0;
     this._viewpoints = [];

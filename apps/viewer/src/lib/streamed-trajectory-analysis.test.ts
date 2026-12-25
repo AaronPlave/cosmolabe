@@ -39,7 +39,7 @@ function worker(log: StreamedScope[]) {
         return out;
       },
       // The furnished kernels' own SPK coverage, inside this working set only.
-      coverage: async () => [scope.window.start, Math.min(scope.window.end, 250 * DAY), Math.max(scope.window.start, 262 * DAY), scope.window.end].filter((_, i, a) => i % 2 === 1 || a[i + 1] >= a[i]),
+      spkCoverage: async () => [scope.window.start, Math.min(scope.window.end, 250 * DAY), Math.max(scope.window.start, 262 * DAY), scope.window.end].filter((_, i, a) => i % 2 === 1 || a[i + 1] >= a[i]),
       rotations: async (_f: string, _to: string, ets: readonly number[]) => {
         const out = new Float64Array(ets.length * 9).fill(NaN);
         ets.forEach((et, i) => out.set(spin(et), i * 9));
@@ -114,7 +114,7 @@ describe('streamed coverage: a known gap narrower than the sampling step', () =>
     const search = (scope: StreamedScope) => ({
       states: async (_t: string, _o: string, ets: readonly number[]) => { const out = new Float64Array(ets.length * 6).fill(NaN); ets.forEach((et, i) => { if (!inGap(et)) out.set(orbit(et), i * 6); }); return out; },
       rotations: async (_f: string, _to: string, ets: readonly number[]) => { const out = new Float64Array(ets.length * 9); ets.forEach((et, i) => out.set(spin(et), i * 9)); return out; },
-      coverage: async () => declared.flatMap(w => [Math.max(w.start, scope.window.start), Math.min(w.end, scope.window.end)]).filter((_, i, a) => i % 2 || a[i] <= a[i + 1]),
+      spkCoverage: async () => declared.flatMap(w => [Math.max(w.start, scope.window.start), Math.min(w.end, scope.window.end)]).filter((_, i, a) => i % 2 || a[i] <= a[i + 1]),
       finish: () => {}, cancel: () => {},
     }) as unknown as GeometrySearch;
     const states = streamedTrajectoryStates(plan, search, window, name => name);

@@ -31,9 +31,10 @@ import {
   type SurfacePoint, type GeographicGeometry, type GeographicLayer, type GeographicLayerLoad, type GeographicShapeParameters, type GeoPosition, type JsonValue,
 } from '@cosmolabe/core';
 import type { GeographicFeatureRef, UniverseRenderer } from '@cosmolabe/three';
-import { excludeFromProbe, getRenderer, onViewerEvent, setProbeActive } from './viewer-state.svelte';
+import { excludeFromProbe, excludeFromSitePick, getRenderer, onViewerEvent, setProbeActive } from './viewer-state.svelte';
 import { cancelMeasurementPick } from './spatial-measurements.svelte';
 import { cancelAppearancePick } from './surface-appearance-pick.svelte';
+import { cancelSitePick } from './site-picking.svelte';
 import { cancelRegionPick } from './observation-region-pick';
 import { getUniverse } from './loader';
 import { geo, geographicLayer, selectFeature, showSelectedDetails } from './geographic-layers.svelte';
@@ -353,6 +354,7 @@ export function setDrawTool(tool: DrawTool | null, body: string | null = null, l
   cancelMeasurementPick();
   cancelAppearancePick();
   cancelRegionPick();
+  cancelSitePick();
   // Drawing replaces the selection; a new shape is selected when finished.
   if (geo.selected) selectFeature(null);
   edits.vertex = null;
@@ -371,6 +373,7 @@ export function setDrawTool(tool: DrawTool | null, body: string | null = null, l
 }
 
 excludeFromProbe(() => { if (edits.tool) setDrawTool(null); });
+excludeFromSitePick(() => { if (edits.tool) setDrawTool(null); });
 
 /** Start drawing with the last tool used, on the body in view. */
 export function startDrawing(tool: DrawTool = edits.lastTool): void {

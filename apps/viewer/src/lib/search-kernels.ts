@@ -3,7 +3,7 @@
  *
  * The position kernels that can reach the window (`geometry-kernels.ts`), plus
  * the frame, clock and attitude kernels the search's SPK chains depend on
- * (`frame-dependencies.ts`, #361), in furnish order. Streamed scenes make the
+ * (`search-frame-closure.ts`, #361), in furnish order. Streamed scenes make the
  * same decision from their manifest (`streamed-analysis.ts`).
  *
  * The loader calls this with the live main-thread instance; tests call it with
@@ -22,7 +22,7 @@ import {
   type SpkChainFact,
   type TextKernelFrames,
   type Unknown,
-} from './frame-dependencies';
+} from './search-frame-closure';
 import { isWorkerKernel, type FurnishedKernel } from './kernel-set';
 
 /** The facts about a kernel that never change with the rest of the pool, measured once when it is furnished. */
@@ -216,28 +216,42 @@ export const LIGHT_TIME_FALLBACK_SECONDS = 20_000;
  * added to a pad that is already a day.
  */
 export function searchDependenciesOf(
-  geometry: { vectors: readonly { target: string; observer: string; abcorr?: string }[]; frames?: readonly string[] },
+  geometry: {
+    vectors: readonly { target: string; observer: string; abcorr?: string; readAt?: { target: string; observer: string; abcorr?: string } }[];
+    frames?: readonly string[];
+  },
   s: Pick<HeritageSpice, 'bodn2c'> & Partial<Pick<HeritageSpice, 'spkpos'>>,
   window?: KernelWindow,
 ): SearchDependencies {
   const bodies = new Set<number>();
   const unresolved: string[] = [];
-  let lightTime = 0;
-  for (const v of geometry.vectors) {
-    for (const name of [v.target, v.observer]) {
-      const id = spiceBodyId(s, name);
-      if (id !== null) bodies.add(id);
-      else if (!unresolved.includes(name)) unresolved.push(name);
-    }
+  /** The longest light time one vector's correction reaches across over the window, or 0 uncorrected. */
+  const lightTimeOf = (v: { target: string; observer: string; abcorr?: string }): number => {
     const corrected = v.abcorr !== undefined && v.abcorr.trim().toUpperCase() !== 'NONE';
-    if (!corrected || !window) continue;
+    if (!corrected || !window) return 0;
+    let lt = 0;
     for (const et of [window.start, (window.start + window.end) / 2, window.end]) {
       try {
-        lightTime = Math.max(lightTime, 1.1 * s.spkpos!(v.target, et, 'J2000', 'NONE', v.observer).lightTime + 60);
+        lt = Math.max(lt, 1.1 * s.spkpos!(v.target, et, 'J2000', 'NONE', v.observer).lightTime + 60);
       } catch {
-        lightTime = Math.max(lightTime, LIGHT_TIME_FALLBACK_SECONDS);
+        lt = Math.max(lt, LIGHT_TIME_FALLBACK_SECONDS);
       }
     }
+    return lt;
+  };
+  let lightTime = 0;
+  for (const v of geometry.vectors) {
+    // A vector read at another's corrected epoch (phase angle's illuminator)
+    // reads that vector's bodies too, up to both light times away.
+    const reads = v.readAt ? [v, v.readAt] : [v];
+    for (const r of reads) {
+      for (const name of [r.target, r.observer]) {
+        const id = spiceBodyId(s, name);
+        if (id !== null) bodies.add(id);
+        else if (!unresolved.includes(name)) unresolved.push(name);
+      }
+    }
+    lightTime = Math.max(lightTime, reads.reduce((sum, r) => sum + lightTimeOf(r), 0));
   }
   return {
     bodies: [...bodies],

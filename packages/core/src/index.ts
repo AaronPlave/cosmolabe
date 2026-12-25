@@ -1,8 +1,13 @@
 export { Body, catalogObjectRole } from './Body.js';
 export type { CatalogObjectRole, BodyProperties, TrajectoryPlotConfig, TrajectoryOverviewConfig, BodyChangeField, BodyChangeCallback, LegacyTrajectoryFrame } from './Body.js';
 export { Universe } from './Universe.js';
-export { StateUnavailableError } from './availability.js';
-export type { StateAvailability, UnavailableReason, CoverageInterval } from './availability.js';
+export type { TimelineExtent } from './timeline-extent.js';
+export { StateUnavailableError, intersectCoverage, coverageAround, kernelsAround, unionCoverage, shrinkCoverage } from './availability.js';
+export type { StateAvailability, UnavailableReason, CoverageInterval, KernelCoverage, KernelCandidate, StateDependency } from './availability.js';
+export { kernelSourcesOf, spkSourcesOf, setKernelArchive, kernelArchiveOf } from './kernel-sources.js';
+export type { KernelSourceProvider, KernelArchiveProvider, ArchiveIndex, ArchiveReadiness, KernelResidencyState } from './kernel-sources.js';
+export { frameMetadataOf, resolveCkStructure } from './frame-metadata.js';
+export type { FrameInfo, FrameMetadataProvider, CkResolution } from './frame-metadata.js';
 export { MissionStateManager, MissionStateTrajectory, MissionStateRotation } from './mission-state.js';
 export type {
   MissionStateSource, MissionStateSink, MissionStateChannel, MissionStateChange, PositionConvention, AttitudeConvention,
@@ -110,8 +115,10 @@ export {
   bodyFixedOffsetToWorld,
   subPointOf,
   bodyFixedVelocityMagnitudeOf,
+  subPointAt,
+  bodyFixedSpeedAt,
 } from './kinematics.js';
-export type { BodyLookup } from './kinematics.js';
+export type { BodyLookup, SubPointGeometry, GeometryResult } from './kinematics.js';
 
 // The SPICE surface core still calls — transitional, and deliberately narrow:
 // only what core's own call sites use, not the heritage adapter's full surface.
@@ -249,6 +256,10 @@ export * from './geographic/index.js';
 export * from './surface-plan/index.js';
 
 export * from './geometry/surface-point.js';
+export * from './geometry/surface-target.js';
+export * from './geometry/sampled-site-analysis.js';
+export * from './geometry/scalar-search.js';
+export * from './geometry/site-geometry.js';
 
 export * from './MissionActivity.js';
 export { surfaceTrajectoryAvailability } from './geometry/surface-trajectory.js';

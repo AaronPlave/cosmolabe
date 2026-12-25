@@ -80,6 +80,12 @@ export type EventParamSpec = {
   when?: { key: string; values: readonly string[] };
 } & (
   | { kind: 'activities'; default?: never; key: string; label: string; required?: boolean; help?: string }
+  /**
+   * A fixed surface site: a portable `SurfacePointEndpoint` (a pinned Point
+   * Probe point, a saved surface point or precise coordinates). Validated with
+   * `validateSurfaceSite`.
+   */
+  | { kind: 'surface-site'; default?: never; key: string; label: string; required?: boolean; help?: string }
   | {
       kind: 'text'; key: string; label: string; default?: string;
       required?: boolean; help?: string;
@@ -131,6 +137,12 @@ export interface EventMetric {
   unit?: string;
   /** Suggested fraction digits for display. */
   precision?: number;
+  /**
+   * When the value occurred, for a measurement taken at an instant other than
+   * the event's own — the extreme angle inside a threshold window. A UI can
+   * seek there. Absent when the value belongs to the event as a whole.
+   */
+  et?: EtSeconds;
 }
 
 /** Whether a kind yields points in time, spans, or both. */

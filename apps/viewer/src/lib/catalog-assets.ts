@@ -64,7 +64,7 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 /**
  * Rewrite a catalog's asset paths as absolute URLs against `catalogUrl`, in
  * place. The fields are the ones the renderer loads: a Mesh's or Dsk's `source`, a
- * Globe's texture maps and tile templates, its terrain and imagery endpoints
+ * Globe's texture maps, their declared lower-resolution variants and tile templates, its terrain and imagery endpoints
  * and surface tilesets, a ring system's `texture`, and the `image.url` an
  * observation group declares for its exposure.
  *
@@ -127,6 +127,11 @@ export function absolutizeCatalogAssets(catalog: unknown, catalogUrl: string): v
           fix(node.baseMap, 'topLayer');
         }
         for (const f of GLOBE_TEXTURE_FIELDS) fix(node, f);
+        if (isObj(node.textureVariants)) {
+          for (const variants of Object.values(node.textureVariants)) {
+            if (Array.isArray(variants)) for (const v of variants) if (isObj(v)) fix(v, 'source');
+          }
+        }
         if (isObj(node.terrain)) {
           fix(node.terrain, 'url');
           fix(node.terrain, 'normalMapUrl');

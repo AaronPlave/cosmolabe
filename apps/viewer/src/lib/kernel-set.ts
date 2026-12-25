@@ -66,7 +66,7 @@ export interface FurnishedKernel {
  * Some searches do. A segment expressed in a CK frame (Rosetta's bus origin,
  * #361) needs that frame's definition, clock and attitude even for a plain
  * distance. The geometry worker gets exactly those on top of this set, per
- * search (`search-kernels.ts`, deciding with `frame-dependencies.ts`, which
+ * search (`search-kernels.ts`, deciding with `search-frame-closure.ts`, which
  * streamed analysis shares); nothing else is added to it.
  */
 const WORKER_KERNEL_EXTS = ['.bsp', '.tls', '.tpc'];

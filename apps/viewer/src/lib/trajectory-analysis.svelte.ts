@@ -358,7 +358,7 @@ async function runAnalysis(query: TrajectoryExtremaQuery, options: TrajectoryAna
       }
       if (!eventQuery) {
         // The run's collection-level limits travel with its results.
-        setEventResults(queryId, events, true, { faults: response.faults.map(f => ({ code: f.code === 'invalid-query' ? 'invalid-params' as const : 'unavailable' as const, message: f.message, ...(f.window ? { window: f.window } : {}) })) });
+        setEventResults(queryId, events, true, response.faults.map(f => ({ code: f.code === 'invalid-query' ? 'invalid-params' as const : 'unavailable' as const, message: f.message, ...(f.window ? { window: f.window } : {}) })));
         syncEventResultsInScene();
       }
     }

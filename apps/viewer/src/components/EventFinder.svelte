@@ -3,16 +3,18 @@
    * numerical height searches. Typed definitions, scopes and navigation remain
    * owned by the common event state. */
   import { trajectorySourceWindow, trajectoryMetricAvailability } from '../lib/trajectory-analysis.svelte';
-  import { analysis } from '../lib/analysis.svelte';
+  import { analysis, eventResultCompleteness } from '../lib/analysis.svelte';
   import { Loader2, Search, Ban, Plus, Trash2, ArrowUp, ArrowDown, X, CircleHelp } from 'lucide-svelte';
   import { tick, untrack } from 'svelte';
   import * as Select from '$lib/components/ui/select/index.js';
   import * as Popover from '$lib/components/ui/popover';
-  import { eventStart, eventDuration, isIntervalEvent, type GeometryEvent, type EventParamSpec } from '@cosmolabe/core';
+  import { eventStart, eventDuration, estimateSurveySamples, isIntervalEvent, recommendedSurveyStep, siteSurveyBudgetFault, type GeometryEvent, type EventParamSpec } from '@cosmolabe/core';
   import { bodyChoices, vs, etToUtcString, getRenderer } from '../lib/viewer-state.svelte';
   import { toolDef } from '../lib/shell.svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
   import EventDetails from './EventDetails.svelte';
+  import SurfaceSiteParam from './SurfaceSiteParam.svelte';
+  import EventMetricValue from './EventMetricValue.svelte';
   import { getSpice } from '../lib/loader';
   import {
     EVENT_KINDS, cancelSearch, ef, clearSelection, currentKind, resetForm, runSearch,
@@ -20,10 +22,14 @@
     currentConfiguredQuery, setCurrentQueryVisible,
     configuredEventQueries, createNewSearch, openConfiguredQuery, moveEventQuery,
     setConfiguredQueryEnabled, setConfiguredQueryVisible, isSelectedEvent, currentSearchUnavailable,
-    useAvailableWindow, windowOutsideUsable, ensureCoverageCurrent,
+    useAvailableWindow, windowOutsideUsable, ensureCoverageCurrent, setDistanceMode, formGroundTrackUnsupported, formTargetNonspherical,
   } from '../lib/event-finder.svelte';
   import {
-    eventSummary, faultMessage, formatMetric, formatSeconds, headlineMetric, missingRoles,
+    DISTANCE_FINDS, DISTANCE_OWNED_PARAMS, EVENT_FAMILIES, distanceMode, familyDefaultKind, familyOfKind, unfamiliarKinds,
+    type DistanceFind, type DistanceFrom, type EventFamily,
+  } from '../lib/event-families';
+  import {
+    eventSummary, faultMessage, formatMetric, formatSeconds, metricSeekTitle, headlineMetric, missingRoles,
     eventContainsTime, sortEvents, sortMetricLabel,
   } from '../lib/event-query';
 
@@ -82,12 +88,15 @@
   const visibleParam = (param: EventParamSpec) => !param.when || param.when.values.includes(form?.params[param.when.key] ?? '');
   let incomplete = $derived(ef.events.some(event => (event.trajectoryAnalysis ?? event.trajectoryInterval)?.coverage === 'partial'));
   let spanResults = $derived(ef.events.some(event => !!event.trajectoryInterval));
+  // Stretches the search could not examine, kept with its results (#471 review).
+  let searchedGaps = $derived.by(() => { void analysis.eventResultRuns; return ef.configuredId && !ef.running ? eventResultCompleteness(ef.configuredId) : null; });
+  const gapReason = (message: string) => message.replace(/^Not searched ET [^:]*:\s*/, '');
   let kind = $derived(currentKind());
   let form = $derived(ef.form);
   let heightFind = $derived(String(form?.params.extremum ?? 'maximum'));
   let findOptions = $derived.by(() => { const spec = kind.params?.find(p => p.key === 'extremum'); return spec?.kind === 'choice' ? spec.options : []; });
   let multiEvent = $derived(!['maximum', 'minimum'].includes(heightFind));
-  let heightSearchFaults = $derived(ef.faults.filter(f => f.code !== 'invalid-params'));
+  let heightSearchFaults = $derived(searchedGaps && !searchedGaps.complete ? searchedGaps.gaps.filter(gap => gap.code !== 'invalid-params') : []);
   /** Display order is a view concern: the search's own order is chronological. */
   let shownEvents = $derived(sortEvents(ef.events, ef.sort));
   let mixedTemporality = $derived(
@@ -172,7 +181,32 @@
       else if (rowBox.bottom > listBox.bottom) scroller.scrollTop += Math.min(rowBox.bottom - listBox.bottom, rowBox.top - listBox.top);
     });
   });
-  const eventKindItems = EVENT_KINDS.map(({ kind, label }) => ({ value: kind, label }));
+  /** Four families, then any registered kind no family covers (offered on its own). */
+  const familyItems = [
+    ...EVENT_FAMILIES.map(f => ({ value: f.id as string, label: f.label, description: f.description })),
+    ...unfamiliarKinds(EVENT_KINDS).map(k => ({ value: `kind:${k.kind}`, label: k.label, description: '' })),
+  ];
+  let familyValue = $derived(familyOfKind(ef.kind) ?? `kind:${ef.kind}`);
+  function chooseFamily(value: string) {
+    if (value === familyValue) return;
+    setKind(value.startsWith('kind:') ? value.slice(5) : familyDefaultKind(value as EventFamily));
+  }
+  /** The Distance controls for the current query; null outside the Distance family. */
+  let distance = $derived(form ? distanceMode(ef.kind, form.params) : null);
+  function chooseDistance(from: DistanceFrom, find: DistanceFind) {
+    setDistanceMode(from, find);
+  }
+  /** Labels the Distance family presents differently from the kind's own (the kind's Find is our Report). */
+  function paramLabel(param: EventParamSpec): string {
+    return distance && param.key === 'scope' ? 'Report' : param.key === 'maxRangeKm' ? 'Max distance' : param.label;
+  }
+  function optionLabel(param: EventParamSpec, option: { value: string; label: string }): string {
+    // A limb is placed from the target's mean radius: approximate unless the target is a sphere.
+    if (param.key === 'reference' && option.value !== 'center' && formTargetNonspherical(form)) return `${option.label} · approximate`;
+    if (!distance || param.key !== 'scope') return option.label;
+    const word = distance.find === 'farthest' ? 'maximum' : 'minimum';
+    return option.value === 'global' ? `Overall ${word} only` : `Every local ${word} (each pass)`;
+  }
 
   /** Window fields are edited as UTC text and only committed when they parse. */
   let startText = $state('');
@@ -235,6 +269,11 @@
     }
   }
 
+  /** For a site search over the evaluation limit, the shortest round step that fits it; null otherwise. */
+  let fittingStep = $derived(form && kind.engine === 'site-analysis' && form.endEt > form.startEt && form.step > 0
+    && siteSurveyBudgetFault({ start: form.startEt, end: form.endEt }, form.step)
+    ? recommendedSurveyStep({ start: form.startEt, end: form.endEt }) : null);
+
   const STEP_PRESETS = [
     { label: '0.01 s', seconds: .01 },
     { label: '0.1 s', seconds: .1 },
@@ -257,35 +296,42 @@
     <p class="event-unavailable ui-helper mb-2" role="note">{unavailable.message}</p>
   {/if}
 
-  <!-- Event type -->
+  <!-- Event family: four user-facing questions over the registered kinds.
+       The Distance family's From/Find controls below choose among its kinds. -->
   <div class="flex items-center gap-2 mb-1.5">
     <span class="ui-label w-20 shrink-0">Event</span>
     <Select.Root
       type="single"
-      items={eventKindItems}
-      value={ef.kind}
-      onValueChange={(value) => {
-        if (value !== ef.kind) setKind(value);
-      }}
+      items={familyItems}
+      value={familyValue}
+      onValueChange={chooseFamily}
     >
-      <Select.Trigger size="sm" class="ui-control min-w-0 flex-1 rounded border-border bg-surface-3 px-2 text-text-primary">
+      <Select.Trigger size="sm" class="ui-control min-w-0 flex-1 rounded border-border bg-surface-3 px-2 text-text-primary" data-testid="event-family">
         <Select.Value placeholder="Select event type" />
       </Select.Trigger>
-      <Select.Content align="start" class="w-[360px] max-w-[calc(100cqw-24px)] rounded-md border border-border bg-panel p-1">
-        {#each EVENT_KINDS as k (k.kind)}
-          <Select.Item
-            value={k.kind}
-            label={k.label}
-            class="event-kind-option items-start py-2 pr-8 [&>span:last-child]:items-start [&>span:last-child]:whitespace-normal"
-          >
-            <div class="flex min-w-0 flex-col gap-0.5 pr-2">
-              <span class="event-kind-label ui-body font-medium text-text-primary">{k.label}</span>
-              <span class="event-kind-description ui-helper whitespace-normal">{k.description}</span>
+      <Select.Content align="start" class="w-[320px] max-w-[calc(100cqw-24px)] rounded-md border border-border bg-panel p-1">
+        {#each familyItems as item (item.value)}
+          <Select.Item value={item.value} label={item.label} class="event-kind-option items-start py-1.5 pr-8 [&>span:last-child]:items-start [&>span:last-child]:whitespace-normal">
+            <div class="flex min-w-0 flex-col">
+              <span class="event-kind-label ui-body font-medium text-text-primary">{item.label}</span>
+              <span class="event-kind-description ui-helper whitespace-normal">{item.description}</span>
             </div>
           </Select.Item>
         {/each}
       </Select.Content>
     </Select.Root>
+    <Popover.Root>
+      <Popover.Trigger class="text-text-muted hover:text-text-primary cursor-pointer" aria-label="About this search">
+        <CircleHelp size={12} />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content side="bottom" align="end" sideOffset={6} class="w-72 max-w-[calc(100cqw-24px)] p-3 ui-helper">
+          <p class="font-medium text-text-primary">{kind.label}</p>
+          <p class="mt-1">{kind.description}</p>
+          {#if kind.resultNotice}<p class="mt-2">{kind.resultNotice}</p>{/if}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   </div>
 
   {#if form}
@@ -316,27 +362,83 @@
         </select>
       </div>
     {/if}
-    <!-- Bodies, one picker per role the kind declares -->
-    {#each kind.engine === 'trajectory-analysis' ? [...kind.roles].reverse() : kind.roles as role}
+    {#snippet rolePicker(role: (typeof kind.roles)[number], label: string)}
       <div class="flex items-center gap-2 mb-1.5">
-        <label for={`event-body-${role.role}`} class="ui-label w-20 shrink-0">{kind.engine === 'trajectory-analysis' ? role.role === 'observer' ? 'Object' : 'Relative to' : role.label}</label>
+        <label for={`event-body-${role.role}`} class="ui-label w-20 shrink-0">{label}</label>
         <select
           class="ui-control min-w-0 flex-1 bg-surface-3 text-text-primary border border-border rounded px-1.5 py-1 cursor-pointer outline-none"
           id={`event-body-${role.role}`}
-          value={form.bodies[role.role] ?? ''}
+          value={form!.bodies[role.role] ?? ''}
           onchange={(e) => setRole(role.role, (e.target as HTMLSelectElement).value)}
         >
           <option value="">{role.emptyLabel ?? 'Select body...'}</option>
+          {#if form.bodies[role.role] && !bodyChoices(true).some((body) => body.name === form.bodies[role.role])}
+            <!-- A SPICE-only body, e.g. a declared default the catalog does not list. -->
+            <option value={form.bodies[role.role]}>{form.bodies[role.role]}</option>
+          {/if}
           {#each bodyChoices(role.role === 'observer' && kind.engine !== 'trajectory-analysis') as body}
             <option value={body.name}>{body.name}{body.name === vs.trackedBodyName ? ' (tracked)' : ''}</option>
           {/each}
         </select>
       </div>
-    {/each}
+    {/snippet}
+    {#if distance}
+      <!-- Distance: one form over four kinds. From and Find choose the kind;
+           only the options that apply to the chosen From are offered. -->
+      <div class="flex items-center gap-2 mb-1.5">
+        <label for="event-distance-from" class="ui-label w-20 shrink-0">From</label>
+        <select id="event-distance-from" data-testid="event-distance-from"
+          class="ui-control min-w-0 flex-1 bg-surface-3 text-text-primary border border-border rounded px-1.5 py-1 cursor-pointer outline-none"
+          value={distance.from}
+          onchange={(e) => chooseDistance((e.target as HTMLSelectElement).value as DistanceFrom, distance!.find)}>
+          <option value="body">Body center</option>
+          <option value="site">Surface site</option>
+        </select>
+      </div>
+      {#if distance.from === 'body'}
+        {@render rolePicker(kind.roles.find(r => r.role === 'observer')!, 'Body')}
+      {:else}
+        <div class="flex items-center gap-2 mb-1.5">
+          <label for="event-param-site" class="ui-label w-20 shrink-0" title={kind.params?.find(p => p.key === 'site')?.help}>Site</label>
+          <SurfaceSiteParam id="event-param-site" value={form.params.site} onchange={(json) => setParam('site', json)} />
+        </div>
+      {/if}
+      {@render rolePicker(kind.roles.find(r => r.role === 'target')!, 'Target')}
+      <div class="flex items-center gap-2 mb-1.5">
+        <label for="event-param-metric" class="ui-label w-20 shrink-0" title={kind.params?.find(p => p.key === 'metric')?.help ?? 'Center-to-center distance between the two bodies.'}>Distance</label>
+        {#if distance.from === 'site'}
+          <select id="event-param-metric"
+            class="ui-control min-w-0 flex-1 bg-surface-3 text-text-primary border border-border rounded px-1.5 py-1 cursor-pointer outline-none"
+            value={form.params.metric ?? 'slant-range'}
+            onchange={(e) => setParam('metric', (e.target as HTMLSelectElement).value)}>
+            <option value="slant-range">Slant range (site → target center)</option>
+            <option value="ground-track" disabled={!!formGroundTrackUnsupported(form)} title={formGroundTrackUnsupported(form)}>Ground-track distance{formGroundTrackUnsupported(form) ? ' (not for this shape)' : ''}</option>
+          </select>
+        {:else}
+          <span class="ui-body min-w-0 flex-1 px-1.5 text-text-secondary" id="event-param-metric">Center to center</span>
+        {/if}
+      </div>
+      <div class="flex items-center gap-2 mb-1.5">
+        <label for="event-distance-find" class="ui-label w-20 shrink-0">Find</label>
+        <select id="event-distance-find" data-testid="event-distance-find"
+          class="ui-control min-w-0 flex-1 bg-surface-3 text-text-primary border border-border rounded px-1.5 py-1 cursor-pointer outline-none"
+          value={distance.find}
+          onchange={(e) => chooseDistance(distance!.from, (e.target as HTMLSelectElement).value as DistanceFind)}>
+          {#each DISTANCE_FINDS as option (option.value)}
+            <option value={option.value} disabled={distance.from === 'site' && !option.site} title={distance.from === 'site' && !option.site ? 'Body pairs only' : ''}>{option.label}{distance.from === 'site' && !option.site ? ' (body pairs only)' : ''}</option>
+          {/each}
+        </select>
+      </div>
+    {:else}
+      <!-- Bodies, one picker per role the kind declares -->
+      {#each kind.engine === 'trajectory-analysis' ? [...kind.roles].reverse() : kind.roles as role}
+        {@render rolePicker(role, kind.engine === 'trajectory-analysis' ? role.role === 'observer' ? 'Object' : 'Relative to' : role.label)}
+      {/each}
+    {/if}
 
     {#snippet parameter(param: EventParamSpec)}
       <div class="flex items-center gap-2 mb-1.5">
-        <label for={`event-param-${param.key}`} class="ui-label w-20 shrink-0" title={param.help}>{param.label}</label>
+        <label for={`event-param-${param.key}`} class="ui-label w-20 shrink-0" title={param.help}>{paramLabel(param)}</label>
         {#if param.kind === 'activities'}
           <select id={`event-param-${param.key}`} multiple size={Math.min(5, Math.max(2, availableActivities.length))}
             class="ui-control min-w-0 flex-1 bg-surface-3 border border-border rounded px-1.5"
@@ -352,7 +454,7 @@
             onchange={(e) => setParam(param.key, (e.target as HTMLSelectElement).value)}
           >
             {#each param.options as option}
-              <option value={option.value} disabled={param.key === 'metric' && !!metricAvailability[option.value]} title={param.key === 'metric' ? metricAvailability[option.value] ?? '' : ''}>{option.label}{param.key === 'metric' && metricAvailability[option.value] ? ' (unavailable)' : ''}</option>
+              <option value={option.value} disabled={param.key === 'metric' && !!metricAvailability[option.value]} title={param.key === 'metric' ? metricAvailability[option.value] ?? '' : ''}>{optionLabel(param, option)}{param.key === 'metric' && metricAvailability[option.value] ? ' (unavailable)' : ''}</option>
             {/each}
           </select>
         {:else if param.kind === 'boolean'}
@@ -362,6 +464,8 @@
             checked={form.params[param.key] === 'true'}
             onchange={(e) => setParam(param.key, (e.target as HTMLInputElement).checked ? 'true' : 'false')}
           />
+        {:else if param.kind === 'surface-site'}
+          <SurfaceSiteParam id={`event-param-${param.key}`} value={form.params[param.key]} onchange={(json) => setParam(param.key, json)} />
         {:else if param.kind === 'text'}
           <input id={`event-param-${param.key}`}
             type="text"
@@ -385,9 +489,24 @@
         {/if}
       </div>
     {/snippet}
-    {#each (kind.params ?? []).filter(p => kind.engine !== 'trajectory-analysis' && !p.advanced && visibleParam(p)) as param}
+    {#each (kind.params ?? []).filter(p => kind.engine !== 'trajectory-analysis' && !p.advanced && visibleParam(p) && !(distance && DISTANCE_OWNED_PARAMS.has(p.key))) as param}
       {@render parameter(param)}
     {/each}
+    {#if kind.engine === 'site-analysis' && (kind.params ?? []).some(p => p.advanced)}
+      <details class="mb-2 ui-helper">
+        <summary class="cursor-pointer">More options</summary>
+        <div class="mt-2">
+          {#each (kind.params ?? []).filter(p => p.advanced && visibleParam(p)) as param}
+            {@render parameter(param)}
+          {/each}
+        </div>
+      </details>
+    {/if}
+    {#if kind.engine === 'site-analysis'}
+      <!-- One short cue for what this search measures; the details are under the kind's help. -->
+      <p class="ui-meta mb-2 text-text-secondary" role="note" data-testid="site-caveat"
+        title={kind.resultNotice}>{ef.kind === 'site-horizon' ? 'Geometric · reference horizon' : 'Geometric positions · no light-time correction'}</p>
+    {/if}
     <!-- One window choice; only Custom exposes the editable timestamps. -->
     <div class="flex items-center gap-2 mb-1.5">
       <div class="w-20 shrink-0 flex items-center gap-1">
@@ -528,11 +647,22 @@
         {#each STEP_PRESETS as preset}
           <option value={String(preset.seconds)}>{preset.label}</option>
         {/each}
+        {#if fittingStep && !STEP_PRESETS.some((p) => p.seconds === fittingStep) && fittingStep !== form.step}
+          <option value={String(fittingStep)}>{formatSeconds(fittingStep)} (fits the limit)</option>
+        {/if}
         {#if !STEP_PRESETS.some((p) => p.seconds === form.step)}
           <option value={String(form.step)}>{formatSeconds(form.step)}</option>
         {/if}
       </select>
     </div>
+    {#if kind.engine === 'site-analysis' && form.endEt > form.startEt && form.step > 0}
+      <p class="ui-meta -mt-1 mb-2 text-text-secondary flex items-center gap-2" data-testid="event-sample-estimate">
+        <span>About {estimateSurveySamples({ start: form.startEt, end: form.endEt }, form.step).toLocaleString('en-US')} samples{fittingStep ? ', over the limit' : ''}</span>
+        {#if fittingStep}
+          <button type="button" class="ui-meta underline cursor-pointer text-text-primary" data-testid="event-use-fitting-step" onclick={() => setStep(fittingStep!)}>Use {formatSeconds(fittingStep)}</button>
+        {/if}
+      </p>
+    {/if}
 
     {/if}
 
@@ -707,8 +837,17 @@
       {#if kind.engine === 'trajectory-analysis' && multiEvent}
         <p>{heightFind === 'above' || heightFind === 'below' ? `Never ${heightFind} ${form?.params.thresholdKm} km` : `No local ${heightFind === 'local-minimum' ? 'valleys' : 'peaks'}`} in the searched time.</p>
         {#if heightSearchFaults.length}<p class="height-caution mt-1" role="status">{heightSearchFaults.length} searched interval{heightSearchFaults.length === 1 ? '' : 's'} had data gaps or reached the work limit, so events there could be missing.</p>{/if}
+      {:else if kind.engine !== 'trajectory-analysis' && searchedGaps && !searchedGaps.complete}
+        <!-- Nothing matched where the window could be searched; the rest could not be. -->
+        <p>No matching events where the window could be searched.</p>
+        <details class="ui-helper mt-1 searched-incomplete" role="status">
+          <summary class="cursor-pointer">Incomplete: {searchedGaps.gaps.length === 1 ? 'one stretch' : `${searchedGaps.gaps.length} stretches`} of the window not searched</summary>
+          {#each searchedGaps.gaps as gap}
+            <p class="mt-1">{gap.window ? `${compactRange(gap.window.start, gap.window.end)} UTC: ${gapReason(gap.message)}` : gap.message}</p>
+          {/each}
+        </details>
       {:else}
-      <p>No matching events in this window.</p>
+        <p>No matching events in this window.</p>
       {/if}
       {#if ef.hint}
         <!-- The kind turning "nothing matched" into an actual measurement. -->
@@ -718,6 +857,14 @@
     </div>
   {:else if ef.events.length > 0}
     <div class="mt-2 pt-2 border-t border-border">
+      {#if kind.engine !== 'trajectory-analysis' && searchedGaps && !searchedGaps.complete}
+        <details class="ui-helper mb-2 searched-incomplete" role="status">
+          <summary class="cursor-pointer">Incomplete: {searchedGaps.gaps.length === 1 ? 'one stretch' : `${searchedGaps.gaps.length} stretches`} of the window not searched</summary>
+          {#each searchedGaps.gaps as gap}
+            <p class="mt-1">{gap.window ? `${compactRange(gap.window.start, gap.window.end)} UTC: ${gapReason(gap.message)}` : gap.message}</p>
+          {/each}
+        </details>
+      {/if}
       {#if kind.engine !== 'trajectory-analysis' && ef.hint}<p class="ui-helper mb-2" role="status">{ef.hint}</p>{/if}
       <div class="flex items-center justify-between gap-2 mb-1">
         <span class="ui-section-label">
@@ -753,15 +900,26 @@
           {@const headline = headlineMetric(event)}
           {@const atPlayhead = eventContainsTime(event, vs.et)}
           {@const measured = event.trajectoryAnalysis ?? event.trajectoryInterval}
-          <div class="result-wrap" class:measurement-card={!!measured} class:analysis-row={!!measured} class:selected={!!measured && isSelectedEvent(event)}>
-          <button
-            class="analysis-row event-result text-left rounded px-2 py-2 border cursor-pointer"
+          {@const seekable = !!headline && !measured && !!metricSeekTitle(headline)}
+          <!-- The card holds sibling controls, never nested ones: the button
+               selects the result, the extremum readout seeks to its own
+               epoch, and the selected result's details follow both. -->
+          <div
+            class="result-wrap analysis-row rounded border"
+            role="group"
+            aria-label={event.label}
+            class:measurement-card={!!measured}
             class:selected={isSelectedEvent(event)}
             class:preview={ef.previewId === event.id && ef.previewQueryId === event.queryId}
             class:at-playhead={atPlayhead}
-            onclick={() => selectEvent(event)}
             onpointerenter={() => previewEvent(event)}
             onpointerleave={() => previewEvent(null)}
+          >
+          <div class="event-row">
+          <button
+            class="event-result text-left rounded px-2 py-2 cursor-pointer"
+            class:selected={isSelectedEvent(event)}
+            onclick={() => selectEvent(event)}
             onfocus={() => previewEvent(event)}
             onblur={() => previewEvent(null)}
             title={event.label}
@@ -803,19 +961,33 @@
                 {/if}
               </span>
             </div>
-            {#if headline && !measured}
+            {#if headline && seekable}
+              <!-- The value's place, kept so the line lays out as before; the
+                   seek control is drawn over it, outside this button. -->
+              <div class="event-summary">
+                <span>{headline.label}</span>
+                <span class="ui-readout event-value value-slot" aria-hidden="true">{formatMetric(headline)}</span>
+              </div>
+            {:else if headline}
               <div class="event-summary">
                 <span>{headline.label}</span>
                 <span class="ui-readout event-value">{formatMetric(headline)}</span>
               </div>
-            {:else if !measured}
+            {:else}
               <div class="event-summary">{eventSummary(event)}</div>
             {/if}
             {/if}
-            {#if isSelectedEvent(event) && !measured}
-              <div class="mt-1"><EventDetails {event} legend /></div>
-            {/if}
           </button>
+          {#if headline && seekable}
+            <div class="event-summary value-overlay" class:selected={isSelectedEvent(event)}>
+              <span class="value-slot" aria-hidden="true">{headline.label}</span>
+              <EventMetricValue {event} metric={headline} class="ui-readout event-value" />
+            </div>
+          {/if}
+          </div>
+          {#if isSelectedEvent(event) && !measured}
+            <div class="event-selected-details -mt-1 px-2 pb-2"><EventDetails {event} legend /></div>
+          {/if}
           {#if measured}
             <details class="measurement-details ui-helper px-2 pb-2"><summary class="cursor-pointer">{event.trajectoryInterval ? 'How this was found' : 'Measurement details'}</summary><EventDetails {event} /></details>
           {/if}
@@ -914,6 +1086,41 @@
   }
   .result-wrap {
     position: relative;
+    border-color: transparent;
+    background: transparent;
+    transition:
+      border-color var(--duration-chrome) var(--ease-chrome),
+      background var(--duration-chrome) var(--ease-chrome);
+  }
+  /* The selection button and the extremum readout share one grid cell's
+     bottom line: the button spans the card, and the readout row, laid out
+     exactly as the button's own last line (whose value it hides), sits over
+     it. Only the readout itself takes the pointer. */
+  .event-row {
+    display: grid;
+    grid-template-columns: 100%;
+    grid-template-rows: auto auto;
+  }
+  .event-row > .event-result {
+    grid-column: 1;
+    grid-row: 1 / 3;
+  }
+  .value-overlay {
+    grid-column: 1;
+    grid-row: 2;
+    align-self: end;
+    z-index: 1;
+    padding: 0 0.5rem 0.5rem;
+    pointer-events: none;
+  }
+  .value-overlay.selected {
+    padding-right: 30px;
+  }
+  .value-overlay :global(.event-value) {
+    pointer-events: auto;
+  }
+  .value-slot {
+    visibility: hidden;
   }
   /* The card fills its row, so the selected card's × sits in the card's own
      corner rather than out in the panel's whitespace. */
@@ -935,8 +1142,6 @@
     border: 1px solid transparent;
     border-radius: 4px;
   }
-  .measurement-card .event-result { border: none; }
-  .measurement-card .event-result.selected { background: transparent; box-shadow: none; }
   .result-wrap .event-result.selected {
     padding-right: 30px;
   }
@@ -962,17 +1167,14 @@
   }
 
   .event-result {
-    border-color: transparent;
+    border: none;
     background: transparent;
-    transition:
-      border-color var(--duration-chrome) var(--ease-chrome),
-      background var(--duration-chrome) var(--ease-chrome);
   }
-  .event-result.preview:not(.selected) {
+  .result-wrap.preview:not(.selected) {
     border-color: color-mix(in srgb, var(--color-primary-accent) 45%, transparent);
     background: color-mix(in srgb, var(--color-primary-accent) 7%, transparent);
   }
-  .event-result.at-playhead:not(.selected) {
+  .result-wrap.at-playhead:not(.selected) {
     box-shadow: inset 1px 0 0 color-mix(in srgb, var(--color-event-accent) 60%, transparent);
   }
   .event-now {
@@ -991,7 +1193,8 @@
   .event-time {
     font-weight: 590;
   }
-  .event-value {
+  /* Rendered by EventMetricValue, so reached through the row. */
+  .event-summary :global(.event-value) {
     font-weight: 500;
     color: var(--color-text-secondary);
   }

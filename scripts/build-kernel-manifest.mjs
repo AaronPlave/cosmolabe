@@ -124,19 +124,27 @@ function kernelName(url) {
  * and unloaded on its own, so one file's coverage can never be answered from a
  * namesake.
  */
-export async function buildManifest(catalogPath, { baseline = [], measure = false, root } = {}) {
+export async function buildManifest(catalogPath, { root, ...options } = {}) {
   const entryUrl = pathToFileURL(resolve(catalogPath)).href;
   const graph = await loadCatalogFromUrl(entryUrl, async (url) => JSON.parse(readFileSync(fileURLToPath(url), 'utf8')));
   const base = root ?? resolve(fileURLToPath(entryUrl), '..');
+  return indexKernels(graph.kernels.map((k) => k.url), { ...options, base, catalog: relative(base, fileURLToPath(entryUrl)).split('\\').join('/') });
+}
 
+/** The manifest of an explicit kernel list: file URLs in furnish order, written relative to `base`. */
+/**
+ * `ckRefs`: record each CK structure's segment reference frames (`ck[].refs`), which the viewer's
+ * frame-dependency planning reads. Off only for a committed manifest built before they existed.
+ */
+export async function indexKernels(urls, { base, catalog, baseline = [], measure = false, ckRefs = true }) {
   const spice = await createSpiceBindings();
   const entries = [];
   const texts = new Map();
 
-  for (const [order, ref] of graph.kernels.entries()) {
-    const name = kernelName(ref.url);
-    const served = relative(base, fileURLToPath(ref.url)).split('\\').join('/');
-    const read = readKernel(ref.url);
+  for (const [order, url] of urls.entries()) {
+    const name = kernelName(url);
+    const served = relative(base, fileURLToPath(url)).split('\\').join('/');
+    const read = readKernel(url);
     if (!read) {
       console.warn(`[manifest] missing ${served}: recorded unindexed (eager)`);
       entries.push({ order, name, url: served, kind: kernelKind(new Uint8Array(0), name), residency: 'unindexed' });
@@ -153,10 +161,12 @@ export async function buildManifest(catalogPath, { baseline = [], measure = fals
         spice.unload(name);
       }
     }
+    const binary = kind === 'SPK' || kind === 'CK' || kind === 'BPCK' || kind === 'DSK';
     entries.push({
       order, name, url: served, kind,
       bytes: read.bytes.byteLength, transferBytes: read.transferBytes, sha256: sha256(read.bytes),
-      _bytes: read.bytes,
+      // Binaries are read again when indexed: a mission archive need not fit in memory at once.
+      ...(binary && !measure ? { _url: url } : { _bytes: read.bytes }),
     });
     if (TEXT_KINDS.has(`KPL/${kind}`) && kind !== 'MK') texts.set(name, Buffer.from(read.bytes).toString('latin1'));
   }
@@ -174,6 +184,7 @@ export async function buildManifest(catalogPath, { baseline = [], measure = fals
   const byName = new Map(entries.map((e) => [e.name, e]));
 
   for (const e of entries) {
+    if (e._url) e._bytes = readKernel(e._url).bytes;
     if (!e._bytes) continue;
     if (e.kind === 'SPK') {
       spice.furnsh(e.name, e._bytes);
@@ -206,10 +217,11 @@ export async function buildManifest(catalogPath, { baseline = [], measure = fals
           clocks.add(clock);
           return {
             id, clock,
+            // The frames this structure's orientation is relative to, from
+            // CSPICE's own segment table: the next link a search's frame
+            // closure follows (#361).
+            ...(ckRefs && { refs: [...new Set(segments.filter((g) => g.inst === id).map((g) => g.reference))].sort((a, b) => a - b) }),
             windows: spice.ckCoverage(e.name, id, { level: 'INTERVAL', timeSystem: 'TDB' }),
-            // The frames this structure's orientation is relative to: the next
-            // link a search's frame closure follows (#361).
-            references: [...new Set(segments.filter((g) => g.inst === id).map((g) => g.reference))].sort((a, b) => a - b),
           };
         });
         e.coverage = mergeWindows(e.ck.flatMap((c) => c.windows));
@@ -226,6 +238,8 @@ export async function buildManifest(catalogPath, { baseline = [], measure = fals
         spice.unload(e.name);
       }
     }
+    // A mission archive's binaries need not all fit in memory at once.
+    if (!measure && (e.kind === 'SPK' || e.kind === 'CK' || e.kind === 'BPCK' || e.kind === 'DSK')) delete e._bytes;
   }
 
   // Residency classes.
@@ -242,10 +256,13 @@ export async function buildManifest(catalogPath, { baseline = [], measure = fals
 
   if (measure) await measureEager(entries);
 
-  for (const e of entries) delete e._bytes;
+  for (const e of entries) {
+    delete e._bytes;
+    delete e._url;
+  }
   return {
     schema: MANIFEST_SCHEMA,
-    catalog: relative(base, fileURLToPath(entryUrl)).split('\\').join('/'),
+    catalog,
     toolkit: spice.tkvrsn(),
     timeSystem: 'TDB seconds past J2000',
     kernels: entries,

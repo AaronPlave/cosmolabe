@@ -21,7 +21,7 @@
 import type { GeometrySearch } from '@cosmolabe/three';
 import type { KernelWindow } from './geometry-kernels';
 import type { StreamedAnalysisPlan, StreamedScope } from './streamed-analysis';
-import type { SearchDependencies } from './frame-dependencies';
+import type { SearchDependencies } from './search-frame-closure';
 
 type Vec3 = readonly [number, number, number];
 type Window = { start: number; end: number };
@@ -134,7 +134,7 @@ export function streamedTrajectoryStates(
           const s = search(plan.boundedScope({ start: chunk.start - plan.pad, end: chunk.end + plan.pad }, selection));
           active = s;
           try {
-            const flat = await s.coverage(spiceTarget);
+            const flat = await s.spkCoverage(spiceTarget);
             if (!flat) return undefined;
             for (let i = 0; i + 1 < flat.length; i += 2) {
               const start = Math.max(flat[i], chunk.start), end = Math.min(flat[i + 1], chunk.end);

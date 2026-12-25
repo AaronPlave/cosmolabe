@@ -37,6 +37,11 @@ generate, fetch or publish the dataset. The catalog remains usable; missing
 assets return their normal 404s. External services and unmanaged assets retain
 their original URLs. Production deployment rewriting is unchanged.
 
+Streamed-kernel catalogs use their pinned `coverage.json` build through the
+same-origin R2 proxy in `DEV_DATA_MODE=auto`; local `.naif-prepared` files are
+not required for those catalogs. `DEV_DATA_MODE=local` keeps the development
+manifest and local prepared-kernel route for working on unpublished output.
+
 To inspect new or incomplete local output without any hosted substitution:
 
 ```sh
@@ -405,3 +410,24 @@ to the pinned `coverage.json`. It leaves Cassini out of public discovery
 until the registry has a verified build. Check the candidate in the viewer
 from its Pages origin, then record the new build in the registry. Retain
 the previous immutable build for rollback.
+
+For [LRO Full Mission](lro-mission.md), finish the incremental reduction and
+build a complete publication under `apps/viewer/.naif-publication/lro-mission`.
+The publisher refuses partial products. Use a new immutable build ID, run the
+dry run, then upload and verify the product to pin it in the registry.
+
+```sh
+lro_build=lro-v1
+node scripts/publish-data.mjs streamed-kernels/lro-mission --build "$lro_build" --dry-run
+node scripts/publish-data.mjs streamed-kernels/lro-mission --build "$lro_build"
+npm --prefix apps/viewer run build
+node scripts/build-hosted-catalogs.mjs
+```
+
+Hosted LRO discovery is enabled by the verified build pin. Hosted catalogs drop
+the local Vite native-attitude route. A dataset may declare
+`nativeArchiveMirror`, an HTTPS prefix backed by the existing archive. Serve
+206 responses with `Content-Range` exposed to the app origin for those
+requests. Only the prepared kernels and native segment indexes belong in the
+streamed publication. Roll back to **LRO at the Moon** (`lro-moon.json`) or
+remove the full-mission build pin before generating hosted catalogs.

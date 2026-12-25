@@ -9,7 +9,7 @@ import type { AcquisitionGeometryQuery, AcquisitionGeometryResult } from './acqu
  * without loading anything of its own and without blocking the main thread.
  */
 
-import type { EtInterval, EtSeconds, GeometryFinderProvider } from '@cosmolabe/core';
+import type { AngleMeasurement, CoverageAssessment, EtInterval, EtSeconds, EventGeometryDependencies, GeometryFinderProvider } from '@cosmolabe/core';
 import { TrajectoryCache, type TrajectoryCacheConfig } from './TrajectoryCache.js';
 
 /** Parameters for an async cache build request. */
@@ -96,11 +96,23 @@ export interface WorkerGeometrySearch {
    * epoch, NaN where the furnished kernels cannot orient the frame.
    */
   rotations(from: string, to: string, ets: readonly number[]): Promise<Float64Array>;
-  /** SPK coverage of `target` across the furnished kernels as flat [start, end] pairs; null for an unknown name. */
-  coverage(target: string): Promise<number[] | null>;
+  /**
+   * One target's raw SPK coverage (`spkcov`) across the furnished kernels, as
+   * flat [start, end] pairs; null for an unknown name. Not inset like
+   * `coverage`'s event assessment, so streamed height searches read the same
+   * windows the resident provider does.
+   */
+  spkCoverage(target: string): Promise<number[] | null>;
   /** Row-major 6×6 SPICE frame transform at a specified acquisition epoch. */
   acquisition(query: AcquisitionGeometryQuery): Promise<AcquisitionGeometryResult>;
   stateTransform(from: string, to: string, et: number): Promise<number[]>;
+  /**
+   * Where this worker's furnished kernels can evaluate `dependencies` (SPICE
+   * names), assessed in the worker by `assessEventCoverage`. A streamed
+   * catalog's analysis working set is not the playback pool, so this is the
+   * only place its coverage can be read.
+   */
+  coverage(dependencies: EventGeometryDependencies): Promise<CoverageAssessment>;
   /**
    * Stops the search: every call still pending or yet to be made rejects with
    * {@link GeometrySearchCancelled}.
@@ -167,6 +179,8 @@ export class SpiceCacheWorker {
       this.readyResolve = resolve;
       this.readyReject = reject;
     });
+    // Disposal rejects a start nobody may be waiting on; that is not an error.
+    this.readyPromise.catch(() => {});
 
     this.worker.onmessage = (event) => this.handleMessage(event.data);
     this.worker.onerror = (event) => {
@@ -371,7 +385,7 @@ export class SpiceCacheWorker {
 
       const id = `geom_${this.nextId++}`;
       ids.add(id);
-      // `range` and `altitude` are single lookups: nothing to report. Without a
+      // `range`, `altitude` and `angle` are single lookups: nothing to report. Without a
       // progress callback there is nothing to ask for either, and the search
       // stays on CSPICE's simplified wrappers, exactly where it was before any
       // of this.
@@ -408,10 +422,12 @@ export class SpiceCacheWorker {
         (await call('states', [target, observer, [...ets]])) as Float64Array,
       rotations: async (from: string, to: string, ets: readonly number[]) =>
         (await call('rotations', [from, to, [...ets]])) as Float64Array,
-      coverage: async (target: string) => (await call('coverage', [target])) as number[] | null,
+      spkCoverage: async (target: string) => (await call('spkCoverage', [target])) as number[] | null,
       acquisition: async query => (await call('acquisition', [query])) as AcquisitionGeometryResult,
       stateTransform: async (from, to, et) =>
         (await call('stateTransform', [from, to, et])) as number[],
+      coverage: async (dependencies) =>
+        (await call('coverage', [dependencies])) as CoverageAssessment,
 
       cancel: () => {
         if (cancelled) return;
@@ -436,6 +452,10 @@ export class SpiceCacheWorker {
         gfsep: (t1, s1, f1, t2, s2, f2, abcorr, observer, relate, refval, adjust, step, cnfine) =>
           intervals('gfsep', [t1, s1, f1, t2, s2, f2, abcorr, observer, relate, refval, adjust, step, cnfine]),
 
+        gfpa: (target: string, illuminator: string, abcorr: string, observer: string, relate: string, refval: number,
+          adjust: number, step: EtSeconds, cnfine: EtInterval[]) =>
+          intervals('gfpa', [target, illuminator, abcorr, observer, relate, refval, adjust, step, cnfine]),
+
         gfoclt: (occtyp, front, fshape, fframe, back, bshape, bframe, abcorr, observer, step, cnfine) =>
           intervals('gfoclt', [occtyp, front, fshape, fframe, back, bshape, bframe, abcorr, observer, step, cnfine]),
 
@@ -447,6 +467,9 @@ export class SpiceCacheWorker {
 
         altitude: async (target: string, abcorr: string, observer: string, et: EtSeconds) =>
           (await call('altitude', [target, abcorr, observer, et])) as number,
+
+        angle: async (measurement: AngleMeasurement, et: EtSeconds) =>
+          (await call('angle', [measurement, et])) as number,
       },
     };
   }
@@ -456,6 +479,9 @@ export class SpiceCacheWorker {
     if (this.disposed) return;
     this.disposed = true;
     this.worker.terminate();
+    // A worker disposed while starting (a search cancelled before its worker
+    // was ready) must not leave whoever awaits its start waiting forever.
+    this.readyReject(new Error('Worker disposed'));
     for (const [, { reject }] of this.pendingRequests) {
       reject(new Error('Worker disposed'));
     }

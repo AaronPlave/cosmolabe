@@ -4,8 +4,9 @@
  *
  *   node scripts/check-kernel-manifest-facts.mjs <coverage.json path or https URL>
  *
- * Every SPK entry needs its `spk` chains, and every CK entry its `ck`
- * structures with `references`. An entry without them, or of a kind the viewer
+ * Every SPK entry needs its `spk` chains, each with center, frame and
+ * windows, and every CK entry its `ck` structures with `refs` (`references`
+ * in this branch's first builds). An entry without them, or of a kind the viewer
  * does not know, makes the closure select every attitude kernel that can reach
  * a search's window: still correct, but a far larger working set, which the
  * analysis memory limit can then refuse. Prints a summary and every entry that
@@ -22,9 +23,12 @@ export function missingFacts(manifest) {
   for (const k of manifest.kernels ?? []) {
     if (!KNOWN.has(k.kind)) missing.push({ name: k.name, why: `unknown kind ${JSON.stringify(k.kind)}` });
     else if (k.kind === 'SPK' && !Array.isArray(k.spk)) missing.push({ name: k.name, why: 'SPK without spk chains' });
+    else if (k.kind === 'SPK' && k.spk.some((c) => !Number.isInteger(c.center) || !Number.isInteger(c.frame) || !Array.isArray(c.windows))) {
+      missing.push({ name: k.name, why: 'SPK chains without center, frame or windows' });
+    }
     else if (k.kind === 'CK' && !Array.isArray(k.ck)) missing.push({ name: k.name, why: 'CK without ck structures' });
-    else if (k.kind === 'CK' && k.ck.some((c) => !Array.isArray(c.references))) {
-      missing.push({ name: k.name, why: 'CK structures without references' });
+    else if (k.kind === 'CK' && k.ck.some((c) => !Array.isArray(c.refs ?? c.references))) {
+      missing.push({ name: k.name, why: 'CK structures without refs' });
     }
   }
   return missing;

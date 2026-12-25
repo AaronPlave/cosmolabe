@@ -28,6 +28,43 @@ function fixture(options = {}) {
 const hosted = (ds, file, base = DEFAULT_DEV_DATA_BASE_URL) => `${base}/${remotePrefix(ds)}${file}`;
 
 describe('development managed datasets', () => {
+  it('uses the pinned streamed-kernel coverage manifest through the same-origin proxy in auto mode', async () => {
+    const f = fixture();
+    const datasets = {
+      'streamed-kernels/cassini-mission': {
+        kind: 'streamed-kernels', name: 'cassini-mission', localDir: 'publication',
+        catalogPrefix: 'streamed-kernels/cassini-mission/', build: 'cassini-v3',
+        catalogs: ['cassini-mission.json'],
+      },
+    };
+    const catalog = { kernelStreaming: { manifest: 'cassini-mission.prepared.kernels.json' } };
+    const resolver = createDevCatalogResolver({
+      root: f.root, datasets, hostedBaseUrl: '/test-catalogs/__hosted/', log: (m) => f.logs.push(m),
+    });
+
+    expect(await resolver(catalog, 'cassini-mission.json')).toEqual({
+      kernelStreaming: {
+        manifest: '/test-catalogs/__hosted/streamed-kernels/cassini-mission/cassini-v3/coverage.json',
+      },
+    });
+    expect(f.logs.join('\n')).toContain('published streamed-kernel build');
+  });
+
+  it('retains the local streamed-kernel manifest in local-only mode', async () => {
+    const f = fixture({ mode: 'local' });
+    const datasets = {
+      'streamed-kernels/cassini-mission': {
+        kind: 'streamed-kernels', name: 'cassini-mission', localDir: 'publication',
+        catalogPrefix: 'streamed-kernels/cassini-mission/', build: 'cassini-v3',
+        catalogs: ['cassini-mission.json'],
+      },
+    };
+    const catalog = { kernelStreaming: { manifest: 'cassini-mission.prepared.kernels.json' } };
+    const resolver = createDevCatalogResolver({ root: f.root, datasets, mode: 'local', log: () => {} });
+
+    expect(await resolver(catalog, 'cassini-mission.json')).toEqual(catalog);
+  });
+
   it('keeps complete local products and reports each choice once', async () => {
     const f = fixture();
     expect(await f.resolver(f.catalog, 'example.json')).toEqual(f.catalog);

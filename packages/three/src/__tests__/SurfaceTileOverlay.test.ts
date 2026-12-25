@@ -105,7 +105,7 @@ describe('fixed mission-site reconstruction placement', () => {
       const center = overlay.ecefPositionKm.clone().applyQuaternion(rotation).multiplyScalar(.001).add(body);
       expect(overlay.distanceTo(cam, body, rotation, .001)).toBeCloseTo(cam.distanceTo(center), 12);
       overlay.retryFailed();
-      overlay.update(new THREE.PerspectiveCamera(), {} as THREE.WebGLRenderer);
+      overlay.update([{ camera: new THREE.PerspectiveCamera() }], {} as THREE.WebGLRenderer);
       expect(overlay.tiles.group.matrix.equals(fixed)).toBe(true);
     }
     expect(reset).toHaveBeenCalledTimes(2); expect(update).toHaveBeenCalledTimes(2);
@@ -118,11 +118,32 @@ describe('fixed mission-site reconstruction placement', () => {
     const camera = new THREE.PerspectiveCamera(45, 1, .002, 1000);
     vi.spyOn(overlay.tiles, 'setResolutionFromRenderer').mockImplementation(() => { throw new Error('context unavailable'); });
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    overlay.update(camera, {} as THREE.WebGLRenderer);
+    overlay.update([{ camera }], {} as THREE.WebGLRenderer);
     expect(camera.near).toBe(.002); expect(camera.far).toBe(1000);
     expect(overlay.visibleFrom(new THREE.Vector3(-200, 0, 0), new THREE.Vector3(), new THREE.Quaternion(), 1)).toBe(false);
     expect(overlay.visibleFrom(new THREE.Vector3(200, 0, 0), new THREE.Vector3(), new THREE.Quaternion(), 1)).toBe(true);
     error.mockRestore(); overlay.dispose();
+  });
+
+  it('selects tiles for every camera that draws them, at its own image height, and forgets the ones that leave', () => {
+    const overlay = new SurfaceTileOverlay(fixture());
+    const main = new THREE.PerspectiveCamera(45, 1, .002, 1000), instrument = new THREE.PerspectiveCamera(3, 2, .004, 2000);
+    vi.spyOn(overlay.tiles, 'setResolutionFromRenderer').mockImplementation(() => true);
+    const resolution = vi.spyOn(overlay.tiles, 'setResolution').mockImplementation(() => true);
+    const update = vi.spyOn(overlay.tiles, 'update').mockImplementation(() => {});
+    overlay.update([{ camera: main }, { camera: instrument, height: 240 }], {} as THREE.WebGLRenderer);
+    expect(resolution).toHaveBeenCalledWith(instrument, 480, 240);
+    expect([main, instrument].map(c => overlay.tiles.hasCamera(c))).toEqual([true, true]);
+    expect([main, instrument].map(c => overlay.seenBy(c))).toEqual([true, true]);
+    expect([instrument.near, instrument.far]).toEqual([.004, 2000]);
+    // The main camera moves to the far side: only the instrument still sees the site.
+    overlay.update([{ camera: instrument, height: 240 }], {} as THREE.WebGLRenderer);
+    expect([main, instrument].map(c => overlay.tiles.hasCamera(c))).toEqual([false, true]);
+    expect([main, instrument].map(c => overlay.seenBy(c))).toEqual([false, true]);
+    overlay.update([], {} as THREE.WebGLRenderer);
+    expect(overlay.tiles.hasCamera(instrument)).toBe(false);
+    expect(update).toHaveBeenCalledTimes(2);
+    overlay.dispose();
   });
 
   it('loads two independent sites with explicit uncertainty and fixed Dingo Gap NED axes', () => {

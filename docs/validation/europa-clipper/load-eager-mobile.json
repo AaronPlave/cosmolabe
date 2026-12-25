@@ -1,0 +1,167 @@
+{
+  "catalog": "test-catalogs/europa-clipper-eager",
+  "mobile": true,
+  "browser": "Chromium 159.0.8154.112",
+  "processor": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "server": "http://localhost:4173",
+  "date": "2026-12-22",
+  "runs": [
+    {
+      "label": "cold",
+      "sceneSeconds": 20.9,
+      "readySeconds": 29.7,
+      "transferMB": {
+        "other": 0.2,
+        "application": 2.9,
+        "textures": 17.9,
+        "models": 35.8,
+        "kernels": 176.3
+      },
+      "trails": {
+        "arcs": 28,
+        "points": 149824,
+        "totalMs": 10139,
+        "slowest": {
+          "arc": "Europa Clipper arc27",
+          "points": 100000,
+          "ms": 8781
+        }
+      },
+      "memory": {
+        "pageHeapMB": 18,
+        "pageWasmMB": 167.8,
+        "workers": 1,
+        "workerWasmMB": [
+          167.8
+        ]
+      },
+      "memoryAfterSeeks": {
+        "pageHeapMB": 20.4,
+        "pageWasmMB": 167.8,
+        "workers": 1,
+        "workerWasmMB": [
+          167.8
+        ]
+      }
+    },
+    {
+      "label": "warm",
+      "sceneSeconds": 19.3,
+      "readySeconds": 27.4,
+      "transferMB": {
+        "other": 0.2,
+        "application": 1.5,
+        "textures": 0.2,
+        "models": 35.7,
+        "kernels": 153.7
+      },
+      "trails": {
+        "arcs": 28,
+        "points": 149824,
+        "totalMs": 9361,
+        "slowest": {
+          "arc": "Europa Clipper arc27",
+          "points": 100000,
+          "ms": 7716
+        }
+      },
+      "memory": {
+        "pageHeapMB": 18,
+        "pageWasmMB": 167.8,
+        "workers": 1,
+        "workerWasmMB": [
+          167.8
+        ]
+      }
+    }
+  ],
+  "seeks": {
+    "count": 40,
+    "first": {
+      "medianMs": 387.2,
+      "p95Ms": 608.3,
+      "worstMs": 1203.2,
+      "wholeTrail": {
+        "medianMs": 387.2,
+        "p95Ms": 608.3,
+        "worstMs": 1203.2
+      }
+    },
+    "again": {
+      "medianMs": 374.7,
+      "p95Ms": 501.9,
+      "worstMs": 568.9,
+      "wholeTrail": {
+        "medianMs": 374.7,
+        "p95Ms": 501.9,
+        "worstMs": 568.9
+      }
+    },
+    "nearby": {
+      "medianMs": 375.8,
+      "p95Ms": 721.6,
+      "worstMs": 742.5,
+      "wholeTrail": {
+        "medianMs": 375.8,
+        "p95Ms": 721.6,
+        "worstMs": 742.5
+      }
+    },
+    "backAndForth": {
+      "medianMs": 359.9,
+      "p95Ms": 389.2,
+      "worstMs": 457.5,
+      "wholeTrail": {
+        "medianMs": 360,
+        "p95Ms": 389.2,
+        "worstMs": 457.5
+      }
+    },
+    "drag": {
+      "steps": 90,
+      "medianFrameMs": 221,
+      "worstFrameMs": 457.2,
+      "afterRestMs": 150.7
+    },
+    "playback": {
+      "days": 40.8,
+      "medianFrameMs": 236.9,
+      "p95FrameMs": 361.6,
+      "worstFrameMs": 396.8
+    }
+  },
+  "search": {
+    "status": "complete",
+    "found": 8,
+    "seconds": 6.7,
+    "memory": {
+      "pageHeapMB": 20.9,
+      "pageWasmMB": 167.8,
+      "workers": 2,
+      "workerWasmMB": [
+        167.8,
+        167.8
+      ]
+    }
+  },
+  "afterSwitch": {
+    "to": "Solar System",
+    "before": {
+      "pageHeapMB": 19,
+      "pageWasmMB": 167.8,
+      "workers": 1,
+      "workerWasmMB": [
+        167.8
+      ]
+    },
+    "after": {
+      "pageHeapMB": 24.4,
+      "pageWasmMB": 335.6,
+      "workers": 1,
+      "workerWasmMB": [
+        167.8
+      ]
+    }
+  },
+  "errors": []
+}

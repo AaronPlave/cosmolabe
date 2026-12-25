@@ -10,12 +10,18 @@ export const eventReferenceSchema = {
 
 const kinds = builtinEventKinds();
 const corrections = ['NONE', 'LT', 'LT+S', 'CN', 'CN+S', 'XLT', 'XLT+S', 'XCN', 'XCN+S'];
+/** A surface site's body (public text only) and numeric coordinates; never its free-form label. */
+function siteMetadata(v: unknown, publicText: (s: string | null | undefined) => string | null): [string, unknown][] {
+  const p = (v as { point?: { bodyName?: unknown; latDeg?: unknown; lonDeg?: unknown } } | null)?.point;
+  if (!p || typeof p.latDeg !== 'number' || typeof p.lonDeg !== 'number' || !Number.isFinite(p.latDeg) || !Number.isFinite(p.lonDeg)) return [];
+  return [['site', { body: typeof p.bodyName === 'string' ? publicText(p.bodyName) : null, latDeg: p.latDeg, lonDeg: p.lonDeg }]];
+}
 export function eventQueryMetadata(info: ScriptEventQueryInfo, publicText: (s: string | null | undefined) => string | null) {
   const q = info.definition?.query, kind = q && kinds.get(q.kind);
   const params = Object.fromEntries((kind?.params ?? []).flatMap(p => {
     const v = q?.params?.[p.key];
     return p.kind === 'number' && typeof v === 'number' && Number.isFinite(v) || p.kind === 'boolean' && typeof v === 'boolean'
-      || p.kind === 'choice' && p.options.some(o => o.value === v) ? [[p.key, v]] : [];
+      || p.kind === 'choice' && p.options.some(o => o.value === v) ? [[p.key, v]] : p.kind === 'surface-site' ? siteMetadata(v, publicText) : [];
   }));
   return { status: info.status, definition: q && kind ? { id: q.id, kind: kind.kind, enabled: info.definition!.enabled, visible: info.definition!.visible,
     bodies: Object.fromEntries(EVENT_ROLES.flatMap(role => q.bodies[role] ? [[role, q.bodies[role]]] : [])),

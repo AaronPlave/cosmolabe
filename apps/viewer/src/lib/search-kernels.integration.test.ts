@@ -60,7 +60,7 @@ import { GeometrySearchWorker, type GeometrySearch } from '@cosmolabe/three';
 import type { KernelWindow } from './geometry-kernels';
 import { workerKernels, type FurnishedKernel } from './kernel-set';
 import { parseKernelManifest, type KernelManifest, type ManifestKernel } from './kernel-residency';
-import { textKernelFrames, type SearchDependencies } from './frame-dependencies';
+import { textKernelFrames, type SearchDependencies } from './search-frame-closure';
 import { eagerSearchKernels, kernelKindOf, measureKernelFacts, searchDependenciesOf, spiceEnvironment } from './search-kernels';
 import { AnalysisBudgetError, StreamedAnalysisPlan, chunkedProvider, type StreamedScope } from './streamed-analysis';
 import { StreamedProfileSampler } from './streamed-profiles';
@@ -473,7 +473,7 @@ describe("streamed scenes, planned from the indexer's manifest", () => {
     const budget = chunkBudget(window);
     const plan = streamedPlan(true, budget);
     const scopes: StreamedScope[] = [];
-    const chunked = chunkedProvider(plan, searcher(plan, scopes), window, undefined, deps);
+    const chunked = chunkedProvider(plan, searcher(plan, scopes), window, undefined, undefined, deps);
     const ours = await events(chunked.provider, query);
     expect(chunked.chunks).toBeGreaterThan(1);
     expectSameEvents(ours, await events(finder(full), query));
@@ -492,7 +492,7 @@ describe("streamed scenes, planned from the indexer's manifest", () => {
     const plan = streamedPlan(true);
     const query = approach(window, MIXED);
     const scopes: StreamedScope[] = [];
-    const chunked = chunkedProvider(plan, searcher(plan, scopes), window, undefined, depsOf(query));
+    const chunked = chunkedProvider(plan, searcher(plan, scopes), window, undefined, undefined, depsOf(query));
     expectSameEvents(await events(chunked.provider, query), await events(finder(full), query));
     const loaded = scopeNames(plan, scopes);
     expect(loaded.has('bus-a2.bc') && loaded.has('bus-b.bc') && loaded.has('cassini-demo.tsc')).toBe(true);
@@ -502,7 +502,7 @@ describe("streamed scenes, planned from the indexer's manifest", () => {
     const plan = streamedPlan(true);
     const query = approach(window, 'CASSINI', 'SATURN');
     const scopes: StreamedScope[] = [];
-    const chunked = chunkedProvider(plan, searcher(plan, scopes), window, undefined, depsOf(query));
+    const chunked = chunkedProvider(plan, searcher(plan, scopes), window, undefined, undefined, depsOf(query));
     expectSameEvents(await events(chunked.provider, query), await events(finder(full), query));
     expect([...scopeNames(plan, scopes)].some((n) => /\.(bc)$/.test(n))).toBe(false);
   });
@@ -512,7 +512,7 @@ describe("streamed scenes, planned from the indexer's manifest", () => {
       const q = query();
       const plan = streamedPlan(true);
       const scopes: StreamedScope[] = [];
-      const chunked = chunkedProvider(plan, searcher(plan, scopes), q.window, undefined, depsOf(q));
+      const chunked = chunkedProvider(plan, searcher(plan, scopes), q.window, undefined, undefined, depsOf(q));
       const ours = await events(chunked.provider, q);
       expect(ours.length).toBeGreaterThan(0);
       expectSameEvents(ours, await events(finder(full), q));
@@ -524,13 +524,13 @@ describe("streamed scenes, planned from the indexer's manifest", () => {
     // Half an hour of pad: with the search's own pad, an hour either side, less than the light time.
     const plan = streamedPlan(true, undefined, 1_800);
     const scopes: StreamedScope[] = [];
-    const chunked = chunkedProvider(plan, searcher(plan, scopes), q.window, undefined, depsOf(q));
+    const chunked = chunkedProvider(plan, searcher(plan, scopes), q.window, undefined, undefined, depsOf(q));
     expectSameEvents(await events(chunked.provider, q), await events(finder(full), q));
     expect(scopeNames(plan, scopes).has('early.bsp')).toBe(true);
     // Without the light time the earlier file is left out, and SPICE cannot answer.
     const { lightTime: _lt, ...uncorrected } = depsOf(q);
     const short: StreamedScope[] = [];
-    const without = chunkedProvider(plan, searcher(plan, short), q.window, undefined, uncorrected);
+    const without = chunkedProvider(plan, searcher(plan, short), q.window, undefined, undefined, uncorrected);
     expect((await run(without.provider, q)).ok).toBe(false);
     expect(scopeNames(plan, short).has('early.bsp')).toBe(false);
   });
@@ -542,7 +542,7 @@ describe("streamed scenes, planned from the indexer's manifest", () => {
     expect(plan.closure(window, deps).everything).toBe(true);
     expect(plan.closure(window, deps).incomplete.length).toBeGreaterThan(0);
     const scopes: StreamedScope[] = [];
-    const chunked = chunkedProvider(plan, searcher(plan, scopes), window, undefined, deps);
+    const chunked = chunkedProvider(plan, searcher(plan, scopes), window, undefined, undefined, deps);
     expectSameEvents(await events(chunked.provider, query), await events(finder(full), query));
     const loaded = scopeNames(plan, scopes);
     expect(loaded.has('articulation.bc')).toBe(true);
@@ -553,12 +553,12 @@ describe("streamed scenes, planned from the indexer's manifest", () => {
     const query = approach(window);
     const plan = streamedPlan(true, kernelBytes('bus-a1.bc') / 2);
     const scopes: StreamedScope[] = [];
-    const chunked = chunkedProvider(plan, searcher(plan, scopes), window, undefined, depsOf(query));
+    const chunked = chunkedProvider(plan, searcher(plan, scopes), window, undefined, undefined, depsOf(query));
     const result = await run(chunked.provider, query);
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.fault.cause).toBeInstanceOf(AnalysisBudgetError);
-      expect(result.fault.message).toMatch(/analysis memory limit/);
+      expect(result.fault.message).toMatch(/analysis budget/);
     }
     await expect(chunked.provider.range!(STRUCTURE, 'NONE', 'SATURN', at(1))).rejects.toBeInstanceOf(AnalysisBudgetError);
     expect(scopes).toEqual([]);
@@ -569,7 +569,7 @@ describe("streamed scenes, planned from the indexer's manifest", () => {
     const query = approach(window);
     const scopes: StreamedScope[] = [];
     let chunked: ReturnType<typeof chunkedProvider> | null = null;
-    chunked = chunkedProvider(plan, searcher(plan, scopes, (n) => { if (n === 1) chunked?.cancel(); }), window, undefined, depsOf(query));
+    chunked = chunkedProvider(plan, searcher(plan, scopes, (n) => { if (n === 1) chunked?.cancel(); }), window, undefined, undefined, depsOf(query));
     const result = await run(chunked.provider, query);
     expect(result.ok).toBe(false);
     expect(scopes.length).toBe(1);
@@ -617,8 +617,10 @@ describe('streamed profiles', () => {
     const series = s.series('row', 'phase-angle', bodies, span(), 200);
     await idle(s);
     expect(opened).toEqual([]);
-    expect(series.failed).toBe(true);
-    expect(series.message).toMatch(/analysis memory limit/);
+    // Refused for this view, not failed: no retry changes it.
+    expect(series.failed).toBe(false);
+    expect(series.unavailableKind).toBe('budget');
+    expect(series.unavailable).toMatch(/analysis budget/);
     s.dispose();
   });
 });
@@ -689,7 +691,7 @@ describe('streamed scenes, through the analysis worker', () => {
     const plan = streamedPlan(true, chunkBudget(window));
     const { worker, furnished: sets } = analysisWorker(plan);
     try {
-      const chunked = chunkedProvider(plan, (scope) => worker.search({ scope }), window, undefined, deps);
+      const chunked = chunkedProvider(plan, (scope) => worker.search({ scope }), window, undefined, undefined, deps);
       const ours = await events(chunked.provider, query);
       expect(chunked.chunks).toBeGreaterThan(1);
       expectSameEvents(ours, await events(finder(full), query));
@@ -759,7 +761,7 @@ describe('participants are named once, for the plan and the search', () => {
     expect(deps.unresolved).toBeUndefined();
     const plan = streamedPlan(true);
     const scopes: StreamedScope[] = [];
-    const chunked = chunkedProvider(plan, searcher(plan, scopes), window, undefined, deps);
+    const chunked = chunkedProvider(plan, searcher(plan, scopes), window, undefined, undefined, deps);
     const ours = await events(withSpiceNames(chunked.provider, resolve), query);
     expectSameEvents(ours, await events(finder(full), approach(window)));
     expect(scopeNames(plan, scopes).has('bus-b.bc')).toBe(true);
@@ -790,7 +792,7 @@ describe('a single discrete attitude record', () => {
     expect(eagerSearchKernels(furnished, full, window, deps).names).toContain('instant.bc');
     const plan = streamedPlan(true);
     const scopes: StreamedScope[] = [];
-    const chunked = chunkedProvider(plan, searcher(plan, scopes), window, undefined, deps);
+    const chunked = chunkedProvider(plan, searcher(plan, scopes), window, undefined, undefined, deps);
     expect(await chunked.provider.range!(STRUCTURE, 'NONE', 'SATURN', t)).toBeCloseTo(rangeAt(full, t), 6);
     expect(scopeNames(plan, scopes).has('instant.bc')).toBe(true);
   });
@@ -837,7 +839,7 @@ describe('a working set whose decoded size is unknown', () => {
       expect(() => plan.boundedScope(window)).toThrow(/cassini-struct\.bsp/);
       const scopes: StreamedScope[] = [];
       const query = approach(window);
-      const chunked = chunkedProvider(plan, searcher(plan, scopes), window, undefined, depsOf(query));
+      const chunked = chunkedProvider(plan, searcher(plan, scopes), window, undefined, undefined, depsOf(query));
       const result = await run(chunked.provider, query);
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.fault.message).toMatch(/size the scene's manifest doesn't record/);

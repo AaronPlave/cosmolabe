@@ -110,6 +110,9 @@ export function spiceEngineOver(bindings: SpiceBindings): SpiceEngine {
         ? bindings.gfsepReporting(targ1, shape1, frame1, targ2, shape2, frame2, abcorr, observer, relate, refval, adjust, step, start, stop, r)
         : bindings.gfsep(targ1, shape1, frame1, targ2, shape2, frame2, abcorr, observer, relate, refval, adjust, step, start, stop);
     },
+    async gfpa(target, illmn, abcorr, observer, relate, refval, adjust, step, start, stop) {
+      return bindings.gfpa(target, illmn, abcorr, observer, relate, refval, adjust, step, start, stop);
+    },
     async gfposc(target, frame, abcorr, observer, crdsys, coord, relate, refval, adjust, step, start, stop, report) {
       const r = bindingReport(report);
       return r
@@ -145,6 +148,9 @@ export function spiceEngineOver(bindings: SpiceBindings): SpiceEngine {
     },
     async subpnt(method, target, et, fixref, abcorr: AberrationCorrection, observer) {
       return bindings.subpnt(method, target, et, fixref, abcorr, observer);
+    },
+    async phaseq(et, target, illuminator, observer, abcorr: AberrationCorrection) {
+      return bindings.phaseq(et, target, illuminator, observer, abcorr);
     },
     async ilumin(method, target, et, fixref, abcorr: AberrationCorrection, observer, point) {
       return bindings.ilumin(method, target, et, fixref, abcorr, observer, point);

@@ -5,7 +5,8 @@
  * dependencies its kernel plan is decided from (#361). Both go through
  * {@link searchSpiceName}, so they can never mean different objects.
  */
-import { CompositeTrajectory, SpiceTrajectory, type Body, type GeometryFinderProvider } from '@cosmolabe/core';
+import { SpiceTrajectory, type AngleMeasurement, type Body, type EtInterval, type GeometryFinderProvider } from '@cosmolabe/core';
+import { streamedSpiceName } from './streamed-names';
 
 /**
  * The name SPICE should be given for a catalog body.
@@ -28,17 +29,7 @@ export function spiceNameForBody(
 }
 
 /** A streamed worker can only recover a catalog participant from its actual SPICE source. */
-export function streamedSpiceName(body: Body | undefined): string | null {
-  if (!body) return null;
-  const trajectory = body.trajectory;
-  if (trajectory instanceof SpiceTrajectory) return trajectory.spiceTarget;
-  if (trajectory instanceof CompositeTrajectory) {
-    const first = trajectory.arcs[0]?.trajectory;
-    if (first instanceof SpiceTrajectory && trajectory.arcs.every(({ trajectory }) =>
-      trajectory instanceof SpiceTrajectory && trajectory.spiceTarget === first.spiceTarget)) return first.spiceTarget;
-  }
-  return null;
-}
+export { streamedSpiceName };
 
 /**
  * A provider that takes catalog display names and hands SPICE the bodies they
@@ -50,11 +41,17 @@ export function withSpiceNames(
 ): GeometryFinderProvider {
   const range = provider.range;
   const altitude = provider.altitude;
+  const angle = provider.angle;
   return {
     gfdist: (target, abcorr, observer, ...rest) =>
       provider.gfdist(toSpice(target), abcorr, toSpice(observer), ...rest),
     gfsep: (t1, s1, f1, t2, s2, f2, abcorr, observer, ...rest) =>
       provider.gfsep(toSpice(t1), s1, f1, toSpice(t2), s2, f2, abcorr, toSpice(observer), ...rest),
+    ...(provider.gfpa
+      ? { gfpa: (target: string, illuminator: string, abcorr: string, observer: string, relate: string, refval: number,
+          adjust: number, step: number, cnfine: EtInterval[], onProgress?: (fraction: number) => void) =>
+          provider.gfpa!(toSpice(target), toSpice(illuminator), abcorr, toSpice(observer), relate, refval, adjust, step, cnfine, onProgress) }
+      : {}),
     gfoclt: (occtyp, front, fshape, fframe, back, bshape, bframe, abcorr, observer, ...rest) =>
       provider.gfoclt(occtyp, toSpice(front), fshape, fframe, toSpice(back), bshape, bframe, abcorr, toSpice(observer), ...rest),
     gfposc: (target, frame, abcorr, observer, ...rest) =>
@@ -66,6 +63,13 @@ export function withSpiceNames(
     ...(altitude
       ? { altitude: (target: string, abcorr: string, observer: string, et: number) =>
           altitude(toSpice(target), abcorr, toSpice(observer), et) }
+      : {}),
+    ...(angle
+      ? { angle: (m: AngleMeasurement, et: number) => angle(
+          m.quantity === 'phase'
+            ? { ...m, target: toSpice(m.target), illuminator: toSpice(m.illuminator), observer: toSpice(m.observer) }
+            : { ...m, target: toSpice(m.target), secondary: toSpice(m.secondary), observer: toSpice(m.observer) },
+          et) }
       : {}),
   };
 }

@@ -7,7 +7,7 @@ vi.mock('../loader', async original => ({ ...await original<typeof import('../lo
 import { analyzeTrajectoryExtrema, findViewerTrajectoryExtrema, getTrajectoryAnalysisOptions, runTrajectoryEventQuery, trajectoryCandidates, trajectorySourceWindow } from '../trajectory-analysis.svelte';
 import { resolveExtremaTask } from '../trajectory-task';
 import { ef, openConfiguredQuery, resetForScene, runSearch } from '../event-finder.svelte';
-import { analysis } from '../analysis.svelte';
+import { analysis, eventResultCompleteness } from '../analysis.svelte';
 
 afterEach(()=>{ runtime.renderer=null; runtime.streamed=null; resetForScene(); runtime.universe=null; });
 function scene(count=3) {
@@ -221,7 +221,7 @@ async function streamedScene(opts:{lifetime?:{existsFrom:number;existsUntil:numb
   const search=({scope}:{scope:import('../streamed-analysis').StreamedScope})=>{ scopes.push(scope.key); const inside=(et:number)=>et>=scope.window.start&&et<=scope.window.end&&!gap(et);
     return { states:async(_t:string,_o:string,ets:readonly number[])=>{ const out=new Float64Array(ets.length*6).fill(NaN); ets.forEach((et,i)=>{ if (inside(et)) { out[i*6]=10+height(et); out[i*6+1]=0; out[i*6+2]=0; } }); return out; },
       rotations:async(_f:string,_t:string,ets:readonly number[])=>{ const out=new Float64Array(ets.length*9).fill(0); ets.forEach((_,i)=>{ out[i*9]=out[i*9+4]=out[i*9+8]=1; }); return out; },
-      coverage:async()=>[[scope.window.start,g0],[g1,scope.window.end]].map(([a,b])=>[Math.max(a,scope.window.start),Math.min(b,scope.window.end)]).filter(([a,b])=>a<=b).flat(),
+      spkCoverage:async()=>[[scope.window.start,g0],[g1,scope.window.end]].map(([a,b])=>[Math.max(a,scope.window.start),Math.min(b,scope.window.end)]).filter(([a,b])=>a<=b).flat(),
       finish:()=>{}, cancel:()=>{} }; };
   const u=new Universe();
   const resident=new Proxy({},{get:()=>()=>{throw new Error('playback pool must not be read');}}) as never;
@@ -247,7 +247,7 @@ describe('streamed catalogs read height states from the manifest working sets (#
     const search=({scope}:{scope:import('../streamed-analysis').StreamedScope})=>{ scopes.push(scope.key); const inside=(et:number)=>et>=scope.window.start&&et<=scope.window.end&&!gap(et);
       return { states:async(_t:string,_o:string,ets:readonly number[])=>{ const out=new Float64Array(ets.length*6).fill(NaN); ets.forEach((et,i)=>{ if (inside(et)) out[i*6]=10+height(et); out[i*6+1]=inside(et)?0:NaN; out[i*6+2]=inside(et)?0:NaN; }); return out; },
         rotations:async(_f:string,_t:string,ets:readonly number[])=>{ const out=new Float64Array(ets.length*9).fill(0); ets.forEach((_,i)=>{ out[i*9]=out[i*9+4]=out[i*9+8]=1; }); return out; },
-        coverage:async()=>null,
+        spkCoverage:async()=>null,
         finish:()=>{}, cancel:()=>{} }; };
     const u=new Universe();
     // The resident SPICE instance would throw if it were ever asked: playback has nothing loaded here.
@@ -293,7 +293,7 @@ describe('streamed discovery, preflight and coverage never read the playback poo
     seen.length=0;
     const refused=await runTrajectoryEventQuery({id:'native',kind:'trajectory-extremum',bodies:{center:'Moon',observer:'probe'},window:{start:5*86400,end:35*86400},step:3600,
       params:{metric:'radialHeightAboveReferenceSphere',extremum:'maximum',scope:'window',timeToleranceSeconds:.01,sampling:'fixed'}},{});
-    expect(refused).toMatchObject({status:'unavailable',faults:[{code:'budget',message:expect.stringContaining('memory limit')}]});
+    expect(refused).toMatchObject({status:'unavailable',faults:[{code:'budget',message:expect.stringContaining('analysis budget')}]});
     expect(seen).toEqual([]);
   });
   it('preflights and runs the routine operation from worker coverage',async()=>{
@@ -307,11 +307,11 @@ describe('streamed discovery, preflight and coverage never read the playback poo
     await analyzeTrajectoryExtrema({objects:['probe'],metric:'reference-sphere-height',extremum:'maximum',find:'above',thresholdKm:2.2,scope:{kind:'activities',activityKind:'flight'}});
     const item=analysis.items.find(item=>item.type==='event-query')!;
     openConfiguredQuery(item.id);
-    expect(ef.faults.length).toBeGreaterThan(0);
+    expect(eventResultCompleteness(item.id)?.gaps.length).toBeGreaterThan(0);
     const { setEventResults } = await import('../analysis.svelte');
     setEventResults(item.id, analysis.eventResults[item.id]);
     openConfiguredQuery(item.id);
-    expect(ef.faults).toEqual([]);
+    expect(eventResultCompleteness(item.id)).toEqual({complete:true,gaps:[]});
   });
   it('restores neither stale rows nor their warnings when a search is reopened after its sources change',async()=>{
     const {u}=await streamedScene();
@@ -319,13 +319,13 @@ describe('streamed discovery, preflight and coverage never read the playback poo
     const item=analysis.items.find(item=>item.type==='event-query')!;
     openConfiguredQuery(item.id);
     expect(ef.events.length).toBeGreaterThan(0);
-    expect(ef.faults.length).toBeGreaterThan(0);
+    expect(eventResultCompleteness(item.id)?.gaps.length).toBeGreaterThan(0);
     expect(ef.searched).toBe(true);
     // A new source body invalidates the run's results.
     u.addBody(new Body({name:'relay',naifId:-998,parentName:'Moon',classification:'spacecraft',trajectory:u.getBody('probe')!.trajectory}));
     openConfiguredQuery(item.id);
     expect(ef.events).toEqual([]);
-    expect(ef.faults).toEqual([]);
+    expect(eventResultCompleteness(item.id)).toBeNull();
     expect(ef.hint).toBeNull();
     expect(ef.searched).toBe(false);
   });
@@ -333,7 +333,7 @@ describe('streamed discovery, preflight and coverage never read the playback poo
     const {plan,scopes}=await streamedScene();
     (plan as unknown as {budgetBytes:number}).budgetBytes=50*1024*1024;
     const r=await analyzeTrajectoryExtrema({objects:['probe'],metric:'reference-sphere-height',extremum:'maximum',scope:{kind:'activities',activityKind:'flight'}});
-    expect(r).toMatchObject({started:false,status:'unavailable',reason:'work-budget',message:expect.stringContaining('memory limit'),response:null});
+    expect(r).toMatchObject({started:false,status:'unavailable',reason:'work-budget',message:expect.stringContaining('analysis budget'),response:null});
     expect(scopes).toEqual([]);
   });
   it('cancels a routine search before its working sets load, and while they load',async()=>{
@@ -356,7 +356,7 @@ describe('streamed discovery, preflight and coverage never read the playback poo
     const asked=new Promise<void>(resolve=>{ requested=resolve; });
     const search=(runtime.streamed as {search:{search:(a:unknown)=>Record<string,unknown>}}).search.search;
     (runtime.streamed as {search:{search:unknown}}).search.search=(a:unknown)=>({...search(a),
-      coverage:()=>{ requested(); return new Promise(()=>{}); },cancel:()=>{ cancelled=true; }});
+      spkCoverage:()=>{ requested(); return new Promise(()=>{}); },cancel:()=>{ cancelled=true; }});
     const pending=analyzeTrajectoryExtrema(request);
     await asked;
     // Switch to another catalog with the same body and vehicle names.
@@ -372,7 +372,7 @@ describe('streamed discovery, preflight and coverage never read the playback poo
   it('keeps a known catalog lifetime gap partial when the SPK coverage is unknown',async()=>{
     const {DAY}=await streamedScene({lifetime:{existsFrom:10*86400,existsUntil:30*86400}});
     const search=(runtime.streamed as {search:{search:(a:unknown)=>Record<string,unknown>}}).search.search;
-    (runtime.streamed as {search:{search:unknown}}).search.search=(a:unknown)=>({...search(a),coverage:async()=>null});
+    (runtime.streamed as {search:{search:unknown}}).search.search=(a:unknown)=>({...search(a),spkCoverage:async()=>null});
     const r=await analyzeTrajectoryExtrema({objects:['probe'],metric:'reference-sphere-height',extremum:'maximum',scope:{kind:'activities',activityKind:'flight'}});
     expect(r).toMatchObject({started:true,status:'partial',winnerId:null,coverage:{incompleteIntervals:1}});
     expect(r.response!.results[0]).toMatchObject({coverage:'partial',completeness:{temporal:'partial'}});

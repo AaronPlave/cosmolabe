@@ -34,6 +34,9 @@
  */
 import type { HeritageSpice } from '@cosmolabe/frames';
 import { fetchWithRetry } from '@cosmolabe/three';
+import { FrameDependencies, manifestCkRefs, parseTextKernelData } from './frame-dependencies';
+import { setKernelArchive, type KernelArchiveProvider } from '@cosmolabe/core';
+import { residencyArchive } from './kernel-archive';
 import {
   DEFAULT_RESIDENCY_POLICY,
   KernelResidency,
@@ -58,6 +61,8 @@ export interface KernelStreamingConfig {
     readonly framePrefixes: readonly string[];
     readonly bodies: readonly string[];
   };
+  /** Where the archive originals of thinned CKs can be range-read for native-precision acquisition geometry. */
+  readonly nativeArchive?: NativeArchiveRoute;
 }
 
 /** Trail caches are baked this far either side of the epoch (UniverseRenderer's trajectoryCacheMargin). */
@@ -100,6 +105,10 @@ export interface StreamingScene {
   formatEt(et: number): string;
 }
 
+import type { NativeArchiveRoute } from './native-attitude';
+
+const TEXT_KINDS = new Set(['LSK', 'FK', 'IK', 'SCLK', 'PCK']);
+
 const DURATION_UNITS: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86_400, y: 365.25 * 86_400 };
 
 /** "10d", "1y", "6h" or a number of seconds. */
@@ -108,6 +117,13 @@ export function parseDuration(value: unknown): number {
   const m = typeof value === 'string' ? /^\s*([\d.]+)\s*([smhdy])\s*$/.exec(value) : null;
   if (!m) throw new Error(`kernelStreaming: cannot read duration ${JSON.stringify(value)}`);
   return Number(m[1]) * DURATION_UNITS[m[2]];
+}
+
+/** `nativeArchive: { archive, mirror }`: mirror resolves against the catalog; absent or malformed means none. */
+function nativeArchive(value: unknown, catalogUrl: string): { nativeArchive?: NativeArchiveRoute } {
+  const v = value as { archive?: unknown; mirror?: unknown } | undefined;
+  if (typeof v?.archive !== 'string' || typeof v.mirror !== 'string') return {};
+  return { nativeArchive: { archive: v.archive, mirror: new URL(v.mirror, catalogUrl).href } };
 }
 
 /** Read a catalog's `kernelStreaming` block; null when the catalog does not stream. */
@@ -132,6 +148,7 @@ export function readStreamingConfig(
       frames: names('frames'), framePrefixes: names('framePrefixes'), bodies: names('bodies'),
     } }),
     manifestUrl: new URL(block.manifest, catalogUrl).href,
+    ...(nativeArchive(block.nativeArchive, catalogUrl)),
     trajectoryWindows: windows.map((w: Record<string, unknown>) => ({
       from: typeof w.from === 'string' ? str2et(w.from) : undefined,
       until: typeof w.until === 'string' ? str2et(w.until) : undefined,
@@ -149,6 +166,16 @@ export async function fetchManifest(url: string, signal?: AbortSignal): Promise<
 
 const MB = 1024 * 1024;
 
+/**
+ * Decoded kernels kept after they leave the pool, so that going back and forth
+ * between two times does not download, unpack and verify them again. One jump
+ * needs about 10 MB of Europa Clipper's.
+ */
+const RECENT_BYTES = 32 * MB;
+
+/** How long the files that only extend the trail are waited for, to be furnished together (ms). */
+const OPTIONAL_WAIT = 400;
+
 /** What the timeline shows for a span of time: can it be shown at once? */
 export type BufferState = 'ready' | 'loading' | 'absent' | 'failed';
 
@@ -159,6 +186,24 @@ export interface BufferRange {
 }
 
 const BUFFER_RANK: Record<BufferState, number> = { ready: 0, loading: 1, absent: 2, failed: 3 };
+
+/**
+ * What `coverage` leaves open in [start, end]. Gaps too narrow to see at this
+ * scale are left out: the strip draws each at least a pixel wide, so hundreds
+ * of short ones would read as one long gap.
+ */
+export function visibleGaps(coverage: readonly { readonly start: number; readonly end: number }[], start: number, end: number): [number, number][] {
+  const gaps: [number, number][] = [];
+  let at = start;
+  for (const c of coverage) {
+    if (c.end <= start) continue;
+    if (c.start >= end) break;
+    if (c.start > at) gaps.push([at, c.start]);
+    at = Math.max(at, c.end);
+  }
+  if (at < end) gaps.push([at, end]);
+  return gaps.filter(([s, e]) => e - s >= (end - start) / 2000);
+}
 
 /**
  * Partition [start, end] by readiness, given each kernel's state and the
@@ -215,6 +260,7 @@ export async function gunzip(bytes: Uint8Array): Promise<Uint8Array> {
 
 export class KernelStreaming {
   readonly residency: KernelResidency;
+  private readonly archive: KernelArchiveProvider;
   private scene: StreamingScene | null = null;
   private unsubscribe: (() => void)[] = [];
   private commitScheduled = false;
@@ -223,7 +269,13 @@ export class KernelStreaming {
   private badge: HTMLElement | null = null;
   private progressListener: ((p: StreamingProgress) => void) | null = null;
   private readonly loadedBytes = new Map<string, number>();
-  private replay: { et: number; validate(): void; finish(error?: { cause: unknown }, replan?: boolean): void } | undefined;
+  private replay: {
+    et: number;
+    structures?: ReadonlySet<number> | null;
+    preserve: readonly string[];
+    validate(): void;
+    finish(error?: { cause: unknown }, replan?: boolean): void;
+  } | undefined;
 
   private get desiredEt(): number {
     return this.replay?.et ?? this.scene?.timeController.requestedEt ?? this.primeEt;
@@ -233,12 +285,16 @@ export class KernelStreaming {
 
   private readonly kindOf: Map<string, string>;
   /** Wall time spent in commits, for the console summary. */
-  readonly stats = { commits: 0, worstCommitMs: 0, worstRebuildMs: 0, fetchedBytes: 0, transferredBytes: 0, fetches: 0, trailRebakes: 0, resets: 0, furnishes: 0, unloads: 0 };
+  readonly stats = { commits: 0, worstCommitMs: 0, worstRebuildMs: 0, fetchedBytes: 0, transferredBytes: 0, fetches: 0, reused: 0, trailRebakes: 0, resets: 0, furnishes: 0, unloads: 0 };
 
   /** Bounded diagnostic history, in ms, for controlled browser measurements. */
-  readonly timings = { commit: [] as number[], rebuild: [] as number[], furnish: [] as number[], unload: [] as number[] };
+  readonly timings = { commit: [] as number[], rebuild: [] as number[], furnish: [] as number[], unload: [] as number[], download: [] as number[], unpack: [] as number[] };
+
+  /** Everything recorded so far, summed: `furnish` and `unload` are part of `commit`; `download` and `unpack` overlap one another. */
+  readonly totalMs = { commit: 0, rebuild: 0, furnish: 0, unload: 0, download: 0, unpack: 0 };
 
   private record(kind: keyof KernelStreaming['timings'], ms: number): void {
+    this.totalMs[kind] += ms;
     const history = this.timings[kind];
     if (history.length >= 512) history.shift();
     history.push(ms);
@@ -251,10 +307,12 @@ export class KernelStreaming {
     private readonly onKernelBytes?: (name: string, bytes: Uint8Array) => void,
   ) {
     this.kindOf = new Map(manifest.kernels.map((k) => [k.name, k.kind]));
+    this.hasCkRefs = manifest.kernels.some((k) => k.kind === 'CK' && k.ck?.some((c) => c.refs));
     this.residency = new KernelResidency(manifest, {
       fetchBytes: async (k, signal) => {
         const bytes = await this.fetchKernel(k, signal);
         signal.throwIfAborted();
+        if (TEXT_KINDS.has(k.kind)) this.texts.set(k.name, new TextDecoder('latin1').decode(bytes));
         this.onKernelBytes?.(k.name, bytes);
         return bytes;
       },
@@ -280,9 +338,112 @@ export class KernelStreaming {
         ...DEFAULT_RESIDENCY_POLICY,
         temporalByteBudget: 384 * MB,
         spkSpan: (et) => this.spkSpan(et),
+        ckStructures: () => this.replay?.structures === undefined ? this.activeStructures() : this.replay.structures,
       },
       concurrency: 4,
       onStaged: () => this.scheduleCommit(),
+    });
+    // Faults read the whole source, not only the pool: data on its way or that
+    // failed to load is not reported as a gap (#43).
+    this.archive = residencyArchive(manifest, (name) => this.residency.state(name));
+    setKernelArchive(spice, this.archive);
+  }
+
+  // ── Attitude consumers (#457) ──
+  // A CK is planned only while something asks for a frame it serves. Frames are
+  // resolved to CK structures through the text kernels and the manifest's CK
+  // reference frames (frame-dependencies.ts); a manifest that does not record
+  // those, or a frame the resolver cannot follow, plans every CK as before.
+
+  private readonly texts = new Map<string, string>();
+  private deps: FrameDependencies | null = null;
+  private readonly hasCkRefs: boolean;
+  private readonly demand = new Map<number, number>();
+  private demandAll = -Infinity;
+  private demandTimer: ReturnType<typeof setTimeout> | undefined;
+  private replanQueued = false;
+  private readonly attitudeMemo = new Map<string, { revision: number; et: number }>();
+
+  /** Wall-clock milliseconds a CK structure stays planned after its last query. */
+  static readonly ATTITUDE_DEMAND_MS = 30_000;
+
+  private frameDependencies(): FrameDependencies | null {
+    if (this.deps) return this.deps;
+    const text = this.manifest.kernels.filter((k) => TEXT_KINDS.has(k.kind));
+    if (text.some((k) => !this.texts.has(k.name))) return null;
+    const pool = new Map<string, (string | number)[]>();
+    for (const k of text) parseTextKernelData(this.texts.get(k.name)!, pool);
+    this.deps = new FrameDependencies(pool, manifestCkRefs(this.manifest.kernels));
+    return this.deps;
+  }
+
+  /** CK structures planned now; null plans every CK. */
+  activeStructures(): ReadonlySet<number> | null {
+    if (!this.hasCkRefs) return null;
+    const now = performance.now();
+    if (now - this.demandAll < KernelStreaming.ATTITUDE_DEMAND_MS) return null;
+    for (const [id, at] of this.demand) if (now - at >= KernelStreaming.ATTITUDE_DEMAND_MS) this.demand.delete(id);
+    return new Set(this.demand.keys());
+  }
+
+  /** CK structures `frames` depend on; null when every CK must be assumed. */
+  structuresFor(frames: readonly string[]): ReadonlySet<number> | null {
+    if (!this.hasCkRefs) return null;
+    return this.frameDependencies()?.union(frames) ?? null;
+  }
+
+  /**
+   * Whether attitude in `frames` can be answered at `et`, from the CKs those
+   * frames need. Asking registers them as wanted, so the pool plans them.
+   */
+  attitudeReadiness(et: number, frames: readonly string[]): 'ready' | 'pending' | 'failed' {
+    if (!this.hasCkRefs) return this.residency.readiness(et).status;
+    const structures = this.structuresFor(frames);
+    const now = performance.now();
+    let added = false;
+    if (!structures) {
+      added = now - this.demandAll >= KernelStreaming.ATTITUDE_DEMAND_MS;
+      this.demandAll = now;
+    } else {
+      for (const id of structures) {
+        if (!this.demand.has(id)) added = true;
+        this.demand.set(id, now);
+      }
+    }
+    if (added) this.queueReplan();
+    this.scheduleDemandExpiry(now);
+    const key = frames.join('|');
+    const memo = this.attitudeMemo.get(key);
+    if (memo && memo.revision === this.residency.revision && memo.et === et) return 'ready';
+    const status = this.residency.readiness(et, structures ? { structures } : {}).status;
+    // Failed or staged fetches can change readiness without a pool revision.
+    if (status === 'ready') {
+      if (this.attitudeMemo.size > 256) this.attitudeMemo.clear();
+      this.attitudeMemo.set(key, { revision: this.residency.revision, et });
+    }
+    return status;
+  }
+
+  private scheduleDemandExpiry(now: number): void {
+    if (this.demandTimer || this.disposed) return;
+    const ttl = KernelStreaming.ATTITUDE_DEMAND_MS;
+    const next = now - this.demandAll < ttl ? this.demandAll + ttl
+      : Math.min(...[...this.demand.values()].map(at => at + ttl));
+    if (!Number.isFinite(next)) return;
+    this.demandTimer = setTimeout(() => {
+      this.demandTimer = undefined;
+      this.activeStructures();
+      this.queueReplan();
+      this.scheduleDemandExpiry(performance.now());
+    }, Math.max(1, next - now));
+  }
+
+  private queueReplan(): void {
+    if (this.replanQueued) return;
+    this.replanQueued = true;
+    queueMicrotask(() => {
+      this.replanQueued = false;
+      if (this.scene && !this.disposed) this.plan(this.desiredEt);
     });
   }
 
@@ -322,13 +483,15 @@ export class KernelStreaming {
       ? bytes.buffer : Uint8Array.from(bytes).buffer;
   }
 
-  async prepareReplay(et: number, callerSignal: AbortSignal, validate: () => void): Promise<void> {
+  async prepareReplay(et: number, callerSignal: AbortSignal, validate: () => void, frames?: readonly string[]): Promise<void> {
     const signal = AbortSignal.any([callerSignal, this.signal]);
     const tc = this.scene?.timeController;
     signal.throwIfAborted();
     if (!tc) throw new Error('The live scene is unavailable.');
     this.replay?.finish({ cause: new DOMException('Replay superseded.', 'AbortError') }, false);
     tc.pause();
+    const preserve = this.residency.requiredAt(tc.et);
+    const structures = frames && this.structuresFor(frames);
     await new Promise<void>((resolve, reject) => {
       const cancel = () => finish({ cause: signal.reason });
       const finish = (error?: { cause: unknown }, replan = true) => {
@@ -338,6 +501,7 @@ export class KernelStreaming {
           if (replan && !this.disposed) this.plan(tc.requestedEt);
           reject(error.cause);
         } else {
+          if (frames) this.attitudeReadiness(et, frames);
           tc.setTime(et);
           if (tc.requestedEt === et && !this.replay && !this.disposed) this.plan(et);
           resolve();
@@ -345,7 +509,7 @@ export class KernelStreaming {
       };
       if (this.planTimer) clearTimeout(this.planTimer);
       this.planTimer = null;
-      this.replay = { et, validate, finish };
+      this.replay = { et, structures, preserve, validate, finish };
       signal.addEventListener('abort', cancel, { once: true });
       this.residency.retryFailed();
       this.plan(et);
@@ -355,7 +519,14 @@ export class KernelStreaming {
 
   private async fetchKernel(k: ManifestKernel, signal: AbortSignal): Promise<Uint8Array> {
     signal.throwIfAborted();
+    const recent = this.recent.get(k.name);
+    if (recent) {
+      this.remember(k.name, recent);
+      this.stats.reused++;
+      return recent;
+    }
     const url = new URL(k.url, this.config.manifestUrl).href;
+    const asked = performance.now();
     // Progress is reported in decoded bytes (what the badge and the budget
     // count), scaled from the bytes on the wire when the file is gzipped.
     const wireScale = k.transferBytes && k.bytes && url.endsWith('.gz') ? k.bytes / k.transferBytes : 1;
@@ -372,6 +543,8 @@ export class KernelStreaming {
       },
     });
     if (!res.ok) throw new Error(`${k.name}: HTTP ${res.status}`);
+    const arrived = performance.now();
+    this.record('download', arrived - asked);
     // A prepared kernel is gzipped on its own and served as raw bytes. If a
     // server or proxy already undid that (Content-Encoding), the magic number
     // is gone and the bytes are used as they are: never decoded twice.
@@ -385,10 +558,27 @@ export class KernelStreaming {
       const hex = Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
       if (hex !== k.sha256) throw new Error(`${k.name}: sha256 ${hex.slice(0, 12)}… does not match the manifest`);
     }
+    this.record('unpack', performance.now() - arrived);
     this.stats.fetches++;
     this.stats.fetchedBytes += bytes.byteLength;
     this.stats.transferredBytes += wire.byteLength;
+    if (k.residency === 'temporal') this.remember(k.name, bytes);
     return bytes;
+  }
+
+  /** Verified bytes of the kernels fetched last, oldest first. */
+  private readonly recent = new Map<string, Uint8Array>();
+
+  private remember(name: string, bytes: Uint8Array): void {
+    this.recent.delete(name);
+    this.recent.set(name, bytes);
+    let total = 0;
+    for (const b of this.recent.values()) total += b.byteLength;
+    for (const [oldest, b] of this.recent) {
+      if (total <= RECENT_BYTES) break;
+      this.recent.delete(oldest);
+      total -= b.byteLength;
+    }
   }
 
   private async readKernelWire(res: Response, name: string, wireScale: number): Promise<Uint8Array<ArrayBuffer>> {
@@ -631,6 +821,42 @@ export class KernelStreaming {
     }
   }
 
+  private optionalSince: number | null = null;
+  private optionalTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /**
+   * The epoch is already shown and only files that extend the trail (or are
+   * fetched ahead) are still arriving. Every commit re-reads coverage and bakes
+   * the trail again, so take those files together: when the last one is here,
+   * or after a moment. Pointing that has all arrived is never held back.
+   */
+  private awaitOptional(et: number): boolean {
+    const { current } = this.residency;
+    const arriving = !!this.scene && !this.replay && current.wanted.some((n) => this.residency.state(n) === 'pending');
+    const attitude = arriving ? this.residency.readiness(et) : null;
+    const pointingHere = attitude?.status === 'pending' && attitude.missing.every((n) => this.residency.state(n) === 'staged');
+    const now = performance.now();
+    if (arriving && !pointingHere) {
+      this.optionalSince ??= now;
+      const left = this.optionalSince + OPTIONAL_WAIT - now;
+      if (left > 0) {
+        this.optionalTimer ??= setTimeout(() => {
+          this.optionalTimer = null;
+          this.scheduleCommit();
+        }, left);
+        return true;
+      }
+    }
+    this.clearOptionalWait();
+    return false;
+  }
+
+  private clearOptionalWait(): void {
+    this.optionalSince = null;
+    if (this.optionalTimer) clearTimeout(this.optionalTimer);
+    this.optionalTimer = null;
+  }
+
   /** Commit if safe; returns whether the SPK set changed. */
   private commitNow(): boolean {
     // Commit only revisions that make the requested epoch ready (or keep it
@@ -658,6 +884,7 @@ export class KernelStreaming {
     const r = this.residency.readiness(et, { positions: !replay });
     if (r.status === 'failed') return false;
     if (r.status === 'pending' && r.missing.some((n) => this.residency.state(n) !== 'staged')) return false;
+    if (r.status === 'ready' && this.awaitOptional(et)) return false;
     const before = new Set(this.residency.loaded);
     const resets = this.residency.resets;
     const t0 = performance.now();
@@ -669,7 +896,7 @@ export class KernelStreaming {
       attitude.missing.some((name) => this.kindOf.get(name) === 'CK' && this.residency.state(name) !== 'staged');
     // Keep the displayed epoch's required kernels through live validation.
     // The next plan drops this temporary protection once replay commits or fails.
-    const preserve = replay && this.scene ? this.residency.requiredAt(this.scene.timeController.et) : [];
+    const preserve = replay?.preserve ?? [];
     if (!this.residency.commit(name => !deferCk || this.kindOf.get(name) !== 'CK', preserve)) return false;
     const ms = performance.now() - t0;
     this.record('commit', ms);
@@ -717,22 +944,16 @@ export class KernelStreaming {
     return bufferRanges(missing, start, end);
   }
 
-  /** Spans of [start, end] no attitude kernel covers: no reconstructed pointing there, loaded or not. */
-  attitudeGaps(start: number, end: number): [number, number][] {
-    const cover = this.manifest.kernels
-      .filter((k) => k.kind === 'CK' && k.residency === 'temporal')
-      .flatMap((k) => k.coverage ?? [])
-      .filter(([s, e]) => e > start && s < end)
-      .sort((a, b) => a[0] - b[0]);
-    const gaps: [number, number][] = [];
-    let at = start;
-    for (const [s, e] of cover) {
-      if (s > at) gaps.push([at, Math.min(s, end)]);
-      at = Math.max(at, e);
-      if (at >= end) break;
-    }
-    if (at < end) gaps.push([at, end]);
-    return gaps;
+  /**
+   * Spans of [start, end] in which no C-kernel orients CK `structure`, loaded
+   * or not. For that structure alone: another one's pointing (an array's, an
+   * instrument's) says nothing about it. Empty where the manifest cannot tell.
+   */
+  attitudeGaps(structure: number | undefined, start: number, end: number): [number, number][] {
+    if (structure === undefined) return [];
+    const index = this.archive.ckIndex(structure);
+    if (index ? !index.complete : !this.manifest.kernels.every((k) => k.kind !== 'CK' || k.ck || k.structures)) return [];
+    return visibleGaps(index?.coverage ?? [], start, end);
   }
 
   private bufferListeners = new Set<() => void>();
@@ -833,8 +1054,11 @@ export class KernelStreaming {
   dispose(): void {
     this.disposed = true;
     this.lifetime.abort();
+    clearTimeout(this.demandTimer);
     if (this.planTimer) clearTimeout(this.planTimer);
     this.planTimer = null;
+    this.clearOptionalWait();
+    this.recent.clear();
     if (this.bufferNotify) clearTimeout(this.bufferNotify);
     this.bufferListeners.clear();
     for (const u of this.unsubscribe) u();
@@ -845,5 +1069,6 @@ export class KernelStreaming {
     this.badge?.remove();
     this.badge = null;
     this.residency.dispose();
+    setKernelArchive(this.spice, null);
   }
 }
