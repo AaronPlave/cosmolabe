@@ -3,6 +3,15 @@
   "version": "2.0",
   "defaultTime": "2031-03-07T02:39:52Z",
   "defaultViewpoint": "First Europa flyby (2031-03-07)",
+  "defaultGeographicNames": [
+    "Europa"
+  ],
+  "require": [
+    "places/europa.json",
+    "places/ganymede.json",
+    "places/callisto.json",
+    "places/io.json"
+  ],
   "kernelStreaming": {
     "manifest": "europa-clipper.kernels.json",
     "attitude": {

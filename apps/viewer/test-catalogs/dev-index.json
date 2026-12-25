@@ -11,6 +11,13 @@
       "group": "Technical examples"
     },
     {
+      "id": "solar-system-places",
+      "name": "Solar System with place names",
+      "catalog": "./solar-system-places.json",
+      "description": "USGS/IAU names of 22 planets, dwarf planets and moons on the Solar System library",
+      "group": "Technical examples"
+    },
+    {
       "id": "earth-moon",
       "name": "Earth + Moon",
       "catalog": "./earth-moon.json",

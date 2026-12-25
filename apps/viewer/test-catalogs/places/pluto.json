@@ -1,0 +1,31 @@
+{
+  "name": "Pluto nomenclature (PLUTO_nomenclature_center_pts)",
+  "geographicCoordinates": {
+    "latitude": "planetocentric",
+    "longitudeDirection": "east",
+    "longitudeDomain": "-180..180",
+    "referenceShape": {
+      "kind": "sphere",
+      "radiusKm": 1195.0
+    }
+  },
+  "geographicLayers": [
+    {
+      "id": "pluto:usgs:places:001",
+      "name": "Pluto places (1/1)",
+      "body": "Pluto",
+      "source": "pluto-001.geojson",
+      "display": {
+        "visible": false
+      },
+      "provenance": {
+        "attribution": "USGS/IAU Gazetteer of Planetary Nomenclature",
+        "sourceUrl": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/PLUTO_nomenclature_center_pts.kmz",
+        "sourceFile": "PLUTO_nomenclature_center_pts.kmz",
+        "sourceSha256": "5bee8ccd743e4c558647796c401f156cd88e614331bbae928f676d0ce546cce5",
+        "converter": "cosmolabe:191:v2",
+        "geometrySemantics": "point-anchor-not-feature-boundary"
+      }
+    }
+  ]
+}

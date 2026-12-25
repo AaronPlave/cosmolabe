@@ -1,0 +1,31 @@
+{
+  "name": "Io nomenclature (IO_nomenclature_center_pts)",
+  "geographicCoordinates": {
+    "latitude": "planetocentric",
+    "longitudeDirection": "east",
+    "longitudeDomain": "-180..180",
+    "referenceShape": {
+      "kind": "sphere",
+      "radiusKm": 1821.46
+    }
+  },
+  "geographicLayers": [
+    {
+      "id": "io:usgs:places:001",
+      "name": "Io places (1/1)",
+      "body": "Io",
+      "source": "io-001.geojson",
+      "display": {
+        "visible": false
+      },
+      "provenance": {
+        "attribution": "USGS/IAU Gazetteer of Planetary Nomenclature",
+        "sourceUrl": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/IO_nomenclature_center_pts.kmz",
+        "sourceFile": "IO_nomenclature_center_pts.kmz",
+        "sourceSha256": "f5b8a978224c1119404549b36857b8a365748a6fbc43af7fb4c2462d163ff332",
+        "converter": "cosmolabe:191:v2",
+        "geometrySemantics": "point-anchor-not-feature-boundary"
+      }
+    }
+  ]
+}

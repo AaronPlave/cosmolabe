@@ -1,0 +1,31 @@
+{
+  "name": "Charon nomenclature (CHARON_nomenclature_center_pts)",
+  "geographicCoordinates": {
+    "latitude": "planetocentric",
+    "longitudeDirection": "east",
+    "longitudeDomain": "-180..180",
+    "referenceShape": {
+      "kind": "sphere",
+      "radiusKm": 605.0
+    }
+  },
+  "geographicLayers": [
+    {
+      "id": "charon:usgs:places:001",
+      "name": "Charon places (1/1)",
+      "body": "Charon",
+      "source": "charon-001.geojson",
+      "display": {
+        "visible": false
+      },
+      "provenance": {
+        "attribution": "USGS/IAU Gazetteer of Planetary Nomenclature",
+        "sourceUrl": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/CHARON_nomenclature_center_pts.kmz",
+        "sourceFile": "CHARON_nomenclature_center_pts.kmz",
+        "sourceSha256": "2661d274cae8e820c2b7f70a0f63cab4d1d79ecf60041099969c91da41a3cea5",
+        "converter": "cosmolabe:191:v2",
+        "geometrySemantics": "point-anchor-not-feature-boundary"
+      }
+    }
+  ]
+}
