@@ -18,6 +18,7 @@
 
 import { kernelNameFromUrl } from '@cosmolabe/frames';
 import type { KernelWindow } from './geometry-kernels';
+import type { KernelFacts } from './search-kernels';
 
 /** A kernel a worker can be given: fetched by URL, or read from a dropped file. */
 export type KernelSourceRef = { url: string } | { file: File };
@@ -39,19 +40,34 @@ export interface FurnishedKernel {
    * and the entry is discarded with the instance it describes.
    */
   readonly coverage: readonly KernelWindow[] | null;
+  /**
+   * What the kernel is and what a search's frames could need from it (#361):
+   * a text kernel's frame and clock assignments, a C-kernel's structures and
+   * base frames. Measured from its bytes when it was furnished, like
+   * {@link coverage}; absent for entries made without them, which are then
+   * treated as unknown rather than as needing nothing.
+   */
+  readonly kind?: KernelFacts['kind'];
+  readonly frames?: KernelFacts['frames'];
+  readonly ck?: KernelFacts['ck'];
+  readonly textKind?: KernelFacts['textKind'];
 }
 
 /**
- * The kernel types furnished into the SPICE workers.
+ * The kernel types every SPICE worker is furnished with.
  *
  * Ephemeris, leapseconds and text PCK: what a trajectory cache needs, and what
- * the geometry-event searches that run there need too — `gfdist` over an
- * observer→target distance reads SPK and LSK, and body shapes come from the
- * text PCK. Attitude (`.bc`), frame (`.tf`) and instrument (`.ti`) kernels are
- * deliberately not loaded: nothing in the worker reads them today, and they are
- * the expensive ones. An event kind that needs them — an FOV or a body-fixed
- * `gfposc` search — must add them here, or its search will find nothing in the
- * worker that the main thread would have found.
+ * a geometry-event search needs as long as the SPK chains it reads stay in
+ * inertial frames — `gfdist` over an observer→target distance reads SPK and
+ * LSK, and body shapes come from the text PCK. Attitude (`.bc`), frame (`.tf`),
+ * clock (`.tsc`) and instrument (`.ti`) kernels are not in this base set: they
+ * are the expensive ones, and most searches never read them.
+ *
+ * Some searches do. A segment expressed in a CK frame (Rosetta's bus origin,
+ * #361) needs that frame's definition, clock and attitude even for a plain
+ * distance. The geometry worker gets exactly those on top of this set, per
+ * search (`search-kernels.ts`, deciding with `search-frame-closure.ts`, which
+ * streamed analysis shares); nothing else is added to it.
  */
 const WORKER_KERNEL_EXTS = ['.bsp', '.tls', '.tpc'];
 
