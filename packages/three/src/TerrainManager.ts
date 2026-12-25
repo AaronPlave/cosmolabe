@@ -643,6 +643,21 @@ type ImageryOverlay = XYZTilesOverlay | WMSTilesOverlay | WMTSTilesOverlay | TMS
 /** An overlay built and initialized for one layer, waiting to be attached. */
 interface PreparedOverlay { id: string; overlay: ImageryOverlay; generation: number }
 
+/**
+ * Upstream counts, per overlay, how many visible tiles show each region, and throws inside `tiles.update()` when a count
+ * goes below zero. An overlay attached while tiles stream (a layer shown, or drawn again once texture units are free,
+ * #428) can be told that a tile hid before its show was counted. Such an unmatched hide is ignored.
+ */
+function guardRegionVisibility(overlay: ImageryOverlay): void {
+  const o = overlay as unknown as { setRegionVisible?(range: number[] | null, visible: boolean): void; _visibleRegionCounts?: Map<string, unknown> };
+  if (typeof o.setRegionVisible !== 'function') return;
+  const setRegionVisible = o.setRegionVisible.bind(o);
+  o.setRegionVisible = (range, visible) => {
+    if (!range || (!visible && o._visibleRegionCounts && !o._visibleRegionCounts.has(range.join('_')))) return;
+    setRegionVisible(range, visible);
+  };
+}
+
 /** Upstream overlay members the shipped typings leave out. */
 type OverlayInternals = { opacity: number; asIs: number; preprocessURL: ((url: string) => string) | null; init(): Promise<unknown> };
 /** Upstream tile loading states (`3d-tiles-renderer/core` constants, missing from its typings). */
@@ -3212,6 +3227,7 @@ export class TerrainManager {
       return;
     }
     this.textureLimitedLayers.delete(id);
+    guardRegionVisibility(overlay);
     this.activeOverlays.set(id, overlay);
     this.overlayLayerIds.set(overlay, id);
     this.overlayPlugin.addOverlay(overlay, this.layers.indexOf(layer));

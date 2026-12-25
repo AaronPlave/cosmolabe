@@ -283,6 +283,27 @@ describe('TerrainManager texture budget (#428)', () => {
     expect(tm.imageryLayers.some(l => l.limitedBy)).toBe(false);
   });
 
+  it('ignores a tile hiding a region an overlay attached mid-stream never counted as shown', () => {
+    const tm = terrain(16, false);
+    const internals = tm as unknown as Internals & { layers: { id: string; name: string; optional: boolean; visible: boolean; opacity: number; role: string }[];
+      overlayPlugin: object | null; overlayGeneration: Map<string, number>; attachOverlay(p: { id: string; overlay: object; generation: number }): void };
+    internals.layers.push({ id: 'l0', name: 'l0', optional: true, visible: true, opacity: 1, role: 'overlay' });
+    internals.overlayPlugin = { addOverlay() {}, deleteOverlay() {} };
+    internals.overlayGeneration.set('l0', 1);
+    // Upstream's counting, which throws below zero.
+    const counts = new Map<string, number>();
+    const overlay = { _visibleRegionCounts: counts, setRegionVisible(range: number[], visible: boolean) {
+      const key = range.join('_'), n = (counts.get(key) ?? 0) + (visible ? 1 : -1);
+      if (n < 0) throw new Error();
+      if (n === 0) counts.delete(key); else counts.set(key, n);
+    } };
+    internals.attachOverlay({ id: 'l0', overlay, generation: 1 });
+    expect(() => overlay.setRegionVisible([0, 0, 1, 1], false)).not.toThrow();
+    overlay.setRegionVisible([0, 0, 1, 1], true);
+    overlay.setRegionVisible([0, 0, 1, 1], false);
+    expect(counts.size).toBe(0);
+  });
+
   it('reports a base program over the device, gives overlays no room and keeps the static map', () => {
     const tm = terrain(2);
     expect(tm.solarShadowLimit).toBe('base-over-budget');
