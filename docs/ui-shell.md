@@ -29,7 +29,8 @@ The shell lives in `apps/viewer/src/lib/shell.svelte.ts` (state) and
 
 | Piece | Responsibility |
 | --- | --- |
-| `TOOLS` | The tool table: id, label, icon, presentation, dock, width, shortcut. The rail, the keyboard map and anything else that enumerates tools read this one list. |
+| `TOOLS` | The panel table: id, label, icon, presentation, dock, width. |
+| `ENTRIES` (`tool-registry.svelte.ts`) | Where every tool is found: its category, description, shortcut, availability and state, for panels and for the entries that are not panels (the probe, a timeline profile, a view link). The rail, its flyouts, pins, the Tools sheet, search and the tool shortcuts all read this one list. |
 | `shell.openTools` | Open surfaces, least-recently-opened first. It is both the dock's stacking order and what Escape closes. |
 | `shell.panels` | Per-panel placement: `{ minimized, float }`, keyed by `PanelKey`. Seeded for every panel, so none has to create its entry while rendering. |
 | `shell.layout` | `desktop` or `compact`. One `matchMedia` listener, bound by `watchLayout()`. |
@@ -37,7 +38,9 @@ The shell lives in `apps/viewer/src/lib/shell.svelte.ts` (state) and
 | `shell.panelOrder` | Focus order, least-recently-touched last-but-one. Drives floating `z-index` and Escape. |
 | `shell.mounted` | Which panels are rendered. Panels register themselves, so the shell need not model why each one is up. |
 | `panel-geometry.ts` | `clampFloat` / `moveFloat` / `resizeFloat` — the constraints on a floating rect, as plain functions so they can be tested without a browser. |
-| `ToolRail` | The persistent rail. Icon width, never more. Opens surfaces; never contains them. |
+| `ToolRail` | The persistent rail: nine fixed entries, then the user's pins. Opens surfaces; never contains them. |
+| `ToolFlyout` | One category's tools by name, with state, shortcut, close and pin controls. |
+| `PhoneBar`, `ToolsSheet` | The same registry at phone width: five labeled buttons, and every tool in one sheet. |
 | `InstrumentPanel` | The one panel primitive: quiet chrome, a caption, an optional `actions` snippet, and the minimize / float / dock / close controls. Owns the drag and resize gestures. |
 | `PanelDock` | Lays open panels out down one side, or into one bottom sheet when compact. |
 | `ToolPanels` | Maps the open `panel` tools to their components, in open order. |
@@ -45,8 +48,9 @@ The shell lives in `apps/viewer/src/lib/shell.svelte.ts` (state) and
 
 ## Adding an analysis surface
 
-Add a row to `TOOLS`, and a branch to `ToolPanels`. The component wraps its own
-content in `InstrumentPanel` and positions nothing:
+Add a row to `TOOLS`, a branch to `ToolPanels`, and a `panel(…)` line to
+`ENTRIES` that gives it a category and a few words on what it does. A test fails
+if a tool has no entry. The component wraps its own content in `InstrumentPanel` and positions nothing:
 
 ```svelte
 <InstrumentPanel key="occultations" title="Occultations" width={toolDef('occultations').width} {onClose}>
@@ -60,9 +64,54 @@ and `pick` are keys without being tools — the body info panel follows the
 selection and the pick readout follows a click, so neither belongs on the rail,
 but both should move and minimize like anything else.
 
-That is the whole integration. The rail button, the keyboard shortcut, the dock
-placement, the stacking order, the Escape behaviour and the compact bottom-sheet
-presentation all follow from the table row.
+That is the whole integration. The flyout row, the pin, the search result, the
+dock placement, the stacking order, the Escape behaviour and the compact
+bottom-sheet presentation all follow from those rows. A shortcut is a line in
+`keymap.ts`, named by the entry's `binding`. No new tool adds a permanent icon.
+
+## Finding a tool
+
+The rail holds Open catalog, Search, five categories (Explore, Analyze, Observe,
+Surface, Views), Display and More, then the tools the user pinned. Bodies, Events
+and Geometry are pinned to begin with.
+
+| Category | Tools |
+| --- | --- |
+| Explore | Bodies, Navigate, Camera, Body info |
+| Analyze | Events, Geometry, Probe point, Timeline profile |
+| Observe | Observations, Instrument view |
+| Surface | Surface layers, Surface planner |
+| Views | Copy view link, Saved views |
+| More | Ask Cosmolabe, Script, Diagnostics, Keyboard shortcuts, and the rail's own options |
+
+**Pressing.** There are two verbs, and which one a control uses never varies:
+
+- *Choosing by name* (a flyout row, a search result, a tool in the Tools sheet, a
+  link in the body inspector) opens, restores or raises. It never closes, so a
+  tool already open but buried comes to the front.
+- *A pin or a shortcut* toggles: it opens a closed tool, restores a minimized
+  one and closes one that is showing. On a phone it puts the sheet away instead.
+
+A flyout's × closes the tool and leaves the flyout open. Escape closes the flyout
+and nothing else, and focus returns to its launcher.
+
+**Marks.** A dot is showing and a ring is minimized, on a tool and once per open
+tool on its category. A launcher's pressed ground means only that its flyout is
+open. An active fault puts a badge on More, so it is seen whether or not
+Diagnostics is pinned.
+
+**Pins** are stored with the viewer's other preferences, by registry id, and are
+always drawn in registry order. They come last, so pinning never moves a
+launcher. When a window is too short for them all, the ones that do not fit are
+left off rather than clipped; each is still in its flyout. An id this build does
+not know, or a tool the open catalog has nothing for, is kept in storage and not
+drawn. *More* has *Show labels on the rail* and *Reset pinned tools*.
+
+**Availability** has three ways of not being ready. A tool the deployment or host
+does not have (Ask without a model, panels with `analysisPanels: false`) is not
+mentioned. One the open catalog has nothing for (Observations without records or
+archives) is listed with the reason. One that must wait (Copy view link while a
+search runs) stays where it is, with the reason.
 
 ## Presentations
 
@@ -120,8 +169,10 @@ on a phone, could close a tool hidden behind the sheet being read.
 
 Two CSS variables, published by `App.svelte` onto the shell root:
 
-- `--size-rail` — the rail's width, or `0` when it is horizontal, so left-docked
-  surfaces need no compact branch of their own.
+- `--size-rail` — the rail's width, or `0` when the bar is at the bottom, so
+  left-docked surfaces need no compact branch of their own. It comes from
+  `railMetrics`, which also sizes the buttons: labels and a coarse pointer both
+  widen the rail.
 - `--size-dock-base` — bottom of the viewport to the top of whatever docks above
   the bottom chrome.
 
@@ -140,24 +191,22 @@ that branches.
 Two rules shape it, both in service of keeping the scene primary:
 
 - **One sheet at a time.** `shell.activeSheet` names it. Other open tools stay
-  open with their state intact, and the rail switches between them — pressing
-  the visible one puts it away, pressing any other brings it forward. The
+  open with their state intact, and the Tools sheet lists them first. The
   version this replaced scrolled every open panel into one tall sheet and left
   the scene a strip at the top.
-- **One bar of chrome.** The rail and the transport share a single bottom dock,
+- **One bar of chrome.** The phone's tool bar and the transport share a single bottom dock,
   and the transport keeps to one row — play, axis, clock — with the rate and
   step controls behind the same expand toggle the lane region uses. Two stacked
   bars with a three-row wrapped transport cost the scene about a third of a
   phone screen before a sheet was even open.
 
-The compact rail scrolls horizontally rather than squeezing. It fits today and
-will not once #58's event kinds and #57's measurement tools arrive, and a row
-that silently drops its last button is a worse failure than one that scrolls.
-The buttons sit in an inner row with `margin: auto` rather than the scroller
-using `justify-center`, which would clip the overflow at the *start* and put the
-first tools permanently out of reach.
+The bar has five labeled buttons and never scrolls: Open, Search, Tools, Info and
+the tool used last. Tools opens a sheet that names every tool by category. It
+covers the active sheet while it is up, so closing it hands that sheet back and
+choosing a tool replaces it. The last button puts its tool away and brings it
+back in the same place; Body info has its own button and never takes that one.
 
-The rail marks a stowed tool differently from both a closed one and the one on
+Every layout marks a stowed tool differently from both a closed one and the one on
 screen. That distinction is the point of minimizing: it is what tells the user
 their search is still there.
 

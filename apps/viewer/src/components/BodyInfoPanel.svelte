@@ -14,6 +14,7 @@
   import SurfaceAppearanceControls from './SurfaceAppearanceControls.svelte';
   import ImageryLayersSection from './ImageryLayersSection.svelte';
   import TrajectorySection from './TrajectorySection.svelte';
+  import BodyTools from './BodyTools.svelte';
   import { isToolAvailable, openTool, shell } from '../lib/shell.svelte';
   import { observationProjectionControl } from '../lib/observation-projection-control';
   import { loadedObservations, matchesObservation, observationUtc } from '../lib/observation-control.svelte';
@@ -537,6 +538,8 @@
         <span class="ui-readout {speAngle < 5 ? 'text-warning' : 'text-text-primary'}">{speAngle.toFixed(1)}&deg;</span>
       </div>
     {/if}
+
+    <BodyTools bodyName={vs.selectedBodyName} />
 
     {#key vs.selectedBodyName}
       <TrajectorySection bodyName={vs.selectedBodyName} />

@@ -7,6 +7,7 @@ import { chromium } from 'playwright';
 import { identity } from './surface-build/plan.mjs';
 import { loadDatasets } from './data-hosting/lib/datasets.mjs';
 import { rewriteCatalog } from './data-hosting/lib/hosted-catalogs.mjs';
+import { toggleTool } from './lib/viewer-tools.mjs';
 const [base, out] = process.argv.slice(2);
 assert.ok(base && out, 'VIEWER_URL OUTPUT_DIR required');
 await mkdir(out, { recursive: true });
@@ -92,7 +93,7 @@ try {
     console.log('hosted view: ' + view);
   }
   // Use the real existing UI once before exercising all stack combinations.
-  await page.getByRole('button', { name: 'Surface layers', exact: true }).click();
+  await toggleTool(page, 'Surface layers');
   await page.getByRole('button', { name: 'Mars imagery', exact: true }).click();
   const ctxCheckbox = page.getByRole('checkbox', { name: 'Show Gale · CTX', exact: true });
   await ctxCheckbox.uncheck();

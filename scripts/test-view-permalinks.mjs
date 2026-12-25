@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright';
+import { showTool } from './lib/viewer-tools.mjs';
 
 const base = process.env.CL_VIEWER_URL ?? 'http://127.0.0.1:5173/';
 const frozen = readFileSync(new URL('../apps/viewer/test-permalinks/earth-moon-v1.url', import.meta.url), 'utf8').trim();
@@ -29,8 +30,7 @@ async function open(context, url) {
 async function copy(page) {
   const addressBefore = page.url();
   const historyBefore = await page.evaluate(() => history.length);
-  const button = page.getByRole('button', { name: 'Copy view link', exact: true });
-  await button.click();
+  await showTool(page, 'Copy view link');
   await page.getByRole('status').filter({ hasText: 'View link copied' }).waitFor();
   const url = await page.evaluate(() => navigator.clipboard.readText());
   assert.equal(page.url(), addressBefore, 'copy must leave the browser URL untouched');
@@ -145,7 +145,6 @@ try {
   await page.screenshot({ path: '/tmp/cosmolabe-119-desktop.png' });
   await page.setViewportSize({ width: 390, height: 844 });
   await copy(page);
-  assert.ok(await page.getByRole('button', { name: 'Copy view link', exact: true }).isVisible());
   await page.screenshot({ path: '/tmp/cosmolabe-119-compact.png' });
   await page.close();
   // Timeline profiles travel as definitions: order and flags survive a copy.

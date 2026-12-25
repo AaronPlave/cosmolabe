@@ -10,7 +10,7 @@
   import { presentationControl } from '../lib/presentation-control';
   import { exportCameraView, importCameraViewFromFile } from '../lib/camera-view-io';
   import { shortcutFor } from '../lib/keymap';
-  import { toolDef } from '../lib/shell.svelte';
+  import { shell, toolDef } from '../lib/shell.svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
   import CameraControls from './shell/CameraControls.svelte';
   import Separator from '$lib/components/ui/separator/separator.svelte';
@@ -44,6 +44,9 @@
   }
 
   let viewsOpen = $state(false);
+  let savedViews = $state<HTMLDetailsElement | null>(null);
+  // Chosen as a tool of its own, it opens here; bring it into view.
+  $effect(() => { if (shell.savedViewsOpen) savedViews?.scrollIntoView({ block: 'nearest' }); });
   let message = $state('');
   function run(label: string, ok: boolean) { message = ok ? '' : `${label} isn’t available right now.`; }
 
@@ -117,25 +120,23 @@
     {#if viewsOpen}<CameraControls />{/if}
   </details>
 
-  {#if viewpoints.length > 0}
-    <Separator class="my-1" />
-    <details class="px-3 py-1">
-      <summary class="ui-section-label cursor-pointer select-none">Saved views</summary>
-      <select class="{select} my-1" aria-label="Viewpoint" bind:value={selectedViewpoint}
-        onchange={() => { if (selectedViewpoint) applyViewpoint(selectedViewpoint, { animate: true }); }}>
-        <option value="">-- select --</option>
-        {#each viewpoints as vp (vp.name)}<option value={vp.name}>{vp.name}</option>{/each}
-      </select>
-      <div class="grid grid-cols-3 gap-1">
-        <button class={btn} title="Save current view to session" aria-label="Save current view" onclick={() => {
-          vpCounter++; const name = `Saved ${vpCounter}`;
-          presentationControl.saveBookmark(name); refreshViewpoints(); selectedViewpoint = name;
-        }}><Save size={12} /></button>
-        <button class={btn} title="Download current view as JSON" aria-label="Download view" onclick={() => { const r = getRenderer(); if (r) exportCameraView(r); }}><Download size={12} /></button>
-        <button class={btn} title="Load view from JSON file" aria-label="Load view" onclick={async () => { const r = getRenderer(); if (!r) return; await importCameraViewFromFile(r); refreshViewpoints(); }}><Upload size={12} /></button>
-      </div>
-    </details>
-  {/if}
+  <Separator class="my-1" />
+  <details class="px-3 py-1" bind:open={shell.savedViewsOpen} bind:this={savedViews}>
+    <summary class="ui-section-label cursor-pointer select-none">Saved views</summary>
+    <select class="{select} my-1" aria-label="Viewpoint" bind:value={selectedViewpoint}
+      onchange={() => { if (selectedViewpoint) applyViewpoint(selectedViewpoint, { animate: true }); }}>
+      <option value="">-- select --</option>
+      {#each viewpoints as vp (vp.name)}<option value={vp.name}>{vp.name}</option>{/each}
+    </select>
+    <div class="grid grid-cols-3 gap-1">
+      <button class={btn} title="Save current view to session" aria-label="Save current view" onclick={() => {
+        vpCounter++; const name = `Saved ${vpCounter}`;
+        presentationControl.saveBookmark(name); refreshViewpoints(); selectedViewpoint = name;
+      }}><Save size={12} /></button>
+      <button class={btn} title="Download current view as JSON" aria-label="Download view" onclick={() => { const r = getRenderer(); if (r) exportCameraView(r); }}><Download size={12} /></button>
+      <button class={btn} title="Load view from JSON file" aria-label="Load view" onclick={async () => { const r = getRenderer(); if (!r) return; await importCameraViewFromFile(r); refreshViewpoints(); }}><Upload size={12} /></button>
+    </div>
+  </details>
 </InstrumentPanel>
 
 <style>

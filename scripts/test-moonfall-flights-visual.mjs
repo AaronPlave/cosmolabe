@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import sharp from 'sharp';
+import { toggleTool } from './lib/viewer-tools.mjs';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:5178/';
 const out = process.argv[3] ?? 'work/issue-298/browser';
@@ -31,7 +32,7 @@ try {
   // Exercise the authored default and the actual Viewpoint dropdown before
   // the close-flight harness takes over the camera. A hand-placed test camera
   // cannot catch a broken catalog preset.
-  await page.getByRole('button', { name: 'Surface layers', exact: true }).click();
+  await toggleTool(page, 'Surface layers');
   await page.locator('[aria-label="Moon surface layers"]').waitFor();
   assert.equal(await page.getByText('Loading the scene…', { exact: true }).count(), 0);
   await page.screenshot({ path: `${out}/catalog-default.png` });

@@ -1,9 +1,9 @@
 <script lang="ts">
   import * as Command from '$lib/components/ui/command';
-  import { getCommands, getBodyCommands } from '../lib/commands';
+  import { getCommands, getBodyCommands, matchesCommand } from '../lib/commands';
   import { selectAndFlyTo, getRenderer, vs } from '../lib/viewer-state.svelte';
   import { selectPlace, searchPlaces, isPlaceAvailable } from '../lib/places';
-  import { Orbit, Eye, Camera, Timer, MapPin } from 'lucide-svelte';
+  import { Orbit, Eye, Camera, LayoutGrid, Timer, MapPin } from 'lucide-svelte';
 
   interface Props {
     open: boolean;
@@ -33,7 +33,7 @@
     const all = getCommands();
     if (!searchValue.trim()) return all;
     const q = searchValue.toLowerCase().trim();
-    return all.filter(c => c.label.toLowerCase().includes(q));
+    return all.filter(c => matchesCommand(c, q));
   });
 
   let filteredCategories = $derived(
@@ -55,6 +55,7 @@
 
   function categoryIcon(cat: string) {
     switch (cat) {
+      case 'Tools': return LayoutGrid;
       case 'Time': return Timer;
       case 'Camera': return Camera;
       default: return Eye;
@@ -125,6 +126,7 @@
             >
               <Icon class="text-muted-foreground" />
               <span>{cmd.label}</span>
+              {#if cmd.hint}<span class="text-[11px] text-muted-foreground">{cmd.hint}</span>{/if}
               {#if cmd.shortcut}
                 <Command.Shortcut>{cmd.shortcut}</Command.Shortcut>
               {/if}

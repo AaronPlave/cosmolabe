@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright';
+import { showTool, toolNav } from './lib/viewer-tools.mjs';
 
 const base = process.env.CL_VIEWER_URL ?? 'http://127.0.0.1:5182';
 const output = process.env.RENDER_CAPTURE_DIR ?? 'apps/viewer/test-screenshots/instrument-window';
@@ -98,16 +99,20 @@ try {
     await page.waitForTimeout(1500);
     await page.evaluate(() => window.renderer.stop());
 
-    // `I` opens and raises the window without changing the physical sensor.
+    // `I` shows and closes the window without changing the physical sensor.
     await page.keyboard.press('i');
     await win(page).waitFor();
     await page.evaluate(() => window.renderer.renderFrame());
     assert.equal((await info(page)).sensor, 'ISS NAC');
     await page.keyboard.press('i');
+    await win(page).waitFor({ state: 'detached' });
+    await page.keyboard.press('i');
+    await win(page).waitFor();
+    await page.evaluate(() => window.renderer.renderFrame());
     assert.equal((await info(page)).sensor, 'ISS NAC', 'I changed the selected sensor');
     // Cycling remains available as a separate, explicit palette command.
     await page.keyboard.press('ControlOrMeta+k');
-    await page.getByPlaceholder('Search bodies, commands...').fill('Next instrument sensor');
+    await page.getByPlaceholder('Search places, bodies, commands...').fill('Next instrument sensor');
     await page.getByRole('option', { name: 'Next instrument sensor' }).click();
     await page.waitForFunction(() => window.renderer.getInstrumentViewInfo()?.sensor === 'ISS WAC');
     await win(page).locator('select[aria-label="Instrument"]').selectOption('ISS NAC');
@@ -152,9 +157,10 @@ try {
     await page.evaluate(() => window.renderer.renderFrame());
     await page.screenshot({ path: `${output}/display-over-instrument.png` });
     box = await feedBox(page);
-    await page.keyboard.press('i');
-    assert.equal((await info(page)).sensor, 'ISS NAC', 'I changed the obscured window sensor');
-    assert.match(await topAt(probe), /ISS NAC/, 'I raised the window over Display');
+    // Choosing it by name raises it; only the key, or a pin, would close it.
+    await showTool(page, 'Instrument view');
+    assert.equal((await info(page)).sensor, 'ISS NAC', 'raising it changed the obscured window sensor');
+    assert.match(await topAt(probe), /ISS NAC/, 'its flyout row raised the window over Display');
     await page.evaluate(() => window.renderer.renderFrame());
     await page.screenshot({ path: `${output}/instrument-over-display.png` });
 
@@ -252,7 +258,10 @@ try {
     await page.keyboard.press('i');
     await win(page).waitFor();
     const options = await win(page).locator('select[aria-label="Instrument"] option').allTextContents();
-    assert.deepEqual(options, ['EIS NAC', 'EIS WAC', 'MISE', 'E-THEMIS']);
+    assert.deepEqual([...options].sort(), [
+      'E-THEMIS', 'EIS NAC', 'EIS WAC', 'MISE', 'PIMS anti-nadir cup', 'PIMS anti-ram cup', 'PIMS nadir cup', 'PIMS ram cup',
+      'SUDA', 'UVS airglow port', 'UVS solar port',
+    ]);
     await page.screenshot({ path: `${output}/clipper.png` });
     await page.evaluate(() => { history.pushState(null, '', '?catalog=test-catalogs/cassini-soi&test=1'); dispatchEvent(new PopStateEvent('popstate')); });
     await page.waitForFunction(() => window.renderer?.getSensorNames().includes('ISS NAC') && window.__cosmolabe.assetsReady, null, { timeout: 180000 });
@@ -281,7 +290,6 @@ try {
       const geo = window.renderer.sensorFrustums.get('LEND').body.geometryData;
       geo.spiceId = -1; delete geo.horizontalFov; delete geo.verticalFov;
     });
-    await page.keyboard.press('i');
     await win(page).locator('select[aria-label="Instrument"]').selectOption('LEND');
     await win(page).getByText('FOV unknown').waitFor();
     assert.equal((await info(page)).fov, null);
@@ -295,7 +303,7 @@ try {
     const { page, errors } = await open(catalog, 2, {
       viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
     });
-    await page.locator('button[aria-label^="Instrument view"]').first().tap();
+    await showTool(page, 'Instrument view');
     await win(page).locator('canvas').waitFor();
     await page.waitForFunction(() => window.renderer.getInstrumentViewInfo()?.imageRect?.w > 0);
     const sensor = (await info(page)).sensor;
@@ -307,8 +315,8 @@ try {
     await button(page, 'Return').tap();
     await button(page, 'Minimize').tap();
     assert.equal(await instrumentDraws(page), 0, 'compact minimized window still draws');
-    // Compact minimizes the entire sheet; its rail button restores it.
-    await page.locator('button[aria-label^="Instrument view"]').first().tap();
+    // Compact minimizes the entire sheet; the bar's last button restores it.
+    await toolNav(page).getByRole('button', { name: 'Instrument view', exact: true }).tap();
     await win(page).locator('canvas').waitFor();
     assert.equal((await info(page)).sensor, sensor, 'touch restore changed the sensor');
     await button(page, 'Close').tap();
