@@ -11,7 +11,7 @@ export const { policy } = loadSettings({});
 export const ADVISORY = { policy, mode: 'advisory', firstPr: 1 };
 export const ENFORCE = { policy, mode: 'enforce', firstPr: 1 };
 
-const APPS = { claude: { slug: 'claude' }, chatgpt: { slug: 'chatgpt-codex-connector' } };
+const APPS = { claude: { slug: 'claude' }, chatgpt: { slug: 'chatgpt-codex-connector' }, unlisted: { slug: 'helpful-reviewer' } };
 const REPO = 'AaronPlave/cosmolabe';
 
 export function ciRun(overrides = {}, jobs = {}, head = HEAD) {
