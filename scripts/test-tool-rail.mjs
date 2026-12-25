@@ -23,6 +23,12 @@ await mkdir(out, { recursive: true });
 const browser = await chromium.launch(viewerBrowserOptions());
 const report = { catalog, passed: [], screenshots: [] };
 
+/** `window.cosmo` is always there; `__cosmolabe` exists only with `?test=1`. */
+async function sceneReady(page) {
+  await page.waitForFunction(() => window.cosmo?.getScene?.()?.ready, null, { timeout: 180_000 });
+  await toolsReady(page);
+}
+
 async function open(viewport, options = {}) {
   const context = await browser.newContext({ viewport, ...options });
   const page = await context.newPage();
@@ -30,7 +36,7 @@ async function open(viewport, options = {}) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(new URL(`?catalog=${catalog}`, base).href, { waitUntil: 'domcontentloaded' });
-  await toolsReady(page).catch(async () => { await page.waitForFunction(() => window.__cosmolabe?.assetsReady, null, { timeout: 180_000 }); await toolsReady(page); });
+  await sceneReady(page);
   await page.evaluate(() => window.cosmo.setPlaying(false));
   return { page, errors, close: () => context.close() };
 }
@@ -63,6 +69,7 @@ try {
         await flyout.waitFor();
         const { fits } = await inside(flyout);
         assert.ok(fits, `${name} runs off the window`);
+        assert.equal(await flyout.evaluate((el) => el.offsetWidth), 320, `${name} is not the designed width`);
         const beside = await flyout.evaluate((el) => el.getBoundingClientRect().left) - await nav.evaluate((el) => el.getBoundingClientRect().right);
         assert.ok(beside >= 0 && beside < 24, `${name} opens ${beside}px from the rail`);
         await shot(page, `flyout-${name.toLowerCase()}`);
@@ -91,7 +98,7 @@ try {
       await page.getByRole('switch', { name: /Show labels/ }).click();
       await page.keyboard.press('Escape');
       await page.reload({ waitUntil: 'domcontentloaded' });
-      await page.waitForFunction(() => window.__cosmolabe?.assetsReady, null, { timeout: 180_000 });
+      await sceneReady(page);
       assert.deepEqual(await names(nav), [...FIXED, 'Bodies', 'Camera', 'Events', 'Geometry']);
       await nav.getByText('Analyze', { exact: true }).waitFor();
       await shot(page, 'desktop-labels');

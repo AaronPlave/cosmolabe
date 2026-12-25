@@ -126,7 +126,7 @@
       collisionPadding={{ top: 8, left: 8, right: 8, bottom: shell.chromeBottom + 8 }}
       onOpenAutoFocus={(e) => takeFocus(e, c.id)}
       onCloseAutoFocus={(e) => returnFocus(e, c.id)}
-      class="block max-h-(--bits-popover-content-available-height) w-80 overflow-y-auto border border-border-default bg-popover p-1.5 shadow-xl"
+      class="block max-h-(--bits-popover-content-available-height) w-[320px] overflow-y-auto border border-border-default bg-popover p-1.5 shadow-xl"
       aria-label={c.label}
       data-scene-occluder
     >
