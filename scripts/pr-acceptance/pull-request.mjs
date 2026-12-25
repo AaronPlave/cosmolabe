@@ -1,11 +1,19 @@
 /** The pull-request side: work type, implementation issue and matrix. */
 import { digest } from './baseline.mjs';
-import { cleanBody, fields, isBlank, oneLine, scanLines, sections, table } from './markdown.mjs';
+import { ambiguousSections, cleanBody, fields, isBlank, oneLine, scanLines, sections, table } from './markdown.mjs';
 
 export const RESULTS = ['pass', 'fail', 'pending', 'n/a', 'deferred', 'post-merge'];
 export const SCIENCE_EVIDENCE = ['observational', 'analytic', 'reference implementation', 'regression'];
 export const OTHER_EVIDENCE = ['demonstration', 'inspection'];
 const COLUMNS = ['criterion', 'environment', 'evidence type', 'evidence', 'result'];
+
+/** The sections that the check reads, with every spelling that a reader would take for one. */
+const CONTRACT = {
+  'Work type': ['work type'],
+  Acceptance: ['acceptance', 'acceptance criteria', 'acceptance matrix'],
+  'Test plan': ['test plan'],
+  'Screenshots / clips': ['screenshots / clips', 'screenshots/clips', 'screenshots', 'clips'],
+};
 
 const CLOSING = String.raw`\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)`;
 
@@ -23,10 +31,11 @@ export function closingReferences(text, repository, { markdown = true } = {}) {
 }
 
 export const isCovered = (pr, firstPr) => (firstPr !== null && pr.number >= firstPr)
-  || sections(cleanBody(pr.body)).found.has('work type');
+  || sections(cleanBody(pr.body)).has('work type');
 
 export function parsePullRequest(body) {
-  const { found } = sections(cleanBody(body));
+  const text = cleanBody(body);
+  const found = sections(text);
   const work = fields(found.get('work type') ?? '', ['Type', 'Reason', 'Implementation issue']);
   const type = oneLine(work.get('Type')).toLowerCase().replace(/[*_`.]/g, '');
   const link = oneLine(work.get('Implementation issue'));
@@ -46,11 +55,12 @@ export function parsePullRequest(body) {
     reason: isBlank(work.get('Reason')) ? null : oneLine(work.get('Reason')),
     issue: issue ? Number(issue[2]) : null,
     closes: issue?.[1].toLowerCase() === 'closes',
+    ambiguous: ambiguousSections(text, CONTRACT),
     hasMatrix: Boolean(parsed), missingColumns, rows,
     testPlan: isBlank(found.get('test plan')) ? null : found.get('test plan'),
     captures: found.get('screenshots / clips') ?? found.get('screenshots') ?? '',
     // Everything in these sections is evidence, the text around the table included.
-    evidence: ['acceptance', 'test plan', 'screenshots / clips', 'screenshots'].map((name) => oneLine(found.get(name))),
+    evidence: ['work type', 'acceptance', 'test plan', 'screenshots / clips', 'screenshots'].map((name) => oneLine(found.get(name))),
   };
 }
 

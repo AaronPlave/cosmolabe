@@ -38,6 +38,10 @@ export class FakeGitHub {
     this.sidebar = [];
     this.reviews = [];
     this.blockers = [];
+    this.app = { id: 12, slug: 'gatekeeper' };
+    this.installation = { id: 7, repository_selection: 'selected', suspended_at: null, permissions: { metadata: 'read', statuses: 'write' } };
+    /** Answers for repository settings, by path. */
+    this.settings = {};
     this.addIssue(900, { body: issueBody });
     this.addPr(950, { body });
   }
@@ -71,6 +75,7 @@ export class FakeGitHub {
     const url = new URL(`https://x${path}`);
     const [, collection, id, child, grandchild] = url.pathname.split('/');
     const n = Number(id);
+    if (url.pathname in this.settings) return this.settings[url.pathname];
     const head = url.searchParams.get('head_sha');
     if (method !== 'GET') this.writes.push(`${method} ${path}`);
     if (collection === 'statuses') {
@@ -78,7 +83,7 @@ export class FakeGitHub {
       return {};
     }
     if (collection === 'commits' && child === 'pulls') return [...this.prs.values()].filter((pr) => pr.head.sha === id || pr.merge_commit_sha === id);
-    if (collection === 'installation') return { id: 7 };
+    if (collection === 'installation') return this.installation;
     if (collection === 'commits') return this.statuses.filter((status) => status.sha === id);
     if (collection === 'actions' && grandchild === 'jobs') return { jobs: this.runs.find((run) => run.id === Number(child)).jobs };
     if (collection === 'actions') return { workflow_runs: this.runs.filter((run) => run.head_sha === head) };
@@ -113,7 +118,7 @@ export class FakeGitHub {
           const nodes = this.sidebar.map((number) => ({ number, repository: { nameWithOwner: REPO } }));
           return new Response(JSON.stringify({ data: { repository: { pullRequest: { closingIssuesReferences: { totalCount: nodes.length, nodes } } } } }));
         }
-        if (url === 'https://api.github.com/app') return new Response(JSON.stringify({ slug: 'gatekeeper' }));
+        if (url === 'https://api.github.com/app') return this.app ? new Response(JSON.stringify(this.app)) : new Response('Bad credentials', { status: 401 });
         if (url.endsWith('/access_tokens')) return new Response(JSON.stringify({ token: 'app-token' }));
         if (this.failingWrites && method !== 'GET' && path.includes(this.failingWrites)) return new Response('no', { status: 403 });
         await this.onRequest?.(method, path);

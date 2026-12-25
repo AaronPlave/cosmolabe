@@ -231,7 +231,9 @@ describe('approval and review authority', () => {
     const { criteria } = parseBaseline({ number: 1, body: '## Acceptance\n\n- One `<!--` here\n- Two\nwrapped\n- Three `-->` here\n1. Four\n' });
     assert.deepEqual(criteria.map(({ text }) => text), ['One `<!--` here', 'Two wrapped', 'Three `-->` here', 'Four']);
     const twice = parseBaseline({ number: 1, body: `${EXAMPLE.issue}\n## Scientific basis\n\nOther` });
-    assert.ok(twice.problems.some(({ message }) => /more than one `## scientific basis`/.test(message)));
+    assert.ok(twice.problems.some(({ message }) => /more than one `scientific basis` section/.test(message)));
+    const renamed = parseBaseline({ number: 1, body: `${EXAMPLE.issue}\n## Acceptance criteria\n\n- None of the above` });
+    assert.ok(renamed.problems.some(({ message }) => /more than one `acceptance` section/.test(message)));
   });
 
   test('ticking boxes, reflowing text and updating current state keep the approval', async () => {
@@ -271,6 +273,30 @@ describe('approval and review authority', () => {
     const swapped = await accepted();
     swapped.pr.body = swapped.pr.body.replace(/!\[[^\n]*/g, 'N/A, nothing visible changed');
     assert.deepEqual(codes(await decide(swapped)), ['review.stale', 'ux.captures']);
+  });
+
+  test('a second copy of a section is refused, however its heading is written', async () => {
+    for (const second of [
+      '## Test plan\n\nThe tests above were wrong, and the viewer was never run.',
+      '## Acceptance\n\nAll criteria are pending.',
+      '## Work type\n\n- Type: lightweight',
+      '## Screenshots\n\nNone were taken.',
+      '# Test plan\n\nNot run.',
+      '## Test plan (updated)\n\nNot run.',
+      'Test plan\n---------\n\nNot run.',
+    ]) {
+      const hub = await accepted();
+      hub.pr.body += `\n\n${second}\n`;
+      const decision = await decide(hub);
+      assert.ok(codes(decision).includes('pr.sections'), second);
+      assert.equal(decision.state, 'blocked');
+      assert.match(decision.findings.find(({ code }) => code === 'pr.sections').message, /more than one "/);
+    }
+    for (const harmless of ['```md\n## Test plan\n```', '<!-- ## Test plan -->', '## Acceptance of risk\n\nNone.', '| a | b |\n| --- | --- |', 'Some notes\n\n---\n\nMore']) {
+      const hub = await accepted();
+      hub.pr.body += `\n\n${harmless}\n`;
+      assert.deepEqual(codes(await decide(hub)), [], harmless);
+    }
   });
 
   test('other PR text can change without a new review', async () => {
@@ -356,6 +382,36 @@ describe('approval and review authority', () => {
     const small = new FakeGitHub({ body: '## Work type\n\n- Type: lightweight\n- Reason: a typo\n\n## Test plan\n\n`npm test`' });
     small.comment(950, '/acceptance review changes');
     assert.deepEqual(codes(await decide(small)), ['review.changes']);
+  });
+
+  test('an acceptance of something else never settles an objection', async () => {
+    const small = () => new FakeGitHub({ body: '## Work type\n\n- Type: lightweight\n- Reason: a typo\n\n## Test plan\n\n`npm test`' });
+    const significant = () => { const hub = new FakeGitHub(); approve(hub); return hub; };
+    for (const fresh of [small, significant]) {
+      const hub = fresh();
+      const { target } = await decide(hub);
+      hub.comment(950, `/acceptance review changes ${HEAD} ${target}\nBlockers: it is wrong`, { app: 'chatgpt' });
+      assert.deepEqual(codes(await decide(hub)), ['review.changes']);
+      const rest = 'Criteria: A1 pass, A2 pass, A3 pass, A4 pass, A5 post-merge\nEvidence gaps: None\nHuman test: None';
+      for (const [line, app] of [
+        [`${NEXT_HEAD} 0123456789abcdef`, null], [`${HEAD} 0123456789abcdef`, null], [`${NEXT_HEAD} ${target}`, null], ['0123456789abcdef', null],
+        [`${NEXT_HEAD} 0123456789abcdef\nBlockers: None\n${rest}`, 'chatgpt'],
+        [`${HEAD} ${target}\nBlockers: still wrong\n${rest}`, 'chatgpt'],
+        [`${HEAD} ${target}\nBlockers: None\n${rest}`, 'claude'],
+      ]) {
+        hub.comment(950, `/acceptance review accept ${line}`, { app });
+        assert.ok(codes(await decide(hub)).includes('review.changes'), line);
+      }
+      // The maintainer's acceptance of this version does.
+      hub.comment(950, `/acceptance review accept ${target}`);
+      assert.deepEqual(codes(await decide(hub)), []);
+      // It says nothing about the next one.
+      hub.pr.head.sha = NEXT_HEAD;
+      hub.runs = [ciRun({}, {}, NEXT_HEAD)];
+      assert.deepEqual(codes(await decide(hub)), ['review.changes']);
+      hub.comment(950, `/acceptance review accept ${NEXT_HEAD} ${(await decide(hub)).target}\nBlockers: None\n${rest}`, { app: 'chatgpt' });
+      assert.deepEqual(codes(await decide(hub)), []);
+    }
   });
 
   test('a commit nobody can be shown to have written needs the maintainer', async () => {

@@ -15,6 +15,8 @@ const MAX_ROUNDS = 3;
 const WAIVABLE = /^(?:ci:.+|issue\.blocked|ux\.captures|work\.size)$/;
 const TEST_OR_DOC = /^(?:docs|kernels\/test-data)\/|\/__tests__\/|\.(?:md|test\.[cm]?[jt]s)$|^package-lock\.json$/;
 const POINTER = /https?:\/\/|`[^`]+`|#\d+|\b[\w./-]+\.(?:mjs|ts|js|py|sh|md|json|yml|svelte)\b/;
+const reviewer = ({ by }) => by.app ?? `@${by.name}`;
+const NO_BLOCKERS = /^none\.?$/i;
 const short = (sha) => sha.slice(0, 7);
 
 function changeSize(files, policy) {
@@ -121,9 +123,10 @@ function checkReview({ facts, attestations, target, baseline, work, maintainerOn
   const rounds = new Set(verdicts.filter(({ by, verdict, at }) => by.role === 'agent' && verdict === 'changes' && at > resumed)
     .map((verdict) => verdict.head)).size;
   const latest = new Map();
-  for (const verdict of verdicts) latest.set(verdict.by.app ?? `@${verdict.by.name}`, verdict);
+  for (const verdict of verdicts) latest.set(reviewer(verdict), verdict);
   const ordered = [...latest.values()].sort((a, b) => (a.by.role === b.by.role ? b.at.localeCompare(a.at) : a.by.role === 'maintainer' ? -1 : 1));
-  const current = ordered.filter((verdict) => verdict.target === target && (!verdict.head || verdict.head === head));
+  const isCurrent = (verdict) => verdict.target === target && (!verdict.head || verdict.head === head);
+  const current = ordered.filter(isCurrent);
 
   const changes = facts.reviews.filter(({ user, state, author_association: standing }) => user
     && ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(standing) && ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(state))
@@ -131,13 +134,16 @@ function checkReview({ facts, attestations, target, baseline, work, maintainerOn
   for (const [login, review] of changes) {
     if (review.state === 'CHANGES_REQUESTED') add('block', 'review.changes', `${login} requested changes in a GitHub review.`, 'Resolve it, then have it dismissed or replaced.');
   }
-  // An objection outlives new commits: it stands until that reviewer accepts, or
-  // a maintainer accepts after it.
-  const settled = verdicts.findLast(({ by, verdict }) => by.role === 'maintainer' && verdict === 'accept')?.at ?? '';
-  const objection = ordered.find(({ verdict, at }) => verdict === 'changes' && at > settled);
+  // An objection outlives new commits. Only an acceptance of what is here now
+  // settles it, from that reviewer or a maintainer: one for another head or other
+  // evidence says nothing about this version.
+  const settles = (accept, objected) => accept.verdict === 'accept' && isCurrent(accept)
+    && (accept.by.role === 'maintainer' || (reviewer(accept) === reviewer(objected) && NO_BLOCKERS.test(accept.blockers)));
+  const objection = verdicts.findLast((verdict, i) => verdict.verdict === 'changes'
+    && !verdicts.slice(i + 1).some((later) => settles(later, verdict)));
   if (objection) {
     if (objection.head === head) add('block', 'review.changes', `${objection.by.name} asked for changes on this head: ${objection.url}`);
-    else add('wait', 'review.changes', `${objection.by.name} asked for changes on ${objection.head ? short(objection.head) : 'an earlier version'} and has not accepted a later head: ${objection.url}`);
+    else add('wait', 'review.changes', `${objection.by.name} asked for changes on ${objection.head ? short(objection.head) : 'an earlier version'} and has not accepted this version: ${objection.url}`);
   }
 
   if (!required) return null;
@@ -169,7 +175,7 @@ function checkReview({ facts, attestations, target, baseline, work, maintainerOn
     return null;
   }
 
-  if (!/^none\.?$/i.test(accepted.blockers) && !(accepted.by.role === 'maintainer' && !accepted.blockers)) {
+  if (!NO_BLOCKERS.test(accepted.blockers) && !(accepted.by.role === 'maintainer' && !accepted.blockers)) {
     add('block', 'review.incomplete', `The review by ${accepted.by.name} accepts the PR but does not say \`Blockers: None\`.`);
   }
   if (accepted.by.role === 'agent') {
@@ -213,6 +219,9 @@ export function evaluate(facts, policy, { merged = false } = {}) {
   const maintainerOnly = size.protectedPaths.length ? `It changes protected files (${size.protectedPaths.slice(0, 3).join(', ')}${size.protectedPaths.length > 3 ? ', …' : ''})` : null;
   let reviewRequired = true;
 
+  for (const name of work.ambiguous) {
+    add('block', 'pr.sections', `The PR has more than one "${name}" section, so it is unclear which one counts.`, 'Merge them into one.');
+  }
   if (!work.type) {
     add('block', 'work.type', 'The PR does not say what type of work it is.', 'Under `## Work type`, write `- Type: lightweight` or `- Type: significant`.');
     reviewRequired = false;

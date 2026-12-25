@@ -7,7 +7,7 @@ import { hasAssessment, parseBaseline } from './baseline.mjs';
 import { readAttestations } from './attestations.mjs';
 import { evaluate } from './evaluate.mjs';
 import {
-  collectPullRequest, declaredBlockers, newestStatus, openPullRequests, sharingHead, writeComment, writeStatus,
+  asPublisher, collectPullRequest, declaredBlockers, newestStatus, openPullRequests, passesFrom, sharingHead, writeComment, writeStatus,
 } from './github.mjs';
 import { closingReferences, isCovered, parsePullRequest } from './pull-request.mjs';
 import { BASELINE_MARKER, renderBaseline, renderError, renderReport, renderShared, renderUncovered, RECHECKING, REPORT_MARKER } from './report.mjs';
@@ -36,8 +36,57 @@ export function loadSettings(env = process.env, file = new URL('../../.github/pr
 /** Replace whatever this head's status says with "could not check". */
 export async function reportFailure(client, number, error, mode, head) {
   const sha = head ?? (await client.get(`/pulls/${number}`)).head.sha;
-  await writeStatus(client, { number, head: sha }, renderError(error, mode));
+  try {
+    await writeStatus(client, { number, head: sha }, renderError(error, mode));
+  } catch (refused) {
+    throw new Error(`${error.message}. The status could not be replaced either (${refused.message}). ${standing([number])}`);
+  }
 }
+
+/** What the maintainer has to know when a pass could not be taken back. */
+const standing = (numbers) => `An earlier pass may still count on ${numbers.map((n) => `#${n}`).join(', ')}: do not merge ${numbers.length === 1 ? 'it' : 'them'} until a PR acceptance run succeeds.`;
+
+/**
+ * The settings, and a client that publishes as the App. A problem is returned and
+ * not thrown, with the App still in use if its key works, because only the App
+ * can take back a pass that it published.
+ */
+export async function connect(client, env = process.env) {
+  const { PR_ACCEPTANCE_APP_ID: appId, PR_ACCEPTANCE_APP_KEY: key } = env;
+  let settings = null;
+  let problem = null;
+  try {
+    settings = loadSettings(env);
+  } catch (error) { problem = error; }
+  if (appId && key) {
+    try {
+      return { client: await asPublisher(client, { appId, key }), settings, problem };
+    } catch (error) { problem ??= new Error(`The publisher App cannot be used: ${error.message}`); }
+  }
+  return { client, settings, problem };
+}
+
+/**
+ * The gate cannot run. Replace the status of these PRs, and return what to tell
+ * the maintainer. Without the App, its own earlier passes stay: Actions can only
+ * add a status of its own, which a ruleset that expects the App ignores.
+ */
+export async function withdrawPasses(client, numbers, problem) {
+  const left = [];
+  for (const number of numbers) {
+    try {
+      const { head } = await client.get(`/pulls/${number}`);
+      await reportFailure(client, number, problem, 'enforce', head.sha);
+      const passes = client.publisher.bearer ? [] : await passesFrom(client, head.sha);
+      if (passes.length) left.push(number);
+    } catch { left.push(number); }
+  }
+  return left.length ? `${problem.message}. ${standing(left)}` : problem.message;
+}
+
+/** Whether the publisher's own result, or one that another publisher put on top of it, is a pass. */
+const mayPass = async (client, head) => (await newestStatus(client, head))?.state === 'success'
+  || (await passesFrom(client, head)).includes(client.publisher.login);
 
 /**
  * Bring one PR's status and report up to date.
@@ -58,7 +107,7 @@ export async function reconcilePullRequest(client, number, settings, { branch = 
     let wrote = false;
     let failure = null;
     try {
-      if (covered && withdraw && mode === 'enforce' && withdrawn !== head && (await newestStatus(client, head))?.state === 'success') {
+      if (covered && withdraw && mode === 'enforce' && withdrawn !== head && await mayPass(client, head)) {
         await writeStatus(client, { number, head }, RECHECKING);
       }
       withdrawn = head;
@@ -181,7 +230,7 @@ export async function targetsFor(client, eventName, payload, branch = 'main') {
     case 'schedule': {
       if (payload.schedule !== PASSING_SWEEP) return found(numbers(open));
       const passing = [];
-      for (const pr of open) if ((await newestStatus(client, pr.head.sha))?.state === 'success') passing.push(pr);
+      for (const pr of open) if (await mayPass(client, pr.head.sha)) passing.push(pr);
       return found(numbers(passing));
     }
     default: throw new Error(`Unexpected event ${eventName}`);

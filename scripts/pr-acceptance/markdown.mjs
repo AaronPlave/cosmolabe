@@ -73,16 +73,13 @@ export function scanLines(text) {
   });
 }
 
-/** Lower-case `## Heading` to its content, up to the next heading of that level or above. */
+/** Lower-case `## Heading` to its content, up to the next heading of that level or above. The first of a name counts. */
 export function sections(text) {
   const found = new Map();
-  const repeated = new Set();
   let name = null;
   let content = [];
   const close = () => {
-    if (name === null) return;
-    if (found.has(name)) repeated.add(name);
-    else found.set(name, content.join('\n').trim());
+    if (name !== null && !found.has(name)) found.set(name, content.join('\n').trim());
   };
   for (const { line, code } of scanLines(text)) {
     const heading = !code && line.match(/^ {0,3}##[ \t]+(.+?)[ \t#]*$/);
@@ -96,7 +93,26 @@ export function sections(text) {
     } else content.push(line);
   }
   close();
-  return { found, repeated };
+  return found;
+}
+
+/**
+ * Which of `names` have more than one heading, so that it is unclear which one
+ * counts. `names` maps each section to every spelling of it. Headings of level 1
+ * and underlined ones count, because a reader sees them as sections too, and so
+ * does a heading that only adds to the name, such as "Test plan (updated)".
+ */
+export function ambiguousSections(text, names) {
+  const lines = scanLines(text);
+  const headings = lines.flatMap(({ line, code }, i) => {
+    if (code) return [];
+    const underlined = line.trim() && !lines[i + 1]?.code && /^ {0,3}(?:=+|-+)[ \t]*$/.test(lines[i + 1]?.line ?? '');
+    const title = line.match(/^ {0,3}##?[ \t]+(.+?)[ \t#]*$/)?.[1] ?? (underlined ? line : null);
+    return title ? [title.replace(/[*_`]/g, '').trim().toLowerCase()] : [];
+  });
+  const spelled = (heading, name) => heading.startsWith(name) && /^\s*(?:$|[^a-z\s/])/.test(heading.slice(name.length));
+  return Object.keys(names).filter((name) => headings
+    .filter((heading) => names[name].some((spelling) => spelled(heading, spelling))).length > 1);
 }
 
 export const oneLine = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();

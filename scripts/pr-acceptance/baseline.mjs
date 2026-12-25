@@ -1,7 +1,7 @@
 /** The issue side: assessment, acceptance criteria and their digest. */
 import { createHash } from 'node:crypto';
 import { parseIssueRelationships } from '../ingest-issue-relationships.mjs';
-import { bullets, cleanBody, fields, isBlank, notApplicable, oneLine, sections } from './markdown.mjs';
+import { ambiguousSections, bullets, cleanBody, fields, isBlank, notApplicable, oneLine, sections } from './markdown.mjs';
 
 export const DIMENSIONS = ['Product', 'Scientific validity', 'Architecture', 'UX',
   'Performance and resources', 'Compatibility', 'Validation'];
@@ -16,7 +16,7 @@ const MAY_BE_NA = /\(may be n\/a\b[^)]*\)/i;
 export const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 16);
 
 /** Whether an issue has opted into the assessed route at all. */
-export const hasAssessment = (issue) => sections(cleanBody(issue?.body)).found.has('assessment');
+export const hasAssessment = (issue) => sections(cleanBody(issue?.body)).has('assessment');
 
 function parseCriteria(text, problem) {
   const items = bullets(text).map((item) => oneLine(item.replace(/^\[[ xX]\]\s*/, ''))).filter(Boolean);
@@ -43,12 +43,15 @@ function parseCriteria(text, problem) {
 export function parseBaseline(issue) {
   const problems = [];
   const problem = (code, message) => problems.push({ code: `baseline.${code}`, message });
-  const { found, repeated } = sections(cleanBody(issue.body));
+  const text = cleanBody(issue.body);
+  const found = sections(text);
   for (const [alias, name] of Object.entries(ALIASES)) {
     if (found.has(alias) && !found.has(name)) found.set(name, found.get(alias));
   }
-  for (const name of [...REQUIRED, 'scientific basis']) {
-    if (repeated.has(name)) problem('sections', `The issue has more than one \`## ${name}\` section.`);
+  const spellings = Object.fromEntries([...REQUIRED, 'scientific basis']
+    .map((name) => [name, [name, ...Object.keys(ALIASES).filter((alias) => ALIASES[alias] === name)]]));
+  for (const name of ambiguousSections(text, spellings)) {
+    problem('sections', `The issue has more than one \`${name}\` section, so it is unclear which one is agreed. Merge them.`);
   }
   for (const name of REQUIRED) {
     if (isBlank(found.get(name))) problem('sections', `The issue has no \`## ${name}\` section, or it is empty.`);

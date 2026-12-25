@@ -76,11 +76,11 @@ export async function asPublisher(client, { appId, key, now = Date.now() }) {
   const seconds = Math.floor(now / 1000);
   const unsigned = `${encode({ alg: 'RS256', typ: 'JWT' })}.${encode({ iat: seconds - 60, exp: seconds + 540, iss: appId })}`;
   const bearer = `${unsigned}.${createSign('RSA-SHA256').update(unsigned).sign(key).toString('base64url')}`;
-  const { slug } = await client.request('GET', '/app', undefined, { root: API, bearer });
-  const { id } = await client.request('GET', '/installation', undefined, { bearer });
-  const { token } = await client.request('POST', `/app/installations/${id}/access_tokens`,
+  const app = await client.request('GET', '/app', undefined, { root: API, bearer });
+  const installation = await client.request('GET', '/installation', undefined, { bearer });
+  const { token } = await client.request('POST', `/app/installations/${installation.id}/access_tokens`,
     { repositories: [client.repository.split('/')[1]], permissions: { statuses: 'write' } }, { root: API, bearer });
-  return { ...client, publisher: { login: `${slug}[bot]`, bearer: token } };
+  return { ...client, publisher: { login: `${app.slug}[bot]`, bearer: token, app, installation } };
 }
 
 export function declaredBlockers(issue) {
@@ -162,15 +162,31 @@ export async function collectPullRequest(client, number, policy, { lenient = fal
   };
 }
 
-export const newestStatus = async (client, head) => (await client.list(`/commits/${head}/statuses`))
-  .find(({ context }) => context === CHECK_NAME) ?? null;
+const listStatuses = async (client, head) => (await client.list(`/commits/${head}/statuses`))
+  .filter(({ context }) => context === CHECK_NAME);
+export const newestStatus = async (client, head) => (await listStatuses(client, head))[0] ?? null;
+
+/**
+ * Who may still have a pass on this commit. A ruleset that expects one source
+ * need not care what another source said later, so the newest status of each
+ * publisher is looked at, and not only the newest of all.
+ */
+export async function passesFrom(client, head) {
+  const newest = new Map();
+  for (const status of await listStatuses(client, head)) {
+    const login = status.creator?.login ?? null;
+    if (!newest.has(login)) newest.set(login, status);
+  }
+  return [...newest].filter(([, { state }]) => state === 'success').map(([login]) => login);
+}
 
 /**
  * Set the commit status that branch rules require. Returns whether it wrote.
  *
  * This is a status and not a check run because a workflow token may no longer
  * change the conclusion of an existing Actions check run. The newest status for
- * a context is the one that counts, so a rival's is simply replaced.
+ * a context is the one shown, so a rival's is simply replaced. A pass from the
+ * publisher App can only be replaced by the App: see `passesFrom`.
  */
 export async function writeStatus(client, { number, head, url }, result) {
   const flat = result.title.replace(/\s+/g, ' ');

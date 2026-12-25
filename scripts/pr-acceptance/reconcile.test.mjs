@@ -5,14 +5,17 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 import { DIMENSIONS, parseBaseline, SCIENCE_FIELDS } from './baseline.mjs';
 import { ADVISORY, ciRun, ENFORCE, EXAMPLE, FakeGitHub, HEAD, NEXT_HEAD, policy } from './fake-github.mjs';
-import { asPublisher, CHECK_NAME } from './github.mjs';
+import { asPublisher, CHECK_NAME, passesFrom } from './github.mjs';
 import { cleanBody, sections } from './markdown.mjs';
 import { parsePullRequest } from './pull-request.mjs';
 import {
-  auditMerge, loadSettings, PASSING_SWEEP, reconcileIssue, reconcilePullRequest, reportFailure, targetsFor,
+  auditMerge, connect, loadSettings, PASSING_SWEEP, reconcileIssue, reconcilePullRequest, targetsFor, withdrawPasses,
 } from './reconcile.mjs';
-import { checkSetup } from './setup.mjs';
+import { checkSetup, collectSetup } from './setup.mjs';
 
+const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const KEY = privateKey.export({ type: 'pkcs1', format: 'pem' });
+const ENV = { PR_ACCEPTANCE_MODE: 'enforce', PR_ACCEPTANCE_FIRST_PR: '1', PR_ACCEPTANCE_APP_ID: '12', PR_ACCEPTANCE_APP_KEY: KEY };
 const repoFile = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
 const run = (hub, settings = ENFORCE) => reconcilePullRequest(hub.client(), 950, settings);
 const approveLine = (hub) => `/acceptance approve ${parseBaseline(hub.issue).digest}`;
@@ -347,7 +350,6 @@ describe('settings', () => {
   });
 
   test('with a publisher App, only its own status is trusted and kept', async () => {
-    const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
     const hub = new FakeGitHub();
     await run(hub);
     hub.statuses[0].state = 'success';
@@ -355,7 +357,7 @@ describe('settings', () => {
     const bearers = [];
     const { request } = plain;
     plain.request = (method, path, body, options) => { bearers.push(options?.bearer); return request(method, path, body, options); };
-    const client = await asPublisher(plain, { appId: '12', key: privateKey.export({ type: 'pkcs1', format: 'pem' }) });
+    const client = await asPublisher(plain, { appId: '12', key: KEY });
     const [header, payload, signature] = bearers[0].split('.');
     assert.ok(verify('RSA-SHA256', Buffer.from(`${header}.${payload}`), publicKey, Buffer.from(signature, 'base64url')));
     assert.equal(JSON.parse(Buffer.from(payload, 'base64url')).iss, '12');
@@ -371,32 +373,129 @@ describe('settings', () => {
     }
   });
 
-  test('the setup check accepts the documented setup and names each departure from it', () => {
+  /** A repository set up as the guide says, with one open PR that the App has checked. */
+  async function documentedSetup() {
+    const hub = new FakeGitHub();
     const { rules } = JSON.parse(repoFile('.github/rulesets/pr-acceptance.json'));
     rules[1].parameters.required_status_checks[0].integration_id = 12;
-    const good = {
-      branch: 'main', environment: { deployment_branch_policy: { custom_branch_policies: true } }, allowedBranches: ['main'],
-      environmentSecrets: ['PR_ACCEPTANCE_APP_KEY'], repositorySecrets: [],
-      variables: { PR_ACCEPTANCE_APP_ID: '12', PR_ACCEPTANCE_MODE: 'enforce', PR_ACCEPTANCE_FIRST_PR: '500' },
-      rules, rulesets: [{ bypass_actors: [] }], prs: [{ number: 1, status: {} }], repository: { allow_auto_merge: false },
+    for (const rule of rules) rule.ruleset_id = 3;
+    const variables = { PR_ACCEPTANCE_APP_ID: '12', PR_ACCEPTANCE_MODE: 'enforce', PR_ACCEPTANCE_FIRST_PR: '500' };
+    hub.settings = {
+      '/': { allow_auto_merge: false }, '/rules/branches/main': rules, '/rulesets/3': { bypass_actors: [] },
+      '/actions/variables': { variables: Object.entries(variables).map(([name, value]) => ({ name, value })) },
+      '/actions/secrets': { secrets: [] },
+      '/environments/pr-acceptance': { deployment_branch_policy: { custom_branch_policies: true } },
+      '/environments/pr-acceptance/deployment-branch-policies': { branch_policies: [{ name: 'main', type: 'branch' }] },
+      '/environments/pr-acceptance/secrets': { secrets: [{ name: 'PR_ACCEPTANCE_APP_KEY' }] },
     };
-    const failing = (facts) => checkSetup(facts).filter(({ ok }) => !ok).length;
-    assert.equal(failing(good), 0);
-    for (const change of [
-      { environment: null }, { allowedBranches: ['main', '*'] }, { environmentSecrets: [] }, { repositorySecrets: ['PR_ACCEPTANCE_APP_KEY'] },
-      { rules: [rules[1]] }, { rulesets: [{ bypass_actors: [{}] }] }, { prs: [{ number: 1, status: null }] },
-      { repository: { allow_auto_merge: true } }, { variables: { ...good.variables, PR_ACCEPTANCE_MODE: 'advisory' } },
-      { rules: [rules[0], { ...rules[1], parameters: { required_status_checks: [{ context: 'PR acceptance', integration_id: 12 }] } }] },
-      { rules: [rules[0], { ...rules[1], parameters: { required_status_checks: [{ context: 'PR acceptance', integration_id: 15368 }, { context: 'Fast PR CI', integration_id: 15368 }] } }] },
-    ]) assert.equal(failing({ ...good, ...change }), 1, JSON.stringify(change).slice(0, 80));
+    await reconcilePullRequest((await connect(hub.client(), ENV)).client, 950, ENFORCE);
+    return hub;
+  }
+
+  test('the setup check accepts the documented setup and names each departure from it', async () => {
+    const failing = async (hub, publisherKey = KEY) => checkSetup(await collectSetup(hub.client(), { publisherKey }))
+      .filter(({ ok }) => !ok).map(({ message }) => message);
+    assert.deepEqual(await failing(await documentedSetup()), []);
+    const set = (path, change) => (hub) => change(hub.settings[path]);
+    const checks = (change) => set('/rules/branches/main', (rules) => change(rules[1].parameters.required_status_checks));
+    const variable = (name, value) => set('/actions/variables', ({ variables }) => { variables.find((entry) => entry.name === name).value = value; });
+    const policies = set.bind(null, '/environments/pr-acceptance/deployment-branch-policies');
+    for (const [change, expected] of [
+      [(hub) => { hub.settings['/environments/pr-acceptance'].deployment_branch_policy = null; }, /from the branch main only/],
+      [policies(({ branch_policies: list }) => list.push({ name: '*', type: 'branch' })), /from the branch main only/],
+      [policies(({ branch_policies: list }) => { list[0].type = 'tag'; }), /from no tag/],
+      [set('/environments/pr-acceptance/secrets', (data) => { data.secrets = []; }), /publisher key is a secret/],
+      [set('/actions/secrets', ({ secrets }) => secrets.push({ name: 'PR_ACCEPTANCE_APP_KEY' })), /publisher key is a secret/],
+      [set('/rules/branches/main', (rules) => { rules[0].parameters.required_review_thread_resolution = false; }), /Review threads/],
+      [checks((list) => list.pop()), /Fast PR CI/],
+      [checks((list) => { list[0].integration_id = 15368; }), /only from the publisher App/],
+      [set('/rulesets/3', (data) => data.bypass_actors.push({})), /bypass/],
+      [set('/', (data) => { data.allow_auto_merge = true; }), /Auto-merge/],
+      [variable('PR_ACCEPTANCE_MODE', 'advisory'), /is enforce/],
+      [(hub) => { hub.installation.permissions.contents = 'write'; }, /may only write statuses/],
+      [(hub) => { hub.installation.repository_selection = 'all'; }, /selected repositories only/],
+      [(hub) => { hub.installation.suspended_at = 'now'; }, /is active/],
+      [(hub) => { hub.app.id = 13; }, /signs in with its key/],
+      [(hub) => { hub.statuses = []; }, /result from the publisher App; not so on #950/],
+      [(hub) => { hub.status().creator.login = 'github-actions[bot]'; }, /result from the publisher App; not so on #950/],
+      [(hub) => { hub.status().state = 'error'; }, /result from the publisher App; not so on #950/],
+    ]) {
+      const hub = await documentedSetup();
+      change(hub);
+      const messages = await failing(hub);
+      assert.equal(messages.length, 1, `${change}: ${messages}`);
+      assert.match(messages[0], expected);
+    }
+    // Who published a result cannot be known without signing in as the App.
+    assert.match((await failing(await documentedSetup(), null)).join(), /--publisher-key.*not so on #950/s);
+    assert.match((await failing(await documentedSetup(), 'not a key')).join(), /signs in with its key: /);
   });
 
-  test('a bad configuration does not leave a pass standing', async () => {
-    const hub = new FakeGitHub();
-    await run(hub);
-    hub.status().state = 'success';
-    await reportFailure(hub.client(), 950, new Error('PR_ACCEPTANCE_MODE must be …'), 'enforce');
-    assert.equal(hub.status().state, 'error');
+  describe('when the gate cannot run as configured', () => {
+    /** One PR with a real pass from the App. */
+    async function published() {
+      const hub = new FakeGitHub();
+      hub.comment(900, approveLine(hub));
+      const { client } = await connect(hub.client(), ENV);
+      await reconcilePullRequest(client, 950, ENFORCE);
+      reviewFromReport(hub);
+      await reconcilePullRequest(client, 950, ENFORCE);
+      assert.deepEqual(await passesFrom(client, HEAD), ['gatekeeper[bot]']);
+      return hub;
+    }
+    const withdraw = async (hub, env) => {
+      const { client, problem } = await connect(hub.client(), env);
+      return { client, message: await withdrawPasses(client, [950], problem) };
+    };
+
+    test('the App takes back its own pass while its key works', async () => {
+      const hub = await published();
+      const { client, message } = await withdraw(hub, { ...ENV, PR_ACCEPTANCE_MODE: 'enforced' });
+      assert.deepEqual(await passesFrom(client, HEAD), []);
+      assert.deepEqual([hub.status().creator.login, hub.status().state], ['gatekeeper[bot]', 'error']);
+      assert.match(message, /must be off, advisory or enforce$/);
+    });
+
+    test('without the App, the pass that stays is named', async () => {
+      for (const [env, appWorks] of [[{ ...ENV, PR_ACCEPTANCE_APP_KEY: '' }, true], [{ ...ENV, PR_ACCEPTANCE_APP_KEY: 'not a key' }, true], [ENV, false]]) {
+        const hub = await published();
+        if (!appWorks) hub.app = null;
+        const { client, message } = await withdraw(hub, env);
+        // Actions added its own error, which does not touch the App's pass.
+        assert.deepEqual([hub.status().creator.login, hub.status().state], ['github-actions[bot]', 'error']);
+        assert.deepEqual(await passesFrom(client, HEAD), ['gatekeeper[bot]']);
+        assert.match(message, /An earlier pass may still count on #950: do not merge it until/);
+      }
+    });
+
+    test('the next good run takes back a pass that a status from Actions was hiding', async () => {
+      const hub = await published();
+      await withdraw(hub, { ...ENV, PR_ACCEPTANCE_APP_KEY: '' });
+      const { client } = await connect(hub.client(), ENV);
+      assert.deepEqual((await targetsFor(client, 'schedule', { schedule: PASSING_SWEEP })).prs, [950]);
+      const order = [];
+      hub.onRequest = (method, path) => { order.push(`${method} ${path.split('?')[0]}`); };
+      await reconcilePullRequest(client, 950, ENFORCE);
+      assert.ok(order.findIndex((entry) => entry.startsWith('POST /statuses/')) < order.indexOf('GET /pulls/950/files'));
+      assert.equal(hub.status().creator.login, 'gatekeeper[bot]');
+    });
+
+    test('a pass from Actions itself is replaced', async () => {
+      const hub = new FakeGitHub();
+      await run(hub);
+      hub.status().state = 'success';
+      const { message } = await withdraw(hub, { PR_ACCEPTANCE_MODE: 'enforced' });
+      assert.equal(hub.status().state, 'error');
+      assert.doesNotMatch(message, /earlier pass/);
+    });
+
+    test('a status that cannot be written is not claimed to be withdrawn', async () => {
+      const hub = await published();
+      hub.failingWrites = '/statuses/';
+      const { client } = await connect(hub.client(), ENV);
+      await assert.rejects(reconcilePullRequest(client, 950, ENFORCE), /could not be replaced either.*may still count on #950/s);
+      assert.match(await withdrawPasses(client, [950], new Error('broken')), /^broken\. An earlier pass may still count on #950/);
+    });
   });
 });
 
@@ -485,7 +584,7 @@ describe('the files the gate depends on', () => {
     const issue = repoFile('.github/ISSUE_TEMPLATE/significant-work.md').replace(/^---[\s\S]*?\n---\n/, '');
     const { problems } = parseBaseline({ number: 1, body: issue });
     for (const code of ['sections', 'criteria', 'relationships']) assert.ok(problems.some((problem) => problem.code === `baseline.${code}`), code);
-    const { found } = sections(cleanBody(issue));
+    const found = sections(cleanBody(issue));
     for (const name of DIMENSIONS) assert.ok(found.get('assessment').includes(`- ${name}:`), name);
     for (const name of SCIENCE_FIELDS) assert.ok(found.get('scientific basis').includes(`- ${name}:`), name);
   });

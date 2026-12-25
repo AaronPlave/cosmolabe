@@ -191,10 +191,12 @@ Human test: <the few steps left for a person>
 
 The review target covers the head, the baseline, everything under Acceptance, Test
 plan and Screenshots, and the issues that merging closes. Changing any of them
-needs a new verdict; editing the summary or notes does not. A re-review may carry
-unchanged evidence forward once the reviewer has checked that it still applies.
-`changes` in place of `accept` blocks the PR, new commits included, until that
-reviewer or the maintainer accepts. After three heads with `changes`, agent
+needs a new verdict; editing the summary or notes does not. Each of those sections
+may appear only once. A re-review may carry unchanged evidence forward once the
+reviewer has checked that it still applies. `changes` in place of `accept` blocks the
+PR, new commits included, until that reviewer or the maintainer accepts the version
+that is there now. An acceptance of another head or other evidence does not count.
+After three heads with `changes`, agent
 verdicts stop counting: the maintainer decides, or comments `/acceptance resume`
 to allow more rounds.
 
@@ -281,10 +283,12 @@ node --test scripts/pr-acceptance/*.test.mjs
 | `baseline.changed` | Read the issue's edit history, then approve the new baseline or restore the text |
 | `review.stale` | Ask for a new review of what is there now |
 | `review.independent` | Use another reviewer, or add the `agent:claude` or `agent:codex` label if the implementer is unknown |
+| `pr.sections` | The PR has two sections of the same name. Merge them, so that it is clear which one counts |
 | `issue.blocked` | Close the blocker, or correct the issue's relationships in both its text and its sidebar |
 | `ci:run` | CI never ran on this head: push, or close and reopen after retargeting to `main` |
 | One commit, 2 PRs | Close all but one, or push a commit |
 | Could not check this PR | The configuration is wrong or GitHub returned incomplete data. Read the workflow run, then run **Actions → PR acceptance → Run workflow** with the PR number |
+| An earlier pass may still count | The gate could not take back its own pass. Do not merge the PRs it names; fix what the message says, then run the same workflow |
 | No result at all | Run the same workflow. It also looks at every open PR every six hours |
 
 The maintainer can allow a `ci:…`, `issue.blocked`, `ux.captures` or `work.size`
@@ -319,9 +323,15 @@ It does not guarantee more than that:
   change, an earlier pass stands until the workflow starts, usually well under a
   minute; it is then withdrawn before anything is read. A change that sends no event
   is found within the hour: a dependency edited only in the sidebar, an edit while
-  the PR has merge conflicts, or an event GitHub dropped. If GitHub refuses all
-  requests, an earlier pass can stand until it recovers. Every merge is checked again
+  the PR has merge conflicts, or an event GitHub dropped. Every merge is checked again
   afterwards, and one that did not qualify fails that run and is reported on the PR.
+- **It does not always fail closed.** Only the publisher App can take back a pass that
+  it published. An earlier pass stands when the App's key is missing, wrong or
+  revoked, when GitHub refuses the write, when the run cannot find out which PRs an
+  event affects, or when it stops before its script starts. The run then fails, and
+  except in the last case its summary names the PRs or says that it could not tell.
+  **Do not merge until a run succeeds.** Without the App, the run also puts an error
+  from Actions on the PR, but that is a warning and not a barrier.
 - **`Fast PR CI` is reported by Actions**, so another workflow could post that name.
   This check reads the real CI run instead of trusting the name. A PR that edits CI
   needs the maintainer's own review; read those changes.
@@ -342,7 +352,7 @@ it. Enforcement is the maintainer's step, in repository settings:
    write*, and no webhook. Install it on this repository only. In **Settings →
    Environments → pr-acceptance**, limit deployment branches to `main`, then add the
    App's private key as the secret `PR_ACCEPTANCE_APP_KEY`. Add the App ID as the
-   repository variable `PR_ACCEPTANCE_APP_ID`.
+   repository variable `PR_ACCEPTANCE_APP_ID`. Keep the key file until step 6.
 3. **Credentials.** Check that no agent holds a personal token or `gh` login of the
    maintainer, and that the agent Apps have no Administration, Environments, Secrets
    or Variables permission.
@@ -355,10 +365,16 @@ it. Enforcement is the maintainer's step, in repository settings:
    replace the first `integration_id`, `0`, with the App ID, and import the file under
    **Settings → Rules → Rulesets**. It requires a PR, resolved review threads,
    `Fast PR CI` and `PR acceptance`, and lets nobody bypass them.
-6. **Verify.** With an administrator's token, `node scripts/pr-acceptance/cli.mjs setup`
-   must say `ok` on every line. On a throwaway PR, confirm that an incomplete matrix
-   cannot merge, that a status posted by a workflow on a branch does not help, and that
-   a compliant small PR can merge. Link these from #492.
+6. **Verify.** With an administrator's token,
+   `node scripts/pr-acceptance/cli.mjs setup --publisher-key <file>` must say `ok` on
+   every line. It signs in as the App, because GitHub shows only that way which App a
+   key belongs to. Then delete the key file. On a throwaway PR, confirm that:
+   - an incomplete matrix cannot merge, and a compliant small PR can;
+   - a passing status posted by a workflow on a branch does not help;
+   - an error posted by Actions on top of the App's pass does not block, which is what
+     the limit above assumes. If it does block, correct that paragraph.
+
+   Link these from #492.
 
 ### Roll it back
 
