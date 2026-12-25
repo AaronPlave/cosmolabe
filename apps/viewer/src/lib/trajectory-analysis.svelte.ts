@@ -93,6 +93,9 @@ function cancelledBeforeExecution(request: ScriptExtremaRequest): ScriptExtremaR
     winnerId: null, candidateId: null, coverage: { assessed: false, incompleteIntervals: 0, maximumGapSeconds: 0 } };
 }
 
+function supersededBeforeExecution(request: ScriptExtremaRequest): ScriptExtremaResult {
+  return { ...cancelledBeforeExecution(request), message: 'A newer analysis request replaced this one before it started; nothing ran and the newer results stand.' };
+}
 function staleBeforeExecution(request: ScriptExtremaRequest): ScriptExtremaResult {
   return { ...cancelledBeforeExecution(request), status: 'stale', message: 'The catalog changed before this analysis started; nothing ran in the new catalog. Ask again to search it.' };
 }
@@ -102,6 +105,10 @@ export async function analyzeTrajectoryExtrema(request: ScriptExtremaRequest, op
   // Bound to the catalog it started in: a catalog switch while preflight waits on
   // the worker cancels that work, and the query never starts in the new catalog.
   const scene = sceneId(), sameScene = () => sceneId() === scene && getSceneUniverse() === universe;
+  // The newest request wins from the moment it is made, preflight included: this one
+  // cancels any older routine still in preflight, and is itself superseded by any
+  // later request before it clears results or hands its query to the solver.
+  const generation = supersedeEarlierRequests(), newest = () => generation === requestGeneration;
   // Streamed preflight reads coverage from the manifest working sets, never the playback pool.
   // Its failure (an over-budget working set, unreadable kernels) is the routine's answer.
   const streamedNow = !!(universe && getStreamedAnalysis());
@@ -127,6 +134,7 @@ export async function analyzeTrajectoryExtrema(request: ScriptExtremaRequest, op
         streamed = provider ? { body, provider } : null;
       } catch (err) {
         if (!sameScene()) return staleBeforeExecution(request);
+        if (!newest()) return supersededBeforeExecution(request);
         if (controller.signal.aborted || options.signal?.aborted) return cancelledBeforeExecution(request);
         streamed = err instanceof AnalysisBudgetError ? { failure: 'work-budget', message: `${err.message} Narrow the scope; no analysis ran.` }
           : { failure: 'data-unavailable', message: `The mission kernel working sets for this scope could not be read (${err instanceof Error ? err.message : String(err)}). No analysis ran.` };
@@ -134,6 +142,7 @@ export async function analyzeTrajectoryExtrema(request: ScriptExtremaRequest, op
         preflights.delete(controller);
       }
       if (!sameScene()) return staleBeforeExecution(request);
+      if (!newest()) return supersededBeforeExecution(request);
       if (controller.signal.aborted || options.signal?.aborted) return cancelledBeforeExecution(request);
     }
   }
@@ -152,9 +161,10 @@ export async function analyzeTrajectoryExtrema(request: ScriptExtremaRequest, op
   if (!result.query) return result;
   if (options.signal?.aborted) return { ...result, status: 'cancelled', message: 'Analysis cancelled before execution.' };
   if (!sameScene()) return staleBeforeExecution(request);
+  if (!newest()) return supersededBeforeExecution(request);
   result.started = true;
   clearDirectResults();
-  const response = await runAnalysis(result.query, options, undefined, { scene, universe });
+  const response = await runAnalysis(result.query, options, undefined, { scene, universe, generation });
   result.response = response;
   result.status = response.status;
   if ((request.find ?? 'best') !== 'best') {
@@ -195,6 +205,12 @@ let active: AbortController | null = null;
 /** Routine preflights waiting on the analysis worker; a catalog change cancels them. */
 const preflights = new Set<AbortController>();
 const cancelPreflights = () => { for (const controller of preflights) controller.abort(); preflights.clear(); };
+/** Bumped by every analysis request when it is made; a request that is no longer the newest never starts. */
+let requestGeneration = 0;
+function supersedeEarlierRequests(): number {
+  cancelPreflights();
+  return ++requestGeneration;
+}
 let sequence = 0;
 const stored = new Map<string, {
   event: import('@cosmolabe/core').GeometryEvent;
@@ -222,9 +238,13 @@ export function findViewerTrajectoryExtrema(query: TrajectoryExtremaQuery, optio
 }
 async function runAnalysis(query: TrajectoryExtremaQuery, options: TrajectoryAnalysisOptions = {}, eventQuery?: import('@cosmolabe/core').EventQuery,
   /** The catalog a routine resolved this query in; it never runs in another. */
-  origin?: { scene: number; universe: import('@cosmolabe/core').Universe | null }): Promise<TrajectoryExtremaResponse> {
+  origin?: { scene: number; universe: import('@cosmolabe/core').Universe | null; generation: number }): Promise<TrajectoryExtremaResponse> {
   if (origin && (sceneId() !== origin.scene || getSceneUniverse() !== origin.universe))
     return { status: 'stale', results: [], faults: [{ code: 'stale', message: 'The catalog changed before this analysis started.' }] };
+  if (origin && origin.generation !== requestGeneration)
+    return { status: 'cancelled', results: [], faults: [{ code: 'cancelled', message: 'A newer analysis request replaced this one before it started.' }] };
+  // A direct request (Event Finder, typed host call) supersedes any routine still in preflight.
+  if (!origin) supersedeEarlierRequests();
   const invalid = validateTrajectoryExtremaQuery(query);
   if (invalid)
     return { status: 'unavailable', results: [], faults: [invalid] };

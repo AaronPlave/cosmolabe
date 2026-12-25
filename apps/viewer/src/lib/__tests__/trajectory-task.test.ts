@@ -369,6 +369,34 @@ describe('streamed discovery, preflight and coverage never read the playback poo
     expect(next.scopes).toEqual([]);
     expect(analysis.items.filter(item=>item.type==='event-query')).toEqual([]);
   });
+  it('lets a newer search win over an older routine search still in preflight, without aborting the newer solver',async()=>{
+    await streamedScene();
+    const above=(thresholdKm:number)=>({objects:['probe'],metric:'reference-sphere-height' as const,extremum:'maximum' as const,find:'above' as const,thresholdKm,scope:{kind:'activities' as const,activityKind:'flight'}});
+    // A's first coverage request is held open; B's solver is held while it reads states.
+    let releaseA!:()=>void, releaseB!:()=>void, aAsked!:()=>void, bReading!:()=>void, holdB=false, coverageCalls=0;
+    const aRequested=new Promise<void>(resolve=>{ aAsked=resolve; }), bStarted=new Promise<void>(resolve=>{ bReading=resolve; });
+    const aGate=new Promise<void>(resolve=>{ releaseA=resolve; }), bGate=new Promise<void>(resolve=>{ releaseB=resolve; });
+    const search=(runtime.streamed as {search:{search:(a:unknown)=>Record<string,(...args:unknown[])=>Promise<unknown>>}}).search.search;
+    (runtime.streamed as {search:{search:unknown}}).search.search=(a:unknown)=>{ const s=search(a);
+      return {...s,
+        spkCoverage:async(...args:unknown[])=>{ if (++coverageCalls===1) { aAsked(); await aGate; } return s.spkCoverage(...args); },
+        states:async(...args:unknown[])=>{ if (holdB) { bReading(); await bGate; } return s.states(...args); }}; };
+    const a=analyzeTrajectoryExtrema(above(2.2));
+    await aRequested;
+    holdB=true;
+    const b=analyzeTrajectoryExtrema(above(2.6));
+    // B superseded A at once: A never starts, even before its coverage returns.
+    expect(await a).toMatchObject({status:'cancelled',started:false,response:null,message:expect.stringContaining('newer')});
+    await bStarted;
+    releaseA();
+    await new Promise(resolve=>setTimeout(resolve,20));
+    holdB=false; releaseB();
+    const rb=await b;
+    expect(rb).toMatchObject({started:true,status:'partial'});
+    const items=analysis.items.filter(item=>item.type==='event-query');
+    expect(items.map(item=>(item as {query:{params?:Record<string,unknown>}}).query.params?.thresholdKm)).toEqual([2.6]);
+    expect(analysis.eventResults[items[0].id]?.length).toBeGreaterThan(0);
+  });
   it('keeps a known catalog lifetime gap partial when the SPK coverage is unknown',async()=>{
     const {DAY}=await streamedScene({lifetime:{existsFrom:10*86400,existsUntil:30*86400}});
     const search=(runtime.streamed as {search:{search:(a:unknown)=>Record<string,unknown>}}).search.search;
