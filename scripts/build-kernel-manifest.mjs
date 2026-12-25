@@ -18,8 +18,9 @@
  *   - SPK: every (body, center, frame) with merged ET coverage windows, so a
  *     consumer can tell which chains a file carries, not just which bodies;
  *   - CK: every structure id with INTERVAL-level ET coverage (gaps included),
- *     converted through the clock CSPICE itself resolves (ckmeta_c), and the
- *     SCLK/LSK the conversion depended on, pinned by hash;
+ *     converted through the clock CSPICE itself resolves (ckmeta_c), the
+ *     frames each structure is relative to, and the SCLK/LSK the conversion
+ *     depended on, pinned by hash;
  *   - residency class: `baseline` (always resident: text kernels and long-span
  *     binaries) or `temporal` (bounded-coverage mission SPK/CK a loader may
  *     fetch for a window).
@@ -45,7 +46,6 @@ import { parseArgs } from 'node:util';
 import { performance } from 'node:perf_hooks';
 import { createSpiceBindings } from 'cspice-wasm';
 import { loadCatalogFromUrl } from '@cosmolabe/core';
-import { readDaf } from './prepare-streamed-kernels.mjs';
 
 export const MANIFEST_SCHEMA = 'cosmolabe.kernel-manifest/1';
 
@@ -150,7 +150,17 @@ export async function indexKernels(urls, { base, catalog, baseline = [], measure
       entries.push({ order, name, url: served, kind: kernelKind(new Uint8Array(0), name), residency: 'unindexed' });
       continue;
     }
-    const kind = kernelKind(read.bytes, name);
+    let kind = kernelKind(read.bytes, name);
+    if (/^NAIF\/DAF/.test(Buffer.from(read.bytes.subarray(0, 8)).toString('latin1'))) {
+      // A legacy DAF's id word does not say SPK, CK or binary PCK, and its
+      // extension is only a convention: take CSPICE's own identification.
+      spice.furnsh(name, read.bytes);
+      try {
+        kind = { SPK: 'SPK', CK: 'CK', PCK: 'BPCK' }[spice.kernelType(name)] ?? 'unknown';
+      } finally {
+        spice.unload(name);
+      }
+    }
     const binary = kind === 'SPK' || kind === 'CK' || kind === 'BPCK' || kind === 'DSK';
     entries.push({
       order, name, url: served, kind,
@@ -189,6 +199,9 @@ export async function indexKernels(urls, { base, catalog, baseline = [], measure
         c.windows.push([s.start, s.end]);
       }
       e.segments = segs.length;
+      // A set of chains, not an order: descriptors of one chain are merged, so
+      // which of two overlapping segments in this file wins is not recorded,
+      // and the viewer's closure assumes either may (#361).
       e.spk = [...chains.values()]
         .map((c) => ({ body: c.body, center: c.center, frame: c.frame, types: [...c.types].sort((a, b) => a - b), windows: mergeWindows(c.windows) }))
         .sort((a, b) => a.body - b.body || a.center - b.center || a.frame - b.frame);
@@ -197,14 +210,19 @@ export async function indexKernels(urls, { base, catalog, baseline = [], measure
       spice.furnsh(e.name, e._bytes);
       try {
         const ids = spice.ckObjects(e.name);
+        const segments = spice.ckSegments(e.name);
         const clocks = new Set();
-        // Each structure's segment reference frames: what its frame depends on (frame-dependencies.ts).
-        const refs = new Map();
-        if (ckRefs) for (const seg of readDaf(e._bytes).segments) refs.set(seg.ic[0], new Set([...(refs.get(seg.ic[0]) ?? []), seg.ic[1]]));
         e.ck = ids.map((id) => {
           const clock = ckClock.get(id) ?? Math.trunc(id / 1000);
           clocks.add(clock);
-          return { id, clock, ...(ckRefs && { refs: [...(refs.get(id) ?? [])].sort((a, b) => a - b) }), windows: spice.ckCoverage(e.name, id, { level: 'INTERVAL', timeSystem: 'TDB' }) };
+          return {
+            id, clock,
+            // The frames this structure's orientation is relative to, from
+            // CSPICE's own segment table: the next link a search's frame
+            // closure follows (#361).
+            ...(ckRefs && { refs: [...new Set(segments.filter((g) => g.inst === id).map((g) => g.reference))].sort((a, b) => a - b) }),
+            windows: spice.ckCoverage(e.name, id, { level: 'INTERVAL', timeSystem: 'TDB' }),
+          };
         });
         e.coverage = mergeWindows(e.ck.flatMap((c) => c.windows));
         // The ET coverage is only as valid as the clock it was converted through.
