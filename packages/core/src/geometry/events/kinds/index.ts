@@ -5,6 +5,7 @@ import { angularSeparationKind } from './angular-separation.js';
 import { phaseAngleKind } from './phase-angle.js';
 import { occultationKind } from './occultation.js';
 import { trajectoryExtremumKind } from './trajectory-extremum.js';
+import { siteClosestApproachKind, siteHorizonKind, siteRangeKind } from './site.js';
 export { trajectoryExtremumKind } from './trajectory-extremum.js';
 
 export type { ClosestApproachParams } from './closest-approach.js';
@@ -18,6 +19,8 @@ export { angularSeparationKind } from './angular-separation.js';
 export type { PhaseAngleParams } from './phase-angle.js';
 export { phaseAngleKind } from './phase-angle.js';
 export type { AngleRelation } from './angle-search.js';
+export type { SiteClosestApproachParams, SiteHorizonParams, SiteRangeParams } from './site.js';
+export { siteClosestApproachKind, siteHorizonKind, siteRangeKind, siteSurveyBudgetFault } from './site.js';
 export { altitudeAt, rangeAt, rangeExtremum, rangeMetric } from './range-metrics.js';
 
 /**
@@ -27,7 +30,7 @@ export { altitudeAt, rangeAt, rangeExtremum, rangeMetric } from './range-metrics
  * separation uses `gfsep` and phase angle `gfpa`. Future FOV and latitude-crossing
  * capabilities are further entries in this list, not further subsystems.
  */
-export const BUILTIN_EVENT_KINDS = [closestApproachKind, distanceRangeKind, occultationKind, angularSeparationKind, phaseAngleKind, trajectoryExtremumKind] as const;
+export const BUILTIN_EVENT_KINDS = [closestApproachKind, distanceRangeKind, occultationKind, angularSeparationKind, phaseAngleKind, trajectoryExtremumKind, siteHorizonKind, siteClosestApproachKind, siteRangeKind] as const;
 
 /** A registry holding the built-in kinds — the usual starting point. */
 export function builtinEventKinds(): EventKindRegistry {
@@ -44,5 +47,8 @@ export function registerBuiltinEventKinds(registry: EventKindRegistry): EventKin
   registry.register(angularSeparationKind);
   registry.register(phaseAngleKind);
   registry.register(trajectoryExtremumKind);
+  registry.register(siteHorizonKind);
+  registry.register(siteClosestApproachKind);
+  registry.register(siteRangeKind);
   return registry;
 }

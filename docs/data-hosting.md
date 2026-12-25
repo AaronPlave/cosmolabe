@@ -387,9 +387,18 @@ node_modules/.bin/jiti scripts/check-prepared-ck-chunks.ts \
   --manifest apps/viewer/.naif-publication/cassini-mission/coverage.json
 node scripts/add-cassini-shape-kernels.mjs \
   --publication-dir apps/viewer/.naif-publication/cassini-mission
+node scripts/check-kernel-manifest-facts.mjs \
+  apps/viewer/.naif-publication/cassini-mission/coverage.json
 node scripts/publish-data.mjs streamed-kernels/cassini-mission \
   --build "$cassini_build" --concurrency 4 --no-pin
 ```
+
+`check-kernel-manifest-facts.mjs` fails if any SPK lacks its `spk` chains or any
+CK its `ck` structures and base frames (#361): without them a search's frame
+closure selects every attitude kernel that can reach its window. Run it on the
+published `coverage.json` URL too before pinning. Rebuild the v1 source
+manifest (`scripts/build-cassini-mission-manifest.mjs`) before the archive SPK
+build: the archive build takes its CK entries, and their facts, from it.
 
 Run the existing annual-meta-kernel precedence check for representative
 cruise, tour and finale dates before promotion. Provide the normal R2 publisher
@@ -401,3 +410,24 @@ to the pinned `coverage.json`. It leaves Cassini out of public discovery
 until the registry has a verified build. Check the candidate in the viewer
 from its Pages origin, then record the new build in the registry. Retain
 the previous immutable build for rollback.
+
+For [LRO Full Mission](lro-mission.md), finish the incremental reduction and
+build a complete publication under `apps/viewer/.naif-publication/lro-mission`.
+The publisher refuses partial products. Use a new immutable build ID, run the
+dry run, then upload and verify the product to pin it in the registry.
+
+```sh
+lro_build=lro-v1
+node scripts/publish-data.mjs streamed-kernels/lro-mission --build "$lro_build" --dry-run
+node scripts/publish-data.mjs streamed-kernels/lro-mission --build "$lro_build"
+npm --prefix apps/viewer run build
+node scripts/build-hosted-catalogs.mjs
+```
+
+Hosted LRO discovery is enabled by the verified build pin. Hosted catalogs drop
+the local Vite native-attitude route. A dataset may declare
+`nativeArchiveMirror`, an HTTPS prefix backed by the existing archive. Serve
+206 responses with `Content-Range` exposed to the app origin for those
+requests. Only the prepared kernels and native segment indexes belong in the
+streamed publication. Roll back to **LRO at the Moon** (`lro-moon.json`) or
+remove the full-mission build pin before generating hosted catalogs.

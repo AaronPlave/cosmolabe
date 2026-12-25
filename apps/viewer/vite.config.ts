@@ -2,7 +2,7 @@ import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import tailwindcss from '@tailwindcss/vite';
 import path from 'path';
-import { createReadStream, readFileSync, existsSync, cpSync, readdirSync, statSync, mkdirSync, writeFileSync, renameSync } from 'fs';
+import { createReadStream, readFileSync, existsSync, cpSync, readdirSync, statSync, mkdirSync, writeFileSync, renameSync, openSync, readSync, closeSync } from 'fs';
 import { gunzipSync, gzipSync } from 'zlib';
 import { createHash } from 'crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -119,6 +119,40 @@ const naifProxyPlugin = {
         res.end('Only /pub/naif/ is proxied');
         return;
       }
+      // A byte range (native CK segments for acquisition geometry, #457) is
+      // answered from the cache when the file is there and forwarded to NAIF
+      // otherwise: a 528 MB archive file is never downloaded for 6 MB of it.
+      const range = /^bytes=(\d+)-(\d+)$/.exec(String(req.headers.range ?? ''));
+      if (range) {
+        try {
+          const [start, end] = [Number(range[1]), Number(range[2])];
+          const cached = path.join(NAIF_CACHE_DIR, rel);
+          let body: Buffer;
+          let total: number;
+          if (existsSync(cached)) {
+            total = statSync(cached).size;
+            const fd = openSync(cached, 'r');
+            body = Buffer.alloc(Math.max(0, Math.min(end, total - 1) - start + 1));
+            readSync(fd, body, 0, body.length, start);
+            closeSync(fd);
+          } else {
+            const upstream = await fetch(`${NAIF_ORIGIN}/${rel}`, { headers: { Range: `bytes=${start}-${end}` } });
+            if (upstream.status !== 206) throw Object.assign(new Error(`NAIF ${upstream.status} for a range of ${rel}`), { status: upstream.status });
+            total = Number(upstream.headers.get('content-range')?.split('/')[1]);
+            body = Buffer.from(await upstream.arrayBuffer());
+          }
+          res.statusCode = 206;
+          res.setHeader('Content-Type', 'application/octet-stream');
+          res.setHeader('Content-Range', `bytes ${start}-${start + body.length - 1}/${total}`);
+          res.setHeader('Content-Length', String(body.length));
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          res.end(req.method === 'HEAD' ? undefined : body);
+        } catch (err: any) {
+          res.statusCode = err?.status === 404 ? 404 : 502;
+          res.end(String(err?.message ?? err));
+        }
+        return;
+      }
       try {
         const file = await download(rel);
         sendKernelFile(req, res, file, statSync(file), 'application/octet-stream', 'public, max-age=31536000, immutable');
@@ -195,6 +229,33 @@ const naifProxyPlugin = {
         res.statusCode = err?.status === 404 ? 404 : 502;
         res.end(String(err?.message ?? err));
       }
+    });
+  },
+};
+
+// Locally staged streamed-kernel products (scripts/prepare-streamed-kernels.mjs
+// --publication-dir apps/viewer/.naif-publication/<dataset>), served as the
+// data host would: immutable objects, raw .gz bytes, no Content-Encoding.
+const NAIF_PUBLICATION_DIR = path.resolve(__dirname, '.naif-publication');
+const naifPublicationPlugin = {
+  name: 'naif-publication',
+  configureServer(server: any) {
+    const route = `${server.config.base}naif-publication/`.replace(/\\/g, '/');
+    server.middlewares.use((req: any, res: any, next: any) => {
+      if (!req.url) return next();
+      const pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+      if (!pathname.startsWith(route)) return next();
+      const file = path.resolve(NAIF_PUBLICATION_DIR, pathname.slice(route.length));
+      if (!file.startsWith(`${NAIF_PUBLICATION_DIR}${path.sep}`) || path.basename(file).startsWith('.') || !existsSync(file)) {
+        res.statusCode = 404;
+        res.end('Not found');
+        return;
+      }
+      const stat = statSync(file);
+      if (!stat.isFile()) return next();
+      const manifest = file.endsWith('.json');
+      sendKernelFile(req, res, file, stat, manifest ? 'application/json' : 'application/octet-stream',
+        manifest ? 'no-cache' : 'public, max-age=31536000, immutable');
     });
   },
 };
@@ -349,6 +410,7 @@ export default defineConfig({
     tailwindcss(),
     fusedTerrainPlugin,
     naifProxyPlugin,
+    naifPublicationPlugin,
     testCatalogsPlugin,
     ...(bundleTestCatalogs ? [bundleTestCatalogsPlugin] : []),
   ],
@@ -377,6 +439,8 @@ export default defineConfig({
         // Archive kernels cached by naifProxyPlugin.
         '**/.naif-cache/**',
         '**/.naif-prepared/**',
+        '**/.naif-publication/**',
+        '**/.naif-sources/**',
         // The embeddable build's output (npm run build:embed) is not app source.
         '**/dist-embed/**',
         '**/test-catalogs/data/mars-terrain-fused/**',

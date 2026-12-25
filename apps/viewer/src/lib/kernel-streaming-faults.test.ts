@@ -114,6 +114,10 @@ describe('streamed Cassini pointing while the clock is held', () => {
     stream.attach(scene);
     let bufferChanges = 0;
     stream.onBufferChange(() => { bufferChanges++; });
+    // The manifest records CK base frames, so CKs are planned only while something
+    // asks for a frame they serve (#457). The loader's attitude guard asks on every
+    // pointing query; this scene has no guard, so ask for the bus frame here.
+    stream.attitudeReadiness(e1, ['CASSINI_SC_COORD']);
 
     // Seek to e2, letting positions and text kernels in but holding the bus CK.
     tc.setTime(e2);

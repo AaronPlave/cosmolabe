@@ -18,8 +18,9 @@
  *   - SPK: every (body, center, frame) with merged ET coverage windows, so a
  *     consumer can tell which chains a file carries, not just which bodies;
  *   - CK: every structure id with INTERVAL-level ET coverage (gaps included),
- *     converted through the clock CSPICE itself resolves (ckmeta_c), and the
- *     SCLK/LSK the conversion depended on, pinned by hash;
+ *     converted through the clock CSPICE itself resolves (ckmeta_c), the
+ *     frames each structure is relative to, and the SCLK/LSK the conversion
+ *     depended on, pinned by hash;
  *   - residency class: `baseline` (always resident: text kernels and long-span
  *     binaries) or `temporal` (bounded-coverage mission SPK/CK a loader may
  *     fetch for a window).
@@ -131,7 +132,11 @@ export async function buildManifest(catalogPath, { root, ...options } = {}) {
 }
 
 /** The manifest of an explicit kernel list: file URLs in furnish order, written relative to `base`. */
-export async function indexKernels(urls, { base, catalog, baseline = [], measure = false }) {
+/**
+ * `ckRefs`: record each CK structure's segment reference frames (`ck[].refs`), which the viewer's
+ * frame-dependency planning reads. Off only for a committed manifest built before they existed.
+ */
+export async function indexKernels(urls, { base, catalog, baseline = [], measure = false, ckRefs = true }) {
   const spice = await createSpiceBindings();
   const entries = [];
   const texts = new Map();
@@ -145,11 +150,23 @@ export async function indexKernels(urls, { base, catalog, baseline = [], measure
       entries.push({ order, name, url: served, kind: kernelKind(new Uint8Array(0), name), residency: 'unindexed' });
       continue;
     }
-    const kind = kernelKind(read.bytes, name);
+    let kind = kernelKind(read.bytes, name);
+    if (/^NAIF\/DAF/.test(Buffer.from(read.bytes.subarray(0, 8)).toString('latin1'))) {
+      // A legacy DAF's id word does not say SPK, CK or binary PCK, and its
+      // extension is only a convention: take CSPICE's own identification.
+      spice.furnsh(name, read.bytes);
+      try {
+        kind = { SPK: 'SPK', CK: 'CK', PCK: 'BPCK' }[spice.kernelType(name)] ?? 'unknown';
+      } finally {
+        spice.unload(name);
+      }
+    }
+    const binary = kind === 'SPK' || kind === 'CK' || kind === 'BPCK' || kind === 'DSK';
     entries.push({
       order, name, url: served, kind,
       bytes: read.bytes.byteLength, transferBytes: read.transferBytes, sha256: sha256(read.bytes),
-      _bytes: read.bytes,
+      // Binaries are read again when indexed: a mission archive need not fit in memory at once.
+      ...(binary && !measure ? { _url: url } : { _bytes: read.bytes }),
     });
     if (TEXT_KINDS.has(`KPL/${kind}`) && kind !== 'MK') texts.set(name, Buffer.from(read.bytes).toString('latin1'));
   }
@@ -167,6 +184,7 @@ export async function indexKernels(urls, { base, catalog, baseline = [], measure
   const byName = new Map(entries.map((e) => [e.name, e]));
 
   for (const e of entries) {
+    if (e._url) e._bytes = readKernel(e._url).bytes;
     if (!e._bytes) continue;
     if (e.kind === 'SPK') {
       spice.furnsh(e.name, e._bytes);
@@ -181,6 +199,9 @@ export async function indexKernels(urls, { base, catalog, baseline = [], measure
         c.windows.push([s.start, s.end]);
       }
       e.segments = segs.length;
+      // A set of chains, not an order: descriptors of one chain are merged, so
+      // which of two overlapping segments in this file wins is not recorded,
+      // and the viewer's closure assumes either may (#361).
       e.spk = [...chains.values()]
         .map((c) => ({ body: c.body, center: c.center, frame: c.frame, types: [...c.types].sort((a, b) => a - b), windows: mergeWindows(c.windows) }))
         .sort((a, b) => a.body - b.body || a.center - b.center || a.frame - b.frame);
@@ -189,11 +210,19 @@ export async function indexKernels(urls, { base, catalog, baseline = [], measure
       spice.furnsh(e.name, e._bytes);
       try {
         const ids = spice.ckObjects(e.name);
+        const segments = spice.ckSegments(e.name);
         const clocks = new Set();
         e.ck = ids.map((id) => {
           const clock = ckClock.get(id) ?? Math.trunc(id / 1000);
           clocks.add(clock);
-          return { id, clock, windows: spice.ckCoverage(e.name, id, { level: 'INTERVAL', timeSystem: 'TDB' }) };
+          return {
+            id, clock,
+            // The frames this structure's orientation is relative to, from
+            // CSPICE's own segment table: the next link a search's frame
+            // closure follows (#361).
+            ...(ckRefs && { refs: [...new Set(segments.filter((g) => g.inst === id).map((g) => g.reference))].sort((a, b) => a - b) }),
+            windows: spice.ckCoverage(e.name, id, { level: 'INTERVAL', timeSystem: 'TDB' }),
+          };
         });
         e.coverage = mergeWindows(e.ck.flatMap((c) => c.windows));
         // The ET coverage is only as valid as the clock it was converted through.
@@ -209,6 +238,8 @@ export async function indexKernels(urls, { base, catalog, baseline = [], measure
         spice.unload(e.name);
       }
     }
+    // A mission archive's binaries need not all fit in memory at once.
+    if (!measure && (e.kind === 'SPK' || e.kind === 'CK' || e.kind === 'BPCK' || e.kind === 'DSK')) delete e._bytes;
   }
 
   // Residency classes.
@@ -225,7 +256,10 @@ export async function indexKernels(urls, { base, catalog, baseline = [], measure
 
   if (measure) await measureEager(entries);
 
-  for (const e of entries) delete e._bytes;
+  for (const e of entries) {
+    delete e._bytes;
+    delete e._url;
+  }
   return {
     schema: MANIFEST_SCHEMA,
     catalog,

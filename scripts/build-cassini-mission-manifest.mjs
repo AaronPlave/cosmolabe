@@ -40,6 +40,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createSpiceBindings } from 'cspice-wasm';
+import { dafSummaries, fetchRetry, fetchText, mergeWindows as merge, metaKernelUnion, pool, precedenceOrder } from './lib/pds-archive.mjs';
 
 const ROOT = resolve(fileURLToPath(import.meta.url), '../..');
 const ARCHIVE = 'https://naif.jpl.nasa.gov/pub/naif/pds/data/co-s_j_e_v-spice-6-v1.0/cosp_1000';
@@ -53,98 +54,26 @@ const BUS_CK = /^ck\/\d{5}_\d{5}(ra|rb|rc|ra_hf|pd|pa_gapfill)(_v\d+)?\.bc$/;
 /** Binaries spanning less than this fraction of the longest are fetched per window. */
 const TEMPORAL_SPAN_FRACTION = 0.5;
 
-async function fetchRetry(url, init = {}, tries = 5) {
-  for (let i = 0; ; i++) {
-    try {
-      const res = await fetch(url, init);
-      if (res.ok || res.status === 206) return res;
-      if (res.status === 404) throw Object.assign(new Error(`404 ${url}`), { fatal: true });
-      throw new Error(`${res.status} ${url}`);
-    } catch (err) {
-      if (err.fatal || i >= tries - 1) throw err;
-      await new Promise((r) => setTimeout(r, 500 * 2 ** i));
-    }
-  }
-}
-
 async function text(url) {
-  return (await fetchRetry(url)).text();
-}
-
-async function range(url, start, length) {
-  const res = await fetchRetry(url, { headers: { Range: `bytes=${start}-${start + length - 1}` } });
-  if (res.status !== 206) throw new Error(`no range support for ${url}`);
-  const total = Number(res.headers.get('content-range')?.split('/')[1]);
-  return { bytes: new Uint8Array(await res.arrayBuffer()), total };
+  return fetchText(url);
 }
 
 /** The ordered inventory: union of the latest per-year meta-kernels. */
 async function inventory() {
   const listing = await text(`${ARCHIVE}/extras/mk/`);
   const all = [...new Set(listing.match(/cas_\d{4}_v\d+\.tm/g))];
-  const seen = new Set();
-  const order = [];
-  const years = new Map();
+  const metaKernels = [];
   for (const year of YEARS) {
     const versions = all.filter((n) => n.startsWith(`cas_${year}_`)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
     const mk = versions.at(-1);
     if (!mk) throw new Error(`no meta-kernel for ${year}`);
-    const body = (await text(`${ARCHIVE}/extras/mk/${mk}`)).split('\\begindata')[1];
-    years.set(year, [...body.matchAll(/'\$KERNELS\/([^']+)'/g)].map((m) => m[1]));
-    for (const [, path] of body.matchAll(/'\$KERNELS\/([^']+)'/g)) {
-      if (!seen.has(path)) {
-        seen.add(path);
-        order.push({ path, firstYear: year, metaKernel: mk });
-      }
-    }
+    metaKernels.push([year, await text(`${ARCHIVE}/extras/mk/${mk}`), mk]);
   }
-  return { order, years };
+  const { order, lists } = metaKernelUnion(metaKernels);
+  return { order: order.map(({ firstKey, ...k }) => ({ ...k, firstYear: firstKey })), years: lists };
 }
 
-/** Approximate ET of 1 January of a year: only used to bound overlap tests. */
-const yearEt = (y) => (Date.UTC(y, 0, 1) - Date.UTC(2000, 0, 1, 12)) / 1000 + 64.184;
-
-/**
- * Reorder `entries` (each { name, kind, coverage? }) so every year's
- * meta-kernel precedence holds wherever it can change an answer: for two SPKs
- * (or two CKs) a year lists in some order whose coverage overlaps inside that
- * year, the later-listed one must be furnished later. Everything else keeps
- * its current position (Kahn's algorithm, ties broken by current index).
- * Throws on contradictory years.
- */
-export function precedenceOrder(entries, years) {
-  const index = new Map(entries.map((e, i) => [e.name, i]));
-  const after = entries.map(() => new Set());
-  const indegree = entries.map(() => 0);
-  const overlaps = (a, b, lo, hi) =>
-    (a.coverage ?? [[-Infinity, Infinity]]).some(([s1, e1]) =>
-      (b.coverage ?? [[-Infinity, Infinity]]).some(([s2, e2]) => Math.max(s1, s2, lo) < Math.min(e1, e2, hi)));
-  for (const [year, paths] of years) {
-    const listed = paths.map((p) => index.get(p.split('/').pop())).filter((i) => i !== undefined);
-    const lo = yearEt(year);
-    const hi = yearEt(year + 1);
-    for (let x = 0; x < listed.length; x++) {
-      for (let y = x + 1; y < listed.length; y++) {
-        const [a, b] = [entries[listed[x]], entries[listed[y]]];
-        if (a.kind !== b.kind || !['SPK', 'CK'].includes(a.kind) || !overlaps(a, b, lo, hi)) continue;
-        if (!after[listed[x]].has(listed[y])) {
-          after[listed[x]].add(listed[y]);
-          indegree[listed[y]]++;
-        }
-      }
-    }
-  }
-  const out = [];
-  const ready = entries.map((_, i) => i).filter((i) => indegree[i] === 0);
-  while (ready.length) {
-    ready.sort((a, b) => a - b);
-    const i = ready.shift();
-    out.push(entries[i]);
-    for (const j of after[i]) if (--indegree[j] === 0) ready.push(j);
-  }
-  if (out.length !== entries.length) throw new Error('meta-kernels disagree on precedence: no order satisfies every year');
-  return out;
-}
+export { precedenceOrder };
 
 function keep(path) {
   if (EXCLUDED.has(path)) return false;
@@ -153,62 +82,8 @@ function keep(path) {
   return ['lsk', 'pck', 'fk', 'ik', 'sclk', 'spk'].includes(dir);
 }
 
-/** Segment descriptors of a DAF, read through Range requests. */
-async function dafSummaries(url) {
-  const { bytes: fr, total } = await range(url, 0, 1024);
-  const idword = new TextDecoder('latin1').decode(fr.subarray(0, 8)).trim();
-  const fmt = new TextDecoder('latin1').decode(fr.subarray(88, 96));
-  const little = fmt === 'LTL-IEEE';
-  if (!little && fmt !== 'BIG-IEEE') throw new Error(`${url}: unexpected DAF format ${JSON.stringify(fmt)}`);
-  const fv = new DataView(fr.buffer, fr.byteOffset);
-  const nd = fv.getInt32(8, little);
-  const ni = fv.getInt32(12, little);
-  let next = fv.getInt32(76, little);
-  const ss = nd + Math.ceil(ni / 2);
-  const out = [];
-  let guard = 0;
-  while (next > 0) {
-    if (++guard > 100_000) throw new Error(`${url}: summary chain does not end`);
-    const { bytes } = await range(url, (next - 1) * 1024, 1024);
-    const v = new DataView(bytes.buffer, bytes.byteOffset);
-    next = Math.round(v.getFloat64(0, little));
-    const nsum = Math.round(v.getFloat64(16, little));
-    for (let i = 0; i < nsum; i++) {
-      const base = 24 + i * ss * 8;
-      const dc = [];
-      for (let d = 0; d < nd; d++) dc.push(v.getFloat64(base + d * 8, little));
-      const ic = [];
-      for (let k = 0; k < ni; k++) ic.push(v.getInt32(base + nd * 8 + k * 4, little));
-      out.push({ dc, ic });
-    }
-  }
-  return { idword, total, summaries: out };
-}
 
-function merge(windows) {
-  const sorted = windows.map((w) => [w[0], w[1]]).sort((a, b) => a[0] - b[0]);
-  const out = [];
-  for (const w of sorted) {
-    const last = out.at(-1);
-    if (last && w[0] <= last[1]) last[1] = Math.max(last[1], w[1]);
-    else out.push(w);
-  }
-  return out;
-}
 
-async function pool(items, n, fn) {
-  const results = new Array(items.length);
-  let next = 0;
-  let done = 0;
-  await Promise.all(Array.from({ length: n }, async () => {
-    while (next < items.length) {
-      const i = next++;
-      results[i] = await fn(items[i], i);
-      if (++done % 50 === 0) process.stderr.write(`  ${done}/${items.length}\n`);
-    }
-  }));
-  return results;
-}
 
 async function main() {
   const { values } = parseArgs({ options: { out: { type: 'string' }, reorder: { type: 'boolean' } } });
@@ -243,15 +118,27 @@ async function main() {
     if (dir !== 'spk' && dir !== 'ck') {
       const res = await fetchRetry(url, { method: 'HEAD' });
       const bytes = Number(res.headers.get('content-length'));
-      return { name, url: SERVED_PREFIX + k.path, kind: dir.toUpperCase(), bytes, firstYear: k.firstYear };
+      // A binary PCK can sit with the text PCKs; it orients body-fixed frames.
+      const kind = dir === 'pck' && /\.bpc$/i.test(name) ? 'BPCK' : dir.toUpperCase();
+      return { name, url: SERVED_PREFIX + k.path, kind, bytes, firstYear: k.firstYear };
     }
     const { idword, total, summaries } = await dafSummaries(url);
     if (dir === 'spk') {
       if (idword !== 'DAF/SPK' && idword !== 'NAIF/DAF') throw new Error(`${name}: id word ${idword}`);
       const bodies = [...new Set(summaries.map((s) => s.ic[0]))].sort((a, b) => a - b);
+      // Every (body, center, frame) chain with its windows: what a search's
+      // frame closure walks (#361). Same descriptors, no extra reads. A set:
+      // merged windows keep no descriptor order, and the closure assumes none.
+      const chains = new Map();
+      for (const s of summaries) {
+        const key = `${s.ic[0]}|${s.ic[1]}|${s.ic[2]}`;
+        if (!chains.has(key)) chains.set(key, { body: s.ic[0], center: s.ic[1], frame: s.ic[2], windows: [] });
+        chains.get(key).windows.push([s.dc[0], s.dc[1]]);
+      }
+      const spk = [...chains.values()].map((c) => ({ ...c, windows: merge(c.windows) }));
       return {
         name, url: SERVED_PREFIX + k.path, kind: 'SPK', bytes: total, firstYear: k.firstYear,
-        coverage: merge(summaries.map((s) => [s.dc[0], s.dc[1]])), bodies,
+        coverage: merge(summaries.map((s) => [s.dc[0], s.dc[1]])), bodies, spk,
       };
     }
     if (idword !== 'DAF/CK' && idword !== 'NAIF/DAF') throw new Error(`${name}: id word ${idword}`);
@@ -260,7 +147,13 @@ async function main() {
       return [spice.sct2e(sc, s.dc[0]), spice.sct2e(sc, s.dc[1])];
     });
     const structures = [...new Set(summaries.map((s) => s.ic[0]))].sort((a, b) => a - b);
-    return { name, url: SERVED_PREFIX + k.path, kind: 'CK', bytes: total, firstYear: k.firstYear, coverage: merge(windows), structures };
+    // Per structure: its descriptor windows and the frames it is relative to (#361).
+    const ck = structures.map((id) => ({
+      id,
+      windows: merge(summaries.flatMap((s, i) => (s.ic[0] === id ? [windows[i]] : []))),
+      refs: [...new Set(summaries.filter((s) => s.ic[0] === id).map((s) => s.ic[1]))].sort((a, b) => a - b),
+    }));
+    return { name, url: SERVED_PREFIX + k.path, kind: 'CK', bytes: total, firstYear: k.firstYear, coverage: merge(windows), structures, ck };
   });
 
   entries.splice(0, entries.length, ...precedenceOrder(entries, years));
@@ -271,10 +164,21 @@ async function main() {
   const deBytes = readFileSync(de);
   if (deBytes.subarray(0, 7).toString('latin1') !== 'DAF/SPK') throw new Error('de440s.bsp is not a DAF (git lfs pull?)');
   const firstSpk = entries.findIndex((e) => e.kind === 'SPK');
+  // Its chains too: an SPK without them makes every search's closure select
+  // every attitude kernel, since nothing proves its segments inertial (#361).
+  spice.furnsh('de440s.bsp', new Uint8Array(deBytes.buffer, deBytes.byteOffset, deBytes.byteLength));
+  const deChains = new Map();
+  for (const s of spice.spkSegments('de440s.bsp')) {
+    const key = `${s.body}|${s.center}|${s.frame}`;
+    if (!deChains.has(key)) deChains.set(key, { body: s.body, center: s.center, frame: s.frame, windows: [] });
+    deChains.get(key).windows.push([s.start, s.end]);
+  }
+  spice.unload('de440s.bsp');
   entries.splice(firstSpk, 0, {
     name: 'de440s.bsp', url: 'kernels/de440s.bsp', kind: 'SPK', bytes: deBytes.length, firstYear: 1997,
     sha256: createHash('sha256').update(deBytes).digest('hex'),
     coverage: [[-4.734072e9, 4.735368e9]], note: 'stands in for 180927AP_RE_90165_18018.bsp',
+    spk: [...deChains.values()].map((c) => ({ ...c, windows: merge(c.windows) })),
   });
 
   const spans = entries.filter((e) => e.coverage).map((e) => e.coverage.at(-1)[1] - e.coverage[0][0]);

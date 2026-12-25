@@ -17,9 +17,14 @@
  *   extremum.
  * - Work is ordered: what the current view needs, then refinement; a new view
  *   drops queued work for the old one (computed samples stay).
+ * - A site elevation profile (#471) samples the target's state relative to the
+ *   site's body and, for a SPICE-driven site frame, that frame's orientation,
+ *   in the same working sets; the value is the Point Probe geometry composed
+ *   from them (`StreamedSiteProfile`).
  */
 import type { GeometrySearchWorker } from '@cosmolabe/three';
-import type { StreamedAnalysisPlan, StreamedScope } from './streamed-analysis';
+import { AnalysisBudgetError, type AttitudeScope, type AttitudeSelection, type StreamedAnalysisPlan, type StreamedScope } from './streamed-analysis';
+import { mergeDependencies, type SearchDependencies } from './search-frame-closure';
 import type { ProfileBodies, ProfileQuantityId, ProfileSeries } from './profile-sampling';
 import { plotBounds } from './profile-sampling';
 
@@ -75,6 +80,22 @@ interface Job {
   readonly ets: number[];
   readonly view: number;
   readonly scope: StreamedScope;
+  /** Read J2000 → this frame rotations instead of states. */
+  readonly rotationFrame?: string;
+}
+
+/**
+ * A site-relative quantity sampled in the worker (#471): which frame's
+ * orientation it needs besides the target's state relative to the site body,
+ * and how a value is composed from the two.
+ */
+export interface StreamedSiteProfile {
+  /** The SPICE frame whose J2000 rotation each value needs, or null when the site's orientation needs no kernels. */
+  readonly rotationFrame: string | null;
+  /** The attitude (CK) kernels that frame is defined through, if any. */
+  readonly attitude?: AttitudeScope | Promise<AttitudeScope | { unsupported: string }>;
+  /** The value at `et` from the target's J2000 state relative to the site body and that rotation (null when not needed). */
+  value(et: number, state: Float64Array, rotation: Float64Array | null): number | null;
 }
 
 const REFINE_POINTS = 24;
@@ -88,16 +109,39 @@ const MAX_CACHED_PAIRS = 16;
 export interface StreamedSeries extends ProfileSeries {
   /** Per instant: still being computed. Null values that are not pending are unavailable. */
   pending: boolean[];
+  /** A load actually failed for some sample in view: worth a retry. */
   failed: boolean;
+  /**
+   * Why part of the view cannot be sampled at all, which no retry changes:
+   * re-evaluated for every view, so a narrower window that fits is sampled.
+   */
+  unavailable?: string;
+  /** What `unavailable` is: a working set over the analysis budget, or a site frame whose attitude cannot be furnished. */
+  unavailableKind?: 'budget' | 'frame';
   /** Fraction of the view's grid computed. */
   progress: number;
   /** The grid spacing, seconds: what a reader should know about how fine the trace is. */
   step: number;
 }
 
+/**
+ * Why a chunk's working set cannot be furnished within the budget (a single
+ * kernel larger than it), or undefined. Shared by every streamed reader.
+ */
+export function overBudget(plan: StreamedAnalysisPlan, chunk: { start: number; end: number }, attitude: AttitudeSelection = false): string | undefined {
+  const bytes = plan.temporalBytes(chunk, attitude);
+  if (bytes <= plan.budgetBytes) return undefined;
+  // Unknown sizes count as unbounded: refused, never taken for zero bytes.
+  if (!Number.isFinite(bytes)) return 'The mission kernels for this stretch include kernels of unknown size, so it cannot be sampled here within the analysis budget.';
+  const mb = (b: number) => `${Math.round(b / 2 ** 20)} MB`;
+  return `The mission kernels for this stretch need ${mb(bytes)} at once, more than the ${mb(plan.budgetBytes)} analysis budget, so it cannot be sampled here.`;
+}
+
 export class StreamedProfileSampler {
   private readonly stores = new Map<string, Store>();
   private queue: Job[] = [];
+  /** Resolved attitude scopes of site frames, by the promise that resolves them. */
+  private readonly attitudes = new WeakMap<object, AttitudeScope | { unsupported: string }>();
   private running = false;
   private active: { job: Job; cancel: AbortController } | null = null;
   /** Each requester's current view; a job for an older view is dropped. */
@@ -110,9 +154,15 @@ export class StreamedProfileSampler {
   revision = 0;
   onChange: (() => void) | null = null;
 
+  /**
+   * `depsFor` names what a target-from-observer state reads (#361), so each
+   * chunk's working set carries the attitude kernels that state's chains
+   * need. Without it the working sets are position-only.
+   */
   constructor(
     private readonly plan: StreamedAnalysisPlan,
     private readonly worker: GeometrySearchWorker,
+    private readonly depsFor: (target: string, observer: string) => SearchDependencies | null = () => null,
   ) {}
 
   private store(key: string): Store {
@@ -144,7 +194,7 @@ export class StreamedProfileSampler {
    * The series for a quantity over `window`, from what is computed so far, and
    * the work to compute the rest queued (replacing the previous view's).
    */
-  series(owner: string, quantity: ProfileQuantityId, bodies: { observer: string; target: string; illuminator?: string }, window: { start: number; end: number }, px: number): StreamedSeries {
+  series(owner: string, quantity: ProfileQuantityId, bodies: { observer: string; target: string; illuminator?: string }, window: { start: number; end: number }, px: number, site?: StreamedSiteProfile): StreamedSeries {
     const step = StreamedProfileSampler.gridStep(window.end - window.start, px);
     const grid: number[] = [];
     grid.push(window.start);
@@ -152,10 +202,13 @@ export class StreamedProfileSampler {
     if (window.end > window.start) grid.push(window.end);
     const relKey = `${bodies.target}|${bodies.observer}`;
     const rel = this.store(relKey);
-    const sunKey = `${bodies.illuminator || 'SUN'}|${bodies.target}`;
-    const sun = quantity === 'phase-angle' ? this.store(sunKey) : null;
+    const sunKey = quantity === 'phase-angle' ? `${bodies.illuminator || 'SUN'}|${bodies.target}` : site?.rotationFrame ? `rotation|J2000|${site.rotationFrame}` : null;
+    // The second series a value needs: the illuminator's state, or the site frame's orientation.
+    const sun = sunKey ? this.store(sunKey) : null;
+    if (quantity === 'site-elevation' && !site) return { ets: [], values: [], pending: [], failed: false, progress: 1, step: 1, ...plotBounds([], false) };
+    const valueAt = (t: number, r: Vec6, s: Vec6 | null) => site ? site.value(t, r, s) : valueOf(quantity, r, s);
 
-    this.visible.set(owner, sun ? [relKey, sunKey] : [relKey]);
+    this.visible.set(owner, sun ? [relKey, sunKey!] : [relKey]);
     this.trim();
 
     // Preserve extrema from finer views without drawing every historical sample.
@@ -181,7 +234,7 @@ export class StreamedProfileSampler {
       if (!state || t <= window.start || t >= window.end || gridSet.has(t)) continue;
       const illumination = sun?.states.get(t);
       if (sun && !illumination) continue;
-      const value = valueOf(quantity, state, illumination ?? null);
+      const value = valueAt(t, state, illumination ?? null);
       if (value === null) continue;
       const bin = Math.floor(t / step);
       const gap = gaps.get(bin);
@@ -211,7 +264,7 @@ export class StreamedProfileSampler {
       const knownGap = r === null || (sun !== null && s === null);
       const waiting = !error && !knownGap && (r === undefined || (sun !== null && s === undefined));
       pending.push(waiting);
-      values.push(waiting || !r || (sun && !s) ? null : valueOf(quantity, r, s ?? null));
+      values.push(waiting || !r || (sun && !s) ? null : valueAt(t, r, s ?? null));
     }
     for (const t of grid) if (rel.states.has(t) && (!sun || sun.states.has(t))) done++;
 
@@ -223,21 +276,48 @@ export class StreamedProfileSampler {
     const active = this.active;
     if (active?.job.owner === owner &&
         (active.job.ets.at(-1)! < window.start || active.job.ets[0] > window.end)) active.cancel.abort();
-    const chunks = this.plan.chunks(window);
-    const enq = (key: string, target: string, observer: string, ets: number[]) =>
-      this.enqueue(owner, view, key, target, observer, ets, chunks);
+    // The site frame's attitude kernels are known before its rotations are
+    // partitioned, so each rotation working set is budgeted as furnished.
+    let attitude: AttitudeScope | null = false;
+    let unavailable: string | undefined;
+    let unavailableKind: 'budget' | 'frame' | undefined;
+    // Epochs refused for this view only (over budget, or no attitude): not
+    // failures, so they poison no store and are re-evaluated next view.
+    const refused = new Set<number>();
+    const pendingAttitude = site?.rotationFrame ? site.attitude : undefined;
+    if (pendingAttitude instanceof Promise) {
+      const known = this.attitudes.get(pendingAttitude);
+      if (known === undefined) {
+        attitude = null;
+        void pendingAttitude.then((a) => a, (e) => ({ unsupported: e instanceof Error ? e.message : String(e) })).then((a) => {
+          this.attitudes.set(pendingAttitude, a);
+          this.revision++;
+          this.onChange?.();
+        });
+      } else if (typeof known === 'object' && 'unsupported' in known) { attitude = null; unavailable = known.unsupported; unavailableKind = 'frame'; }
+      else attitude = known;
+    } else if (pendingAttitude) attitude = pendingAttitude;
+    const enq = (key: string, target: string, observer: string, ets: number[], rotationFrame?: string, scoped: AttitudeScope = false) => {
+      const over = this.enqueue(owner, view, key, target, observer, ets, window, this.selection(target, observer, scoped, rotationFrame), rotationFrame, refused);
+      if (over && !unavailable) { unavailable = over; unavailableKind = 'budget'; }
+    };
     const missingRel = grid.filter((t) => !rel.states.has(t) && !rel.hasFailed(t));
     enq(relKey, bodies.target, bodies.observer, missingRel);
-    if (sun) enq(sunKey, bodies.illuminator || 'SUN', bodies.target, grid.filter((t) => !sun.states.has(t) && !sun.hasFailed(t)));
+    if (sun && attitude !== null) enq(sunKey!, bodies.illuminator || 'SUN', bodies.target, grid.filter((t) => !sun.states.has(t) && !sun.hasFailed(t)), site?.rotationFrame ?? undefined, attitude);
+    if (unavailableKind === 'frame' && sun) for (const t of [...grid, ...ets]) if (!sun.states.has(t)) refused.add(t);
     if (quantity === 'range' && missingRel.length === 0 && !failed) this.queueRefinement(enq, bodies, rel, grid, step);
     this.pump();
+    // A refused epoch is settled for this view: absent, not still computing.
+    for (let i = 0; i < ets.length; i++) if (refused.has(ets[i])) pending[i] = false;
+    const sampleable = grid.filter((t) => !refused.has(t)).length;
 
     return {
       ets,
       values,
       pending,
       failed,
-      progress: grid.length ? done / grid.length : 1,
+      ...(unavailable ? { unavailable, unavailableKind } : {}),
+      progress: sampleable ? Math.min(1, done / sampleable) : 1,
       step,
       ...plotBounds(values, quantity === 'range-rate'),
     };
@@ -261,16 +341,51 @@ export class StreamedProfileSampler {
     this.onChange?.();
   }
 
-  private enqueue(owner: string, view: number, key: string, target: string, observer: string, ets: number[], chunks: { start: number; end: number }[]): void {
-    if (ets.length === 0) return;
+  /**
+   * The attitude kernels a vector's working sets hold: those its own frame
+   * closure needs (#361) together with the site frame's, or, with no
+   * dependencies known, the site frame's alone (position-only otherwise).
+   */
+  private selection(target: string, observer: string, scoped: AttitudeScope, rotationFrame?: string): AttitudeSelection {
+    const deps = this.depsFor(target, observer);
+    if (!deps || scoped === true) return scoped || deps || false;
+    if (!scoped) return deps;
+    // The site frame's rotation joins the closure as a frame the search reads.
+    return rotationFrame ? mergeDependencies([deps, { bodies: [], frames: [rotationFrame] }]) || scoped : scoped;
+  }
+
+  /**
+   * Queue `ets` by working-set chunk, each with exactly the scope it is
+   * budgeted for. A chunk whose own working set exceeds the budget (one kernel
+   * larger than it) is not furnished: its epochs go in `refused` for this view
+   * only, never into a store's failures, and the reason is returned.
+   */
+  private enqueue(owner: string, view: number, key: string, target: string, observer: string, ets: number[], window: { start: number; end: number }, selection: AttitudeSelection = false, rotationFrame?: string, refused?: Set<number>): string | undefined {
+    if (ets.length === 0) return undefined;
+    // A stretch no split brings under budget stays one chunk, refused below
+    // alone; the rest of the view is still sampled.
+    const chunks = this.plan.chunks(window, selection, undefined, 0, false);
+    let over: string | undefined;
     for (const [index, chunk] of chunks.entries()) {
       const inChunk = ets.filter((t) => t >= chunk.start &&
         (index === chunks.length - 1 ? t <= chunk.end : t < chunk.end));
-      const scope = this.plan.scope(chunk);
+      if (!inChunk.length) continue;
+      let scope: StreamedScope;
+      try {
+        // Exactly the working set the chunk was planned for: one that cannot
+        // fit (unknown sizes, or one kernel larger than the budget) is refused.
+        scope = this.plan.boundedScope(chunk, selection);
+      } catch (err) {
+        if (!(err instanceof AnalysisBudgetError)) throw err;
+        for (const t of inChunk) refused?.add(t);
+        over ??= err.message;
+        continue;
+      }
       for (let i = 0; i < inChunk.length; i += BATCH) {
-        this.queue.push({ owner, key, target, observer, ets: inChunk.slice(i, i + BATCH), view, scope });
+        this.queue.push({ owner, key, target, observer, ets: inChunk.slice(i, i + BATCH), view, scope, ...(rotationFrame ? { rotationFrame } : {}) });
       }
     }
+    return over;
   }
 
   /** Brackets around local extrema of distance among the samples, refined on a sub-grid. */
@@ -314,8 +429,11 @@ export class StreamedProfileSampler {
         const cancel = new AbortController();
         this.active = { job, cancel };
         let states: Float64Array;
+        const width = job.rotationFrame ? 9 : 6;
         try {
-          states = await this.worker.runScoped(job.scope, cancel.signal, s => s.states(job.target, job.observer, job.ets));
+          states = await this.worker.runScoped(job.scope, cancel.signal, s => job.rotationFrame
+            ? s.rotations('J2000', job.rotationFrame, job.ets)
+            : s.states(job.target, job.observer, job.ets));
         } catch (err) {
           if (this.disposed) return;
           if (cancel.signal.aborted || !this.views.has(job.owner)) continue;
@@ -336,7 +454,7 @@ export class StreamedProfileSampler {
         if (this.disposed || cancel.signal.aborted || !this.views.has(job.owner)) continue;
         const store = this.store(job.key);
         job.ets.forEach((t, i) => {
-          const v = states.subarray(i * 6, i * 6 + 6);
+          const v = states.subarray(i * width, i * width + width);
           store.set(t, Number.isFinite(v[0]) ? Float64Array.from(v) : null);
         });
         while (store.states.size > MAX_PAIR_SAMPLES) {
@@ -377,6 +495,9 @@ function valueOf(quantity: ProfileQuantityId, r: Vec6, sunWrtTarget: Vec6 | null
       const cos = (s[0] * -r[0] + s[1] * -r[1] + s[2] * -r[2]) / (ms * dist);
       return Math.acos(Math.max(-1, Math.min(1, cos))) * (180 / Math.PI);
     }
+    case 'site-elevation':
+      // Composed by the profile's StreamedSiteProfile, never from the pair alone.
+      return null;
   }
 }
 

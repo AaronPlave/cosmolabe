@@ -148,6 +148,7 @@ apps/viewer/test-catalogs/data/earth-bluemarble-cube/
 apps/viewer/.naif-cache/
 apps/viewer/.naif-prepared/
 apps/viewer/.naif-publication/
+apps/viewer/.naif-sources/
 
 # The full Europa Clipper stack as an eager catalog, made to compare against (#410)
 apps/viewer/test-catalogs/europa-clipper-eager.json

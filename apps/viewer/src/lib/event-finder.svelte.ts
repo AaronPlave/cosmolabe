@@ -31,9 +31,6 @@ import {
   eventStart,
   focusForEvent,
   resolveEventQuery,
-  SpiceTrajectory,
-  CompositeTrajectory,
-  type Body,
   MissionStateTrajectory,
   type ConfiguredEventQuery,
   type EtInterval,
@@ -43,10 +40,13 @@ import {
   type EventSearchFault,
   type EventMetric,
   type GeometryEvent,
-  type AngleMeasurement,
   type GeometryFinderProvider,
   type AberrationCorrection,
   type CoverageAssessment,
+  universeSiteAnalysis,
+  sampledSiteAnalysis,
+  groundTrackUnsupported, type SiteAnalysisHost, siteSurveyBudgetFault, parseSurfaceSite,
+  type Universe,
   type EventGeometryDependencies,
 } from '@cosmolabe/core';
 import type { HeritageSpice } from '@cosmolabe/frames';
@@ -55,8 +55,15 @@ import { GeometrySearchCancelled, spiceAltitude, spiceAngle, spiceCoverageSource
 // Kept here for the viewer's coverage tests, which assess the playback pool.
 export { spiceCoverageSource };
 import { withCallProgress } from './event-search-progress';
-import { geometryScopeForWindow, getGeometryWorker, getSpice, getStreamedAnalysis, getUniverse } from './loader';
-import { chunkedProvider } from './streamed-analysis';
+import { siteAnalysisUnsupported } from './site-analysis-support';
+import { distanceKind, type DistanceFind, type DistanceFrom } from './event-families';
+import { geometryScopeForWindow, getGeometryWorker, getSpice, getStreamedAnalysis, getUniverse, searchScopeForWindow } from './loader';
+import type { SearchDependencies } from './search-frame-closure';
+import { searchDependenciesOf } from './search-kernels';
+import { searchSpiceName, spiceNameForBody, streamedSpiceName, withSpiceNames } from './search-participants';
+export { searchSpiceName, spiceNameForBody, streamedSpiceName, withSpiceNames };
+import { AnalysisBudgetError, chunkedProvider } from './streamed-analysis';
+import { siteAnalysisAttitude, siteFrameStructurallyFixed, streamedSiteSource } from './streamed-site-analysis';
 import {
   activeEventAtTime,
   buildQuery,
@@ -102,44 +109,49 @@ import { activityEvent } from './mission-activities';
 import { analysisResultGuards } from './trajectory-analysis-identity';
 import { frameBody, setPlaying } from './viewer-state.svelte';
 import { runTrajectoryEventQuery, trajectoryMetricAvailability } from './trajectory-analysis.svelte';
-import { eventQuerySignature } from './event-query-signature';
+import { eventQuerySignature, resolveViewerEventQuery } from './event-query-signature';
+import { cancelSitePick } from './site-picking.svelte';
 
 /** The kinds the panel offers. Registered once; the picker reads this. */
 const registry = builtinEventKinds();
 
 export const EVENT_KINDS: EventKind<never>[] = registry.list();
 
-/**
- * The name SPICE should be given for a catalog body.
- *
- * The finder's form, its results and the 3D highlight all speak catalog display
- * names, but a display name is not a SPICE name: the Psyche frames kernel maps
- * `PSYCHE` to the asteroid (2000016) while the catalog's "Psyche" is the
- * spacecraft (-255), so passing the name through silently measured the wrong
- * object. The catalog already says which SPICE object a body is — its `naifId`,
- * or the target of its SPICE trajectory — and only a body that says neither
- * falls back to its name.
- */
-export function spiceNameForBody(
-  body: { naifId?: number; trajectory?: unknown } | undefined,
-  name: string,
-): string {
-  if (body?.naifId != null) return String(body.naifId);
-  if (body?.trajectory instanceof SpiceTrajectory) return body.trajectory.spiceTarget;
-  return name;
+/** The body of the site a site search's form holds, if it holds a valid one. */
+function formSiteBody(form: EventQueryForm | null): string | undefined {
+  if (!form?.params.site) return undefined;
+  try {
+    const parsed = parseSurfaceSite(JSON.parse(form.params.site));
+    return parsed.ok ? parsed.site.point.bodyName : undefined;
+  } catch { return undefined; }
 }
 
-/** A streamed worker can only recover a catalog participant from its actual SPICE source. */
-export function streamedSpiceName(body: Body | undefined): string | null {
-  if (!body) return null;
-  const trajectory = body.trajectory;
-  if (trajectory instanceof SpiceTrajectory) return trajectory.spiceTarget;
-  if (trajectory instanceof CompositeTrajectory) {
-    const first = trajectory.arcs[0]?.trajectory;
-    if (first instanceof SpiceTrajectory && trajectory.arcs.every(({ trajectory }) =>
-      trajectory instanceof SpiceTrajectory && trajectory.spiceTarget === first.spiceTarget)) return first.spiceTarget;
-  }
-  return null;
+/** Whether the form's target is not a sphere, so its limb (from the mean radius) is approximate. */
+export function formTargetNonspherical(form: EventQueryForm | null): boolean {
+  const r = form?.bodies.target ? getUniverse()?.getBody(form.bodies.target)?.radii : undefined;
+  return !!r && (r[0] !== r[1] || r[1] !== r[2]);
+}
+
+/** Why the form's site has no ground-track distance (a triaxial or plate shape), or undefined. */
+export function formGroundTrackUnsupported(form: EventQueryForm | null): string | undefined {
+  if (!form?.params.site) return undefined;
+  try {
+    const parsed = parseSurfaceSite(JSON.parse(form.params.site));
+    return parsed.ok ? groundTrackUnsupported(parsed.site) : undefined;
+  } catch { return undefined; }
+}
+
+/** The attitude kernels a streamed site search's frame needs, from the form's site. */
+function formSite(form: EventQueryForm) {
+  try {
+    const parsed = parseSurfaceSite(JSON.parse(form.params.site ?? 'null'));
+    return parsed.ok ? parsed.site : null;
+  } catch { return null; }
+}
+
+/** A streamed site host whose frame check also accepts a TK chain to the body's frame. */
+function streamedHost(host: SiteAnalysisHost, plan: Parameters<typeof siteFrameStructurallyFixed>[0], universe: Universe): SiteAnalysisHost {
+  return { ...host, checkSiteFrame: async (site, window) => host.checkSiteFrame?.(site, window, await siteFrameStructurallyFixed(plan, universe, site)) };
 }
 
 /** Display name → SPICE name for the scene that is up. */
@@ -147,47 +159,9 @@ function sceneSpiceName(name: string): string {
   return spiceNameForBody(getUniverse()?.getBody(name), name);
 }
 
-/**
- * A provider that takes catalog display names and hands SPICE the bodies they
- * mean. Only body arguments are translated; frames and shapes pass untouched.
- */
-export function withSpiceNames(
-  provider: GeometryFinderProvider,
-  toSpice: (name: string) => string,
-): GeometryFinderProvider {
-  const range = provider.range;
-  const altitude = provider.altitude;
-  const angle = provider.angle;
-  return {
-    gfdist: (target, abcorr, observer, ...rest) =>
-      provider.gfdist(toSpice(target), abcorr, toSpice(observer), ...rest),
-    gfsep: (t1, s1, f1, t2, s2, f2, abcorr, observer, ...rest) =>
-      provider.gfsep(toSpice(t1), s1, f1, toSpice(t2), s2, f2, abcorr, toSpice(observer), ...rest),
-    ...(provider.gfpa
-      ? { gfpa: (target: string, illuminator: string, abcorr: string, observer: string, relate: string, refval: number,
-          adjust: number, step: number, cnfine: EtInterval[], onProgress?: (fraction: number) => void) =>
-          provider.gfpa!(toSpice(target), toSpice(illuminator), abcorr, toSpice(observer), relate, refval, adjust, step, cnfine, onProgress) }
-      : {}),
-    gfoclt: (occtyp, front, fshape, fframe, back, bshape, bframe, abcorr, observer, ...rest) =>
-      provider.gfoclt(occtyp, toSpice(front), fshape, fframe, toSpice(back), bshape, bframe, abcorr, toSpice(observer), ...rest),
-    gfposc: (target, frame, abcorr, observer, ...rest) =>
-      provider.gfposc(toSpice(target), frame, abcorr, toSpice(observer), ...rest),
-    ...(range
-      ? { range: (target: string, abcorr: string, observer: string, et: number) =>
-          range(toSpice(target), abcorr, toSpice(observer), et) }
-      : {}),
-    ...(altitude
-      ? { altitude: (target: string, abcorr: string, observer: string, et: number) =>
-          altitude(toSpice(target), abcorr, toSpice(observer), et) }
-      : {}),
-    ...(angle
-      ? { angle: (m: AngleMeasurement, et: number) => angle(
-          m.quantity === 'phase'
-            ? { ...m, target: toSpice(m.target), illuminator: toSpice(m.illuminator), observer: toSpice(m.observer) }
-            : { ...m, target: toSpice(m.target), secondary: toSpice(m.secondary), observer: toSpice(m.observer) },
-          et) }
-      : {}),
-  };
+/** Display name → the SPICE name a search over the scene that is up uses, for its calls and its kernel plan. */
+function currentSearchSpiceName(name: string): string {
+  return searchSpiceName(getUniverse()?.getBody(name), name, !!getStreamedAnalysis());
 }
 
 /**
@@ -277,12 +251,14 @@ function beginSearch(
   spice: HeritageSpice,
   window: EtInterval,
   dependencies: () => EventGeometryDependencies | null | undefined = () => null,
+  deps: SearchDependencies | null = null,
 ): RunningSearch {
   const streamed = getStreamedAnalysis();
   if (streamed) {
     // A streamed catalog (#440): never the playback pool. The search runs in
     // its own worker over working sets planned from the full manifest, chunk
-    // by chunk when one window's kernels would not fit in one.
+    // by chunk when one window's kernels would not fit in one -- each holding
+    // the attitude kernels its frame closure needs there (#361).
     let report: ((fraction: number) => void) | undefined;
     const run = chunkedProvider(
       streamed.plan,
@@ -292,6 +268,7 @@ function beginSearch(
       // The playback pool says nothing about these working sets, so each
       // chunk's coverage is assessed in its own worker, over its own kernels.
       { dependencies, formatEt: (et) => etToUtcString(et) },
+      deps,
     );
     return {
       get cancelled() { return run.cancelled; },
@@ -310,8 +287,10 @@ function beginSearch(
       // coverage misses it cannot contribute to the answer, and the geometry
       // worker holds its own copy of everything it is given. For a mission-length
       // catalog that is the difference between a second copy of the catalog and a
-      // second copy of the two files this search can actually reach.
-      scope: geometryScopeForWindow(window),
+      // second copy of the two files this search can actually reach. Its
+      // dependencies add the frame, clock and attitude kernels the search's
+      // SPK chains pass through (#361), and only those.
+      scope: geometryScopeForWindow(window, deps),
       onProgress: (progress) => {
         report?.(progress.fraction);
       },
@@ -370,6 +349,19 @@ export function currentSearchUnavailable(): EventSearchFault | null {
 }
 
 function searchUnavailable(form: EventQueryForm | null, kind: EventKind<never>, coverage: CoverageAssessment | null, abcorr = searchAbcorr(kind)): EventSearchFault | null {
+  if (kind.engine === 'site-analysis') {
+    if (!getUniverse()) return { code: 'unavailable', message: 'Load a catalog first.' };
+    const unsupported = siteAnalysisUnsupported([formSiteBody(form), form?.bodies.target]);
+    if (unsupported) return { code: 'unavailable', message: unsupported };
+    // A streamed catalog reads the site geometry from the mission's kernel
+    // manifest (#471): the window has to lie inside it.
+    const span = getStreamedAnalysis()?.plan.span;
+    if (span && form && (form.startEt < span.start || form.endEt > span.end)) {
+      return { code: 'unavailable', message: 'The search window extends beyond the mission\'s position kernels. Choose a window inside the mission.' };
+    }
+    // One pre-flight warning, before any evaluation: a step that fits the budget.
+    return form ? siteSurveyBudgetFault({ start: form.startEt, end: form.endEt }, form.step) ?? null : null;
+  }
   if (kind.engine === 'trajectory-analysis') {
     if (!getUniverse()) return { code:'unavailable',message:'Load a catalog with trajectory states first.' };
     const reason = trajectoryMetricAvailability(form?.bodies.center, form?.params.frame, form?.params.radiusKm)[form?.params.metric ?? ''];
@@ -467,6 +459,7 @@ function searchUnavailable(form: EventQueryForm | null, kind: EventKind<never>, 
  */
 export function searchAbcorr(kind: EventKind<never>): string {
   const configured = currentConfiguredQuery();
+  if (kind.fixedAbcorr) return kind.fixedAbcorr;
   const explicit = configured?.query.kind === kind.kind ? configured.query.abcorr : undefined;
   return explicit ?? analysis.reference.abcorr ?? kind.defaultAbcorr ?? 'NONE';
 }
@@ -736,7 +729,10 @@ function catalogWindow(): EtInterval {
  * on them, and the ones that will (an instrument, a frame) are a matter for
  * the kind's own `geometry`.
  */
-function geometryForBodies(kind: EventKind<never>, bodies: EventParticipants, abcorr = searchAbcorr(kind), query?: EventQuery) {
+function geometryForBodies(
+  kind: EventKind<never>, bodies: EventParticipants, abcorr = searchAbcorr(kind), query?: EventQuery,
+  toSpice: (name: string) => string = sceneSpiceName,
+) {
   const geometry = eventGeometry(
     query ?? { id: 'coverage', kind: kind.kind, bodies, abcorr, window: { start: 0, end: 1 } },
     kind,
@@ -746,11 +742,11 @@ function geometryForBodies(kind: EventKind<never>, bodies: EventParticipants, ab
     ...geometry,
     vectors: geometry.vectors.map((vector) => ({
       ...vector,
-      target: sceneSpiceName(vector.target),
-      observer: sceneSpiceName(vector.observer),
-      ...(vector.readAt ? { readAt: { ...vector.readAt, target: sceneSpiceName(vector.readAt.target), observer: sceneSpiceName(vector.readAt.observer) } } : {}),
+      target: toSpice(vector.target),
+      observer: toSpice(vector.observer),
+      ...(vector.readAt ? { readAt: { ...vector.readAt, target: toSpice(vector.readAt.target), observer: toSpice(vector.readAt.observer) } } : {}),
     })),
-    radii: geometry.radii?.map(sceneSpiceName),
+    radii: geometry.radii?.map(toSpice),
   };
 }
 
@@ -759,7 +755,8 @@ function streamedGeometry(query: EventQuery): EventGeometryDependencies | null {
   const kind = registry.get(query.kind);
   const geometry = kind ? eventGeometry(query, kind) : null;
   if (!geometry) return null;
-  const name = (body: string) => streamedSpiceName(getUniverse()?.getBody(body)) ?? body;
+  // The resolver the search's calls and its kernel plan use (#361).
+  const name = (body: string) => searchSpiceName(getUniverse()?.getBody(body), body, true);
   return {
     ...geometry,
     vectors: geometry.vectors.map((vector) => ({
@@ -770,6 +767,56 @@ function streamedGeometry(query: EventQuery): EventGeometryDependencies | null {
     })),
     radii: geometry.radii?.map(name),
   };
+}
+
+/**
+ * What the configured search will read over `window`, for deciding its kernels
+ * (#361): the bodies of the resolved query's vectors, as NAIF ids, the frames
+ * it reads, and the light time its corrections reach across. Bodies are named
+ * by the same resolver the search's provider calls use. Null only when there
+ * is no scene; anything the planner cannot resolve -- a participant, the
+ * query, a kind without declared geometry -- is recorded as unresolved, which
+ * selects every attitude, frame and clock kernel in reach rather than a
+ * position-only set.
+ *
+ * This only selects kernels. Whether they answer is the search's own CSPICE
+ * evaluation in the worker, which holds everything the selection could need.
+ */
+function searchDependencies(item: NonNullable<ReturnType<typeof syncConfiguredQuery>>, window: EtInterval): SearchDependencies | null {
+  const spice = getSpice();
+  if (!spice) return null;
+  let deps: SearchDependencies;
+  try {
+    const query = resolveEventQuery(item, analysisContext());
+    const kind = registry.get(query.kind);
+    const geometry = kind
+      ? geometryForBodies(kind, query.bodies, query.abcorr ?? searchAbcorr(kind), query, currentSearchSpiceName)
+      : null;
+    deps = geometry ? searchDependenciesOf(geometry, spice, window) : { bodies: [], unresolved: ['the search declares no geometry'] };
+  } catch (err) {
+    deps = { bodies: [], unresolved: [`the search's participants (${err instanceof Error ? err.message : String(err)})`] };
+  }
+  const closure = getStreamedAnalysis()?.plan.closure(window, deps) ?? searchScopeForWindow(window, deps).closure;
+  if (closure?.incomplete.length) console.info('[Cosmolabe] Event search kernels chosen conservatively:', closure.incomplete.join('; '));
+  return deps;
+}
+
+/**
+ * A streamed search whose working sets cannot be split to fit the analysis
+ * budget, as a fault before anything is loaded; null when it fits or
+ * the scene is not streamed. The search plans its chunks again with its own
+ * step and refuses the same way if that pad changes the answer.
+ */
+function budgetFault(window: EtInterval, deps: SearchDependencies | null): EventSearchFault | null {
+  const streamed = getStreamedAnalysis();
+  if (!streamed) return null;
+  try {
+    streamed.plan.chunks(window, deps ?? false, undefined, streamed.plan.pad);
+    return null;
+  } catch (err) {
+    if (!(err instanceof AnalysisBudgetError)) throw err;
+    return { code: 'unavailable', message: err.message, window: { start: err.window.start, end: err.window.end }, cause: err };
+  }
 }
 
 function assessFor(kind: EventKind<never>, bodies: EventParticipants, abcorr = searchAbcorr(kind), query?: EventQuery, edgeMargin?: number): CoverageAssessment | null {
@@ -798,7 +845,10 @@ export function inspectEventQuery(query: EventQuery) {
   const abcorr = query.abcorr ?? kind.defaultAbcorr ?? 'NONE';
   const coverage = assessFor(kind, query.bodies, abcorr, query);
   const missing = kind.roles.find(role => role.required !== false && !query.bodies[role.role]);
-  const form = { ...formForKind(kind, query.window), bodies: query.bodies, startEt: query.window.start, endEt: query.window.end };
+  const base = formForKind(kind, query.window);
+  const site = (query.params as { site?: unknown } | undefined)?.site;
+  const form = { ...base, bodies: query.bodies, startEt: query.window.start, endEt: query.window.end,
+    params: site ? { ...base.params, site: JSON.stringify(site) } : base.params };
   const unavailable = missing ? { code: 'missing-body' as const, message: `Missing ${missing.role}`, role: missing.role }
     : searchUnavailable(form, kind, coverage, abcorr);
   return { coverage, unavailable, frames: geometryForBodies(kind, query.bodies, abcorr, query)?.frames ?? [] };
@@ -947,7 +997,11 @@ function syncConfiguredQuery(persist = false): ConfiguredEventQuery | undefined 
       concrete.trajectoryAnalysis=previous.query.trajectoryAnalysis;
   }
   if (kind.engine === 'trajectory-analysis') concrete.abcorr = 'NONE';
-  else if (previous?.query.abcorr !== undefined) concrete.abcorr = previous.query.abcorr;
+  // A fixed-correction kind (surface-site searches) never carries over a
+  // correction from the search it was switched from.
+  else if (kind.fixedAbcorr) concrete.abcorr = kind.fixedAbcorr;
+  // Nor does a fixed correction carry into the search switched to.
+  else if (previous?.query.abcorr !== undefined && !registry.get(previous.query.kind)?.fixedAbcorr) concrete.abcorr = previous.query.abcorr;
   if (previous?.query.label !== undefined) concrete.label = previous.query.label;
   const { id: _id, ...query } = concrete;
   const previousKind = previous && registry.get(previous.query.kind);
@@ -1029,6 +1083,7 @@ function removeQuery(id: string) {
   if (ef.previewQueryId === id) previewEvent(null);
   if (dropSelectionIn(id)) highlightBodies([]);
   const wasCurrent = ef.configuredId === id;
+  if (wasCurrent) cancelSitePick();
   if (wasCurrent) {
     active?.cancel();
     inFlight++;
@@ -1066,6 +1121,7 @@ export function moveEventQuery(id: string, delta: -1 | 1) { if (!ef.restoring) m
  */
 export function createNewSearch() {
   if (ef.restoring) return;
+  cancelSitePick();
   previewEvent(null);
   active?.cancel();
   inFlight++;
@@ -1091,7 +1147,7 @@ function configuredQueryForm(kind: EventKind<never>, item: ConfiguredEventQuery)
   const form = formForKind(kind, window, undefined, vs.bodies.map((b) => b.name));
   form.bodies = { ...(item.query.bodies ?? {}) };
   form.params = Object.fromEntries(
-    Object.entries(item.query.params ?? {}).map(([key, value]) => [key, Array.isArray(value) ? JSON.stringify(value) : String(value)]),
+    Object.entries(item.query.params ?? {}).map(([key, value]) => [key, value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value)]),
   );
   for (const [key, value] of Object.entries(defaultParams(kind))) {
     if (form.params[key] === undefined) form.params[key] = String(value);
@@ -1106,6 +1162,8 @@ function openQuery(id: string) {
   if (!kind) return;
 
   cancelSearch();
+  // A site pick waiting for the search being left must not set this one's site.
+  cancelSitePick();
   inFlight++;
   ef.kind = kind.kind;
   const form=configuredQueryForm(kind,item);
@@ -1132,6 +1190,7 @@ function openQuery(id: string) {
 export function setKind(kind: string) {
   if (ef.restoring) return;
   if (!registry.has(kind)) return;
+  cancelSitePick();
   ef.kind = kind;
   resetForm();
   // Search-step completeness belongs to the kind. In particular, carrying the
@@ -1143,6 +1202,31 @@ export function setKind(kind: string) {
   }
   clearResults();
 }
+
+/**
+ * Chooses a Distance-family mode (#471 review): the From and Find controls
+ * pick one of the four distance kinds. Compatible inputs (target, window, a
+ * surface site, the observer body) carry across; the kind's own parameters
+ * reset; results are cleared. An unsupported combination changes nothing.
+ */
+export function setDistanceMode(from: DistanceFrom, find: DistanceFind) {
+  if (ef.restoring || !ef.form) return;
+  const next = distanceKind(from, find);
+  if ('unavailable' in next) return;
+  if (ef.form.params.site) carried.site = ef.form.params.site;
+  if (ef.form.bodies.observer) carried.observer = ef.form.bodies.observer;
+  if (ef.kind !== next.kind) setKind(next.kind);
+  const form = ef.form as EventQueryForm | null;
+  if (!form) return;
+  // A site or observer set before switching to the other From comes back with it.
+  if (currentKind().params?.some(p => p.key === 'site') && !form.params.site && carried.site) form.params.site = carried.site;
+  if (currentKind().roles.some(r => r.role === 'observer') && !form.bodies.observer && carried.observer) form.bodies.observer = carried.observer;
+  for (const [key, value] of Object.entries(next.params)) form.params[key] = value;
+  syncConfiguredQuery();
+  syncCoverage();
+  clearResults();
+}
+const carried: { site?: string; observer?: string } = {};
 
 export function setRole(role: string, body: string) {
   if (ef.restoring) return;
@@ -1230,7 +1314,7 @@ export async function runSearch() {
   ensureCoverageCurrent();
   const spice = getSpice();
   const unavailable = currentSearchUnavailable();
-  const numerical = currentKind().engine === 'trajectory-analysis';
+  const numerical = currentKind().engine === 'trajectory-analysis' || currentKind().engine === 'site-analysis';
   if ((!spice && !numerical) || unavailable) {
     ef.events = [];
     ef.searched = false;
@@ -1246,6 +1330,21 @@ export async function runSearch() {
 
   const item = syncConfiguredQuery(true);
   if (!item || !item.enabled) return;
+  const searchWindow = { start: ef.form.startEt, end: ef.form.endEt };
+  const deps = numerical ? null : searchDependencies(item, searchWindow);
+  const tooLarge = numerical ? null : budgetFault(searchWindow, deps);
+  if (tooLarge) {
+    ef.events = [];
+    ef.searched = false;
+    ef.fault = tooLarge;
+    recordViewerLog('error', 'Event search', faultMessage(tooLarge), { showStatus: false });
+    recordEventSearchOutcome(item.id, ++inFlight, 'failed');
+    setEventResults(item.id, [], false);
+    dropSelectionIn(item.id);
+    syncEventResultsInScene();
+    emit('events', {});
+    return;
+  }
   previewEvent(null);
   // A search the user has replaced is work nobody wants done; stopping it also
   // frees the worker for the one they do want.
@@ -1254,18 +1353,38 @@ export async function runSearch() {
   // Set once the query is resolved below; a streamed search reads it before
   // its first chunk runs.
   let geometry: EventGeometryDependencies | null = null;
-  const running = numerical ? beginNumericalSearch()
-    : beginSearch(spice!, { start: ef.form.startEt, end: ef.form.endEt }, () => geometry);
+  const siteUniverse = currentKind().engine === 'site-analysis' ? getUniverse() : null;
+  const streamed = siteUniverse ? getStreamedAnalysis() : null;
+  // A streamed catalog (#471): site geometry from the manifest's own working
+  // sets in the analysis worker, never the playback slice.
+  const searchSite = ef.form ? formSite(ef.form) : null;
+  const streamedSite = streamed && siteUniverse
+    ? streamedSiteSource(streamed.plan, (scope) => streamed.search.search({ scope }), { start: ef.form.startEt, end: ef.form.endEt },
+      (name) => streamedSpiceName(siteUniverse.getBody(name)), searchSite ? siteAnalysisAttitude(streamed.plan, siteUniverse, searchSite) : false)
+    : null;
+  const base = numerical ? beginNumericalSearch()
+    : beginSearch(spice!, searchWindow, () => geometry, deps);
+  const running: RunningSearch = streamedSite ? {
+    provider: base.provider, signal: base.signal,
+    get cancelled() { return base.cancelled; },
+    cancel() { streamedSite.cancel(); base.cancel(); },
+    finish() { base.finish(); },
+  } : base;
   active = running;
   const search = new EventSearch({
     registry,
-    provider: withSpiceNames(running.provider, getStreamedAnalysis()
-      ? (name) => streamedSpiceName(getUniverse()?.getBody(name)) ?? name
-      : sceneSpiceName),
+    provider: withSpiceNames(running.provider, currentSearchSpiceName),
     trajectoryAnalysis: query => {
       const options = { signal: running.signal ?? { get aborted() { return running.cancelled; } }, onProgress: (fraction: number) => { if (active === running) ef.progress = { fraction }; } };
       return runTrajectoryEventQuery(query,options);
     },
+    // Surface-site kinds (#217) evaluate the Point Probe geometry on the
+    // scene itself: the same site, frames and availability as the inspector.
+    ...(siteUniverse ? { siteAnalysis: {
+      ...(streamedSite ? streamedHost(sampledSiteAnalysis(siteUniverse, streamedSite.source), streamed!.plan, siteUniverse) : universeSiteAnalysis(siteUniverse)),
+      signal: running.signal ?? { get aborted() { return running.cancelled; } },
+      onProgress: (fraction: number) => { if (active === running) { ef.progress = { fraction }; emit('events', {}); } },
+    } } : {}),
     onProgress: (fraction) => {
       if (active === running) { ef.progress = { fraction }; emit('events', {}); }
     },
@@ -1285,7 +1404,7 @@ export async function runSearch() {
   try {
     // Resolution applies the shared context defaults but preserves this item's
     // explicit bodies/window, then enters the unchanged EventQuery boundary.
-    const query = resolveEventQuery(item, analysisContext());
+    const query = resolveViewerEventQuery(item, analysisContext());
     if (getStreamedAnalysis()) geometry = streamedGeometry(query);
     const kernels = eventKernelRevision(query.kind);
     const contextFrame = analysis.reference.frame;
@@ -1294,23 +1413,29 @@ export async function runSearch() {
     const source = query.kind === 'closest-approach' && query.params?.extremum === 'maximum'
       ? assessFor(currentKind(), query.bodies, query.abcorr, query, 0) : null;
     const result = await search.run(query, source?.exact ? source.windows : undefined);
-    if (kernels !== eventKernelRevision(query.kind) || contextFrame !== analysis.reference.frame || eventQuerySignature(query) !== eventQuerySignature(resolveEventQuery(item, analysisContext()))) return;
+    if (kernels !== eventKernelRevision(query.kind) || contextFrame !== analysis.reference.frame || eventQuerySignature(query) !== eventQuerySignature(resolveViewerEventQuery(item, analysisContext()))) return;
     // A later search already answered, or this one was abandoned. Either way
     // there is nothing to show — and a cancelled search's provider error is
     // the cancellation, not a fault worth putting on screen.
     if (token !== inFlight || running.cancelled) return;
 
     if (result.ok) {
-      if (numerical) ef.sort = 'metric';
+      if (currentKind().engine === 'trajectory-analysis') ef.sort = 'metric';
       ef.events = result.events;
-      setEventResults(item.id, result.events);
+      // Unsearched stretches stay with the results (not in the transient
+      // hint), so the list still says it is incomplete after switching away.
+      setEventResults(item.id, result.events, true, result.faults);
       ef.fault = null;
-      ef.hint = result.hint ?? null;
+      // Only an empty result's explanation is shown; a kind's standing caveats are under its help,
+      // and unsearched stretches show as Incomplete.
+      ef.hint = result.events.length === 0 && !result.faults?.length ? result.hint ?? null : null;
     } else {
       ef.events = [];
       setEventResults(item.id, [], false);
-      ef.fault = result.fault;
-      recordViewerLog('error', 'Event search', faultMessage(result.fault), { showStatus: false });
+      // The analysis budget's refusal is not SPICE's: say it as it is.
+      const refused = result.fault.code === 'provider-error' && result.fault.cause instanceof AnalysisBudgetError;
+      ef.fault = refused ? { ...result.fault, code: 'unavailable' } : result.fault;
+      recordViewerLog('error', 'Event search', faultMessage(ef.fault), { showStatus: false });
       ef.hint = null;
     }
     ef.searched = result.ok;
@@ -1428,9 +1553,9 @@ export function captureSharedEvents(): EventLinkState | undefined {
   if (configured.length === 0 && !ef.form) return undefined;
   const context = analysisContext();
   const queries: SharedEventQuery[] = configured.map((item, i) => {
-    const query = resolveEventQuery(item, context);
+    const query = resolveViewerEventQuery(item, context);
     const kind = registry.get(query.kind)!;
-    return { query: { ...query, id: `shared-query-${i}`, step: query.step ?? kind.defaultStep, abcorr: query.abcorr ?? kind.defaultAbcorr ?? 'NONE' },
+    return { query: { ...query, id: `shared-query-${i}`, step: query.step ?? kind.defaultStep, abcorr: kind.fixedAbcorr ?? query.abcorr ?? kind.defaultAbcorr ?? 'NONE' },
       label: item.label, enabled: item.enabled, visible: item.visible, windowMode: item.windowMode ?? 'automatic',
       searched: item.enabled && (item.id === ef.configuredId ? ef.searched : Object.prototype.hasOwnProperty.call(analysis.eventResults, item.id)) };
   });
@@ -1438,7 +1563,7 @@ export function captureSharedEvents(): EventLinkState | undefined {
   if (ef.form) {
     const kind = currentKind();
     const query = buildQuery(kind, ef.form, queries[current]?.query.id ?? 'shared-draft');
-    query.abcorr = queries[current]?.query.abcorr ?? context.reference.abcorr ?? kind.defaultAbcorr ?? 'NONE';
+    query.abcorr = kind.fixedAbcorr ?? queries[current]?.query.abcorr ?? context.reference.abcorr ?? kind.defaultAbcorr ?? 'NONE';
     if (current >= 0) {
       if (queries[current].query.label !== undefined) query.label = queries[current].query.label;
       queries[current].query = query;
@@ -1461,6 +1586,7 @@ export function captureSharedEvents(): EventLinkState | undefined {
 export async function restoreSharedEvents(input: EventLinkState | undefined, signal?: AbortSignal): Promise<void> {
   const state = input ? validateEventLinkState(input) : undefined;
   if (signal?.aborted) return;
+  cancelSitePick();
   // Validate scene references before replacing any current searches.
   for (const entry of state?.queries ?? []) {
     for (const body of Object.values(entry.query.bodies)) {
@@ -1516,7 +1642,7 @@ export async function restoreSharedEvents(input: EventLinkState | undefined, sig
         ef.kind = kind.kind;
         ef.form = formForKind(kind, draft.query.window);
         ef.form.bodies = { ...draft.query.bodies };
-        ef.form.params = Object.fromEntries(Object.entries(draft.query.params ?? {}).map(([k, v]) => [k, Array.isArray(v) ? JSON.stringify(v) : String(v)]));
+        ef.form.params = Object.fromEntries(Object.entries(draft.query.params ?? {}).map(([k, v]) => [k, v !== null && typeof v === 'object' ? JSON.stringify(v) : String(v)]));
         ef.form.step = draft.query.step!;
         ef.windowPinned = draft.windowMode === 'explicit';
         ef.windowSource = ef.windowPinned ? 'custom' : 'suggested';
@@ -1546,6 +1672,7 @@ export async function restoreSharedEvents(input: EventLinkState | undefined, sig
  * the kind and the sort order are preferences rather than data, so they stay.
  */
 export function resetForScene() {
+  cancelSitePick();
   unsubscribeSceneMarkerClick?.();
   unsubscribeSceneMarkerClick = null;
   unsubscribeSceneMarkerHover?.();

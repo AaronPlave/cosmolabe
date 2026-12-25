@@ -80,6 +80,12 @@ export type EventParamSpec = {
   when?: { key: string; values: readonly string[] };
 } & (
   | { kind: 'activities'; default?: never; key: string; label: string; required?: boolean; help?: string }
+  /**
+   * A fixed surface site: a portable `SurfacePointEndpoint` (a pinned Point
+   * Probe point, a saved surface point or precise coordinates). Validated with
+   * `validateSurfaceSite`.
+   */
+  | { kind: 'surface-site'; default?: never; key: string; label: string; required?: boolean; help?: string }
   | {
       kind: 'text'; key: string; label: string; default?: string;
       required?: boolean; help?: string;
