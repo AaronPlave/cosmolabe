@@ -19,14 +19,14 @@
    */
   import {
     vs, togglePlay, setTimeRate,
-    stepForward, stepBackward, scrubTo, scrubToEt, zoomScrubberBy, cancelScrub, setTime,
+    stepForward, stepBackward, scrubTo, scrubToEt, jumpToEt, zoomScrubberBy, cancelScrub, setTime,
     resetScrubberZoom, setZoomDuration, etToUtcString,
     setScrubberWindow, panScrubberBy, getRenderer, previewObservationSelection,
     detachTimelineFollow, recenterOnPlayhead, openBodyInfo, selectObservationInterval, setPlaying, MIN_WINDOW_SECONDS,
   } from '../../lib/viewer-state.svelte';
   import { navigatorPosition, nearestAcrossTracks } from '../../lib/timeline-navigator';
   import {
-    timeline, timelineSurface, ghostEt, timelineFraction, clockLines, timelineTimestamp, windowForJump,
+    timeline, timelineSurface, ghostEt, timelineFraction, clockLines, timelineTimestamp,
     eventKey, eventHoverTargets, focusTrack, registerTimelineNavigator, registerRecordChooser, chooseTimelineRecord, profileRowHeight, selectTimelineInterval,
     type ProfileEventTick, type TimelineGestureOptions,
   } from '../../lib/timeline.svelte';
@@ -1184,11 +1184,7 @@
   // A click on an overview event is a jump: seek there, and when that time
   // is outside the detail window, move the window to it (Follow stays as it
   // is; nothing else starts moving the window).
-  function onOverviewJump(et: number) {
-    const w = windowForJump(et, vs.scrubMin, vs.scrubMax);
-    if (w) setScrubberWindow(w.start, w.end);
-    overviewSeek = scrubToEt(et);
-  }
+  function onOverviewJump(et: number) { overviewSeek = jumpToEt(et); }
   function onOverviewSeekCancel() { cancelScrub(overviewSeek); overviewSeek = undefined; }
   // Its wheel zooms and pans the same window as the ruler, by the same rule.
   function onOverviewZoom(factor: number, anchorEt: number) { if (zoomScrubberBy(factor, anchorEt)) detachTimelineFollow(); }

@@ -32,7 +32,7 @@
    * named ranges, the fit options and the overview toggle. Beside the track
    * when collapsed, in the axis caption when expanded.
    */
-  import { Check, ChevronDown } from 'lucide-svelte';
+  import { CalendarRange, Check, ChevronDown } from 'lucide-svelte';
   import * as Popover from '$lib/components/ui/popover';
   import { activeRange, availablePresets, rangeName } from '../lib/timeline-range';
 
@@ -63,6 +63,7 @@
     title={`${extent ? `${extent} · ` : ''}Set the time range (pinch or Ctrl/⌘+scroll over the timeline, or scroll over the time bar, to zoom)`}
     aria-label={`Time range: ${name}${extent ? `, ${extent}` : ''}`}
   >
+    <span class="range-icon" aria-hidden="true"><CalendarRange size={13} /></span>
     <span class="range-name">{name}</span>
     <ChevronDown size={10} />
   </Popover.Trigger>
@@ -143,8 +144,13 @@
     padding: 0 2px;
     border-width: 0;
   }
+  .range-icon { display: none; }
+  /* On a phone the collapsed scrubber needs the room: beside it the range
+     is an icon (its name is in the title, the label and the menu). */
   @media (max-width: 480px) {
-    :global(.range-btn.inline) { width: 8ch; }
+    :global(.range-btn.inline) { width: auto; gap: 1px; }
+    :global(.range-btn.inline) .range-name { display: none; }
+    :global(.range-btn.inline) .range-icon { display: inline-flex; }
   }
   .range-name {
     color: var(--color-text-secondary);

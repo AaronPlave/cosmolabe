@@ -70,6 +70,26 @@ describe('toPixels', () => {
     expect(merged[0]!.state).toBe('gap');
     expect(px.length).toBeLessThan(bands.length);
   });
+
+  it('folds a lone sub-pixel loaded span into the not-loaded files around it, but keeps a lone failure', () => {
+    // 30 days over 900 px: about 48 min a pixel; a 4 s loaded span is no tick.
+    const day = 86400, w = 30 * day;
+    const bands = channelBands(inv([
+      { start: 0, end: 10 * day, state: 'not-loaded' },
+      { start: 10 * day, end: 10 * day + 4, state: 'usable' },
+      { start: 10 * day + 4, end: w, state: 'not-loaded' },
+    ]), 0, w);
+    const px = toPixels(bands, 0, w, 900);
+    expect(px.some(b => b.state === 'usable')).toBe(false);
+    expect(px.every(b => b.end - b.start >= w / 900)).toBe(true);
+    // A 4 s failure inside loaded data still shows.
+    const failed = toPixels(channelBands(inv([
+      { start: 0, end: 10 * day, state: 'usable' },
+      { start: 10 * day, end: 10 * day + 4, state: 'failed' },
+      { start: 10 * day + 4, end: w, state: 'usable' },
+    ]), 0, w), 0, w, 900);
+    expect(failed.some(b => b.state === 'problem')).toBe(true);
+  });
 });
 
 describe('readouts', () => {

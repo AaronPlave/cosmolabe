@@ -1204,6 +1204,27 @@ export function scrubToEt(newEt: number) {
   return clock.requestedEt;
 }
 
+/**
+ * A deliberate jump to `et` (an overview event, #344): when `et` is outside
+ * the detail window, the window moves to it, same span, centred; then the
+ * clock seeks there. Follow is left exactly as it was (Aaron's choice on
+ * Dec 24): only this jump moves the window, and playback or scrubbing
+ * afterwards does not start following. Returns the requested time.
+ */
+export function jumpToEt(newEt: number) {
+  const et = Math.max(vs.scrubBaseMin, Math.min(vs.scrubBaseMax, newEt));
+  if (vs.scrubMax > vs.scrubMin && (et < vs.scrubMin || et > vs.scrubMax)) {
+    const half = (vs.scrubMax - vs.scrubMin) / 2;
+    const follow = vs.followPlayhead;
+    setScrubberWindow(et - half, et + half);
+    vs.followPlayhead = follow;
+  }
+  if (!_renderer) return undefined;
+  const clock = _renderer.timeController;
+  clock.setTime(et);
+  return clock.requestedEt;
+}
+
 export function cancelScrub(requestedEt: number | undefined) {
   const clock = _renderer?.timeController;
   if (clock?.holding && clock.requestedEt === requestedEt) clock.setTime(clock.et);

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { vs, detachTimelineFollow, recenterOnPlayhead, resetScrubberZoom, setZoomDuration } from '../viewer-state.svelte';
+import { vs, detachTimelineFollow, recenterOnPlayhead, resetScrubberZoom, setZoomDuration, jumpToEt } from '../viewer-state.svelte';
 import { panTimelineByPixels } from '../timeline.svelte';
 
 /** Follow playhead (#344): on until a deliberate manual pan or zoom. */
@@ -35,5 +35,21 @@ describe('timeline follow', () => {
     resetScrubberZoom();
     expect(vs.followPlayhead).toBe(true);
     expect([vs.scrubMin, vs.scrubMax]).toEqual([0, 10_000]);
+  });
+
+  it('a jump to a far-off overview event moves the window and leaves Follow off', () => {
+    detachTimelineFollow();
+    jumpToEt(8000);
+    expect([vs.scrubMin, vs.scrubMax]).toEqual([7500, 8500]);
+    expect(vs.followPlayhead).toBe(false);
+    // Already in view: the window stays where it is.
+    jumpToEt(7600);
+    expect([vs.scrubMin, vs.scrubMax]).toEqual([7500, 8500]);
+    expect(vs.followPlayhead).toBe(false);
+  });
+
+  it('a jump with Follow on leaves it on', () => {
+    jumpToEt(8000);
+    expect(vs.followPlayhead).toBe(true);
   });
 });

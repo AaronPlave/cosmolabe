@@ -266,7 +266,28 @@ export function toPixels(bands: readonly Band[], start: number, end: number, wid
       out.push({ ...b });
     }
   }
-  return out;
+  // A lone band narrower than a pixel between wider ones (a few seconds of
+  // loaded attitude inside a month of not-loaded files) is folded into a
+  // neighbour that matters at least as much, so it never draws as a 1 px
+  // tick. A narrow band that matters more (a failure, a load in progress)
+  // keeps its mark. Exact readouts read the inventory, not these bands.
+  const folded: Band[] = [];
+  for (let i = 0; i < out.length; i++) {
+    const b = out[i]!;
+    const narrow = b.end - b.start < px && !b.merged;
+    const prev = folded[folded.length - 1];
+    const next = out[i + 1];
+    if (narrow && prev && PRIORITY[prev.state] >= PRIORITY[b.state] && prev.end >= b.start - px) {
+      folded[folded.length - 1] = { ...prev, end: b.end, merged: true };
+      continue;
+    }
+    if (narrow && next && PRIORITY[next.state] >= PRIORITY[b.state] && next.start <= b.end + px) {
+      out[i + 1] = { ...next, start: b.start, merged: true };
+      continue;
+    }
+    folded.push(b);
+  }
+  return folded;
 }
 
 /**
