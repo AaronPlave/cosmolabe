@@ -61,6 +61,23 @@ describe('OrbitalInfoPlugin on a surface-fixed trajectory', () => {
     expect(result?.rows.find(r => r.label === 'Apoapsis')?.value).toBe('6.4K km');
     expect(Number(result?.rows.find(r => r.label === 'Eccentricity')?.value)).toBeGreaterThan(0.99);
   });
+
+  it('shows no elements from a velocity estimated on one side of a coverage edge', () => {
+    // Positions only (no stated velocity), covered from 0 to 100 s: at the edge
+    // the inertial velocity could only be a one-sided estimate.
+    const universe = new Universe();
+    universe.addBody(new Body({ name: 'Earth', trajectory: new FixedPointTrajectory([0, 0, 0]), radii: [6378, 6378, 6378],
+      rotation: new UniformRotation(86164, 0, 0, 0, Math.PI / 2, 'EquatorJ2000') }));
+    const covered = (et: number) => et >= 0 && et <= 100;
+    universe.addBody(new Body({ name: 'Lander', parentName: 'Earth', trajectoryFrame: 'BODY_FIXED', trajectory: {
+      stateAt: (et: number) => ({ position: covered(et) ? [6378, 0, 0] : [NaN, NaN, NaN], velocity: [NaN, NaN, NaN] }),
+      availabilityAt: (et: number) => ({ available: covered(et), coverage: [{ start: 0, end: 100 }] }),
+    } }));
+    const section = new OrbitalInfoPlugin().ui.infoSections![0];
+    const render = (et: number) => section.render(universe.getBody('Lander')!, et, { universe } as unknown as RendererContext) as { rows: InfoRow[] } | null;
+    expect(render(50)?.rows.find(r => r.label === 'Eccentricity')).toBeDefined();
+    expect(render(100)).toBeNull();
+  });
 });
 
 describe('conicElements', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { BodyMesh } from '@cosmolabe/three';
-import { ShapeClearance } from './surface-clearance';
+import { ShapeClearance, clearanceSurface, clearanceWithoutPosition } from './surface-clearance';
 
 const metadata = { bodyId: 'Bennu', frame: 'IAU_BENNU', source: { id: 'bennu_v20.bds', version: 'v20', kind: 'triangle-mesh' as const }, shape: { kind: 'mesh' as const }, coverage: 'complete-product' as const };
 /** A spherical "shape" of radius R: the outermost plate along any direction is at R. */
@@ -77,6 +77,35 @@ describe('ShapeClearance', () => {
     expect(requests).toHaveLength(1);
   });
 
+  it('asks once at a paused, non-axis-aligned position, for a hit and for a miss', async () => {
+    // acos(dot/(|a||b|)) of this vector with itself is about 1e-6°, not 0.
+    const p = [0.35, 0.15, 0.01] as const;
+    for (const answer of ['hit', 'miss'] as const) {
+      const { mesh, requests } = bennu({ resident: false, answer });
+      const shape = new ShapeClearance(() => {});
+      for (let t = 0; t <= 2000; t += 250) {
+        const r = shape.read(mesh, p, 'OSIRIS-REx', t);
+        if (t > 0) expect(r.status, `${answer} at ${t} ms`).toBe(answer === 'hit' ? 'current' : 'uncovered');
+        requests.at(-1)?.settle();
+        await Promise.resolve(); await Promise.resolve();
+      }
+      expect(requests, answer).toHaveLength(1);
+    }
+  });
+
+  it('still refreshes a subject that is really moving', async () => {
+    const { mesh, requests } = bennu({ resident: false });
+    const shape = new ShapeClearance(() => {});
+    for (let i = 0; i <= 8; i++) {
+      // About 0.01° per step: inside the hold angle, so held, and refreshed every 200 ms.
+      const a = i * 1.7e-4;
+      shape.read(mesh, [0.3 * Math.cos(a), 0.3 * Math.sin(a), 0.02], 'OSIRIS-REx', i * 250);
+      requests.at(-1)?.settle();
+      await Promise.resolve(); await Promise.resolve();
+    }
+    expect(requests.length).toBeGreaterThan(5);
+  });
+
   it('retries a failing query a bounded number of times, then stays unavailable with its reason', async () => {
     const { mesh, requests } = bennu({ resident: false, answer: 'error' });
     const shape = new ShapeClearance(() => {});
@@ -107,6 +136,22 @@ describe('ShapeClearance', () => {
     // The same mesh with its product replaced: no reuse either.
     first.revision.value = 7;
     expect(shape.read(first.mesh, [0.3, 0, 0], 'OSIRIS-REx', 30)).toMatchObject({ status: 'pending', valueKm: null });
+  });
+
+  it('keeps the surface kind and product while the position is missing, and reuses its answer on recovery', async () => {
+    const { mesh, requests } = bennu({ resident: false });
+    expect(clearanceSurface(mesh)).toBe('shape');
+    expect(clearanceSurface(undefined)).toBe('none');
+    expect(clearanceWithoutPosition(mesh)).toMatchObject({ surface: 'shape', convention: 'radial', status: 'unavailable', valueKm: null,
+      reason: 'No position now', sourceId: 'canonical-bennu', sourceVersion: 'v20' });
+    const onSettle = vi.fn();
+    const shape = new ShapeClearance(onSettle);
+    shape.read(mesh, [0.35, 0.15, 0.01], 'OSIRIS-REx', 0);
+    requests[0].settle();
+    await vi.waitFor(() => expect(onSettle).toHaveBeenCalled());
+    // A gap (no read), then the same position again: the held answer, no new query.
+    expect(shape.read(mesh, [0.35, 0.15, 0.01], 'OSIRIS-REx', 5000).status).toBe('current');
+    expect(requests).toHaveLength(1);
   });
 
   it('is unavailable without any physical query, never a mean-radius stand-in', () => {

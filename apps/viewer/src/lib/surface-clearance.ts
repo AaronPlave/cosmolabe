@@ -29,9 +29,17 @@ const REFRESH_MS = 200;
 const RETRY_DELAYS_MS = [500, 2000, 8000];
 const RECENT_ANSWERS = 8;
 
+/**
+ * Directions this close are the same direction: a paused subject re-read
+ * each frame, whose position can differ in the last bits. 1e-6° is about
+ * 4 µm at Bennu's surface, far below any motion worth a new query.
+ */
+const SAME_DEG = 1e-6;
+
+/** Angle between two directions, accurate near zero (atan2 of |a×b| and a·b, not acos). */
 const angleDeg = (a: Vec3, b: Vec3) => {
-  const dot = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (Math.hypot(...a) * Math.hypot(...b));
-  return Math.acos(Math.max(-1, Math.min(1, dot))) * 180 / Math.PI;
+  const cx = a[1] * b[2] - a[2] * b[1], cy = a[2] * b[0] - a[0] * b[2], cz = a[0] * b[1] - a[1] * b[0];
+  return Math.atan2(Math.hypot(cx, cy, cz), a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) * 180 / Math.PI;
 };
 
 let nextMeshId = 1;
@@ -99,11 +107,11 @@ export class ShapeClearance {
     const separation = near ? angleDeg(near.direction, position) : Infinity;
     const exhausted = this.failures >= RETRY_DELAYS_MS.length;
     // Ask when there is no answer here, or a moving subject's answer is old.
-    const wanted = !near || (separation > 0 && now - near.at >= REFRESH_MS);
+    const wanted = !near || (separation > SAME_DEG && now - near.at >= REFRESH_MS);
     if (wanted && !this.inflight && !exhausted && now >= this.retryAt) this.request(bm, position, now);
     const provenance = { sourceId: this.source?.id, sourceVersion: this.source?.version };
     if (near) {
-      const status = separation === 0 ? 'current' : 'held';
+      const status = separation <= SAME_DEG ? 'current' : 'held';
       if (near.surfaceKm == null) return { surface: 'shape', convention: 'radial', valueKm: null, status: 'uncovered', reason: 'No shape-model surface below', ...provenance };
       return { surface: 'shape', convention: 'radial', valueKm: r - near.surfaceKm, status, uncertaintyKm: near.deviationKm, ...provenance };
     }
@@ -149,7 +157,7 @@ export class ShapeClearance {
       if (controller.signal.aborted || key !== this.key) return;
       this.inflight = null;
       if (answer) {
-        this.answers = [...this.answers.filter(a => angleDeg(a.direction, direction) > 0), answer].slice(-RECENT_ANSWERS);
+        this.answers = [...this.answers.filter(a => angleDeg(a.direction, direction) > SAME_DEG), answer].slice(-RECENT_ANSWERS);
         this.failures = 0;
       } else {
         this.failures++;
@@ -169,6 +177,32 @@ export class ShapeClearance {
       }
     }).catch(() => settle(null));
   }
+}
+
+/**
+ * Which kind of surface `bm` offers for clearance, independent of whether
+ * the subject's position is known: a shape model, tiled terrain, or none.
+ */
+export function clearanceSurface(bm: Pick<BodyMesh, 'body' | 'hasTerrain'> | undefined): ClearanceFact['surface'] {
+  if (!bm) return 'none';
+  if (bm.body.geometryType === 'Dsk') return 'shape';
+  return bm.hasTerrain ? 'terrain' : 'none';
+}
+
+/**
+ * Clearance when the subject's position is missing: the surface kind, its
+ * convention and product stay, so the readout keeps its metric and says why
+ * there is no value.
+ */
+export function clearanceWithoutPosition(bm: BodyMesh | undefined, reason = 'No position now'): ClearanceReading {
+  const surface = clearanceSurface(bm);
+  if (!bm || surface === 'none') return { surface: 'none', valueKm: null, status: 'unavailable' };
+  if (surface === 'shape') {
+    const canonical = bm.dskCanonicalSource;
+    return { surface, convention: 'radial', valueKm: null, status: 'unavailable', reason, sourceId: canonical?.id, sourceVersion: canonical?.version };
+  }
+  return { surface, convention: bm.terrainDatum?.heightConvention === 'radial' ? 'radial' : 'datum-normal', valueKm: null, status: 'unavailable', reason,
+    sourceId: bm.terrainSourceId ?? undefined, sourceVersion: bm.terrainSourceRevision };
 }
 
 /** Clearance above tiled terrain through the shared bounded readout. */

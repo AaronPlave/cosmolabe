@@ -6,7 +6,7 @@
   import { CompositeTrajectory, type StateAvailability } from '@cosmolabe/core';
   import { formatKm } from '../lib/event-query';
   import { buildInspector, classificationLabel, inspectorMotionFacts, surfaceState, windowMotion, type InspectorContext, type Readout, type ReferenceChoice } from '../lib/body-inspector';
-  import { ShapeClearance, terrainClearance, type ClearanceReading } from '../lib/surface-clearance';
+  import { ShapeClearance, clearanceSurface, clearanceWithoutPosition, terrainClearance, type ClearanceReading } from '../lib/surface-clearance';
   import CollapsibleSection from './shell/CollapsibleSection.svelte';
   import { ChevronRight, CircleAlert, Loader2, TriangleAlert } from 'lucide-svelte';
   import { Navigation } from 'lucide-svelte';
@@ -290,11 +290,13 @@
     const f = motionFacts, r = getRenderer();
     const ref = f?.reference?.name;
     const mesh = ref ? r?.getBodyMesh(ref) : undefined;
-    if (!f?.bodyFixed || !mesh) return { surface: 'none', valueKm: null, status: 'unavailable' };
-    if (mesh.body.geometryType === 'Dsk') return shapeClearance.read(mesh, f.bodyFixed.position, f.name);
+    // The surface kind comes from the reference body, not from whether the
+    // subject's position is known: during a gap the metric stays, with why.
+    const surface = clearanceSurface(mesh);
+    if (!f?.bodyFixed || surface === 'none') return clearanceWithoutPosition(mesh, f?.positionAvailable === false ? 'No position now' : 'Position not resolved here');
+    if (surface === 'shape') return shapeClearance.read(mesh!, f.bodyFixed.position, f.name);
     // Keyed by the selected body: two bodies over the same parent never share a reading.
-    if (mesh.hasTerrain) return terrainClearance(parentTerrain, mesh, f.bodyFixed.position, f.name);
-    return { surface: 'none', valueKm: null, status: 'unavailable' };
+    return terrainClearance(parentTerrain, mesh!, f.bodyFixed.position, f.name);
   });
 
   // Operational state is a function of time, activities and motion only:

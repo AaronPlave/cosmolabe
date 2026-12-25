@@ -666,7 +666,7 @@ export function inspectorMotionFacts(u: Universe, name: string, et: number, opts
     // arc, coverage interval and product, for the object and its reference):
     // a seam between arcs or products is not motion.
     windowSamples = [et - 5, et, et + 5].map(t => {
-      if (!continuousState(u, [name, refName], et, t)) return null;
+      if (!continuousState(u, [name, refName], et, t, [bodyFixed!.frame])) return null;
       const p = u.stateIn(name, t, { frame: bodyFixed!.frame, center: refName }).position;
       return p ? { xKm: p[0], yKm: p[1], zKm: p[2] } : null;
     });

@@ -128,6 +128,45 @@ describe('relativeMotion', () => {
   });
 });
 
+describe('relativeMotion across seams in the placement chain', () => {
+  it('never differences across a seam in an ancestor trajectory', () => {
+    // A child fixed 10 km from its carrier; the carrier jumps from 7,000 km to
+    // 7,100 km at ET 0 between two arcs. Measured from a third, still body.
+    const u = new Universe();
+    u.addBody(new Body({ name: 'Earth', trajectory: new FixedPointTrajectory([0, 0, 0]) }));
+    u.addBody(new Body({ name: 'Ref', trajectory: new FixedPointTrajectory([0, 0, 0]) }));
+    u.addBody(new Body({ name: 'Carrier', parentName: 'Earth', trajectory: new CompositeTrajectory([
+      { trajectory: new FixedPointTrajectory([7000, 0, 0]), startTime: -100, endTime: 0 },
+      { trajectory: new FixedPointTrajectory([7100, 0, 0]), startTime: 0, endTime: 100 },
+    ]) }));
+    u.addBody(new Body({ name: 'Child', parentName: 'Carrier', trajectory: new FixedPointTrajectory([10, 0, 0]) }));
+    const m = relativeMotion(u, 'Child', 0.5, { frame: 'ECLIPJ2000', center: 'Ref' })!;
+    expect(m.position[0]).toBeCloseTo(7110, 6);
+    expect(m.velocitySource).toBe('one-sided');
+    expect(Math.hypot(...m.velocity!)).toBeLessThan(1e-9);
+  });
+
+  it('never differences across a change of product in a rotating frame the position depends on', () => {
+    // A lander fixed to the surface of a planet whose rotation model switches
+    // product (and phase) at ET 100: the seam is in the frame, not the lander.
+    class Switching extends UniformRotation {
+      override rotationAt(et: number) { return super.rotationAt(et + (et >= 100 ? 600 : 0)); }
+      availabilityAt(et: number): StateAvailability { return { available: true, sourceId: et >= 100 ? 'predicted.bpc' : 'reconstructed.bpc' }; }
+    }
+    const u = new Universe();
+    u.addBody(new Body({ name: 'Planet', trajectory: new FixedPointTrajectory([0, 0, 0]), radii: [R, R, R],
+      rotation: new Switching(PERIOD, 0, 0, 0, Math.PI / 2, 'EquatorJ2000') }));
+    u.addBody(new Body({ name: 'Ref', trajectory: new FixedPointTrajectory([0, 0, 0]) }));
+    u.addBody(new Body({ name: 'Lander', parentName: 'Planet', trajectoryFrame: 'BODY_FIXED', trajectory: {
+      stateAt: () => ({ position: [R, 0, 0], velocity: [NaN, NaN, NaN] }) } }));
+    const m = relativeMotion(u, 'Lander', 99.5, { frame: 'ECLIPJ2000', center: 'Ref' })!;
+    expect(m.velocitySource).toBe('one-sided');
+    expect(speed(m.velocity)).toBeCloseTo(OMEGA * R, 3);
+    // Away from the switch, a central difference.
+    expect(relativeMotion(u, 'Lander', 50, { frame: 'ECLIPJ2000', center: 'Ref' })!.velocitySource).toBe('central');
+  });
+});
+
 describe('continuousState', () => {
   it('requires the same product and coverage interval for every listed body, and skips non-bodies', () => {
     const u = new Universe();

@@ -200,6 +200,24 @@ describe('buildInspector', () => {
     expect(clearance({ surface: 'shape', valueKm: null, status: 'unavailable', reason: 'Shape model query failed' })).toMatchObject({ value: null, qualifier: 'Shape model query failed' });
   });
 
+  it('keeps shape clearance as the lead through a position gap and back', () => {
+    const tag = (over: Partial<InspectorFacts>) => facts({ name: 'OSIRIS-REx', surfaceAsset: null, surfaceState: undefined,
+      reference: { name: 'Bennu', classification: 'asteroid', meanRadiusKm: 0.245, equatorialRadiusKm: null, basis: 'inferred' },
+      conic: conic({ ecc: 0.5, periapsisKm: 0.01 }), relative: { rangeKm: 0.2236, speedKmS: 1e-4, velocitySource: 'state' }, ...over });
+    const before = buildInspector(tag({ clearance: { surface: 'shape', valueKm: 0.0021, status: 'current', convention: 'radial' } }));
+    expect(before.context).toBe('general');
+    // Position missing: same context, same metric, with the reason.
+    const gap = buildInspector(tag({ positionAvailable: false, conic: null,
+      clearance: { surface: 'shape', valueKm: null, status: 'unavailable', convention: 'radial', reason: 'No position now' } }), before.context);
+    expect(gap.context).toBe('general');
+    expect(gap.primary[0]).toMatchObject({ id: 'clearance', label: 'Shape clearance', value: null, qualifier: 'No position now' });
+    // Pending while the query runs, then the value again.
+    const pending = buildInspector(tag({ clearance: { surface: 'shape', valueKm: null, status: 'pending', convention: 'radial' } }), gap.context);
+    expect(pending.primary[0]).toMatchObject({ id: 'clearance', status: 'pending' });
+    const after = buildInspector(tag({ clearance: { surface: 'shape', valueKm: 0.0022, status: 'current', convention: 'radial' } }), pending.context);
+    expect(after.primary[0]).toMatchObject({ id: 'clearance', value: '2.2 m' });
+  });
+
   it('names each clearance convention: radial for a shape model, the datum normal for tiled terrain', () => {
     const help = (c: InspectorFacts['clearance']) => buildInspector(facts({ clearance: c })).primary[0].help;
     expect(help({ surface: 'shape', valueKm: 0.004, status: 'current', convention: 'radial' })).toMatch(/shape model, measured radially/);

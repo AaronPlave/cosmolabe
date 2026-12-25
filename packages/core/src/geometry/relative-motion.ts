@@ -65,36 +65,66 @@ export function relativeMotion(
 
   // Differences only between samples that continue this one: same arc,
   // same coverage interval, same supplying product, for the body and its centre.
-  const motion = differentiate((t) => (t === et ? position : continuousState(universe, [bodyName, opts.center], et, t) ? at(t) : null), et, h);
+  const motion = differentiate((t) => (t === et ? position : continuousState(universe, [bodyName, opts.center], et, t, [opts.frame]) ? at(t) : null), et, h);
   if (!motion) return { ...base, velocity: null, velocitySource: null };
   return { ...base, velocity: motion.velocity, velocitySource: motion.oneSided ? 'one-sided' : 'central' };
 }
 
-type ContinuityUniverse = Pick<Universe, 'getBody' | 'stateAvailability'>;
+type ContinuityUniverse = Pick<Universe, 'getBody' | 'stateAvailability' | 'frameOf' | 'frames'>;
+type Availability = ReturnType<Universe['stateAvailability']>['position'];
+
+/** Both epochs evaluable, from one supplying product, inside one stated coverage interval. */
+function sameProduct(a: Availability | undefined, b: Availability | undefined, lo: number, hi: number): boolean {
+  if (!a || !b) return a === b;
+  if (!a.available || !b.available) return false;
+  if (a.sourceId !== b.sourceId || a.classification !== b.classification || a.authority !== b.authority
+    || a.provenance?.id !== b.provenance?.id || a.provenance?.version !== b.provenance?.version || a.fallbackFrame !== b.fallbackFrame) return false;
+  const coverage = a.coverage ?? b.coverage;
+  return !coverage?.length || coverage.some(c => c.start <= lo && hi <= c.end);
+}
 
 /**
  * Whether the states of `bodies` at `t` continue those at `et` without a
  * break, so that a difference between the two measures motion and not a
- * seam: for each body that exists, both epochs are available, in the same
- * arc of a composite trajectory, under the same active parent, inside one
- * stated coverage interval, and from the same supplying product (source id,
- * classification and authority, so a reconstructed-to-predicted transition
- * is a break). Names that are not bodies (a frame origin) are skipped.
+ * seam. Every body in each one's placement chain (its active parent, that
+ * body's parent, and so on, as `Universe.stateIn` places it) is checked:
+ * both epochs available, in the same arc of a composite trajectory, under
+ * the same active parent and trajectory frame, inside one stated coverage
+ * interval, and from the same supplying product (source id, classification,
+ * authority, provenance), so a reconstructed-to-predicted transition is a
+ * break. Rotating frames the evaluation depends on (each chain body's
+ * trajectory frame, and `frames`, such as the requested output frame) are
+ * checked the same way through the attitude of the chain body that owns
+ * them. Names that are not bodies (a frame origin) are skipped.
  */
-export function continuousState(universe: ContinuityUniverse, bodies: readonly string[], et: number, t: number): boolean {
+export function continuousState(universe: ContinuityUniverse, bodies: readonly string[], et: number, t: number, frames: readonly string[] = []): boolean {
   if (t === et) return true;
   const lo = Math.min(et, t), hi = Math.max(et, t);
-  for (const name of new Set(bodies)) {
-    const body = universe.getBody(name);
-    if (!body) continue;
+  const chain = new Set<string>();
+  for (const start of bodies) {
+    let name: string | undefined = start;
+    for (let depth = 0; name && !chain.has(name) && depth < 64; depth++) {
+      const body = universe.getBody(name);
+      if (!body) break;
+      chain.add(name);
+      name = body.activeParentAt(et);
+    }
+  }
+  const dependsOn = new Set(frames);
+  for (const name of chain) {
+    const body = universe.getBody(name)!;
     if (body.trajectory instanceof CompositeTrajectory && body.trajectory.arcAt(et) !== body.trajectory.arcAt(t)) return false;
     if (body.activeParentAt(et) !== body.activeParentAt(t)) return false;
-    const a = universe.stateAvailability(name, et).position, b = universe.stateAvailability(name, t).position;
-    if (!a.available || !b.available) return false;
-    if (a.sourceId !== b.sourceId || a.classification !== b.classification || a.authority !== b.authority
-      || a.provenance?.id !== b.provenance?.id || a.provenance?.version !== b.provenance?.version) return false;
-    const coverage = a.coverage ?? b.coverage;
-    if (coverage?.length && !coverage.some(c => c.start <= lo && hi <= c.end)) return false;
+    const frame = universe.frameOf(body, et);
+    if (!universe.frames.sameFrame(frame, universe.frameOf(body, t))) return false;
+    dependsOn.add(frame);
+    if (!sameProduct(universe.stateAvailability(name, et).position, universe.stateAvailability(name, t).position, lo, hi)) return false;
+  }
+  // A rotating frame owned by a body in the chain: its attitude must continue too.
+  for (const name of chain) {
+    const owned = universe.frames.bodyFixedFrameFor(name);
+    if (![...dependsOn].some(f => universe.frames.sameFrame(f, owned))) continue;
+    if (!sameProduct(universe.stateAvailability(name, et).attitude, universe.stateAvailability(name, t).attitude, lo, hi)) return false;
   }
   return true;
 }
