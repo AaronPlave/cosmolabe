@@ -61,6 +61,8 @@ export interface FrameDefinition {
   readonly spiceName?: string;
   /** True when `toICRF` does not depend on `et`; the registry caches it. */
   readonly isStatic?: boolean;
+  /** For a declared frame, the frame it is defined against: its rotation depends on that one. */
+  readonly base?: string;
   /** Rotation taking vectors in this frame to ICRF at `et` (row-major), or
    *  undefined when the frame cannot be resolved at that epoch. */
   toICRF(et: number, registry: FrameRegistry): RotationMatrix | undefined;
@@ -276,6 +278,7 @@ export class FrameRegistry {
       aliases: spec.aliases,
       kind: spec.kind ?? baseDef?.kind ?? 'inertial',
       isStatic: baseDef?.isStatic,
+      base,
       toICRF: (et, registry) => {
         const b = registry.toICRF(base, et);
         return b ? mat3Mul(b, offset) : undefined;

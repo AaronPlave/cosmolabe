@@ -78,6 +78,24 @@ describe('OrbitalInfoPlugin on a surface-fixed trajectory', () => {
     expect(render(50)?.rows.find(r => r.label === 'Eccentricity')).toBeDefined();
     expect(render(100)).toBeNull();
   });
+
+  it('shows no elements at a switch in the rotating frame the trajectory is stated in', () => {
+    // The planet's rotation switches product, and phase, at ET 100: the lander's
+    // own (zero) velocity is fine, but the frame-rotation rate there is not.
+    class Switching extends UniformRotation {
+      override rotationAt(et: number) { return super.rotationAt(et + (et >= 100 ? 3600 : 0)); }
+      availabilityAt(et: number) { return { available: true, sourceId: et >= 100 ? 'predicted.bpc' : 'reconstructed.bpc' }; }
+    }
+    const universe = new Universe();
+    universe.addBody(new Body({ name: 'Earth', trajectory: new FixedPointTrajectory([0, 0, 0]), radii: [6378, 6378, 6378],
+      rotation: new Switching(86164, 0, 0, 0, Math.PI / 2, 'EquatorJ2000') }));
+    universe.addBody(new Body({ name: 'Lander', parentName: 'Earth', trajectoryFrame: 'BODY_FIXED', trajectory: new FixedPointTrajectory([6378, 0, 0]) }));
+    const section = new OrbitalInfoPlugin().ui.infoSections![0];
+    const render = (et: number) => section.render(universe.getBody('Lander')!, et, { universe } as unknown as RendererContext) as { rows: InfoRow[] } | null;
+    expect(render(50)?.rows.find(r => r.label === 'Eccentricity')).toBeDefined();
+    expect(render(99.5)).toBeNull();
+    expect(render(100.5)).toBeNull();
+  });
 });
 
 describe('conicElements', () => {

@@ -2,13 +2,16 @@ import type { Vec3, RotationMatrix } from '../spice-injection.js';
 import type { Universe } from '../Universe.js';
 import { CompositeTrajectory } from '../trajectories/CompositeTrajectory.js';
 import { mat3Vec } from '../frames/mat3.js';
+import { bodyFixedFrameName, normalizeFrameKey } from '../frames/FrameRegistry.js';
+import type { Body } from '../Body.js';
 
 /**
  * How a velocity was obtained. `state` is the trajectory's own velocity,
  * rotated into the requested frame (with the frame-rotation term where that
- * frame turns relative to the trajectory's); `central` and `one-sided` are
- * differences of positions within one arc and one coverage interval, the
- * latter an estimate at the edge of coverage.
+ * frame turns relative to the trajectory's); `central` is a difference of
+ * positions within continuous data. `one-sided` is an estimate at a break:
+ * a one-sided difference of positions, or the trajectory's own velocity with
+ * the frame-rotation term taken from one side of a frame seam.
  */
 export type VelocitySource = 'state' | 'central' | 'one-sided';
 
@@ -27,7 +30,7 @@ export interface RelativeMotion {
   readonly center: string;
 }
 
-type MotionUniverse = Pick<Universe, 'stateIn' | 'getBody' | 'frameOf' | 'frames' | 'stateAvailability'>;
+type MotionUniverse = Pick<Universe, 'stateIn' | 'getBody' | 'getAllBodies' | 'frameOf' | 'frames' | 'stateAvailability'>;
 
 /**
  * Position and velocity of `bodyName` relative to `center`, in `frame`, from
@@ -61,7 +64,7 @@ export function relativeMotion(
   const base = { position, frame: opts.frame, center: opts.center };
 
   const stated = stateVelocity(universe, bodyName, et, opts.frame, opts.center, h);
-  if (stated) return { ...base, velocity: stated, velocitySource: 'state' };
+  if (stated) return { ...base, velocity: stated.velocity, velocitySource: stated.oneSided ? 'one-sided' : 'state' };
 
   // Differences only between samples that continue this one: same arc,
   // same coverage interval, same supplying product, for the body and its centre.
@@ -70,7 +73,7 @@ export function relativeMotion(
   return { ...base, velocity: motion.velocity, velocitySource: motion.oneSided ? 'one-sided' : 'central' };
 }
 
-type ContinuityUniverse = Pick<Universe, 'getBody' | 'stateAvailability' | 'frameOf' | 'frames'>;
+type ContinuityUniverse = Pick<Universe, 'getBody' | 'getAllBodies' | 'stateAvailability' | 'frameOf' | 'frames'>;
 type Availability = ReturnType<Universe['stateAvailability']>['position'];
 
 /** Both epochs evaluable, from one supplying product, inside one stated coverage interval. */
@@ -83,6 +86,40 @@ function sameProduct(a: Availability | undefined, b: Availability | undefined, l
   return !coverage?.length || coverage.some(c => c.start <= lo && hi <= c.end);
 }
 
+/** The body whose rotation model defines `frame` (its `IAU_` frame or its declared target), if any. */
+function frameOwner(universe: ContinuityUniverse, frame: string): Body | undefined {
+  const key = normalizeFrameKey(universe.frames.canonicalName(frame));
+  return universe.getAllBodies().find(b => b.rotation && (b.rotation.bodyFixedFrame
+    ? normalizeFrameKey(b.rotation.bodyFixedFrame) === key || bodyFixedFrameName(b.name) === key
+    : bodyFixedFrameName(b.name) === key));
+}
+
+/**
+ * Whether `frame`'s rotation at `t` continues the one at `et`, following its
+ * actual dependencies: a declared frame through the frame it is defined
+ * against, a body-fixed frame through its owner's attitude (same product and
+ * coverage interval) and that rotation's source frame. Both epochs must be
+ * evaluable. Static inertial frames always continue. A frame that only SPICE
+ * resolves (a CK or binary-PCK frame with no rotation model) shows no product
+ * identity here, so for it only evaluability at both epochs is checked.
+ */
+export function frameContinuous(universe: ContinuityUniverse, frame: string, et: number, t: number, seen = new Set<string>()): boolean {
+  if (t === et) return true;
+  const name = universe.frames.canonicalName(frame);
+  if (seen.has(name)) return true;
+  seen.add(name);
+  const def = universe.frames.get(name);
+  if (def?.isStatic) return true;
+  if (!universe.frames.toICRF(name, et) || !universe.frames.toICRF(name, t)) return false;
+  const lo = Math.min(et, t), hi = Math.max(et, t);
+  const owner = frameOwner(universe, name);
+  if (owner) {
+    if (!sameProduct(universe.stateAvailability(owner.name, et).attitude, universe.stateAvailability(owner.name, t).attitude, lo, hi)) return false;
+    if (owner.rotation && !frameContinuous(universe, owner.rotation.sourceFrame, et, t, seen)) return false;
+  }
+  return !def?.base || frameContinuous(universe, def.base, et, t, seen);
+}
+
 /**
  * Whether the states of `bodies` at `t` continue those at `et` without a
  * break, so that a difference between the two measures motion and not a
@@ -92,10 +129,10 @@ function sameProduct(a: Availability | undefined, b: Availability | undefined, l
  * the same active parent and trajectory frame, inside one stated coverage
  * interval, and from the same supplying product (source id, classification,
  * authority, provenance), so a reconstructed-to-predicted transition is a
- * break. Rotating frames the evaluation depends on (each chain body's
- * trajectory frame, and `frames`, such as the requested output frame) are
- * checked the same way through the attitude of the chain body that owns
- * them. Names that are not bodies (a frame origin) are skipped.
+ * break. Every frame the evaluation rotates through (each chain body's
+ * trajectory frame, and `frames`, such as the requested output frame) is
+ * checked with {@link frameContinuous}, transitively. Names that are not
+ * bodies (a frame origin) are skipped.
  */
 export function continuousState(universe: ContinuityUniverse, bodies: readonly string[], et: number, t: number, frames: readonly string[] = []): boolean {
   if (t === et) return true;
@@ -120,37 +157,44 @@ export function continuousState(universe: ContinuityUniverse, bodies: readonly s
     dependsOn.add(frame);
     if (!sameProduct(universe.stateAvailability(name, et).position, universe.stateAvailability(name, t).position, lo, hi)) return false;
   }
-  // A rotating frame owned by a body in the chain: its attitude must continue too.
-  for (const name of chain) {
-    const owned = universe.frames.bodyFixedFrameFor(name);
-    if (![...dependsOn].some(f => universe.frames.sameFrame(f, owned))) continue;
-    if (!sameProduct(universe.stateAvailability(name, et).attitude, universe.stateAvailability(name, t).attitude, lo, hi)) return false;
-  }
+  // Every frame the evaluation rotates through, followed to what it is
+  // defined from, must continue too.
+  const seen = new Set<string>();
+  for (const frame of dependsOn) if (!frameContinuous(universe, frame, et, t, seen)) return false;
   return true;
 }
 
 /**
  * The trajectory's own velocity relative to its active parent, in `frame`:
  * v' = R·v + Ṙ·p, with R the rotation from the trajectory's frame to `frame`
- * (Ṙ by a central difference of the frame rotation, which is smooth). Null
- * when the centre is not the active parent or the state has no finite velocity.
+ * (Ṙ by a central difference of the frame rotation, or one-sided where a
+ * neighbour does not continue the frames). Null when the centre is not the
+ * active parent, the state has no finite velocity, or Ṙ has no usable
+ * neighbour.
  */
-function stateVelocity(u: MotionUniverse, bodyName: string, et: number, frame: string, center: string, h: number): Vec3 | null {
+function stateVelocity(u: MotionUniverse, bodyName: string, et: number, frame: string, center: string, h: number): { velocity: Vec3; oneSided: boolean } | null {
   const body = u.getBody(bodyName);
   if (!body || body.activeParentAt(et) !== center) return null;
   let state;
   try { state = body.stateAt(et); } catch { return null; }
   if (!state || ![...state.position, ...state.velocity].every(Number.isFinite)) return null;
   const source = u.frameOf(body, et);
-  if (u.frames.sameFrame(source, frame)) return [state.velocity[0], state.velocity[1], state.velocity[2]];
+  // Same frame: the source's own velocity stands, even at a coverage edge.
+  if (u.frames.sameFrame(source, frame)) return { velocity: [state.velocity[0], state.velocity[1], state.velocity[2]], oneSided: false };
   const r = u.frames.rotation(source, frame, et);
-  const before = u.frames.rotation(source, frame, et - h), after = u.frames.rotation(source, frame, et + h);
-  if (!r || !before || !after) return null;
-  const dr = before.map((v, i) => (after[i] - v) / (2 * h)) as RotationMatrix;
+  if (!r) return null;
+  // Ṙ only from neighbours where both frames continue the rotation at `et`:
+  // a frame product or phase switch is a seam, not a rotation rate.
+  const continues = (t: number) => frameContinuous(u, source, et, t) && frameContinuous(u, frame, et, t);
+  const before = continues(et - h) ? u.frames.rotation(source, frame, et - h) : undefined;
+  const after = continues(et + h) ? u.frames.rotation(source, frame, et + h) : undefined;
+  const [lo, hi, span] = before && after ? [before, after, 2 * h] : after ? [r, after, h] : before ? [before, r, h] : [null, null, 0];
+  if (!lo || !hi) return null;
+  const dr = lo.map((v, i) => (hi[i] - v) / span) as RotationMatrix;
   const rv = mat3Vec(r, [state.velocity[0], state.velocity[1], state.velocity[2]]);
   const rp = mat3Vec(dr, [state.position[0], state.position[1], state.position[2]]);
   const v: Vec3 = [rv[0] + rp[0], rv[1] + rp[1], rv[2] + rp[2]];
-  return v.every(Number.isFinite) ? v : null;
+  return v.every(Number.isFinite) ? { velocity: v, oneSided: span === h } : null;
 }
 
 /**

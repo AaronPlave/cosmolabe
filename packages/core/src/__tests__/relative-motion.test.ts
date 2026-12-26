@@ -167,6 +167,50 @@ describe('relativeMotion across seams in the placement chain', () => {
   });
 });
 
+describe('relativeMotion across frame seams', () => {
+  /** A planet whose rotation model switches product (and phase) at ET 100, with a declared frame fixed to it. */
+  function switchingPlanet() {
+    class Switching extends UniformRotation {
+      override rotationAt(et: number) { return super.rotationAt(et + (et >= 100 ? 600 : 0)); }
+      availabilityAt(et: number): StateAvailability { return { available: true, sourceId: et >= 100 ? 'predicted.bpc' : 'reconstructed.bpc' }; }
+    }
+    const u = new Universe();
+    u.addBody(new Body({ name: 'Planet', trajectory: new FixedPointTrajectory([0, 0, 0]), radii: [R, R, R],
+      rotation: new Switching(PERIOD, 0, 0, 0, Math.PI / 2, 'EquatorJ2000') }));
+    u.addBody(new Body({ name: 'Ref', trajectory: new FixedPointTrajectory([0, 0, 0]) }));
+    u.frames.defineFixedFrame({ name: 'PLANET_SITE', base: 'IAU_PLANET', matrix: [1, 0, 0, 0, 1, 0, 0, 0, 1] });
+    return u;
+  }
+
+  it('takes the rotation rate from one side of a frame seam on the stated-velocity path', () => {
+    // A finite (zero) native velocity in the rotating frame, measured about its direct parent.
+    const u = switchingPlanet();
+    u.addBody(new Body({ name: 'Lander', parentName: 'Planet', trajectoryFrame: 'BODY_FIXED', trajectory: new FixedPointTrajectory([R, 0, 0]) }));
+    const at = (et: number) => relativeMotion(u, 'Lander', et, { frame: 'ECLIPJ2000', center: 'Planet' })!;
+    expect(at(50).velocitySource).toBe('state');
+    expect(speed(at(50).velocity)).toBeCloseTo(OMEGA * R, 6);
+    for (const et of [99.5, 100.5]) {
+      expect(at(et).velocitySource, `${et}`).toBe('one-sided');
+      expect(speed(at(et).velocity), `${et}`).toBeCloseTo(OMEGA * R, 3);
+    }
+  });
+
+  it('follows a declared frame to the rotating frame it is defined against', () => {
+    const u = switchingPlanet();
+    // Stated in the declared frame, about the parent (stated velocity) and about another body (differences).
+    u.addBody(new Body({ name: 'Site', parentName: 'Planet', trajectoryFrame: 'PLANET_SITE', trajectory: new FixedPointTrajectory([R, 0, 0]) }));
+    u.addBody(new Body({ name: 'Marker', parentName: 'Planet', trajectoryFrame: 'PLANET_SITE', trajectory: {
+      stateAt: () => ({ position: [R, 0, 0], velocity: [NaN, NaN, NaN] }) } }));
+    const site = relativeMotion(u, 'Site', 99.5, { frame: 'ECLIPJ2000', center: 'Planet' })!;
+    expect(site.velocitySource).toBe('one-sided');
+    expect(speed(site.velocity)).toBeCloseTo(OMEGA * R, 3);
+    const marker = relativeMotion(u, 'Marker', 99.5, { frame: 'ECLIPJ2000', center: 'Ref' })!;
+    expect(marker.velocitySource).toBe('one-sided');
+    expect(speed(marker.velocity)).toBeCloseTo(OMEGA * R, 3);
+    expect(relativeMotion(u, 'Marker', 50, { frame: 'ECLIPJ2000', center: 'Ref' })!.velocitySource).toBe('central');
+  });
+});
+
 describe('continuousState', () => {
   it('requires the same product and coverage interval for every listed body, and skips non-bodies', () => {
     const u = new Universe();
