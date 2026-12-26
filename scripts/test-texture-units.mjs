@@ -15,6 +15,9 @@
  *
  *   npm --prefix apps/viewer run dev -- --host 127.0.0.1 --port 5296
  *   node scripts/test-texture-units.mjs http://127.0.0.1:5296
+ *
+ * Every wait is bounded by time, not by a count of frames, so the audit also finishes under software WebGL (about a
+ * second a frame), where the clipmap fills over many minutes: CL_TEXTURE_AUDIT_WAIT_MS sets the bound (default 15 min).
  */
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
@@ -23,6 +26,8 @@ import { viewerBrowserOptions } from './lib/viewer-browser.mjs';
 import { galeCatalog, galeView, jezeroCatalog, placeJezeroCamera } from './lib/mars-ground-poses.mjs';
 
 const [base = 'http://127.0.0.1:5296'] = process.argv.slice(2);
+/** Longest any one wait (a load, streaming settling, shadows becoming ready) may take before the audit fails. */
+const WAIT_MS = Number(process.env.CL_TEXTURE_AUDIT_WAIT_MS) || 15 * 60_000;
 const browser = await chromium.launch(viewerBrowserOptions());
 
 async function open(catalog, view) {
@@ -36,8 +41,8 @@ async function open(catalog, view) {
   url.searchParams.set('catalog', catalog);
   url.searchParams.set('test', '1');
   if (view) url.searchParams.set('view', JSON.stringify(view));
-  await page.goto(url.href, { waitUntil: 'domcontentloaded' });
-  await page.waitForFunction(() => window.__cosmolabe?.assetsReady, null, { timeout: 180_000 });
+  await page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: WAIT_MS });
+  await page.waitForFunction(() => window.__cosmolabe?.assetsReady, null, { timeout: WAIT_MS });
   await page.evaluate(() => window.cosmo.setPlaying(false));
   return { page, errors };
 }
@@ -50,7 +55,7 @@ async function settle(page) {
     const s = m.cubeImageryStats, n = m.metrics.network;
     return b.surfaceTransitionState === 'streamed' && (s?.baseUncoveredBlocks ?? 0) === 0
       && !s?.inFlight && !s?.queued && !n.downloading && !n.parsing;
-  }, null, { timeout: 180_000, polling: 250 });
+  }, null, { timeout: WAIT_MS, polling: 250 });
 }
 
 /** Every linked program: active sampler elements (arrays count per element) and whether it is runnable. */
@@ -142,7 +147,7 @@ async function lowSun(page, deg) {
  */
 async function shadows(page) {
   const ready = async () => {
-    for (let i = 0; i < 60; i++) {
+    for (const start = Date.now(); Date.now() - start < WAIT_MS;) {
       const ok = await page.evaluate(() => {
         for (let k = 0; k < 4; k++) window.renderer.renderFrame();
         const s = window.renderer.terrainShadowSummary();
@@ -151,7 +156,7 @@ async function shadows(page) {
       if (ok) return settle(page); // the clipmap builds between frames, not within renderFrame
       await page.waitForTimeout(2000);
     }
-    throw new Error('terrain shadows never became ready');
+    throw new Error(`terrain shadows were not ready within ${WAIT_MS / 60_000} min (CL_TEXTURE_AUDIT_WAIT_MS)`);
   };
   const grey = async () => sharp(await page.screenshot()).greyscale().raw().toBuffer();
   await page.evaluate(() => window.renderer.setTerrainShadowMode('off'));
@@ -217,7 +222,7 @@ try {
     await page.waitForFunction(() => {
       window.renderer.renderFrame();
       return window.renderer.getBodyMesh('Earth')?.terrainManager?.group.visible;
-    }, null, { timeout: 120_000, polling: 250 });
+    }, null, { timeout: WAIT_MS, polling: 250 });
     const result = await audit(page);
     check('Earth GIBS', result, errors);
     const tile = result.programs.find(p => p.names.some(n => n.startsWith('layerMaps')));
