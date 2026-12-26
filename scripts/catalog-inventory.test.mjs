@@ -74,13 +74,12 @@ describe('USGS place names (#290)', () => {
 
   // Radii as each archive's own .prj states them, not the catalogs' globe radii.
   const spheres = { Europa: 1562.09, Ganymede: 2632.345, Callisto: 2409.3, Io: 1821.46, Titan: 2575, Enceladus: 252.1, Rhea: 764.3, Iapetus: 735.6, Tethys: 533, Mimas: 198.2,
-    Mercury: 2439.7, Venus: 6051.8, Ceres: 470, Pluto: 1195, Charon: 605, Triton: 1352.6, Miranda: 235.8, Ariel: 578.9, Umbriel: 584.7, Titania: 788.9, Oberon: 761.4 };
+    Mercury: 2439.7, Venus: 6051.8, Ceres: 470, Pluto: 1195, Charon: 605, Triton: 1352.6, Miranda: 235.8, Ariel: 578.9, Umbriel: 584.7, Titania: 788.9, Oberon: 761.4, Dione: 561.7 };
   it('declares each body as an east-positive, planetocentric sphere, with only known duplicates skipped', () => {
     expect(sources.map(s => s.body)).toEqual(['Mars', 'Moon', ...Object.keys(spheres)]);
     for (const source of sources.slice(2)) {
       expect(read(`places/${source.catalog}`).geographicCoordinates).toEqual({ latitude: 'planetocentric', longitudeDirection: 'east', longitudeDomain: '-180..180', referenceShape: { kind: 'sphere', radiusKm: spheres[source.body] } });
-      // Mercury's archive repeats eight features at positions under 0.2 degrees apart; the first record is kept.
-      expect(source.skipped).toEqual({ unnamed: 0, non_point_or_invalid_coordinate: 0, duplicate: source.body === 'Mercury' ? 8 : 0, longitude_domain_mismatch: 0 });
+      expect(source.skipped).toEqual({ unnamed: 0, non_point_or_invalid_coordinate: 0, duplicate: { Mercury: 8, Dione: 1 }[source.body] ?? 0, longitude_domain_mismatch: 0, ...(source.body === 'Dione' ? { omitted_by_decision: 4 } : {}) });
       expect(source.acceptance.length).toBeGreaterThanOrEqual(2);
     }
   });
@@ -91,19 +90,47 @@ describe('USGS place names (#290)', () => {
   // Mercury, Venus and Ceres are defined by Hun Kal (20 W), Ariadne (0) and Kait (0). The rest have no defining crater;
   // their large features are pinned to the maps the viewer draws.
   it.each([['Europa', 'Cilix', 182], ['Ganymede', 'Anat', 128], ['Callisto', 'Saga', 326], ['Io', 'Loki Patera', 309], ['Titan', 'Kraken Mare', 310], ['Enceladus', 'Salih', 5],
-    ['Rhea', 'Tore', 340], ['Iapetus', 'Almeric', 276], ['Tethys', 'Arete', 299], ['Mimas', 'Palomides', 162], ['Mercury', 'Hun Kal', 20], ['Venus', 'Ariadne', 0], ['Ceres', 'Kait', 0], ['Pluto', 'Elliot', 221], ['Charon', 'Dorothy', 319.4],
+    ['Rhea', 'Tore', 340], ['Dione', 'Palinurus', 63], ['Iapetus', 'Almeric', 276], ['Tethys', 'Arete', 299], ['Mimas', 'Palomides', 162], ['Mercury', 'Hun Kal', 20], ['Venus', 'Ariadne', 0], ['Ceres', 'Kait', 0], ['Pluto', 'Elliot', 221], ['Charon', 'Dorothy', 319.4],
     ['Triton', 'Ruach Planitia', 336], ['Miranda', 'Arden Corona', 286.3], ['Ariel', 'Kachina Chasmata', 114], ['Umbriel', 'Wunda', 86.4], ['Titania', 'Ursula', 314.8], ['Oberon', 'Hamlet', 315.6]])('%s: %s is on the right side of the meridian', (body, name, west) => {
     const [lon] = features(sources.find(s => s.body === body)).find(f => f.properties.name === name).geometry.coordinates;
     expect(Math.abs(((lon - east(west) + 540) % 360) - 180)).toBeLessThan(1);
   });
 
-  const saturn = ['titan', 'enceladus', 'rhea', 'iapetus', 'tethys', 'mimas'];
-  // Enceladus stays off by default: the label engine places names on DSK bodies in globe mesh axes, far from
-  // the feature (docs/planetary-nomenclature.md). Search, Fly and Jump are unaffected.
+  // USGS lists the MESSENGER Team network as current for Mercury. Position and diameter come from those records, never from file order.
+  it('ships the MESSENGER Team record of each feature Mercury\'s archive holds twice', () => {
+    const { keep } = JSON.parse(readFileSync('scripts/nomenclature-decisions/mercury.json', 'utf8'));
+    const shipped = features(sources.find(s => s.body === 'Mercury'));
+    const current = { 3923: [-39.0077, -38.5416, 258.017], 14585: [113.0217, 1.3695, 241.45], 14586: [100.4671, 6.2778, 176.233], 14587: [-13.8978, -39.8707, 23.5221],
+      3750: [-90.0502, -23.8317, 189.041], 3881: [-109.7832, -44.9182, 229.715], 3906: [-175.0282, -26.0983, 180.84599], 1548: [-37.2413, -54.7, 412] };
+    expect(Object.keys(keep).sort()).toEqual(Object.keys(current).map(id => `gazetteer:${id}`).sort());
+    for (const [id, [lon, lat, diameter]] of Object.entries(current)) {
+      const found = shipped.filter(f => f.id === `gazetteer:${id}`);
+      expect(found.map(f => [...f.geometry.coordinates, Number(f.properties.sourceFields.diameter)])).toEqual([[lon, lat, diameter]]);
+      expect(keep[`gazetteer:${id}`]).toMatchObject({ coordinates: [lon, lat], controlNetwork: 'MESSENGER Team' });
+    }
+    // Discovery Rupes' two records differ mainly in extent: the current one's page gives 58.10 S, the older one's 58.04 S.
+    expect(Number(shipped.find(f => f.id === 'gazetteer:1548').properties.sourceFields.min_lat)).toBeCloseTo(-58.1, 2);
+  });
+
+  it('leaves out only the two Dione features whose position USGS does not settle', () => {
+    const dione = features(sources.find(s => s.body === 'Dione'));
+    expect(dione).toHaveLength(93);
+    expect(dione.filter(f => ['gazetteer:14380', 'gazetteer:14378'].includes(f.id) || /Arpi|Eurotas/.test(f.properties.name))).toEqual([]);
+    expect(dione.filter(f => f.properties.name === 'Haemon')).toHaveLength(1);
+  });
+
+  it('records the measured map offset for Enceladus and Rhea only', () => {
+    const registered = sources.filter(s => read(`places/${s.catalog}`).geographicLayers.some(l => l.provenance.registration)).map(s => s.body);
+    expect(registered.sort()).toEqual(['Enceladus', 'Rhea']);
+    expect(read('places/enceladus.json').geographicLayers[0].provenance.registration).toMatchObject({ samples: 21, rmsKm: 2.5, maxKm: 6.5 });
+    expect(read('places/rhea.json').geographicLayers[0].provenance.registration).toMatchObject({ samples: 12, rmsKm: 17, maxKm: 31 });
+  });
+
+  const saturn = ['titan', 'enceladus', 'rhea', 'dione', 'iapetus', 'tethys', 'mimas'];
   it.each([
     ['europa-clipper.json', ['europa', 'ganymede', 'callisto', 'io'], ['Europa']],
-    ['cassini-mission.json', saturn, ['Titan']],
-    ['cassini-soi.json', saturn, ['Titan']],
+    ['cassini-mission.json', saturn, ['Titan', 'Enceladus']],
+    ['cassini-soi.json', saturn, ['Titan', 'Enceladus']],
   ])('%s takes exactly the names of its own moons', (file, bodies, shown) => {
     const catalog = read(file);
     const places = catalog.require.filter(path => path.startsWith('places/'));
@@ -140,10 +167,10 @@ describe('USGS place names (#290)', () => {
     expect(iss.require).toEqual(['places/earth-cities.json']);
     expect(iss.defaultGeographicNames).toBeUndefined();
     const data = readFileSync(`${root}/places/earth-cities.geojson`);
-    expect(createHash('sha256').update(data).digest('hex')).toBe('50bf538eb5ccc78d349cf3c682ba7feb2589f614fa379a48bf6fccd8081d07b6');
+    expect(createHash('sha256').update(data).digest('hex')).toBe('3a3e1f0d25234eda925c3be982bc974217994cf860ee22e5819423dd73ab4ea2');
     const cities = JSON.parse(data).features;
     expect([cities.length, new Set(cities.map(f => f.id)).size]).toEqual([243, 243]);
-    expect(cities.some(f => f.properties.placeKind === 'nomenclature')).toBe(false);
+    expect(cities.every(f => f.properties.placeKind === 'geography')).toBe(true);
     for (const [name, lon, lat] of [['Sydney', 151.2, -33.9], ['Rio de Janeiro', -43.2, -22.9], ['Tokyo', 139.7, 35.7], ['Suva', 178.4, -18.1]]) {
       const [x, y] = cities.find(f => f.properties.name === name).geometry.coordinates;
       expect(Math.hypot(x - lon, y - lat), name).toBeLessThan(0.2);

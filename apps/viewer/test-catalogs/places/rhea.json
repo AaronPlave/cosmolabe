@@ -24,7 +24,18 @@
         "sourceFile": "RHEA_nomenclature_center_pts.kmz",
         "sourceSha256": "0279f716da6d9fab3c62c197db022894829ae55fe75fb2b74cc45d9b2c5c9b0d",
         "converter": "cosmolabe:191:v2",
-        "geometrySemantics": "point-anchor-not-feature-boundary"
+        "geometrySemantics": "point-anchor-not-feature-boundary",
+        "registration": {
+          "controlNetwork": "Unknown, as USGS states it",
+          "comparedWith": "the drawn Weirich 2025 albedo map in IAU_RHEA",
+          "samples": 12,
+          "rmsKm": 17,
+          "maxKm": 31,
+          "meanEastKm": -8,
+          "meanNorthKm": 12,
+          "meanEastLongitudeDeg": -0.64,
+          "note": "12 crater rims. No correction is applied."
+        }
       }
     }
   ]

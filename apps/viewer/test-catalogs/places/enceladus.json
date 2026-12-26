@@ -24,7 +24,18 @@
         "sourceFile": "ENCELADUS_nomenclature_center_pts.kmz",
         "sourceSha256": "ab5edbbd7d898bc5960378df6b811f2ab164a953a734716d7cfa13d79fa9a2f9",
         "converter": "cosmolabe:191:v2",
-        "geometrySemantics": "point-anchor-not-feature-boundary"
+        "geometrySemantics": "point-anchor-not-feature-boundary",
+        "registration": {
+          "controlNetwork": "Unknown, as USGS states it",
+          "comparedWith": "the drawn Schenk mosaic in the SSD body-fixed frame",
+          "samples": 21,
+          "rmsKm": 2.5,
+          "maxKm": 6.5,
+          "meanEastKm": -0.9,
+          "meanNorthKm": 1.2,
+          "meanEastLongitudeDeg": -0.23,
+          "note": "21 craters, including Jansha at about 6.5 km. Without Jansha: 20 craters, 2.1 km RMS, 3.4 km at most, and these mean offsets. No correction is applied."
+        }
       }
     }
   ]

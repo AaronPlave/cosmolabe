@@ -567,7 +567,8 @@
         ],
         "diameter": "176.0"
       }
-    ]
+    ],
+    "decisions": "scripts/nomenclature-decisions/enceladus.json"
   },
   {
     "body": "Rhea",
@@ -638,7 +639,8 @@
         ],
         "diameter": "0.0"
       }
-    ]
+    ],
+    "decisions": "scripts/nomenclature-decisions/rhea.json"
   },
   {
     "body": "Iapetus",
@@ -891,7 +893,7 @@
       {
         "file": "mercury-001.geojson",
         "bytes": 482836,
-        "sha256": "b8ee95f98f3f97481592655fb685fbeb66728c57e757d62f1c1733a044cade2e"
+        "sha256": "fedeb6230d2217995410c684971ec0a4adfb518fbd251fa9402735059a22e662"
       }
     ],
     "acceptance": [
@@ -922,7 +924,8 @@
         ],
         "diameter": "31.0"
       }
-    ]
+    ],
+    "decisions": "scripts/nomenclature-decisions/mercury.json"
   },
   {
     "body": "Venus",
@@ -1631,6 +1634,79 @@
           -66.0
         ],
         "diameter": "114.0"
+      }
+    ]
+  },
+  {
+    "body": "Dione",
+    "source": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/DIONE_nomenclature_center_pts.kmz",
+    "sourceFile": "DIONE_nomenclature_center_pts.kmz",
+    "retrieved": "2026-12-24",
+    "sha256": "cb82869ba58764f47726ba09cb7bdf52013b629a174f26b08dce33386bf129b8",
+    "archiveBytes": 150361,
+    "members": [
+      {
+        "name": "DIONE_nomenclature_center_pts.kml",
+        "bytes": 114496,
+        "compression": 0
+      },
+      {
+        "name": "DIONE_nomenclature_center_pts.prj",
+        "bytes": 159,
+        "compression": 0
+      },
+      {
+        "name": "metadata_nomenclature_points_DIONE.xml",
+        "bytes": 35248,
+        "compression": 0
+      }
+    ],
+    "features": 93,
+    "chunks": 1,
+    "skipped": {
+      "unnamed": 0,
+      "non_point_or_invalid_coordinate": 0,
+      "duplicate": 1,
+      "longitude_domain_mismatch": 0,
+      "omitted_by_decision": 4
+    },
+    "catalog": "dione.json",
+    "geojsonBytes": 66899,
+    "files": [
+      {
+        "file": "dione-001.geojson",
+        "bytes": 66899,
+        "sha256": "b7b041401d3331f5bf1d4b161bdef6b609a9e14a1d2ccbf2fedce57e2e812ce3"
+      }
+    ],
+    "decisions": "scripts/nomenclature-decisions/dione.json",
+    "acceptance": [
+      {
+        "name": "Palinurus",
+        "id": "gazetteer:4555",
+        "coordinates": [
+          -63.0,
+          -3.3
+        ],
+        "diameter": "11.9"
+      },
+      {
+        "name": "Salius",
+        "id": "gazetteer:14810",
+        "coordinates": [
+          178.27,
+          65.09
+        ],
+        "diameter": "44.0"
+      },
+      {
+        "name": "Haemon",
+        "id": "gazetteer:14805",
+        "coordinates": [
+          83.69,
+          84.33
+        ],
+        "diameter": "65.220001"
       }
     ]
   }

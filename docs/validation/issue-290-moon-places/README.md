@@ -1,6 +1,6 @@
 # Moon place names: browser pass and crater measurements (#290)
 
-Chromium with software WebGL, 2026-12-24, dev server with hosted kernels. Frame rates here say nothing about real hardware. Results and limits are explained in [planetary-nomenclature.md](../../planetary-nomenclature.md#moons-of-jupiter-and-saturn-290).
+Chromium with software WebGL, 2026-12-24, labels and added bodies again on 2026-12-26, dev server with hosted kernels. Frame rates here say nothing about real hardware. Results and limits are explained in [planetary-nomenclature.md](../../planetary-nomenclature.md#moons-of-jupiter-and-saturn-290).
 
 | Check | Europa (Clipper) | Titan (Cassini full mission) | Enceladus (Cassini full mission) |
 |---|---|---|---|
@@ -8,9 +8,9 @@ Chromium with software WebGL, 2026-12-24, dev server with hosted kernels. Frame 
 | Copied coordinates | 25.2° S, 88.6° E | 68° N, 50° E | 41.5132° N, 157.9627° E |
 | Fly and Jump land on the source point | yes | yes | yes (within 3 m) |
 | Feature there on the base map | yes, ray center | yes, dark sea | yes, crater |
-| Labels global to close | global and close drawn, none at 940 km | drawn | **misplaced** |
-| Label anchor | reference shape | reference shape | reference shape |
-| Hidden behind the limb | yes | yes | not meaningful |
+| Labels global to close | drawn | drawn | drawn |
+| Label anchor | drawn surface | drawn surface | drawn surface |
+| Hidden behind the limb | yes | yes | yes |
 | Hidden source searchable; excluded source not | yes; yes | yes; yes | yes; yes |
 
 - **Load.** From navigation to a searchable index: 4.5 s for Clipper and 6.4–6.6 s for Cassini. The names' share, first request to last response, was 0.7 s and 1.0 s on a local server.
@@ -31,8 +31,23 @@ Fly and Jump landed on the source point for every body tried:
 | `voyagers` | Leviathan Patera (Triton), Arden Corona (Miranda), Yangoor (Ariel), Wunda (Umbriel), Ursula (Titania), Hamlet (Oberon) |
 | `iss` | Sydney, Cairo (labels on the drawn surface) |
 
-No page errors. Labels for Dorothy and Occator were hidden inside the globe. Many views were on the night side, so the feature itself was seen in the browser only on Mercury, Pluto, Charon and Ceres; the rest were compared with the map files. Cmd-K, limb hiding and label motion were not repeated here.
+No page errors. Many views were on the night side, so the feature itself was seen in the browser only on Mercury, Pluto, Charon and Ceres; the rest were compared with the map files.
 
+## Labels, 2026-12-26
+
+Each label's drawn position was rebuilt from the body's own rotation, separately from the label code, and compared with the source point and with the surface under the screen center.
+
+- **Position.** 0 km from the source direction on every body tried: Mercury, Venus, Ceres, Pluto, Charon, Triton, Miranda, Umbriel, Titania, Oberon, Europa, Callisto, Io, Titan, Enceladus, Rhea, Dione and Mimas. Ariel's labels were right too.
+- **Height.** Within 4 m of the drawn surface at global, regional and close range on Enceladus (Dunyazad, Hamah Sulci), Rhea, Dione, Mimas, Callisto, Io and Europa. Hamah Sulci had been 154 px off.
+- **Selection and picking.** The selected name is the one picked at its drawn position on Enceladus, Rhea, Dione, Mimas, Europa, Io, Callisto, Charon and Ceres.
+- **Limb and motion.** With the view turned 20°, 50°, 110° and 180° away, the selected name showed on the near side and never past the limb. Exceptions at 50°: Dione, Mercury and Umbriel, where the name was not drawn; Dione's was probably covered by the moon's own label, the other two were not explained. A steady sweep brought no name back after it disappeared. Ariel's near-side check ran at 45° only.
+- **Fallback.** Rhea's names carry "≈" until its shape model has loaded, then sit on it.
+- **Mission sites.** "MoonFall base (synthetic)" and "Wright Brothers Field" are found in Places as "Mission / user site" and Jump lands on them. Suva is listed as "Capital city".
+- **Bad data.** A Rhea file that is not JSON is reported as failed; the scene and Titan's names still load. A Rhea file whose only point has longitude 999 loads no names and breaks nothing, but no failure is shown.
+- **Not covered:** hardware rendering, label speed on a real GPU, and Enceladus labels against the finest streamed detail tiles, whose loading was not confirmed. Dione's points were not compared with the USGS pages.
+
+![Dunyazad, Tore, Palinurus, Loki Patera, Valhalla and Dorothy on the drawn surface](labels-on-surface.jpg)
+![Uncertainty shown for an Enceladus name](enceladus-uncertainty.jpg)
 ![Occator, Ceres](ceres-occator.jpg)
 ![Elliot, Pluto](pluto-elliot.jpg)
 
@@ -64,4 +79,3 @@ Enceladus craters, drawn map minus Gazetteer point:
 ![Pwyll at the center of its rays](europa-pwyll-global.jpg)
 ![Kraken Mare](titan-kraken-mare.jpg)
 ![Jump to Dunyazad](enceladus-dunyazad-fly.jpg)
-![Hamah Sulci drawn in the wrong place](enceladus-misplaced-label.jpg)

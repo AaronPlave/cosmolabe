@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { geodeticToBodyFixed, type Place, type PlaceSort, type SurfacePoint } from '@cosmolabe/core';
+  import { geodeticToBodyFixed, placeRegistration, type Place, type PlaceSort, type SurfacePoint } from '@cosmolabe/core';
   import SurfaceScienceReadings from './SurfaceScienceReadings.svelte';
   import { onDestroy } from 'svelte';
   import { ArrowLeft, ChevronDown, ChevronRight, Copy, X } from 'lucide-svelte';
@@ -7,12 +7,26 @@
   import NavigationView from './NavigationView.svelte';
   import NavigationActions from './NavigationActions.svelte';
   import { navigationRange } from '../lib/navigation-view.svelte';
-  import { vs, resolveCoordinateTarget } from '../lib/viewer-state.svelte';
+  import { vs, getRenderer, resolveCoordinateTarget } from '../lib/viewer-state.svelte';
   import { navigateToPlace, selectPlace, placeCoordinates, placeCategory, placeDiameter, searchPlaces, isPlaceAvailable, placeFrameUnavailable, placeNavigationCoordinates } from '../lib/places';
   import { formatLatitude, formatLongitude } from '@cosmolabe/three';
   import { shell, minimizePanel } from '../lib/shell.svelte';
   const place = $derived(vs.selectedPlaceRef ? vs.places?.byRef.get(vs.selectedPlaceRef) : undefined);
   const frameError = $derived.by(() => { void vs.frameTick; return place ? placeFrameUnavailable(place) : null; });
+  const registration = $derived(place ? placeRegistration(place.layer) : null);
+  const kmText = (km: number) => km >= 10 ? km.toFixed(0) : km.toFixed(1);
+  const anchorText = $derived.by(() => {
+    void vs.frameTick;
+    switch (place && getRenderer()?.placeNames.anchorSource(place.ref)) {
+      case 'rendered-surface': return 'On the drawn surface.';
+      case 'terrain-sample': return 'On a terrain sample.';
+      case 'source-height': return 'At the height the source gives.';
+      case 'reference-shape': return 'Approximate (≈): on the source\'s reference shape, because no drawn surface was found here, or its shape model has not loaded yet.';
+      default: return 'Not placed yet. Labels sit on the drawn surface where there is one; otherwise they are marked ≈.';
+    }
+  });
+  const originText: Record<Place['origin'], string> = { nomenclature: 'Official nomenclature', geography: 'Geographic dataset, not official nomenclature', 'mission/user': 'Mission / user catalog' };
+  const originNames: Record<Place['origin'], string> = { nomenclature: 'Official names', geography: 'Cities and geography', 'mission/user': 'Mission / user sites' };
   const bodies = $derived([...new Set(vs.places?.places.filter(isPlaceAvailable).map(p => p.layer.body) ?? [])]);
   let query = $state('');
   let filtersOpen = $state(false);
@@ -54,7 +68,7 @@
     const el = e.currentTarget as HTMLElement;
     if (el.scrollHeight - el.scrollTop - el.clientHeight < 200) revealMore();
   }
-  const filterSummary = $derived([kind ? kinds.find(([value]) => value === kind)?.[1] : '', origin === 'nomenclature' ? 'Official names' : origin ? 'Mission / user sites' : '', sort === 'relevance' ? '' : ({'name-asc':'Name A–Z','name-desc':'Name Z–A','diameter-desc':'Largest first','diameter-asc':'Smallest first'}[sort])].filter(Boolean).join(' · '));
+  const filterSummary = $derived([kind ? kinds.find(([value]) => value === kind)?.[1] : '', origin ? originNames[origin] : '', sort === 'relevance' ? '' : ({'name-asc':'Name A–Z','name-desc':'Name Z–A','diameter-desc':'Largest first','diameter-asc':'Smallest first'}[sort])].filter(Boolean).join(' · '));
   const fields = $derived.by(() => {
     const value = place?.feature.properties?.sourceFields;
     return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -108,7 +122,7 @@
   {#if origins.size > 1}
     <label class="flex items-center gap-2"><span class="w-10 shrink-0 text-text-secondary">Origin</span>
       <select aria-label="Search place origin" class="ui-control min-w-0 flex-1 rounded bg-surface-3 p-1" bind:value={origin}>
-        <option value="">All origins</option><option value="nomenclature">Official names</option><option value="mission/user">Mission / user sites</option>
+        <option value="">All origins</option>{#each (['nomenclature', 'geography', 'mission/user'] as const).filter(o => origins.has(o)) as o}<option value={o}>{originNames[o]}</option>{/each}
       </select>
     </label>
   {/if}
@@ -141,6 +155,7 @@
         <span class="font-mono text-xs" title="Planetocentric latitude · east longitude; matches Coordinates by default">{placeCoordinates(place, 4)}</span>
         <button type="button" class="flex h-7 w-7 shrink-0 items-center justify-center rounded text-text-secondary hover:bg-surface-3" aria-label="Copy coordinates" title="Copy planetocentric coordinates for Navigate" onclick={copy}><Copy size={13} /></button>
       </div>
+      {#if registration}<p class="text-xs text-warning" data-registration="uncertain">Position uncertain: names on {place.layer.body} sit about {kmText(registration.rmsKm)} km from their features on the drawn map, up to {kmText(registration.maxKm)} km.</p>{/if}
       <NavigationView scaleKm={target?.ok ? target.target.scaleKm : undefined} diameterKm={place.diameterKm} featureFraming />
       {#if !range.ok || navError}<p role="status">{!range.ok ? range.error : navError}</p>{/if}
       {#if copyStatus}<p role="status">{copyStatus}</p>{/if}
@@ -156,7 +171,7 @@
         {#if place.feature.geometry.type === 'Point'}
           <p class="mt-2 text-text-secondary">Normalized catalog point (planetographic): {formatLatitude(place.feature.geometry.coordinates.latDeg, 8)}, {formatLongitude(place.feature.geometry.coordinates.lonDeg, 8)}. Original source coordinates and convention are retained below.</p>
         {/if}
-        <p class="mt-2 text-text-secondary">Source type: {place.kind} · {place.origin === 'nomenclature' ? 'Official nomenclature' : 'Mission / user catalog'}</p>
+        <p class="mt-2 text-text-secondary">Source type: {place.kind} · {originText[place.origin]}</p>
         <button type="button" class="ui-control mt-2 min-h-7 cursor-pointer rounded px-2 text-xs text-text-secondary hover:bg-surface-3 hover:text-text-primary disabled:cursor-default disabled:opacity-50" onclick={copySource}>Copy source details</button>
         <dl class="mt-2 space-y-1 break-words text-xs">
           <dt class="text-text-secondary">Provenance</dt><dd>{String(place.layer.definition.provenance?.attribution ?? 'Catalog-defined site')}</dd>
@@ -169,7 +184,11 @@
           {/if}
           <dt class="text-text-secondary">Frame</dt><dd>{place.layer.frame}</dd>
           <dt class="text-text-secondary">Reference</dt><dd>{JSON.stringify(place.layer.datum.referenceShape)} · geodetic latitude</dd>
-          <dt class="text-text-secondary">Label anchor</dt><dd>Rendered surface when available; otherwise a supported terrain sample or the declared reference shape. Explicit source heights are preserved.</dd>
+          <dt class="text-text-secondary">Label anchor</dt><dd>{anchorText}</dd>
+          {#if registration}
+            <dt class="text-text-secondary">Match to the drawn map</dt><dd>Measured on {registration.samples} features against {registration.comparedWith}: {kmText(registration.rmsKm)} km RMS, {kmText(registration.maxKm)} km at most. The source coordinates are shown unchanged.</dd>
+            <dt class="text-text-secondary">Source control network</dt><dd>{registration.controlNetwork}</dd>
+          {/if}
           <dt class="text-text-secondary">Place reference</dt><dd>{place.ref}</dd>
           {#each Object.entries(fields) as [key, value]}
             <dt class="text-text-secondary">{key}</dt><dd>{typeof value === 'object' ? JSON.stringify(value) : String(value)}</dd>

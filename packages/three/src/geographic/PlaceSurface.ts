@@ -1,10 +1,37 @@
 import { geodeticToBodyFixed, isSupportedGeodeticDatum, type Place } from '@cosmolabe/core';
-import { Vector3 } from 'three';
+import { Quaternion, Vector3 } from 'three';
 import type { BodyMesh } from '../BodyMesh.js';
 
 export interface PlaceAnchor {
   offsetKm: Vector3;
   source: 'source-height' | 'terrain-sample' | 'rendered-surface' | 'reference-shape';
+}
+
+/** Globe mesh axes (x, z, -y) to body-fixed axes (x, y, z). */
+const GLOBE_TO_BODY_FIXED = new Quaternion(Math.SQRT1_2, 0, 0, Math.SQRT1_2);
+
+/** Rotation taking a place's offset to the scene. Offsets always use globe
+ * mesh axes. Shape models keep native body-fixed axes, so their mesh
+ * quaternion cannot be applied to an offset directly. */
+export function placeToWorldQuaternion(body: BodyMesh, out = new Quaternion()): Quaternion {
+  const kind = body.body.geometryType;
+  if (kind === undefined || kind === 'Globe') return out.copy(body.mesh.quaternion);
+  return body.bodyToWorldQuaternion(out).multiply(GLOBE_TO_BODY_FIXED);
+}
+
+/** Whether a body draws a surface that heightless names are seated on. */
+export function hasDrawnSurface(body: BodyMesh): boolean {
+  return body.hasTerrain || body.body.geometryType === 'Globe' || body.body.geometryType === 'Dsk';
+}
+
+/** First guess for a heightless name on a plain globe, moved along its own
+ * radius from the source's reference shape to the globe's, so that a name is
+ * not rejected as inside or behind the globe before its surface query runs. */
+export function seatOnGlobe(offsetKm: Vector3, body: BodyMesh): Vector3 {
+  const radii = body.body.geometryType === 'Globe' && !body.hasTerrain ? body.body.radii : undefined;
+  if (!radii) return offsetKm;
+  const k = Math.hypot(offsetKm.x / radii[0], offsetKm.z / radii[1], offsetKm.y / radii[2]);
+  return Number.isFinite(k) && k > 0 ? offsetKm.clone().divideScalar(k) : offsetKm;
 }
 
 /** Physical km in globe mesh axes; never visual terrain exaggeration. */

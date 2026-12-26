@@ -19,7 +19,7 @@ for source in json.loads(raw)['features']:
     capital = p['featurecla'] == 'Admin-0 capital'
     identity = f"ne:{p['ne_id']}"
     features.append({'type': 'Feature', 'id': identity, 'properties': {
-        'name': p['name'], 'placeKind': 'populated-place', 'featureClass': 'Capital city' if capital else 'City',
+        'name': p['name'], 'placeKind': 'geography', 'featureClass': 'Capital city' if capital else 'City',
         'placeRef': f'{LAYER}/{identity}',
         **({'aliases': [p['nameascii']]} if p['nameascii'] != p['name'] else {}),
         # Natural Earth ranks places 0 (most prominent) to 10.

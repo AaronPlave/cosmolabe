@@ -1,0 +1,31 @@
+{
+  "name": "Dione nomenclature (DIONE_nomenclature_center_pts)",
+  "geographicCoordinates": {
+    "latitude": "planetocentric",
+    "longitudeDirection": "east",
+    "longitudeDomain": "-180..180",
+    "referenceShape": {
+      "kind": "sphere",
+      "radiusKm": 561.7
+    }
+  },
+  "geographicLayers": [
+    {
+      "id": "dione:usgs:places:001",
+      "name": "Dione places (1/1)",
+      "body": "Dione",
+      "source": "dione-001.geojson",
+      "display": {
+        "visible": false
+      },
+      "provenance": {
+        "attribution": "USGS/IAU Gazetteer of Planetary Nomenclature",
+        "sourceUrl": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/DIONE_nomenclature_center_pts.kmz",
+        "sourceFile": "DIONE_nomenclature_center_pts.kmz",
+        "sourceSha256": "cb82869ba58764f47726ba09cb7bdf52013b629a174f26b08dce33386bf129b8",
+        "converter": "cosmolabe:191:v2",
+        "geometrySemantics": "point-anchor-not-feature-boundary"
+      }
+    }
+  ]
+}

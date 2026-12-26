@@ -4,7 +4,7 @@ import type { BodyMesh } from '../BodyMesh.js';
 import type { ScreenRect } from '../EventCallout.js';
 import { AnnotationBudget, PersistentLabels, type LabelCandidate } from '../annotations/PersistentLabels.js';
 import type { GeographicFeatureRef } from './GeographicIndex.js';
-import { placeAnchor, type PlaceAnchor } from './PlaceSurface.js';
+import { hasDrawnSurface, placeAnchor, placeToWorldQuaternion, seatOnGlobe, type PlaceAnchor } from './PlaceSurface.js';
 
 export function placeLabelBox(x: number, y: number, textWidth: number, fontSize = 12): ScreenRect {
   // Centered on the geographic anchor, with a consistent text baseline.
@@ -81,6 +81,8 @@ export class PlaceNames {
     rebuild(); this.unsubscribe = universe.events.on('geographic:changed', rebuild);
   }
   setBodyVisible(body: string, visible: boolean): void { if (visible) this.bodies.add(body); else this.bodies.delete(body); }
+  /** What a name's position rests on now, or null before its first surface query. */
+  anchorSource(ref: string): PlaceAnchor['source'] | null { return this.visibility.get(ref)?.anchor.source ?? null; }
   pick(x: number, y: number): GeographicFeatureRef | null {
     const hit = this.drawn.find(({ box }) => x >= box.x0 && x <= box.x1 && y >= box.y0 && y <= box.y1);
     return hit ? { layerId: hit.place.layer.id, featureId: hit.place.feature.id, bodyName: hit.place.layer.body } : null;
@@ -103,7 +105,8 @@ export class PlaceNames {
     for (const name of [...names].sort()) {
       const body = meshes.get(name);
       if (!body?.visible) continue;
-      const eye = camera.position.clone().sub(body.position).applyQuaternion(body.mesh.quaternion.clone().invert());
+      const toWorld = placeToWorldQuaternion(body);
+      const eye = camera.position.clone().sub(body.position).applyQuaternion(toWorld.clone().invert());
       const view = this.views.get(body);
       if (!view) this.views.set(body, { eye: eye.clone(), jumpedAt: -Infinity });
       else {
@@ -120,7 +123,11 @@ export class PlaceNames {
       // A camera can be below the reference ellipsoid in a terrain basin.
       // Use a conservative relief envelope for admission; rendered LOS still
       // decides visibility, without treating areoid heights as ellipsoid ones.
-      const relief = body.hasTerrain ? body.displayRadius * .01 + 30 : 0;
+      // A plain globe's triangles also sag below its own shape, by under 0.1%.
+      // Until a shape model has loaded nothing occludes its names, so they get
+      // the plain globe's horizon test.
+      const rugged = body.hasTerrain || (body.body.geometryType === 'Dsk' && body.getDskMeshes().length > 0);
+      const relief = rugged ? body.displayRadius * .01 + 30 : hasDrawnSurface(body) ? body.displayRadius * .001 : 0;
       const ratio = eye.length() / (Math.max(body.displayRadius * .5, body.displayRadius - relief) * scale);
       const angle = Math.min(100, Math.max(.1, Math.acos(Math.min(1, 1 / Math.max(1, ratio))) * 180 / Math.PI * 1.5));
       const region = this.bodies.has(name) ? this.index.nearby(name, lon, lat, angle, PLACE_LIMIT) : [];
@@ -137,15 +144,15 @@ export class PlaceNames {
         considered.add(place.ref);
         const cached = this.anchors.get(place.ref);
         if (!cached) continue;
-        const normal = cached.normal.clone().applyQuaternion(body.mesh.quaternion);
+        const normal = cached.normal.clone().applyQuaternion(toWorld);
         const sampled = this.visibility.get(place.ref)?.anchor;
-        const world = (sampled?.offsetKm ?? cached.offset).clone().multiplyScalar(scale).applyQuaternion(body.mesh.quaternion).add(body.position);
+        const heightless = place.feature.geometry.type === 'Point' && place.feature.geometry.coordinates.heightKm === undefined;
+        const world = (sampled?.offsetKm ?? (heightless ? seatOnGlobe(cached.offset, body) : cached.offset)).clone().multiplyScalar(scale).applyQuaternion(toWorld).add(body.position);
         const view = camera.position.clone().sub(world);
-        const provisional = body.hasTerrain && place.feature.geometry.type === 'Point' && place.feature.geometry.coordinates.heightKm === undefined
-          && view.length() < relief * scale * 2;
+        const provisional = heightless && view.length() < relief * scale * 2;
         // Full physical disk, independent of Sun lighting. Ellipsoid normals
         // are geodetic, not radial. Hide immediately on a proven backside.
-        if (normal.dot(body.hasTerrain ? camera.position.clone().sub(body.position) : view) <= 0) { invalidated.add(place.ref); continue; }
+        if (normal.dot(rugged || provisional ? camera.position.clone().sub(body.position) : view) <= 0) { invalidated.add(place.ref); continue; }
         const p = world.clone().project(camera);
         if (!provisional && (p.z < -1 || p.z > 1)) { invalidated.add(place.ref); continue; }
         const inViewport = Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1;
@@ -209,7 +216,7 @@ export class PlaceNames {
             const steps = (function* (): Generator<void, Visibility | null> {
               const value = yield* query;
               if (!value) return null;
-              const point = value.point ?? value.anchor.offsetKm.clone().multiplyScalar(scale).applyQuaternion(body.mesh.quaternion).add(body.position);
+              const point = value.point ?? value.anchor.offsetKm.clone().multiplyScalar(scale).applyQuaternion(placeToWorldQuaternion(body)).add(body.position);
               return { ...value, point, eye: value.eye ?? eye, at: performance.now(), takenAt: start, anchoredAt: refresh || value.anchor !== los?.anchor ? performance.now() : los!.anchoredAt, revision, body };
             })();
             pending = { body, takenAt: start, steps };
@@ -230,7 +237,7 @@ export class PlaceNames {
           let anchor = refreshAnchor ? placeAnchor(p.place, body, 'resident') : los.anchor;
           if (refreshAnchor && anchor && renderedAnchor && anchor.source !== 'source-height') anchor = renderedAnchor(p.place, body, anchor) ?? anchor;
           if (!anchor) return null;
-          const world = anchor.offsetKm.clone().multiplyScalar(scale).applyQuaternion(body.mesh.quaternion).add(body.position);
+          const world = anchor.offsetKm.clone().multiplyScalar(scale).applyQuaternion(placeToWorldQuaternion(body)).add(body.position);
           return { anchor, eye: camera.position.clone(), point: world, hidden: occluded(world), at: start, takenAt: start, anchoredAt: refreshAnchor ? start : los!.anchoredAt, revision: body.terrainRevision, body };
         });
         if (result) {
@@ -242,7 +249,7 @@ export class PlaceNames {
       const checked = this.visibility.get(p.id);
       if (!checked) continue;
       p.source = checked.anchor.source;
-      p.world.copy(checked.anchor.offsetKm).multiplyScalar(scale).applyQuaternion(body.mesh.quaternion).add(body.position);
+      p.world.copy(checked.anchor.offsetKm).multiplyScalar(scale).applyQuaternion(placeToWorldQuaternion(body)).add(body.position);
       // The surface anchor is body-fixed and survives any view change, but
       // `hidden` holds only for the view the query started from. Judge it by
       // that frame, never by when it finished: a result taken before the
@@ -317,9 +324,12 @@ export class PlaceNames {
       if (!el) {
         el = document.createElement('div'); el.className = 'cl-place-name';
         el.style.cssText = 'position:absolute;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:280px;font-family:system-ui,sans-serif;line-height:1;letter-spacing:.02em;pointer-events:none;text-shadow:-1px -1px 1px #10151bed,1px -1px 1px #10151bed,-1px 1px 1px #10151bed,1px 1px 1px #10151bed,0 0 3px #000';
-        el.textContent = p.place.name; el.dataset.placeRef = p.id;
+        el.dataset.placeRef = p.id;
         this.container.appendChild(el); this.labels.set(p.id, el);
       }
+      // No drawn surface was found under this name: say that its position is approximate.
+      const label = p.source === 'reference-shape' ? `≈ ${p.place.name}` : p.place.name;
+      if (el.textContent !== label) el.textContent = label;
       el.style.display = 'block'; el.style.left = `${p.box.x0 + 3}px`; el.style.top = `${p.box.y0 + 3}px`;
       el.style.fontSize = `${p.font}px`; el.style.fontWeight = p.selected ? '600' : '400';
       el.style.color = p.selected ? '#ffe2a6' : p.place.label.class === 'major' ? '#e4e5df' : '#cbd0d0';

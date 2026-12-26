@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import type { SolarShadowDebugMode, SolarShadowQuality, SolarShadowStatus } from './SolarShadowClipmap.js';
 import { LIGHTING_MODES, aimSunLight, applyLightingMode, pickIlluminationReceiver, solarGeometryAt, type SolarGeometry, type ImageryLightingMode } from './SurfaceIllumination.js';
 import { PlaceRayQuery, type PlaceRayHit } from './geographic/PlaceRaycast.js';
-import { placeAnchor } from './geographic/PlaceSurface.js';
+import { placeAnchor, hasDrawnSurface, placeToWorldQuaternion } from './geographic/PlaceSurface.js';
 import { ContourOcclusion } from './ContourOcclusion.js';
 import { castRenderedSurfaces, type SurfaceRayHit } from './RenderedSurfaceQuery.js';
 export { surfaceNormalWorld } from './RenderedSurfaceQuery.js';
@@ -4088,6 +4088,8 @@ export class UniverseRenderer {
   private *_placeWork(place: import('@cosmolabe/core').Place, body: BodyMesh, previous: PlaceAnchor | undefined, refresh: boolean):
     Generator<void, import('./geographic/PlaceNames.js').PlaceWorkResult | null> {
     for (;;) {
+      // A plain globe never changes shape: one attachment lasts.
+      if (previous?.source === 'rendered-surface' && body.body.geometryType === 'Globe' && !body.hasTerrain) refresh = false;
       // Reference/source height conversion is cheap; rendered triangles supply
       // heightless label attachment without an analytical CPU terrain sample.
       let anchor = refresh ? placeAnchor(place, body, 'reference') : previous;
@@ -4097,7 +4099,7 @@ export class UniverseRenderer {
       // surface: both rays are settled against the same drawn frame below.
       let attach: ReturnType<UniverseRenderer['_placeAttachQuery']> | undefined;
       let attachedKm: THREE.Vector3 | undefined;
-      if (refresh && body.hasTerrain && anchor.source !== 'source-height') {
+      if (refresh && hasDrawnSurface(body) && anchor.source !== 'source-height') {
         attach = this._placeAttachQuery(body, this._placeSurfaceRay(body, anchor));
         this.placeNames.metrics.raycasts++;
         const hit = yield* attach.query.run();
@@ -4110,7 +4112,7 @@ export class UniverseRenderer {
         }
       }
       const scale = this.scaleFactor;
-      const world = anchor.offsetKm.clone().multiplyScalar(scale).applyQuaternion(body.mesh.quaternion).add(body.position);
+      const world = anchor.offsetKm.clone().multiplyScalar(scale).applyQuaternion(placeToWorldQuaternion(body)).add(body.position);
       const eye = this.camera.position.clone(), direction = world.clone().sub(eye), distance = direction.length();
       this.placeNames.metrics.raycasts++;
       const sight = new PlaceRayQuery(new THREE.Ray(eye, direction.divideScalar(distance)), distance, bodies, scale);
@@ -4165,20 +4167,20 @@ export class UniverseRenderer {
   /** Cooperative hit of a place's datum normal on the surface drawn for
    * `body`, read back in body-fixed km at the pose the query started in. */
   private _placeAttachQuery(body: BodyMesh, ray: { local: THREE.Vector3; normal: THREE.Vector3 }) {
-    const scale = this.scaleFactor, rotation = body.mesh.quaternion.clone(), origin = body.position.clone();
+    const scale = this.scaleFactor, rotation = placeToWorldQuaternion(body), origin = body.position.clone();
     const inverse = rotation.clone().invert();
     const world = ray.local.clone().multiplyScalar(scale).applyQuaternion(rotation).add(origin);
     const up = ray.normal.clone().applyQuaternion(rotation);
     const span = (body.displayRadius * .01 + 30) * scale;
-    const query = new PlaceRayQuery(new THREE.Ray(world.clone().addScaledVector(up, span), up.negate()), span * 2, [body], scale);
+    const query = new PlaceRayQuery(new THREE.Ray(world.clone().addScaledVector(up, span), up.negate()), span * 2, [body], scale, true);
     return { query, offsetKm: (hit: PlaceRayHit) => hit.point.clone().sub(origin).applyQuaternion(inverse).divideScalar(scale) };
   }
 
   private _renderedPlaceAnchor(body: BodyMesh, anchor: PlaceAnchor): PlaceAnchor | null {
-    if (!body.hasTerrain) return null;
-    const local = anchor.offsetKm.clone();
-    const up = local.clone().normalize().applyQuaternion(body.mesh.quaternion);
-    const world = local.multiplyScalar(this.scaleFactor).applyQuaternion(body.mesh.quaternion).add(body.position);
+    if (!hasDrawnSurface(body)) return null;
+    const rotation = placeToWorldQuaternion(body), local = anchor.offsetKm.clone();
+    const up = local.clone().normalize().applyQuaternion(rotation);
+    const world = local.multiplyScalar(this.scaleFactor).applyQuaternion(rotation).add(body.position);
     const span = (body.displayRadius * .01 + 30) * this.scaleFactor;
     const raycaster = this._surfaceRaycaster;
     raycaster.set(world.clone().addScaledVector(up, span), up.negate());
@@ -4187,7 +4189,7 @@ export class UniverseRenderer {
       const hit = this._castSurfaces();
       if (!hit || hit.bm !== body) return null;
       return {
-        offsetKm: hit.worldPoint.clone().sub(body.position).applyQuaternion(body.mesh.quaternion.clone().invert()).divideScalar(this.scaleFactor),
+        offsetKm: hit.worldPoint.clone().sub(body.position).applyQuaternion(rotation.invert()).divideScalar(this.scaleFactor),
         source: 'rendered-surface',
       };
     } finally { raycaster.far = Infinity; }

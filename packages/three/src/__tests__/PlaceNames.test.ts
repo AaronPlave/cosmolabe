@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Universe, parseGeographicGeoJson, type Place } from '@cosmolabe/core';
-import { PerspectiveCamera, Quaternion, Vector3 } from 'three';
+import { Euler, PerspectiveCamera, Quaternion, Vector3 } from 'three';
 import { PlaceNames } from '../geographic/PlaceNames.js';
 import { placeAnchor, type PlaceAnchor } from '../geographic/PlaceSurface.js';
 import type { BodyMesh } from '../BodyMesh.js';
@@ -8,7 +8,7 @@ import type { BodyMesh } from '../BodyMesh.js';
 function fixture(collisionLon = -90, collisionLat = 0) {
   let now = 0;
   vi.spyOn(performance, 'now').mockImplementation(() => now);
-  const elements: Array<{ style: Record<string, string>; dataset: Record<string, string> }> = [];
+  const elements: Array<{ style: Record<string, string>; dataset: Record<string, string>; textContent?: string }> = [];
   vi.stubGlobal('document', { createElement: () => ({ style: {}, dataset: {}, getContext: () => ({ measureText: (s: string) => ({ width: s.length * 8 }) }), remove() {} }) });
   const universe = new Universe();
   const definition = { id: 'sites', body: 'Moon', name: 'Sites', source: 'sites.geojson', display: { visible: false },
@@ -41,12 +41,57 @@ describe('optional geographic name annotations', () => {
     place.layer.frame = 'MOON_ME_DE421';
     expect(placeAnchor(place, f.body)?.offsetKm.length()).toBeCloseTo(1);
   });
+  it('places, picks and hides names on a shape model in its body-fixed axes', () => {
+    const f = fixture();
+    // An arbitrary attitude. A shape model's own mesh quaternion is in native
+    // axes, so using it for a place offset would put the name elsewhere.
+    const bodyToWorld = new Quaternion().setFromEuler(new Euler(.4, 1.1, -.7));
+    Object.assign(f.body.body, { geometryType: 'Dsk' });
+    let loaded = true;
+    Object.assign(f.body, { getDskMeshes: () => loaded ? [{}] : [], bodyToWorldQuaternion: (out: Quaternion) => out.copy(bodyToWorld) });
+    f.body.mesh.quaternion.copy(bodyToWorld);
+    f.names.setBodyVisible('Moon', true);
+    const rendered = (_p: Place, _b: BodyMesh, a: PlaceAnchor) => ({ ...a, source: 'rendered-surface' as const });
+    const look = (lonDeg: number) => {
+      const lon = lonDeg * Math.PI / 180;
+      f.camera.position.set(Math.cos(lon), Math.sin(lon), 0).applyQuaternion(bodyToWorld).multiplyScalar(4);
+      f.camera.lookAt(0, 0, 0); f.camera.updateMatrixWorld(true); f.update(false, [], rendered);
+    };
+    look(-90);
+    expect(f.names.pick(400, 400)?.featureId).toBe('string:front');
+    expect(f.elements[0]).toMatchObject({ textContent: 'Front <script>', dataset: { anchor: 'rendered-surface' } });
+    look(90);
+    expect(f.names.pick(400, 400)?.featureId).toBe('string:back');
+    // Beyond the limb (75.5 degrees at 4 radii) but on the camera's half of the
+    // body: the shape model decides once loaded, the horizon until then.
+    look(5); expect(f.names.metrics.drawn).toBe(1);
+    loaded = false;
+    look(5.01); expect(f.names.metrics.drawn).toBe(0);
+  });
+  it('seats a name on a globe larger than its reference sphere, and marks it only while no surface is found', () => {
+    const f = fixture(), place = f.names.index.places[0];
+    Object.assign(f.body.body, { geometryType: 'Globe', radii: [1.3, 1.3, 1.2] });
+    Object.assign(f.body, { displayRadius: 1.3 });
+    f.names.setBodyVisible('Moon', true);
+    const seen: PlaceAnchor[] = [];
+    const drawn = (_p: Place, _b: BodyMesh, a: PlaceAnchor) => { seen.push(a); return { offsetKm: a.offsetKm.clone().setLength(1.3), source: 'rendered-surface' as const }; };
+    // The camera is outside the drawn globe but the reference point is .4 below it.
+    f.camera.position.z = 1.4; f.camera.updateMatrixWorld(true);
+    f.update(); expect(f.elements[0].textContent).toBe('≈ Front <script>');
+    expect(f.names.anchorSource(place.ref)).toBe('reference-shape');
+    f.camera.position.z = 1.41; f.camera.updateMatrixWorld(true);
+    f.update(false, [], drawn);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(f.elements[0].textContent).toBe('Front <script>');
+    expect(f.names.anchorSource(place.ref)).toBe('rendered-surface');
+    expect(f.names.pick(400, 400)?.featureId).toBe('string:front');
+  });
   it('defaults off, rejects backside points and deterministically resolves colliding names', () => {
     const f = fixture(); f.update(); expect(f.names.metrics.drawn).toBe(0);
     f.names.setBodyVisible('Moon', true); f.update();
     expect(f.names.metrics.drawn).toBe(1);
     expect(f.names.pick(400, 400)?.featureId).toBe('string:front');
-    expect(f.elements[0]).toMatchObject({ textContent: 'Front <script>', dataset: { anchor: 'reference-shape' } });
+    expect(f.elements[0]).toMatchObject({ textContent: '≈ Front <script>', dataset: { anchor: 'reference-shape' } });
     f.update(); expect(f.names.pick(400, 400)?.featureId).toBe('string:front');
     f.body.mesh.quaternion.setFromAxisAngle(new Vector3(0, 1, 0), Math.PI);
     f.update(); expect(f.names.pick(400, 400)?.featureId).toBe('string:back');

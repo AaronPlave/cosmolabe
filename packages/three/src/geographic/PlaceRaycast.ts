@@ -1,8 +1,29 @@
-import { BackSide, DoubleSide, Matrix4, Mesh, Ray, Vector3, type BufferGeometry, type Object3D } from 'three';
+import { BackSide, DoubleSide, type Material, Matrix4, Mesh, Ray, Vector3, type BufferGeometry, type Object3D } from 'three';
+import { MeshBVH } from 'three-mesh-bvh';
+import { buildIndirectBvh } from '../IndirectBvh.js';
 import type { BodyMesh } from '../BodyMesh.js';
 import { authoritativeSurfaceTargets, renderedSurfaceIsDrawn, renderedSurfaceReachable } from '../RenderedSurfaceQuery.js';
 
 export interface PlaceRayHit { body: BodyMesh; point: Vector3; distance: number; object: Mesh; geometry: BufferGeometry }
+
+/** Search trees of plain globes, whose geometry never changes. Kept here, not
+ * on the geometry, so that picking and other queries are unaffected. */
+const globeTrees = new WeakMap<BufferGeometry, MeshBVH | 'building'>();
+
+/** A mesh's search tree, or undefined while its triangles must be scanned. */
+function searchTree(object: Mesh, body: BodyMesh, seating: boolean): MeshBVH | undefined {
+  const { geometry } = object;
+  if (Array.isArray(object.material)) return undefined;
+  if (geometry.boundsTree instanceof MeshBVH) return geometry.boundsTree;
+  if (!seating || object !== body.mesh || body.body.geometryType !== 'Globe') return undefined;
+  const known = globeTrees.get(geometry);
+  if (known) return known === 'building' ? undefined : known;
+  const built = buildIndirectBvh(geometry);
+  if (built instanceof MeshBVH) { globeTrees.set(geometry, built); return built; }
+  globeTrees.set(geometry, 'building');
+  void built.then(tree => { globeTrees.set(geometry, tree); }, () => { /* keep scanning triangles */ });
+  return undefined;
+}
 
 /** What a scan saw of one object, to tell later which parts of the drawn
  * scene changed. Children are kept by identity: a tile replaced by another
@@ -13,7 +34,11 @@ interface Pending { object: Object3D; body: BodyMesh }
 
 /** Cooperative annotation-only triangle query over the same authoritative
  * targets and broad phase as `castRenderedSurfaces`. Each step tests at most
- * 128 triangles; no BVH/CPU mesh construction or source mutation occurs here.
+ * 128 triangles and never changes the source mesh. Shape models carry a search
+ * tree for picking and answer in one step, where scanning 200,000 triangles
+ * would keep a name waiting for hundreds of frames. Plain globes get a tree from
+ * a worker for seating names, which happens once per name; their line of sight,
+ * and all terrain tiles, are scanned.
  * Picking and scientific queries retain their existing synchronous path.
  *
  * The scan spans animation frames, so tiles can load, unload, show or hide
@@ -30,7 +55,9 @@ export class PlaceRayQuery {
   private readonly reachable = new Map<BodyMesh, boolean>();
   private readonly poses = new Map<BodyMesh, Matrix4>();
 
-  constructor(readonly ray: Ray, readonly far: number, readonly bodies: readonly BodyMesh[], scaleFactor: number) {
+  constructor(readonly ray: Ray, readonly far: number, readonly bodies: readonly BodyMesh[], scaleFactor: number,
+    /** The ray finds the surface under a name, rather than what hides it. */
+    private readonly seating = false) {
     const unitScale = new Vector3(1, 1, 1);
     // Meshes may be visited in later animation frames. Keep each body at the
     // query's pose while allowing its resident LOD geometry to remain shared.
@@ -125,11 +152,25 @@ export class PlaceRayQuery {
       if (!(object instanceof Mesh) || (object.layers.mask & 1) === 0) continue;
       const geometry = object.geometry, position = geometry.getAttribute('position');
       if (!position) continue;
+      // The body may have moved since it was last drawn (a camera jump moves the
+      // scene origin), and its matrices are otherwise refreshed only on drawing.
+      object.updateWorldMatrix(true, false);
       const currentPoseInverse = new Matrix4().compose(body.position, body.mesh.quaternion, unitScale).invert();
       const matrix = new Matrix4().multiplyMatrices(this.poses.get(body)!, currentPoseInverse).multiply(object.matrixWorld);
       const local = ray.clone().applyMatrix4(new Matrix4().copy(matrix).invert());
       if (geometry.boundingSphere && !local.intersectsSphere(geometry.boundingSphere)) continue;
       if (geometry.boundingBox && !local.intersectsBox(geometry.boundingBox)) continue;
+      const keep = (point: Vector3): void => {
+        point.applyMatrix4(matrix);
+        const distance = point.distanceTo(ray.origin);
+        if (distance <= far && (!this.best || distance < this.best.distance)) this.best = { body, distance, point: point.clone(), object, geometry };
+      };
+      const tree = searchTree(object, body, this.seating);
+      if (tree) {
+        const first = tree.raycastFirst(local, (object.material as Material).side);
+        if (first) keep(first.point);
+        continue;
+      }
       const index = geometry.index;
       const count = index?.count ?? position.count;
       const groups = Array.isArray(object.material) ? geometry.groups : [{ start: 0, count, materialIndex: 0 }];
@@ -145,10 +186,7 @@ export class PlaceRayQuery {
           c.fromBufferAttribute(position, index ? index.getX(i + 2) : i + 2);
           const point = material.side === BackSide ? local.intersectTriangle(c, b, a, true, hit)
             : local.intersectTriangle(a, b, c, material.side !== DoubleSide, hit);
-          if (!point) continue;
-          point.applyMatrix4(matrix);
-          const distance = point.distanceTo(ray.origin);
-          if (distance <= far && (!this.best || distance < this.best.distance)) this.best = { body, distance, point: point.clone(), object, geometry };
+          if (point) keep(point);
         }
       }
     }
