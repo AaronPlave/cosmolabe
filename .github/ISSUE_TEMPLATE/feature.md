@@ -4,6 +4,9 @@ about: Suggest a capability, plugin, or improvement
 labels: enhancement
 ---
 
+<!-- Ready to be implemented as significant work? Use the Significant work template, or add its
+     sections here: docs/development-workflow.md. -->
+
 ## What you want
 
 <!-- A clear description of the proposed feature or capability. -->

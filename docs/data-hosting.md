@@ -387,9 +387,18 @@ node_modules/.bin/jiti scripts/check-prepared-ck-chunks.ts \
   --manifest apps/viewer/.naif-publication/cassini-mission/coverage.json
 node scripts/add-cassini-shape-kernels.mjs \
   --publication-dir apps/viewer/.naif-publication/cassini-mission
+node scripts/check-kernel-manifest-facts.mjs \
+  apps/viewer/.naif-publication/cassini-mission/coverage.json
 node scripts/publish-data.mjs streamed-kernels/cassini-mission \
   --build "$cassini_build" --concurrency 4 --no-pin
 ```
+
+`check-kernel-manifest-facts.mjs` fails if any SPK lacks its `spk` chains or any
+CK its `ck` structures and base frames (#361): without them a search's frame
+closure selects every attitude kernel that can reach its window. Run it on the
+published `coverage.json` URL too before pinning. Rebuild the v1 source
+manifest (`scripts/build-cassini-mission-manifest.mjs`) before the archive SPK
+build: the archive build takes its CK entries, and their facts, from it.
 
 Run the existing annual-meta-kernel precedence check for representative
 cruise, tour and finale dates before promotion. Provide the normal R2 publisher
