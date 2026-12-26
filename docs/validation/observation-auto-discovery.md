@@ -2,7 +2,28 @@
 
 `scripts/test-observation-auto-discovery.mjs` plays three real encounters in the Cassini Full Mission scene with live OPUS metadata, calibrated images and streamed kernels. No acquisition is authored in advance. Each scenario plays forward, plays back, seeks, hides, keeps an image and turns discovery off. "Drawn" is what the renderer reports it drew in a frame.
 
-## Runs of 24 December 2026
+## Final run, 25 December 2026, commit `23214cd1`
+
+All three scenarios passed on the first attempt with the script as committed.
+
+| | `moons` | `sky` | `e2` |
+| --- | --- | --- | --- |
+| Playback rate | 60x | 5x | 60x |
+| Drawn forward | `n1467495142` on Mimas, `n1467495982` on Dione, `n1467496822` on Rhea | 10 on Enceladus | 6 on Enceladus |
+| Drawn in reverse | the same three | 10 on Enceladus | 8 on Enceladus |
+| Seek, and kept with discovery off | `n1467495142` | `n1604166875` | `n1500062262` |
+| Most images drawn at once | 1 | 3 | 3 |
+| Peak resident pixels | 16.8 MB | 33.6 MB | 16.8 MB |
+| Peak depth maps | 8.4 MB | 25.2 MB | 25.2 MB |
+
+- `sky` drew all six exposures filed under Sky in both directions, including `n1604167059`, which an earlier run missed.
+- One press of Locate, in a fresh page with the camera still at Saturn, went to the imaged side of Rhea.
+- The dev server did not reload the page.
+- No pass had to be played again slower, so that part of the script has not been exercised live.
+- `w1500063766` and `w1500063797` were not drawn in either direction in `e2`. OPUS lists Enceladus in both, and both stayed "Not checked", as in the earlier runs. Each shares its time with a narrow-angle exposure, which is checked first. Playback had probably passed the wide-angle one by then, but the cause was not confirmed.
+- The limb offsets below were not measured again.
+
+## Earlier runs, 24 December 2026
 
 | | `moons` | `sky` | `e2` |
 | --- | --- | --- | --- |
@@ -36,11 +57,11 @@ Pointing in `sky` and `e2` is as recorded in the first run.
 
 **Locate.** The first press on Rhea's image went to Rhea in general, because its shape model had not loaded. The image is now framed on the reference ellipsoid until it has.
 
-The changes to the script and to Locate came after these runs and are covered by unit tests or a local check, not by a live run.
+The changes to the script and to Locate came after these runs, and the final run covers them except for the slower replay.
 
 ## Limb placement
 
-The limb was fitted in the archive previews of the `moons` exposures and compared with the pose used to draw them, in both runs, with the same result. Nothing is corrected by these measurements.
+The limb was fitted in the archive previews of the `moons` exposures and compared with the pose used to draw them, in both runs of 24 December, with the same result. Nothing is corrected by these measurements.
 
 | Exposure | Body radius | Offset (sample, line) | Distance |
 | --- | ---: | ---: | ---: |
