@@ -1,6 +1,5 @@
 import { BackSide, DoubleSide, type Material, Matrix4, Mesh, Ray, Vector3, type BufferGeometry, type Object3D } from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
-import { buildIndirectBvh } from '../IndirectBvh.js';
 import type { BodyMesh } from '../BodyMesh.js';
 import { authoritativeSurfaceTargets, renderedSurfaceIsDrawn, renderedSurfaceReachable } from '../RenderedSurfaceQuery.js';
 
@@ -8,7 +7,7 @@ export interface PlaceRayHit { body: BodyMesh; point: Vector3; distance: number;
 
 /** Search trees of plain globes, whose geometry never changes. Kept here, not
  * on the geometry, so that picking and other queries are unaffected. */
-const globeTrees = new WeakMap<BufferGeometry, MeshBVH | 'building'>();
+const globeTrees = new WeakMap<BufferGeometry, MeshBVH>();
 
 /** A mesh's search tree, or undefined while its triangles must be scanned. */
 function searchTree(object: Mesh, body: BodyMesh, seating: boolean): MeshBVH | undefined {
@@ -16,13 +15,11 @@ function searchTree(object: Mesh, body: BodyMesh, seating: boolean): MeshBVH | u
   if (Array.isArray(object.material)) return undefined;
   if (geometry.boundsTree instanceof MeshBVH) return geometry.boundsTree;
   if (!seating || object !== body.mesh || body.body.geometryType !== 'Globe') return undefined;
-  const known = globeTrees.get(geometry);
-  if (known) return known === 'building' ? undefined : known;
-  const built = buildIndirectBvh(geometry);
-  if (built instanceof MeshBVH) { globeTrees.set(geometry, built); return built; }
-  globeTrees.set(geometry, 'building');
-  void built.then(tree => { globeTrees.set(geometry, tree); }, () => { /* keep scanning triangles */ });
-  return undefined;
+  // Built on the spot, as the graticule does: about 10 ms, once per
+  // globe. Waiting for a worker would cost each name a second full scan.
+  let tree = globeTrees.get(geometry);
+  if (!tree) globeTrees.set(geometry, tree = new MeshBVH(geometry, { indirect: true }));
+  return tree;
 }
 
 /** What a scan saw of one object, to tell later which parts of the drawn
@@ -36,9 +33,9 @@ interface Pending { object: Object3D; body: BodyMesh }
  * targets and broad phase as `castRenderedSurfaces`. Each step tests at most
  * 128 triangles and never changes the source mesh. Shape models carry a search
  * tree for picking and answer in one step, where scanning 200,000 triangles
- * would keep a name waiting for hundreds of frames. Plain globes get a tree from
- * a worker for seating names, which happens once per name; their line of sight,
- * and all terrain tiles, are scanned.
+ * would keep a name waiting for hundreds of frames. Plain globes get one
+ * for seating names, which happens once per name; their line of sight, and all
+ * terrain tiles, are scanned.
  * Picking and scientific queries retain their existing synchronous path.
  *
  * The scan spans animation frames, so tiles can load, unload, show or hide

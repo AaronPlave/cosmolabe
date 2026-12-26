@@ -82,7 +82,11 @@ describe('cooperative rendered place placement', () => {
         placeNames: { metrics: { raycasts: 0, revalidations: 0 } } }, UniverseRenderer.prototype);
       context.camera.position.copy(camera);
       const work = (UniverseRenderer.prototype as unknown as { _placeWork: (...args: unknown[]) => Generator<void, PlaceWorkResult | null> })._placeWork.call(context, place, body, undefined, true);
-      let step = work.next(); while (!step.done) step = work.next();
+      // Seating must not cost a name a second full scan of the triangles.
+      let steps = 0;
+      let step = work.next(); while (!step.done && context.placeNames.metrics.raycasts < 2) { step = work.next(); steps++; }
+      if (kind === 'Globe' || tree) expect(steps).toBeLessThan(10);
+      while (!step.done) step = work.next();
       return step.value!;
     };
     // A jump moves the scene origin; matrices still describe the last drawn frame.
