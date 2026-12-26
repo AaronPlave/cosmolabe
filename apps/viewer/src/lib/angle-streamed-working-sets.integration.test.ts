@@ -79,8 +79,9 @@ interface Mission {
 
 /**
  * The mission in ten-day pieces, one kernel per body per piece, each listed in
- * the manifest at 100 MB so a 400 MB budget takes about a piece and its
- * neighbours per chunk. With `gap`, the Sun's kernel for that piece has a hole.
+ * the manifest at 100 MB, 300 MB a piece. The budget holds a chunk's padded
+ * window (#361): 700 MB is two pieces, so every chunk crosses at most one
+ * seam, padding included. With `gap`, the Sun's kernel for that piece has a hole.
  */
 function mission(writer: SpiceBindings, t0: number, tag: string, gap?: EtInterval): Mission {
   const buffers = new Map<string, ArrayBuffer>();
@@ -119,7 +120,7 @@ function mission(writer: SpiceBindings, t0: number, tag: string, gap?: EtInterva
   const plan = new StreamedAnalysisPlan(
     parseKernelManifest({ schema: KERNEL_MANIFEST_SCHEMA, catalog: 'c.json', kernels }),
     'http://x/m.json',
-    { budgetBytes: 400 * MB },
+    { budgetBytes: 700 * MB },
   );
   return { plan, buffers };
 }

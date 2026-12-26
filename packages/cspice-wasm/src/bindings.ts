@@ -61,6 +61,20 @@ export interface SpkSegmentSummary {
   end: number;
 }
 
+/** One CK segment descriptor, as {@link SpiceBindings.ckSegments} reads it. */
+export interface CkSegmentSummary {
+  /** Kernel the segment was read from. */
+  file: string;
+  /** CK structure id the segment gives the orientation of (e.g. -82000). */
+  inst: number;
+  /** NAIF id of the frame that orientation is relative to. */
+  reference: number;
+  /** CK data type. */
+  type: number;
+  /** Whether the segment carries angular velocity. */
+  angularVelocity: boolean;
+}
+
 export interface CkCoverageOptions {
   /** `needav`: count only segments that carry angular velocity. Default false. */
   needAv?: boolean;
@@ -730,6 +744,85 @@ export class SpiceBindings {
   }
 
   /**
+   * Write one SPK holding several Type 13 segments, each with its own body,
+   * center and frame, in the order given, and furnsh it. Within a file SPICE
+   * prefers the later segment wherever two cover the same body and epoch, so
+   * this is how a test builds a file whose segment order decides the answer.
+   */
+  writeSpkSegments(
+    name: string,
+    segments: readonly {
+      body: number;
+      center: number;
+      frame: string;
+      segid: string;
+      degree: number;
+      et: Float64Array;
+      states: Float64Array;
+    }[],
+  ): void {
+    this.scope(() => {
+      const path = `${KERNEL_DIR}/${name}`;
+      if (this.mod.FS.analyzePath(path).exists) this.mod.FS.unlink(path);
+      if (segments.length === 0) throw new SpiceError('writeSpkSegments: no segments');
+      const handlePtr = this.scratch(4);
+      this.call('spkopn_c', this.str(path), this.str('BESSEL'), 0, handlePtr);
+      this.checkFailed();
+      const handle = this.readInt(handlePtr);
+      for (const g of segments) {
+        const n = g.et.length;
+        if (n < 2 || g.states.length !== n * 6) {
+          throw new SpiceError(`writeSpkSegments: need >=2 epochs and states of length 6n (n=${n})`);
+        }
+        const statesPtr = this.scratch(n * 6 * 8);
+        for (let i = 0; i < n * 6; i++) this.mod.setValue(statesPtr + i * 8, g.states[i]!, 'double');
+        const epochsPtr = this.scratch(n * 8);
+        for (let k = 0; k < n; k++) this.mod.setValue(epochsPtr + k * 8, g.et[k]!, 'double');
+        const deg = Math.min(g.degree, 2 * n - 1);
+        this.call(
+          'spkw13_c', handle, g.body, g.center, this.str(g.frame), g.et[0]!, g.et[n - 1]!,
+          this.str(g.segid), deg % 2 === 1 ? deg : deg - 1, n, statesPtr, epochsPtr,
+        );
+        this.checkFailed();
+      }
+      this.call('spkcls_c', handle);
+      this.checkFailed();
+      this.call('furnsh_c', this.str(path));
+      this.checkFailed();
+    });
+  }
+
+  /**
+   * The type CSPICE recorded for a loaded kernel ('SPK', 'CK', 'PCK', 'DSK',
+   * 'EK', 'TEXT', ...), as kdata_c reports it, or null when no loaded kernel
+   * has that name. This is CSPICE's identification, made when the file was
+   * furnished: it is the only one that is right for a legacy 'NAIF/DAF' file,
+   * whose id word says DAF but not whether it is an SPK or a CK.
+   */
+  kernelType(name: string): string | null {
+    const want = `${KERNEL_DIR}/${name}`;
+    return this.scope(() => {
+      const total = this.ktotal('ALL');
+      const FILELEN = 512;
+      const TYPLEN = 64;
+      const SRCLEN = 512;
+      const file = this.scratch(FILELEN);
+      const filtyp = this.scratch(TYPLEN);
+      const srcfil = this.scratch(SRCLEN);
+      const handle = this.scratch(4);
+      const found = this.scratch(4);
+      for (let i = 0; i < total; i++) {
+        this.call('kdata_c', i, this.str('ALL'), FILELEN, TYPLEN, SRCLEN, file, filtyp, srcfil, handle, found);
+        this.checkFailed();
+        if (this.readInt(found) === 0) continue;
+        const path = this.mod.UTF8ToString(file, FILELEN);
+        if (path === want || path === name) return this.mod.UTF8ToString(filtyp, TYPLEN).trim();
+      }
+      return null;
+    });
+  }
+
+  /**
    * Read back the bytes of a kernel in the staging FS by its furnsh/write
    * name. Lets a generated kernel (writeSpkType13, writeCk03) be furnished
    * byte-identically into another SPICE stack, which is how the differential
@@ -966,6 +1059,27 @@ export class SpiceBindings {
       this.checkFailed();
       return this.readIntCell(cell).sort((a, b) => a - b);
     });
+  }
+
+  /**
+   * Every segment of a staged CK, in file order: which structure each one
+   * orients and the frame that orientation is relative to.
+   *
+   * `ckobj_c` says which structures a CK carries but not what they are
+   * relative to, and that base frame is the next link in the frame chain
+   * SPICE walks to reach an inertial frame -- so whoever has to decide which
+   * kernels a frame transformation needs, without asking SPICE to perform it,
+   * needs this too. A CK descriptor has the same shape as an SPK's (ND=2,
+   * NI=6), read here in CK order: structure, reference, type, angular-velocity
+   * flag, then the two data addresses. The two doubles are encoded SCLK and are
+   * deliberately not returned; {@link ckCoverage} converts them properly.
+   */
+  ckSegments(name: string): CkSegmentSummary[] {
+    const out: CkSegmentSummary[] = [];
+    this.walkDafSummaries(name, (_start, _end, ic) => {
+      out.push({ file: name, inst: ic[0]!, reference: ic[1]!, type: ic[2]!, angularVelocity: ic[3] === 1 });
+    });
+    return out;
   }
 
   /**

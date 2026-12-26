@@ -37,6 +37,7 @@ export {
   type HeritageSpiceOptions,
   type HCkCoverageOptions,
   type HSpkSegment,
+  type HCkSegment,
   type HKernelCoverage,
   type HFrameInfo,
   type HGfReport,
