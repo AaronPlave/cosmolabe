@@ -9,7 +9,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { validateViewState, ViewStateError } from '@cosmolabe/control';
-import { etFromCalendarString, isLineSensor, pinholeCameraProblems, pinholeFromFov } from '@cosmolabe/core';
+import { deltaAtSeconds, etFromCalendarString, isLineSensor, pinholeCameraProblems, pinholeFromFov } from '@cosmolabe/core';
 import { invalid } from './failure.mjs';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -49,6 +49,25 @@ function pixels(value, where, min) {
 }
 const optional = (value, read) => (value === undefined ? {} : read(value));
 
+/**
+ * A UTC reading in the one form the request records, or null. `Date` rolls a
+ * date that does not exist over into the next month and drops digits past the
+ * millisecond, so both are checked here.
+ */
+function utcReading(value) {
+  const read = /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3})0*)?)?Z?)?$/.exec(value);
+  if (!read) return null;
+  const [, day, hour = '00', minute = '00', second = '00', fraction] = read;
+  const midnight = Date.parse(`${day}T00:00:00Z`);
+  if (Number.isNaN(midnight) || new Date(midnight).toISOString().slice(0, 10) !== day || +hour > 23 || +minute > 59) return null;
+  if (+second > 59) {
+    // The 61st second exists only at the end of the days a leap second was added to.
+    const nextDay = midnight + 86_400_000;
+    if (`${hour}:${minute}:${second}` !== '23:59:60' || deltaAtSeconds(nextDay) - deltaAtSeconds(nextDay - 1) !== 1) return null;
+  }
+  return `${day}T${hour}:${minute}:${second}${fraction ? `.${fraction}` : ''}Z`;
+}
+
 function time(value, where) {
   const t = record(value, where, ['utc', 'et']);
   if ((t.utc === undefined) === (t.et === undefined)) throw invalid(`${where} needs exactly one of utc and et.`);
@@ -56,11 +75,9 @@ function time(value, where) {
     if (!Number.isFinite(t.et) || Math.abs(t.et) > 7.5e9) throw invalid(`${where}.et must be seconds past J2000 (TDB).`);
     return { et: t.et };
   }
-  const utc = text(t.utc, `${where}.utc`, 40).trim();
-  if (!/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z?)?$/.test(utc) || Number.isNaN(etFromCalendarString(utc))) {
-    throw invalid(`${where}.utc must be a UTC time such as 2024-07-04T00:00:00Z.`);
-  }
-  return { utc: !utc.includes('T') ? `${utc}T00:00:00Z` : utc.endsWith('Z') ? utc : `${utc}Z` };
+  const utc = utcReading(text(t.utc, `${where}.utc`, 40).trim());
+  if (!utc) throw invalid(`${where}.utc must be a UTC time that exists, such as 2024-07-04T00:00:00.000Z, to the millisecond at most. Use ${where}.et for finer times.`);
+  return { utc };
 }
 
 function catalog(value) {

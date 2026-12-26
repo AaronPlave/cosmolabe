@@ -8,9 +8,11 @@
 import * as THREE from 'three';
 import type { BodyMesh, UniverseRenderer } from '@cosmolabe/three';
 import type { ScriptReadiness } from '@cosmolabe/control';
+import { declaredImageWindow } from '../lib/observation-projection-control';
 import { getReadiness } from '../lib/readiness-control';
 import { streamedEpochStatus } from '../lib/loader';
 import { vs } from '../lib/viewer-state.svelte';
+import { projectionGap } from './projection-gap';
 
 export type GapKind = 'kernels' | 'assets' | 'terrain' | 'imagery';
 export interface ViewGap {
@@ -124,10 +126,20 @@ export function viewGaps(renderer: UniverseRenderer, mode: 'scene' | 'instrument
     }
   }
   if (mode === 'scene') {
+    const surfaceLoading = gaps.some(g => g.settledAfterMs === null);
+    const inView = new Set(sceneBodies(renderer).filter(bm => bodyInView(renderer, bm)).map(bm => bm.body.name.toUpperCase()));
     for (const image of renderer.observationProjections.statuses()) {
-      if (!image.visible) continue;
-      if (image.state === 'unavailable') add('imagery', image.id, image.message ?? 'The projected image is unavailable.', true);
-      else if (image.state === 'loading') add('imagery', image.id, 'The projected image is still loading.', false);
+      const gap = inView.has(image.target.toUpperCase()) ? projectionGap(image, surfaceLoading) : null;
+      if (gap) add('imagery', image.id, gap.message, gap.failed);
+    }
+    // A declared image whose pose could not be resolved has no projection at all; the viewer only warns.
+    const { et } = renderer.timeController;
+    for (const { observation, recordId, target, projectionId } of renderer.listObservationImages()) {
+      if (renderer.observationProjections.status(projectionId) || !inView.has(target.toUpperCase())) continue;
+      const record = renderer.getObservation(observation)!;
+      const show = record.groups.find(g => g.recordId === recordId)?.image?.show;
+      const window = declaredImageWindow(record, recordId);
+      if (show === 'always' || show && et >= window.startEt && et <= window.endEt) add('imagery', projectionId, 'The projected image could not be placed.', true);
     }
   }
   return gaps;

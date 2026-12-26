@@ -4,7 +4,7 @@
  * carry a random token, so no other local page or user can read through it.
  * Missing managed data comes from the pinned hosted build, as in `vite dev`.
  */
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -13,6 +13,8 @@ import { gunzipSync } from 'node:zlib';
 import { createDevAssetFallback } from '../../data-hosting/lib/dev-assets.mjs';
 import { createDevCatalogResolver, DEFAULT_DEV_DATA_BASE_URL } from '../../data-hosting/lib/dev-catalogs.mjs';
 import { loadDatasets, remotePrefix } from '../../data-hosting/lib/datasets.mjs';
+import { matchDataset } from '../../data-hosting/lib/hosted-catalogs.mjs';
+import { sha256 } from './output.mjs';
 import { ROOT } from './request.mjs';
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -22,6 +24,8 @@ const VIEWER = 'apps/viewer/';
 const CATALOGS = `${VIEWER}test-catalogs/`;
 const HOSTED = `${CATALOGS}__hosted/`;
 
+/** Data the viewer's own catalogs share, as opposed to a catalog. */
+const isManagedData = rel => rel.startsWith(CATALOGS) && /^(data|kernels|textures|models)\//.test(rel.slice(CATALOGS.length));
 const within = (root, path) => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
 
 /** A git-lfs pointer in place of the file: 200 bytes that no decoder will explain. */
@@ -30,23 +34,51 @@ async function isLfsPointer(path, size) {
   return (await readFile(path, 'latin1')).startsWith('version https://git-lfs');
 }
 
+/** What describes a local copy of a dataset, by kind of product. Kernel sets have nothing of the sort. */
+const MANIFESTS = ['terrain-product.json', 'surface-product.json', 'coverage.json', 'layer.json', 'manifest.json'];
+async function localRevision(dir) {
+  for (const name of MANIFESTS) {
+    try { return `${name} sha256:${sha256(await readFile(resolve(dir, name)))}`; } catch { /* the next one */ }
+  }
+  return 'unknown';
+}
+
+/** The published dataset and build a path under a data host belongs to, or null. */
+export function hostedDataset(path, datasets) {
+  let best = null;
+  for (const [dataset, ds] of Object.entries(datasets)) {
+    const stem = remotePrefix(ds, 'x').slice(0, -2);
+    const revision = path.startsWith(stem) && path.slice(stem.length).split('/')[0];
+    if (revision && !(best && best.stem.length >= stem.length)) best = { stem, dataset, revision };
+  }
+  return best && { dataset: best.dataset, revision: best.revision };
+}
+
 /**
- * @param {{ pageDir: string, catalogPath?: string, env?: NodeJS.ProcessEnv }} options
+ * @param {{ pageDir: string, catalogPath?: string, env?: NodeJS.ProcessEnv, datasets?: Record<string, object> }} options
  */
-export async function startCaptureServer({ pageDir, catalogPath, env = process.env }) {
+export async function startCaptureServer({ pageDir, catalogPath, env = process.env, datasets: registry = loadDatasets().datasets }) {
   const token = randomBytes(16).toString('hex');
   // A catalog in the repository may refer to anything in it; one elsewhere, to its own directory.
   const catalog = catalogPath && await realpath(catalogPath);
   const root = catalog && !within(ROOT, catalog) ? dirname(catalog) : ROOT;
   /** What was asked for and not served, by path, with the reason. */
   const missing = new Map();
-  /** SHA-256 of each JSON file as it is on disk. */
+  /** Of each JSON file: SHA-256 as it is on disk, and as the browser got it, with managed data at its public address. */
   const hashes = new Map();
+  /** The data files served, by dataset and where they came from. */
+  const served = new Map();
+  const note = (dataset, source, revision) => served.set(`${dataset} ${source} ${revision}`, { dataset, source, revision });
 
-  const datasets = root === ROOT ? loadDatasets().datasets : {};
+  const datasets = root === ROOT ? registry : {};
   const baseUrl = env.DATA_BASE_URL || DEFAULT_DEV_DATA_BASE_URL;
   const mode = env.DEV_DATA_MODE || 'auto';
-  const resolveCatalog = createDevCatalogResolver({ datasets, baseUrl, mode, hostedBaseUrl: `/${token}/files/${HOSTED}`, log: () => {} });
+  const { origin: dataOrigin, pathname } = new URL(baseUrl);
+  const publicBase = `${dataOrigin}${pathname.replace(/\/+$/, '')}/`;
+  const hostedBaseUrl = `/${token}/files/${HOSTED}`;
+  /** By dataset, once something of it is served. */
+  const localRevisions = {};
+  const resolveCatalog = createDevCatalogResolver({ datasets, baseUrl, mode, hostedBaseUrl, log: () => {} });
   const hosted = createDevAssetFallback({ datasets, baseUrl, mode });
 
   const refuse = (res, rel, status, reason) => {
@@ -67,7 +99,11 @@ export async function startCaptureServer({ pageDir, catalogPath, env = process.e
     /** The pinned hosted copy, if this is managed data. `local`: why the file here cannot be used. */
     const fromHost = local => {
       if (managed === null) return false;
-      res.once('finish', () => { if (res.statusCode >= 400) missing.set(rel, `${local} The hosted copy answered ${res.statusCode}.`); });
+      const pinned = managed.startsWith('__hosted/') ? hostedDataset(managed.slice('__hosted/'.length), datasets) : matchDataset(managed, datasets);
+      res.once('finish', () => {
+        if (res.statusCode >= 400) missing.set(rel, `${local} The hosted copy answered ${res.statusCode}.`);
+        else if (pinned) note(pinned.dataset ?? pinned.id, 'hosted', pinned.revision ?? pinned.ds.build);
+      });
       if (!managed.startsWith('__hosted/')) return hosted(req, res, managed);
       const path = managed.slice('__hosted/'.length);
       return Object.values(datasets).some(ds => {
@@ -86,15 +122,24 @@ export async function startCaptureServer({ pageDir, catalogPath, env = process.e
       const hint = `Only its git-lfs pointer is here. Run: git lfs pull --include ${JSON.stringify(rel)}`;
       return fromHost(hint) || refuse(res, rel, 404, hint);
     }
-    if (extname(path) === '.json' && isData) {
+    const isJson = isData && extname(path) === '.json';
+    if (isData && (!isJson || isManagedData(rel))) {
+      const match = managed !== null && matchDataset(managed, datasets);
+      if (match) localRevisions[match.id] ??= localRevision(resolve(ROOT, match.ds.localDir));
+      note(match ? match.id : null, 'local', match ? await localRevisions[match.id] : 'unknown');
+    }
+    if (isJson) {
       const bytes = await readFile(path);
-      hashes.set(rel, createHash('sha256').update(bytes).digest('hex'));
-      if (managed !== null && !/^(data|kernels|textures|models)\//.test(managed)) {
-        let json;
-        try { json = JSON.parse(bytes); } catch { return send(req, res, path, bytes); }
-        return send(req, res, path, Buffer.from(JSON.stringify(await resolveCatalog(json, managed))));
-      }
-      return send(req, res, path, bytes);
+      const raw = sha256(bytes);
+      hashes.set(rel, { sha256: raw, effectiveSha256: raw });
+      if (managed === null || isManagedData(rel)) return send(req, res, path, bytes);
+      let json;
+      try { json = JSON.parse(bytes); } catch { return send(req, res, path, bytes); }
+      const before = JSON.stringify(json), after = JSON.stringify(await resolveCatalog(json, managed));
+      if (after === before) return send(req, res, path, bytes);
+      // The address served carries this run's token; the one hashed is the same in every run.
+      hashes.set(rel, { sha256: raw, effectiveSha256: sha256(after.replaceAll(hostedBaseUrl, publicBase)) });
+      return send(req, res, path, Buffer.from(after));
     }
     if (path.endsWith('.terrain')) {
       const bytes = await readFile(path);
@@ -118,6 +163,25 @@ export async function startCaptureServer({ pageDir, catalogPath, env = process.e
   const filesUrl = `${origin}/${token}/files/`;
   return {
     origin, token, missing, hashes,
+    /**
+     * Which version of what data was read: a published build, a local copy's manifest, or unknown.
+     * `catalogs` are the addresses recorded as such; `remote`, those the browser read elsewhere.
+     */
+    dataSources(catalogs, remote) {
+      const all = new Map(served);
+      const unknown = { dataset: null, source: 'local', revision: 'unknown' };
+      const paths = new Set(catalogs.map(this.pathOf));
+      if ([...hashes.keys()].some(rel => !paths.has(rel) && !isManagedData(rel))) all.set(Object.values(unknown).join(' '), unknown);
+      for (const url of remote) {
+        if (catalogs.includes(url)) continue;
+        const known = url.startsWith(publicBase) && hostedDataset(new URL(url).pathname.slice(new URL(publicBase).pathname.length), registry);
+        const { origin: source } = new URL(url);
+        const entry = known ? { dataset: known.dataset, source: 'hosted', revision: known.revision } : { dataset: null, source, revision: 'unknown' };
+        all.set(Object.values(entry).join(' '), entry);
+      }
+      const order = s => `${s.dataset === null ? 1 : 0} ${s.dataset} ${s.source} ${s.revision}`;
+      return [...all.values()].sort((a, b) => (order(a) < order(b) ? -1 : 1));
+    },
     // Otherwise a machine with 4 GiB or less gets a phone's limits, and with them another picture (docs/device-budget.md).
     pageUrl: `${origin}/${token}/app/capture.html?deviceBudget=standard`,
     catalogUrl: catalog && filesUrl + relative(root, catalog).split(sep).map(encodeURIComponent).join('/'),

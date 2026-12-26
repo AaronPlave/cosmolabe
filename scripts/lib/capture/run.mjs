@@ -46,17 +46,19 @@ function headCommit() {
   try { return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; }
 }
 
-/** SHA-256 of each JSON the browser fetched from another host, for the record of which catalog was drawn. */
+/** What the browser read from other hosts: every address, and the SHA-256 of each JSON, for the record of what was drawn. */
 function watchRemote(page, server) {
-  const hashes = new Map(), failed = new Map();
+  const hashes = new Map(), failed = new Map(), read = new Set();
   const reading = new Set();
   page.on('response', response => {
     const url = response.url();
     if (url.startsWith(server.origin) || !/^https?:/.test(url)) return;
-    if (response.status() >= 400) failed.set(url, `The server answered ${response.status()}.`);
-    else if (response.request().resourceType() === 'fetch' && /json/.test(`${response.headers()['content-type']} ${url}`)) {
-      let first = response.request();
-      while (first.redirectedFrom()) first = first.redirectedFrom();
+    if (response.status() >= 400) return void failed.set(url, `The server answered ${response.status()}.`);
+    if (response.status() >= 300) return;
+    let first = response.request();
+    while (first.redirectedFrom()) first = first.redirectedFrom();
+    read.add(first.url());
+    if (response.request().resourceType() === 'fetch' && /json/.test(`${response.headers()['content-type']} ${url}`)) {
       const job = response.body().then(body => hashes.set(first.url(), sha256(body)), () => {}).finally(() => reading.delete(job));
       reading.add(job);
     }
@@ -65,7 +67,7 @@ function watchRemote(page, server) {
     const reason = request.failure()?.errorText;
     if (reason !== 'net::ERR_ABORTED' && !request.url().startsWith(server.origin)) failed.set(request.url(), reason ?? 'The request failed.');
   });
-  return { failed, hashOf: async url => { await Promise.all(reading); return hashes.get(url) ?? null; } };
+  return { failed, read, hashOf: async url => { await Promise.all(reading); return hashes.get(url) ?? null; } };
 }
 
 /**
@@ -148,10 +150,16 @@ export async function capture(request, { out, overwrite, signal, log: write, onP
       throw new CaptureError('draw-failed', `The picture is ${size.widthPx} × ${size.heightPx}, not ${widthPx} × ${heightPx}.`);
     }
 
-    const catalogs = await Promise.all(placed.catalogs.map(async url => {
+    const describe = async url => {
       const path = server.pathOf(url);
-      return { path: path ?? url, sha256: path ? server.hashes.get(path) ?? null : await until(watch.hashOf(url)) };
-    }));
+      if (path) return { path, ...server.hashes.get(path) ?? { sha256: null, effectiveSha256: null } };
+      // Only this command's own server rewrites catalogs.
+      const hash = await until(watch.hashOf(url));
+      return { path: url, sha256: hash, effectiveSha256: hash };
+    };
+    const catalogs = await Promise.all(placed.catalogs.map(describe));
+    const entry = catalogs[placed.catalogs.indexOf(placed.entry)];
+    if (!entry) throw new CaptureError('draw-failed', 'The viewer did not say which catalog it loaded.');
     const requestedTime = isScene ? request.time : request.exposure;
     const sidecar = stripAddresses({
       version: 1,
@@ -162,7 +170,8 @@ export async function capture(request, { out, overwrite, signal, log: write, onP
       image: { file: paths.image.split(/[\\/]/).at(-1), ...size, sha256: sha256(png) },
       epoch: { requested: requestedTime, actual: { et: drawn.et, utc: drawn.utc } },
       ...(isScene ? { camera: drawn.camera } : { pose: { ...placed.pose, axes: '+X image right, +Y image down, +Z out of the lens; scalar-first quaternions' }, camera: plan.camera }),
-      catalog: { sha256: catalogs[0]?.sha256 ?? null, files: catalogs },
+      catalog: { ...entry, files: catalogs },
+      data: server.dataSources(placed.catalogs, watch.read),
       viewer: build,
       display: { exposure: drawn.exposure },
       browser: { name: 'chromium', version: browser.version(), graphics: drawn.graphics },

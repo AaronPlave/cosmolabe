@@ -31,6 +31,21 @@ describe('requests', () => {
     expect(refusal({ ...scene, image: { widthPx: 1e6 } })).toMatch(/8192/);
     expect(refusal({ ...scene, catalog: 'file:///etc/passwd' })).toMatch(/file path or an http/);
   });
+  it('takes only UTC times that exist, to the millisecond', () => {
+    const read = utc => validateRequest({ ...scene, time: { utc } }).time.utc;
+    expect(['2024-02-29', '2024-02-29T12:34', '2024-02-29T12:34:56.7', '2024-02-29T12:34:56.789000Z', ' 0050-01-01T00:00:00Z '].map(read))
+      .toEqual(['2024-02-29T00:00:00Z', '2024-02-29T12:34:00Z', '2024-02-29T12:34:56.7Z', '2024-02-29T12:34:56.789Z', '0050-01-01T00:00:00Z']);
+    // Leap seconds were added at the end of these days, and of no others.
+    for (const utc of ['2016-12-31T23:59:60Z', '2015-06-30T23:59:60.250Z']) expect(read(utc)).toBe(utc);
+    for (const utc of [
+      '2024-02-30T12:00:00Z', '2023-02-29T00:00:00Z', '2024-04-31', '2024-13-01T00:00:00Z', '2024-00-10T00:00:00Z', '2024-01-00T00:00:00Z',
+      '2024-01-01T24:00:00Z', '2024-01-01T12:60:00Z', '2026-12-25T12:34:60Z', '2026-12-31T23:59:60Z', '2016-12-31T22:59:60Z', '2016-12-31T23:59:61Z',
+      '1971-12-31T23:59:60Z', '2024-01-01T00:00:00.1234Z', '2024-01-01T00:00:00.Z', '2024-01-01T00Z',
+    ]) {
+      expect(refusal({ ...scene, time: { utc } }), utc).toMatch(/time that exists/);
+      expect(refusal({ ...instrument, exposure: { utc } }), utc).toMatch(/exposure\.utc/);
+    }
+  });
   it('refuses a camera or pose it would have to guess or approximate', () => {
     const camera = edit => refusal({ ...instrument, camera: { ...instrument.camera, ...edit } });
     expect(camera({ radialK1: 0 })).toMatch(/#282/);

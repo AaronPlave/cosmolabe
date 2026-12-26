@@ -112,9 +112,9 @@ export function setSceneHooks(next: SceneHooks): void {
 
 /** A file the last catalog load needed and went on without. The viewer only warns; a capture must know. */
 export interface LoadProblem { kind: 'kernel' | 'trajectory'; url: string; message: string }
-let loadReport: { catalogs: string[]; problems: LoadProblem[] } = { catalogs: [], problems: [] };
-/** The catalogs the last URL load read, requirements first, and what it could not load for them. */
-export function getLoadReport(): { readonly catalogs: readonly string[]; readonly problems: readonly LoadProblem[] } {
+let loadReport: { entry: string | null; catalogs: string[]; problems: LoadProblem[] } = { entry: null, catalogs: [], problems: [] };
+/** The catalog the last URL load asked for (`entry`), all it read, requirements first, and what it could not load for them. */
+export function getLoadReport(): { readonly entry: string | null; readonly catalogs: readonly string[]; readonly problems: readonly LoadProblem[] } {
   return loadReport;
 }
 const noteLoadProblem = (kind: LoadProblem['kind'], url: string, err: unknown) => {
@@ -1225,10 +1225,11 @@ export async function loadCatalogUrl(canvas: HTMLCanvasElement, entryUrl: string
   beginSceneRecord(name);
   const recordId = startupRecordId;
 
-  loadReport = { catalogs: [], problems: [] };
+  loadReport = { entry: null, catalogs: [], problems: [] };
   try {
     const graph = await loadCatalogFromUrl(entryUrl, fetcher);
     loadReport.catalogs = graph.catalogs.map(c => c.url);
+    loadReport.entry = loadReport.catalogs.at(-1) ?? null;
     geographicController.signal.throwIfAborted();
     beginLoad('Preparing mission data', {
       kernelBytes: graph.kernels.reduce((sum, k) => sum + (k.size ?? 0), 0),

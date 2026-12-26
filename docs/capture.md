@@ -51,7 +51,7 @@ The flags are shorthand for this:
 }
 ```
 
-- `time` is `utc`, or `et` in seconds past J2000 (TDB). The clock is paused there. A viewpoint with a time of its own does not change it.
+- `time` is `utc`, or `et` in seconds past J2000 (TDB). `utc` is a date that exists, to the millisecond at most, and may be a leap second that was really added. Anything else is refused, not rounded; use `et` for finer times. The clock is paused there. A viewpoint with a time of its own does not change it.
 - `view` is a viewpoint of the catalog, or a [version 1 view state](view-state.md). `catalog` in the request decides which scene is loaded, whatever the state names.
 - `allowMissing` lists the kinds `--allow-missing` takes. `ids` works as for an exposure.
 
@@ -89,7 +89,11 @@ These are refused, never guessed: a missing position or attitude, a sensor that 
 
 ## When a picture is written
 
-By default everything the view needs must finish: catalog, kernels, models, textures, terrain at the catalog's target detail, and imagery. Bodies outside the picture, or smaller than a pixel in it, do not count. If something fails, there is no picture. With `--allow-missing`, a gap of that kind is accepted once it has failed for good, or when time runs out. The result is then `degraded` and `missing` lists the gaps. Missing kernels are never accepted.
+By default everything the view needs must finish: catalog, kernels, models, textures, terrain at the catalog's target detail, and imagery. Bodies outside the picture, or smaller than a pixel in it, do not count.
+
+[Images projected on a body](observation-image-projection.md) must be drawn, not only loaded. One that is hidden, fully transparent or outside its time window does not count. One that failed, could not be placed, or is beyond the eight the viewer draws at once is missing imagery.
+
+If something fails, there is no picture. With `--allow-missing`, a gap of that kind is accepted once it has failed for good, or when time runs out. The result is then `degraded` and `missing` lists the gaps. Missing kernels are never accepted.
 
 The picture is written to a temporary file and renamed, and the JSON is put in place last. **If the JSON is there, the picture is complete.**
 
@@ -113,12 +117,23 @@ Stdout holds one JSON object: the result, or `{ "status": "failed", "error": { "
 | `image` | File name, size and SHA-256 |
 | `epoch` | Requested, and the actual one as ET and UTC |
 | `pose`, `camera` | The resolved pose with its source, frame and light-time convention; the detector, or the scene camera |
-| `catalog` | SHA-256 of the catalog, and of each catalog file it includes |
+| `catalog` | The requested catalog: its `path`, the `sha256` of the file, and `effectiveSha256`. `files` lists the same for it and each catalog it requires |
+| `data` | What was read besides the catalogs, as `dataset`, `source` and `revision` |
 | `viewer` | Commit the viewer was built from, and whether tracked files had been modified |
 | `display` | [Exposure mode](exposure-policy.md) of the display |
 | `browser` | Version and graphics renderer |
 | `timingsMs` | Loading, waiting for streamed data, drawing, and the whole run |
 | `limitations` | What the picture does not show |
+
+`effectiveSha256` is the catalog as the browser got it. It differs from `sha256` when [managed data](data-hosting.md) comes from its published build: the catalog's paths are then replaced by that build's addresses.
+
+An entry of `data` has one of these forms. A dataset that is partly here and partly not has two entries.
+
+| `dataset` | `source` | `revision` |
+|---|---|---|
+| A dataset's id | `hosted` | The published build |
+| A dataset's id | `local` | Name and SHA-256 of the local copy's manifest, or `unknown` when it has none, as with kernels |
+| `null` | `local`, or another host's address | `unknown`: these files carry no version |
 
 User names, query strings and fragments are removed from every address, so signed links and tokens are not kept.
 

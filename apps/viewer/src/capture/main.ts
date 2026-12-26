@@ -8,7 +8,7 @@
  * which exit code it is and what was missing.
  */
 import {
-  isLineSensor, pinholeCameraProblems, resolveSyntheticPose, type AcquisitionCorrection,
+  etFromDate, etToDate, isLineSensor, pinholeCameraProblems, resolveSyntheticPose, type AcquisitionCorrection,
   type PinholeCamera, type ResolvedExposurePose, type SyntheticPose,
 } from '@cosmolabe/core';
 import { ViewStateError, type ScriptCamera } from '@cosmolabe/control';
@@ -213,13 +213,16 @@ async function prepare(next: CapturePlan) {
   progress('placing the clock and the camera');
   await seek(plan.time, started + plan.timeoutMs);
   const placed = plan.mode === 'scene' ? await prepareScene(plan) : prepareInstrument(plan);
-  return { et, utc: utcOf(et), loadMs, catalogs: [...getLoadReport().catalogs], ...placed };
+  return { et, utc: utcOf(et), loadMs, entry: getLoadReport().entry, catalogs: [...getLoadReport().catalogs], ...placed };
 }
 
 /** SPICE's own conversion where a scene has it: the viewer's readout ignores the ±2 ms between TDB and TT. */
 const utcOf = (t: number) => {
   const spice = getSpice();
   if (spice) try { return `${spice.et2utc(t, 'ISOC', 3)}Z`; } catch { /* no leap seconds loaded */ }
+  // `Date` has no leap second: inside one, the conversion is already a second into the next day.
+  const date = etToDate(t);
+  if (Math.abs(etFromDate(date) - t - 1) < 1e-3) return new Date(date.getTime() - 1000).toISOString().replace(':59.', ':60.');
   return `${etToUtcString(t, true).replace(' UTC', '').replace(' ', 'T')}Z`;
 };
 

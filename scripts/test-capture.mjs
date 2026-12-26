@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import sharp from 'sharp';
+import { lookAtCameraToTarget } from '@cosmolabe/core';
 import { createHeritageSpice } from '@cosmolabe/frames';
 import { sha256 } from './lib/capture/output.mjs';
 import { validateRequest } from './lib/capture/request.mjs';
@@ -167,29 +168,72 @@ function crop({ data, width, height }, [x, y], radius) {
   return { data: out, width: w, height: h, left, top };
 }
 
-/** Catalogs and imagery tiles on another local origin, answering late, with errors, or never. */
+/**
+ * Images projected onto the face of a ball that the "Close" viewpoint sees, each on its own patch
+ * of a ring 20° out. The viewer renders four occlusion maps per frame and draws eight images.
+ */
+const DRAPES = { eight: 8, nine: 9, lost: 1, past: 1, unplaced: 1 };
+const patchOf = (i, count) => {
+  const around = 2 * Math.PI * i / count, out = 20 * Math.PI / 180;
+  return [1000 * Math.cos(out), 1000 * Math.sin(out) * Math.cos(around), 1000 * Math.sin(out) * Math.sin(around)];
+};
+function drapeItem(kind, address) {
+  const count = DRAPES[kind];
+  // `past` is meant for the catalog's own time, not the capture's, and its file does not exist.
+  const [startTime, endTime] = kind === 'past' ? ['2026-03-18T00:00:00Z', '2026-03-18T02:00:00Z'] : ['2026-03-20T11:00:00Z', '2026-03-20T13:00:00Z'];
+  return { name: 'Camera', center: 'Ball', startTime: '2026-03-01T00:00:00Z', endTime: '2026-04-01T00:00:00Z',
+    trajectoryFrame: { type: 'BodyFixed', body: 'Ball' }, bodyFrame: { type: 'BodyFixed', body: 'Ball' }, label: { visible: false },
+    geometry: { type: 'Observations', coverage: { kind: 'disk', subObsLatLon: [0, 0], distanceKm: 1500 },
+      groups: Array.from({ length: count }, (_, i) => {
+        const positionKm = patchOf(i, count).map(v => 2.5 * v);
+        return { startTime, endTime, recordId: `image-${i}`, image: {
+          url: address(i), show: 'observation', provenance: 'simulated',
+          camera: { widthPx: 64, heightPx: 64, focalLengthPx: [480, 480], principalPointPx: [32, 32], calibrationSource: 'synthetic pinhole (test)' },
+          acquisition: kind === 'unplaced' ? { source: 'spice', observer: 'NOBODY', instrumentFrame: 'NOWHERE' }
+            : { source: 'explicit', positionKm, cameraToTarget: lookAtCameraToTarget(positionKm, [0, 0, 0], [0, 0, 1]) },
+        } };
+      }) } };
+}
+/** How many of the ring's patches are green in a 640 × 480 picture from "Close" (2000 km out on +X, 60° high). */
+function greenPatches({ data, width, height }, count) {
+  const focal = height / 2 / Math.tan(30 * Math.PI / 180);
+  return Array.from({ length: count }, (_, i) => patchOf(i, count)).filter(([x, y, z]) => {
+    const at = 4 * (Math.round(height / 2 - focal * z / (2000 - x)) * width + Math.round(width / 2 + focal * y / (2000 - x)));
+    return data[at + 1] > 60 && data[at + 1] > 1.5 * data[at] && data[at + 1] > 1.5 * data[at + 2];
+  }).length;
+}
+
+/** Catalogs, imagery tiles and projected images on another local origin, answering late, with errors, or never. */
 async function tileSite() {
   const red = await sharp({ create: { width: 256, height: 256, channels: 3, background: { r: 230, g: 20, b: 20 } } }).png().toBuffer();
+  const green = await sharp({ create: { width: 64, height: 64, channels: 3, background: { r: 20, g: 230, b: 20 } } }).png().toBuffer();
   const server = createServer((req, res) => {
     const { pathname, searchParams } = new URL(req.url, 'http://x');
     const head = { 'Access-Control-Allow-Origin': '*' };
     const kind = pathname.split('/')[1].replace('.json', '');
     if (searchParams.get('key') !== 'SECRET') return void res.writeHead(403, head).end();
+    if (pathname === '/drapes.json') {
+      const drapes = searchParams.get('drapes');
+      return void res.writeHead(200, { ...head, 'Content-Type': 'application/json' }).end(JSON.stringify({ name: drapes,
+        defaultTime: drapes === 'past' ? '2026-03-18T01:00:00Z' : EPOCH, require: ['ball.json?key=SECRET'],
+        items: [drapeItem(drapes, i => `${origin}/${drapes}/${i}.png?key=SECRET`)] }));
+    }
     if (pathname.endsWith('.json')) {
       return void res.writeHead(200, { ...head, 'Content-Type': 'application/json' }).end(JSON.stringify({ name: kind, items: [
         { name: 'Close', type: 'Viewpoint', center: 'Ball', eye: [2000, 0, 0], target: [0, 0, 0], up: [0, 0, 1] },
         { name: 'Sun', class: 'star', trajectory: { type: 'FixedPoint', position: [149597870, 0, 0] }, geometry: { type: 'Globe', radius: 695000 } },
         { name: 'Ball', class: 'moon', trajectory: { type: 'FixedPoint', position: [0, 0, 0] }, rotationModel: { type: 'Fixed', quaternion: [1, 0, 0, 0], inertialFrame: 'ECLIPJ2000' },
-          geometry: { type: 'Globe', radius: 1000, imagery: [{ name: 'Red', url: `${origin}/${kind}/{z}/{y}/{x}.png?key=SECRET`, levels: 4 }] } },
+          geometry: { type: 'Globe', radius: 1000, ...(kind === 'ball' ? {} : { imagery: [{ name: 'Red', url: `${origin}/${kind}/{z}/{y}/{x}.png?key=SECRET`, levels: 4 }] }) } },
       ] }));
     }
     if (kind === 'hung') return;
+    if (kind in DRAPES) return void setTimeout(() => (['lost', 'past'].includes(kind) ? res.writeHead(404, head).end() : res.writeHead(200, { ...head, 'Content-Type': 'image/png' }).end(green)), 400);
     if (kind === 'broken') return void res.writeHead(500, head).end();
     setTimeout(() => res.writeHead(200, { ...head, 'Content-Type': 'image/png' }).end(red), 400);
   });
   await new Promise(done => server.listen(0, '127.0.0.1', done));
   const origin = `http://127.0.0.1:${server.address().port}`;
-  return { origin, catalog: name => `${origin}/${name}.json?key=SECRET`, close: () => { server.closeAllConnections(); return new Promise(done => server.close(done)); } };
+  return { origin, catalog: name => (name in DRAPES ? `${origin}/drapes.json?drapes=${name}&key=SECRET` : `${origin}/${name}.json?key=SECRET`), close: () => { server.closeAllConnections(); return new Promise(done => server.close(done)); } };
 }
 
 // ── The checks ──────────────────────────────────────────────────────────────
@@ -241,6 +285,11 @@ describe('scripts/capture.mjs', { concurrency: 2 }, () => {
           near(found && [found[0] + box.left, found[1] + box.top], at, 0.75, colour);
         }
       }
+    });
+
+    it('has the leap second as its own second', async () => {
+      const { sidecar } = await succeed('scene-leap-second', ['scene', '--catalog', `${FIXTURES}/spheres.json`, '--utc', '2016-12-31T23:59:60.5Z', '--viewpoint', 'Front', '--size', '320x240']);
+      assert.equal(sidecar.epoch.actual.utc, '2016-12-31T23:59:60.500Z');
     });
 
     it('repeats a view from its link without opening the link’s site', async () => {
@@ -435,6 +484,12 @@ describe('scripts/capture.mjs', { concurrency: 2 }, () => {
       const catalog = `${FIXTURES}/moon-terrain.json`;
       const scene = await succeed('terrain-scene', ['scene', '--catalog', catalog, '--utc', EPOCH, '--viewpoint', 'Sunlit side', '--size', '1000x700', '--timeout', '120']);
       assert.equal(scene.sidecar.status, 'complete');
+      const { catalog: recorded, data } = scene.sidecar;
+      assert.equal(recorded.sha256, sha256(readFileSync(catalog)));
+      const terrain = data.find(d => d.dataset === 'cube-terrain/moon-terrain-cube');
+      assert.ok(terrain && terrain.revision !== 'unknown', JSON.stringify(data));
+      // Drawn from the published build unless this machine has its own copy.
+      if (terrain.source === 'hosted') assert.notEqual(recorded.effectiveSha256, recorded.sha256);
       const h = Math.SQRT1_2;
       const detector = await request('terrain-exposure', { version: 1, mode: 'instrument', catalog, exposure: { utc: EPOCH }, target: 'Moon',
         camera: { widthPx: 800, heightPx: 600, fovDeg: [40, 30] }, timeoutS: 120,
@@ -481,6 +536,50 @@ describe('scripts/capture.mjs', { concurrency: 2 }, () => {
         const error = await refuse('imagery-hung', 4, 'timed-out', args('hung', ['--timeout', '8']));
         assert.ok(error.missing.some(m => m.kind === 'imagery'), JSON.stringify(error));
       });
+      it('projected on a body are all drawn before the picture is taken', async () => {
+        const { image, sidecar, stdout, stderr } = await succeed('drapes-eight', args('eight', ['--timeout', '60']));
+        assert.equal(sidecar.status, 'complete');
+        assert.equal(greenPatches(image, 8), 8, 'some projected images are not drawn');
+        // The requested catalog is recorded as such, not the one it requires and reads first.
+        const own = await (await fetch(site.catalog('eight'))).text();
+        assert.deepEqual([sidecar.catalog.path, sidecar.catalog.sha256, sidecar.catalog.effectiveSha256], [`${site.origin}/drapes.json`, sha256(own), sha256(own)]);
+        assert.deepEqual(sidecar.catalog.files.map(f => f.path), [`${site.origin}/ball.json`, `${site.origin}/drapes.json`]);
+        assert.deepEqual(sidecar.data, [{ dataset: null, source: site.origin, revision: 'unknown' }]);
+        assert.doesNotMatch(stdout + stderr + JSON.stringify(sidecar), /SECRET/);
+      });
+      it('projected but not drawn yet stop the picture, though loaded', async () => {
+        const late = capture(validateRequest({ version: 1, mode: 'scene', catalog: site.catalog('eight'), time: { utc: EPOCH }, view: { viewpoint: 'Close' }, image: { widthPx: 640, heightPx: 480 }, timeoutS: 60 }), {
+          out: outOf('drapes-late'), overwrite: false, signal: new AbortController().signal, log: () => {},
+          onPage: page => page.evaluate(async () => {
+            // Hiding an image frees its occlusion map. Shown again for the last frame, half of them have no turn left in it.
+            const { control } = globalThis.cosmolabeCapture.viewer();
+            const show = visible => { for (const p of control.listObservationProjections()) control.setObservationProjection(p.id, { visible }); };
+            show(false);
+            for (let i = 0; i < 3; i++) await new Promise(done => requestAnimationFrame(done));
+            const { draw } = globalThis.cosmolabeCapture;
+            globalThis.cosmolabeCapture.draw = () => { show(true); return draw(); };
+          }),
+        });
+        await assert.rejects(late, error => {
+          assert.equal(error.code, 'draw-failed');
+          assert.equal(error.missing.length, 4, JSON.stringify(error.missing));
+          return error.missing.every(m => m.kind === 'imagery' && /not drawn yet/.test(m.message));
+        });
+        assert.equal(existsSync(outOf('drapes-late')), false);
+      });
+      it('projected but failed, misplaced or too many stop the picture, unless imagery may be missing', async () => {
+        for (const [name, message] of [['lost', /404/], ['unplaced', /could not be placed/], ['nine', /draws at once/]]) {
+          const error = await refuse(`drapes-${name}`, 3, 'unavailable', args(name, ['--timeout', '60']));
+          assert.ok(error.missing.some(m => m.kind === 'imagery' && message.test(m.message)), JSON.stringify(error));
+        }
+        const { sidecar, image } = await succeed('drapes-allowed', args('nine', ['--timeout', '60', '--allow-missing', 'imagery']));
+        assert.equal(sidecar.status, 'degraded');
+        assert.deepEqual([sidecar.missing.length, greenPatches(image, 9)], [1, 8]);
+      });
+      it('projected for another time are not missed', async () => {
+        const { sidecar } = await succeed('drapes-past', args('past', ['--timeout', '60']));
+        assert.equal(sidecar.status, 'complete');
+      });
     });
   });
 
@@ -503,6 +602,8 @@ describe('scripts/capture.mjs', { concurrency: 2 }, () => {
     it('bad input is exit code 2, before any browser starts', async () => {
       const bad = [
         exposure({ exposure: { utc: 'yesterday' } }),
+        exposure({ exposure: { utc: '2024-02-30T12:00:00Z' } }),
+        exposure({ exposure: { utc: '2026-12-25T12:34:60Z' } }),
         exposure({ camera: { ...exposure().camera, radialK1: 1e-8 } }),
         exposure({ camera: { widthPx: 2048, heightPx: 64, fovDeg: [10, 0.3] } }),
         exposure({ pose: { source: 'explicit', frame: 'J2000', center: 'Anchor', positionKm: [10000, 0, 0] } }),
