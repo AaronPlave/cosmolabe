@@ -345,6 +345,7 @@ function limitations(): string[] {
   if (lost.length) out.push(`Not drawn, no position at this time: ${lost.join(', ')}.`);
   const coarse = sceneBodies(r).filter(b => b.hasTerrain && b.surfaceTransitionState === 'streamed' && bodyInView(r, b) && b.terrainViewCoverage?.sourceLimited).map(b => b.body.name);
   if (coarse.length) out.push(`The view is closer than the finest surface data of ${coarse.join(', ')}.`);
+  if (plan.mode === 'scene' && !r.placeNames.settled) out.push('Place names took too long to place: some may be missing.');
   if (plan.mode === 'instrument') {
     const shadows = sceneBodies(r).filter(b => bodyInView(r, b)).flatMap(b => r.terrainShadowViews(b.body.name)
       .filter(v => v.view === 'instrument' && (v.state === 'partial' || v.state === 'source-limited')).map(() => b.body.name));

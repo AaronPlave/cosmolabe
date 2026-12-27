@@ -169,7 +169,7 @@ Reuse saves the loading, not the drawing. On GitHub's shared runners, where draw
 
 ## When a picture is written
 
-By default everything the view needs must finish: catalog, kernels, models, textures, terrain at the catalog's target detail, and imagery as sharp as the view needs. Place names and terrain shadows are made for the view alone. Bodies outside the picture, or smaller than a pixel in it, do not count.
+By default everything the view needs must finish: catalog, kernels, models, textures, terrain at the catalog's target detail, and imagery as sharp as the view needs. Place names and terrain shadows are made for the view alone. Names get five seconds once the rest is there; `limitations` says so when some may be missing. Bodies outside the picture, or smaller than a pixel in it, do not count.
 
 [Images projected on a body](observation-image-projection.md) must be drawn, not only loaded. One that is hidden, fully transparent or outside its time window does not count. One that failed, could not be placed, or is beyond the eight the viewer draws at once is missing imagery.
 
