@@ -29,7 +29,8 @@
   import {
     activeEventsAtTime, eventContainsTime, eventLaneRelation, eventLaneTitle, eventTimelineFractions, formatSeconds,
   } from '../../lib/event-query';
-  import { timeline, eventKey, ghostEt, focusTrack, toggleTrackFocus, chooseTimelineRecord, TL_HEAD_PX } from '../../lib/timeline.svelte';
+  import { timeline, eventKey, ghostEt, focusTrack, toggleTrackFocus, chooseTimelineRecord, publishRowHover, TL_HEAD_PX } from '../../lib/timeline.svelte';
+  import { untrack } from 'svelte';
   import TrackMenu from './TrackMenu.svelte';
   import type { TrackDescriptor } from '../../lib/timeline-tracks';
   import PlotCursor from './PlotCursor.svelte';
@@ -82,6 +83,20 @@
   let plotWidth = $state(0);
   const drawn = $derived(aggregateSpans(marks.map(m => ({ item: m, start: m.start, end: m.end })),
     { widthPx: plotWidth || 1000, keep: m => isSelected(m.event) }));
+  // Hover snaps to what this lane draws: its marks' own edges and its
+  // clusters, with their identity (#344 Dec 27).
+  $effect(() => {
+    const row = rowId, width = vs.scrubMax - vs.scrubMin;
+    const singles = drawn.flatMap(d => d.kind === 'one' ? [{ id: eventKey(d.item.event), fraction: d.item.start, endFraction: d.item.end }] : []);
+    const clusters = drawn.flatMap(d => {
+      if (d.kind === 'one') return [];
+      const start = Math.min(...d.items.map(m => eventStart(m.event))), end = Math.max(...d.items.map(m => eventEnd(m.event)));
+      return [{ id: `cluster:${row}:${eventKey(d.items[0]!.event)}:${d.items.length}`, fraction: d.boxStart, endFraction: d.boxEnd,
+        count: d.items.length, noun: 'events', start, end, members: d.items.slice(0, 4).map(m => m.event.label),
+        hint: clusterHint(start, end, width, MIN_WINDOW_SECONDS) }];
+    });
+    return untrack(() => publishRowHover(row, singles, clusters));
+  });
   let clusterMenu = $state<ReturnType<typeof ClusterChoice>>();
   let clusterEvents: typeof marks = [];
   function chooseEvent(event: GeometryEvent) {
@@ -184,7 +199,6 @@
             data-ev-kind={d.items[0]!.event.kind}
             style="left: {d.boxStart * 100}%; width: {Math.max(0, d.boxEnd - d.boxStart) * 100}%"
             aria-label={`${title}: ${words}`}
-            title={words}
             data-tl-event-mark
             onclick={e => openCluster(d.items, e)}
           >{#if d.display === 'capsule'}<span>{n}</span>{/if}</button>

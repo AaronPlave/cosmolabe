@@ -26,7 +26,7 @@
   } from '../../lib/viewer-state.svelte';
   import { navigatorPosition, nearestAcrossTracks } from '../../lib/timeline-navigator';
   import {
-    timeline, timelineSurface, ghostEt, timelineFraction, clockLines, timelineTimestamp,
+    timeline, rowHover, isClusterId, timelineSurface, ghostEt, timelineFraction, clockLines, timelineTimestamp,
     eventKey, eventHoverTargets, focusTrack, registerTimelineNavigator, registerRecordChooser, chooseTimelineRecord, profileRowHeight, selectTimelineInterval,
     type ProfileEventTick, type TimelineGestureOptions,
   } from '../../lib/timeline.svelte';
@@ -159,11 +159,7 @@
 
   let baseRange = $derived(vs.scrubBaseMax - vs.scrubBaseMin);
   let currentRange = $derived(vs.scrubMax - vs.scrubMin);
-  let isZoomed = $derived(baseRange > 0 && currentRange < baseRange * 0.99);
 
-  let viewportStart = $derived(baseRange > 0 ? (vs.scrubMin - vs.scrubBaseMin) / baseRange : 0);
-  let viewportEnd = $derived(baseRange > 0 ? (vs.scrubMax - vs.scrubBaseMin) / baseRange : 1);
-  let globalPlayhead = $derived(baseRange > 0 ? (vs.et - vs.scrubBaseMin) / baseRange : 0.5);
 
   // A clicked result is navigation/detail state. The 3D explanatory overlay
   // follows whichever enabled occultation the shared playhead is actually in,
@@ -489,7 +485,10 @@
   const overviewEvents = $derived.by(() => {
     const events = visibleTimelineEvents();
     if (expanded) return events;
-    const omitted = new Set(vs.activities.filter(a => a.showInSummary === false).map(a => a.id));
+    // Collapsed, the ruler leads with dates and a quiet row of marks: mission
+    // phases (which can span the whole window) are left to the expanded
+    // dock's phase row and overview, never filled over the dates (#344 Dec 27).
+    const omitted = new Set(vs.activities.filter(a => a.showInSummary === false || a.kind === 'phase').map(a => a.id));
     return events.filter(event => event.kind !== 'mission-activity' || !omitted.has(event.id));
   });
   const eventGeometry = $derived.by(() => {
@@ -711,6 +710,9 @@
   })));
   function targetsFor(row: string | null): TimelineGestureOptions {
     if (row?.startsWith('profile:')) return profileTargets.get(row) ?? NO_TARGETS;
+    // A row that publishes what it draws snaps to exactly that (#344 Dec 27).
+    const own = row ? rowHover.targets[row] : undefined;
+    if (own) return own;
     if (row?.startsWith('plugin:')) return pluginTargets.get(row) ?? NO_TARGETS;
     if (row?.startsWith('lane:')) return laneTargets.get(row.slice(5)) ?? NO_TARGETS;
     return allTargets;
@@ -829,7 +831,20 @@
   // rather than ellipsize. Brief on purpose: the selected-event inspector is
   // where the full detail lives.
   let calloutSize = $state({ w: 0, h: 0 });
+  // A cluster under the hover: its count, range and members, never one
+  // event's card or a synthetic date (#344 Dec 27).
+  const hoveredCluster = $derived(isClusterId(timeline.previewEventId) ? rowHover.clusters[timeline.previewEventId!] : undefined);
   const callout = $derived.by(() => {
+    if (hoveredCluster && timeline.anchor) {
+      const c = hoveredCluster;
+      const range = c.end > c.start ? `${timelineTimestamp(c.start)} – ${timelineTimestamp(c.end)}` : timelineTimestamp(c.start);
+      const lines = [range, ...c.members, ...(c.count > c.members.length ? [`and ${c.count - c.members.length} more`] : []), c.hint];
+      const half = (calloutSize.w || 200) / 2;
+      const anchor = toWorkspace(timeline.anchor.x, timeline.anchor.y);
+      const x = Math.max(half + 8, Math.min(workspaceSize().width - half - 8, anchor.x));
+      const { y, below } = calloutY(anchor.y, calloutSize.h || 60);
+      return { title: `${c.count} ${c.noun}`, lines, x, y, below, kind: null, state: undefined, timestamp: false };
+    }
     if ((!hoveredEvent && !hoveredObservation) || !timeline.anchor) return null;
     // Only the activity already shown in the inspector is redundant. Other
     // activities still preview independently of selection (ID + query ID).
@@ -839,6 +854,13 @@
       ? [record.title, record.selection.target, observationUtc(record.et)]
       : eventCalloutLines(hoveredEvent!, { utc: etToUtcString, selected: true });
     const lines = rest.flatMap((line) => line.split(' · '));
+    // Which part of an interval the hover inspects: snapped to its start or
+    // end, say so; inside it, the time at the cursor. A point needs neither.
+    if (hoveredEvent && timeline.hoverEt != null) {
+      const s = eventStart(hoveredEvent), e = eventEnd(hoveredEvent), at = timeline.hoverEt;
+      const tol = Math.max(1e-3, (vs.scrubMax - vs.scrubMin) * 1e-6);
+      if (e > s) lines.unshift(Math.abs(at - s) <= tol ? 'At its start' : Math.abs(at - e) <= tol ? 'At its end' : `Inside, at ${timelineTimestamp(at)}`);
+    }
     const half = (calloutSize.w || 200) / 2;
     const anchor = toWorkspace(timeline.anchor.x, timeline.anchor.y);
     const x = Math.max(half + 8, Math.min(workspaceSize().width - half - 8, anchor.x));
@@ -1450,12 +1472,7 @@
         bind:trackEl
         startLabel=""
         endLabel=""
-        {isZoomed}
-        {viewportStart}
-        {viewportEnd}
-        {globalPlayhead}
         range={rangeProps}
-        overview={overviewOn && !expanded}
         trackHeight={20}
         markers={expanded && arranged.groups.length ? [] : overviewMarkers}
         buffer={kernelBuffer}
@@ -1613,7 +1630,7 @@
         <div
           class="axis-line playhead"
           style="left: {lines.left + currentFraction * lines.width}px; top: {lines.top}px; height: {lines.bottom - lines.top}px"
-        ><div class="playhead-grab" data-tl-playhead title="Drag to scrub" style="height: {Math.max(0, lines.lanesTop - lines.top)}px"></div></div>
+        ><div class="playhead-grab" data-tl-playhead aria-hidden="true" style="height: {Math.max(0, lines.lanesTop - lines.top)}px"></div></div>
       {/if}
     {/if}
   {/if}

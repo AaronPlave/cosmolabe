@@ -11,7 +11,8 @@
   import type { ResolvedTrack } from '../../lib/plugin-tracks';
   import { intervalsAt, observationTrackMarks, sameExposure } from '../../lib/plugin-tracks';
   import { vs, previewObservationSelection, selectObservationInterval } from '../../lib/viewer-state.svelte';
-  import { timeline, ghostEt, focusTrack, toggleTrackFocus, selectTimelineInterval, TL_HEAD_PX } from '../../lib/timeline.svelte';
+  import { timeline, ghostEt, focusTrack, toggleTrackFocus, selectTimelineInterval, publishRowHover, TL_HEAD_PX } from '../../lib/timeline.svelte';
+  import { untrack } from 'svelte';
   import { intervalRecordId } from '../../lib/timeline-track-adapters';
   import type { TimeInterval } from '@cosmolabe/three';
   import { observationUtc } from '../../lib/observation-control.svelte';
@@ -67,6 +68,19 @@
   let plotWidth = $state(0);
   const marks = $derived(aggregateSpans(bars.map(bar => ({ item: bar, start: bar.fraction, end: bar.endFraction })),
     { widthPx: plotWidth || 1000, keep: bar => isSelected(bar.interval) }));
+  // Hover snaps to what this lane draws (#344 Dec 27).
+  $effect(() => {
+    const row = rowId, width = vs.scrubMax - vs.scrubMin;
+    const singles = marks.flatMap(m => m.kind === 'one' ? [{ id: m.item.id, fraction: m.item.fraction, endFraction: m.item.endFraction }] : []);
+    const clusters = marks.flatMap(m => {
+      if (m.kind === 'one') return [];
+      const start = Math.min(...m.items.map(b => b.interval.startEt)), end = Math.max(...m.items.map(b => b.interval.endEt));
+      return [{ id: `cluster:${row}:${m.items[0]!.id}:${m.items.length}`, fraction: m.boxStart, endFraction: m.boxEnd,
+        count: m.items.length, noun: 'records', start, end, members: m.items.slice(0, 4).map(b => b.interval.label ?? b.interval.observation?.name ?? resolved.track.label),
+        hint: clusterHint(start, end, width, MIN_WINDOW_SECONDS) }];
+    });
+    return untrack(() => publishRowHover(row, singles, clusters));
+  });
   let clusterMenu = $state<ReturnType<typeof ClusterChoice>>();
   let clusterBars: typeof bars = [];
   /** Zoom onto a cluster while that separates it; else offer its members. */
@@ -134,7 +148,6 @@
           aria-pressed={selected}
           class:active={vs.et >= bar.interval.startEt && vs.et <= bar.interval.endEt}
           style="left: {bar.fraction * 100}%; width: {Math.max(0, bar.endFraction - bar.fraction) * 100}%; --bar: {bar.interval.color ?? resolved.track.color}"
-          title={bar.interval.observation ? undefined : bar.interval.label ?? resolved.track.label}
           aria-label={bar.interval.label ?? resolved.track.label}
           data-tl-event-mark
           onclick={() => choose(bar.interval)}
@@ -153,7 +166,6 @@
           class:active={mark.items.some(b => vs.et >= b.interval.startEt && vs.et <= b.interval.endEt)}
           style="left: {mark.boxStart * 100}%; width: {Math.max(0, mark.boxEnd - mark.boxStart) * 100}%; --bar: {resolved.track.color}"
           aria-label={`${resolved.track.label}: ${words}`}
-          title={words}
           data-tl-event-mark
           onclick={e => openCluster(mark.items, e)}
         >{#if mark.display === 'capsule'}<span>{n}</span>{/if}</button>

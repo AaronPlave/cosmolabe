@@ -10,12 +10,13 @@
    * rather than picking one.
    */
   import type { MissionActivity } from '@cosmolabe/core';
-  import { activityDuration, clusterPx, activityEvent, activityLayout, activityMarkLabel, laneColor, visibleActivityMarks } from '../../lib/mission-activities';
+  import { clusterPx, activityEvent, activityLayout, activityMarkLabel, laneColor, visibleActivityMarks } from '../../lib/mission-activities';
   import { bandPaint } from '../../lib/label-contrast';
   import { clusterClick, clusterHint, clusterZoomWindow } from '../../lib/timeline-aggregate';
   import { selectActivity, seekActivity } from '../../lib/activity-control';
   import { previewEvent, isSelectedEvent } from '../../lib/event-finder.svelte';
-  import { timeline, eventKey, setTimelineHover, focusTrack, toggleTrackFocus, chooseTimelineRecord } from '../../lib/timeline.svelte';
+  import { timeline, eventKey, setTimelineHover, focusTrack, toggleTrackFocus, chooseTimelineRecord, publishRowHover } from '../../lib/timeline.svelte';
+  import { untrack } from 'svelte';
   import { vs, setScrubberWindow, etToUtcString, detachTimelineFollow, setPlaying, MIN_WINDOW_SECONDS } from '../../lib/viewer-state.svelte';
   import { CircleAlert } from 'lucide-svelte';
   import TrackMenu from './TrackMenu.svelte';
@@ -47,11 +48,21 @@
   const layout = $derived(activityLayout(items));
   let axisWidth = $state(0);
   const marks = $derived(visibleActivityMarks(layout, vs.scrubMin, vs.scrubMax, 200, axisWidth || 1000, MIN_WINDOW_SECONDS));
-  /** A group's tooltip: its members, a screenful at most. */
-  function groupTitle(members: MissionActivity[]) {
-    const names = members.slice(0, 12).map(a => `${a.name}${a.outcome?.status === 'failed' ? ' (failed)' : ''}`);
-    return `${members.length} activities:\n${names.join('\n')}${members.length > 12 ? `\n… and ${members.length - 12} more` : ''}`;
-  }
+  // Hover snaps to the marks this lane draws, with their own identity and
+  // geometry (#344 Dec 27): a point to its epoch, an interval to its start
+  // and end and previewed inside, a cluster previewed as the cluster.
+  const rowId = $derived(`lane:activity:${items[0]?.vehicle}:${label}`);
+  $effect(() => {
+    const row = rowId, w = axisWidth || 1000, width = vs.scrubMax - vs.scrubMin;
+    const frac = (et: number) => (et - vs.scrubMin) / Math.max(1e-9, width);
+    const singles = marks.flatMap(m => m.count > 1 ? [] : [{ id: eventKey(activityEvent(m.item)), fraction: frac(m.item.start), endFraction: frac(m.item.end) }]);
+    const clusters = marks.flatMap(m => m.count > 1 ? [{
+      id: `cluster:${row}:${m.item.id}:${m.count}`, fraction: m.left / w, endFraction: (m.left + m.width) / w,
+      count: m.count, noun: 'activities', start: m.windowStart, end: m.windowEnd,
+      members: m.members.slice(0, 4).map(a => a.name), hint: clusterHint(m.windowStart, m.windowEnd, width, MIN_WINDOW_SECONDS),
+    }] : []);
+    return untrack(() => publishRowHover(row, singles, clusters));
+  });
   const rows = $derived(Math.max(1, ...marks.map(m => m.row + 1)));
   const fitHeight = $derived(rows * 21 + 4);
   function clearPreview() { setTimelineHover(null); previewEvent(null); }
@@ -81,19 +92,13 @@
     focusTrack(trackId);
   }
   const fraction = (et: number) => (et - vs.scrubMin) / (vs.scrubMax - vs.scrubMin) * 100;
-  function description(a: MissionActivity) {
-    const duration = activityDuration(a);
-    const date = `${etToUtcString(a.start)}${duration ? ` · ${duration}` : ''}`;
-    const failed = a.outcome?.status === 'failed' ? `\nFailed${a.outcome.reason ? `: ${a.outcome.reason}` : ''}` : '';
-    return `${a.name} · ${date}${failed}`;
-  }
 </script>
 
 {#if items.length}
   <div class="activity-lane" class:wide class:focused
     style={wide ? `grid-template-columns: ${axis.left}px ${axis.width}px minmax(0, 1fr)` : ''}
     onpointerdowncapture={event => { if (event.pointerType === 'touch') clearPreview(); }}
-    data-tl-row={`lane:activity:${items[0].vehicle}:${label}`}>
+    data-tl-row={rowId}>
     <div class="activity-label" data-tl-no-axis>
       <button class="tl-label-main" onclick={() => toggleTrackFocus(trackId)} aria-pressed={focused} oncontextmenu={e => menu?.contextMenu(e)}
         title={`${vehicleLabel} · ${heading}${selected ? ` · ${selected.name}` : ''} — ${focused ? 'selected; click again to clear' : 'click to select this track'}`}>
@@ -111,7 +116,7 @@
             class:previewed={timeline.previewEventId === eventKey(activityEvent(item))}
             disabled={count === 1 && item.enabled === false} data-tl-event-mark data-ev-kind="mission-activity"
             style={`--ev: ${color}; --ev-fill: ${paint.dim.fill}; --ev-ink: ${paint.dim.ink}; --ev-fill-on: ${paint.on.fill}; --ev-ink-on: ${paint.on.ink}; top: ${row * 21 + 3}px; left: ${left}px; width: ${width}px`}
-            aria-label={activityMarkLabel({ ...mark, zoom: count > 1 && clusterClick(windowStart, windowEnd, vs.scrubMax - vs.scrubMin, MIN_WINDOW_SECONDS) === 'zoom' })} title={count > 1 ? `${groupTitle(members)}\n${clusterHint(windowStart, windowEnd, vs.scrubMax - vs.scrubMin, MIN_WINDOW_SECONDS)}` : description(item)}
+            aria-label={activityMarkLabel({ ...mark, zoom: count > 1 && clusterClick(windowStart, windowEnd, vs.scrubMax - vs.scrubMin, MIN_WINDOW_SECONDS) === 'zoom' })}
             onclick={event => count > 1 ? (clusterClick(windowStart, windowEnd, vs.scrubMax - vs.scrubMin, MIN_WINDOW_SECONDS, event) === 'zoom' ? zoomTo(windowStart, windowEnd) : offer(members, event)) : select(item)} onfocus={() => { if (matchMedia('(hover: hover)').matches) previewEvent(count > 1 ? null : activityEvent(item)); }} onblur={() => previewEvent(null)}
           >{#if count > 1}{#if width >= clusterPx(count)}<span class="count">{count}</span>{/if}{:else if insideLabel}{#if item.outcome?.status === 'failed'}<CircleAlert size={10}/>{/if}<span>{item.name}</span>{/if}</button>
           {#if labelRoom}<span class="beside" class:end={labelSide === 'end'} class:failed={item.outcome?.status === 'failed'} style={`top: ${row * 21 + 3}px; left: ${labelLeft}px; max-width: ${labelRoom}px`} aria-hidden="true">{#if item.outcome?.status === 'failed'}<CircleAlert size={10}/>{/if}<span>{item.name}</span></span>{/if}

@@ -44,8 +44,6 @@
     startLabel: string;
     /** End date label. Empty hides it, as with `startLabel`. */
     endLabel: string;
-    /** Whether the scrubber is zoomed in */
-    isZoomed?: boolean;
     /**
      * A streamed catalog's kernel buffer over the zoomed range (#440): spans
      * by state and spans with no attitude data. Fractions of the zoomed range.
@@ -66,15 +64,8 @@
     ruler?: { start: number; end: number; unixOffset: number } | null;
     /** The readiness strip's hover readout, for the shared callout (client coordinates). */
     onReadinessTip?: (tip: { title: string; lines: string[]; x: number; y: number } | null) => void;
-    /** Viewport start/end as fractions of full range */
-    viewportStart?: number;
-    viewportEnd?: number;
-    /** Current time position as fraction of full range (for minimap playhead) */
-    globalPlayhead?: number;
     /** The range control beside the track, in the inline layout. */
     range?: RangeControlProps;
-    /** Draw the mission overview strip (minimap) along the track's bottom. */
-    overview?: boolean;
     /** Track height, px: taller when collapsed, where it is the overview. */
     trackHeight?: number;
     /**
@@ -119,9 +110,8 @@
   let {
     fraction, onScrub, dragMode = null,
     startLabel, endLabel,
-    isZoomed = false, viewportStart = 0, viewportEnd = 1, globalPlayhead = 0.5,
     buffer = null, requestedFraction = null, nowFraction = null, ruler = null, onReadinessTip,
-    range, overview = true, trackHeight = 12, markers = [], bands = 1, dense = false,
+    range, trackHeight = 12, markers = [], bands = 1, dense = false,
     hoverFraction = null, hoverLabel = '', ghostLine = true, layout = 'inline',
     trackEl = $bindable(),
   }: Props = $props();
@@ -148,12 +138,30 @@
   }
 
   /**
-   * Height of the minimap strip along the track's bottom edge: about a
-   * quarter of the track, so the viewport is easy to see and to grab.
+   * Height of the minimap strip along the track's bottom edge. None by
+   * default (#344 Dec 27): the expanded overview and the range menu give the
+   * mission context, so the ruler keeps its full height for dates and marks.
    */
-  const MINIMAP_PX = $derived(Math.max(4, Math.min(6, Math.round(trackHeight * 0.27))));
+  const MINIMAP_PX = 0;
+  /**
+   * A cluster's count shows only where its capsule fits, across and down:
+   * in a band too short for the count, a density mark stands for it (its
+   * count in its name and chooser), and no capsule is cut by an edge.
+   */
+  const CAPSULE_MIN_H = 12, CAPSULE_MIN_W = 14;
+  const bandPx = $derived((trackHeight - 2 - MINIMAP_PX) / Math.max(1, bands));
+  function box(m: { fraction: number; endFraction?: number; boxFraction?: number; boxEndFraction?: number; count?: number }) {
+    let l = m.boxFraction ?? m.fraction, r = m.boxEndFraction ?? m.endFraction ?? m.fraction;
+    if ((m.count ?? 0) > 1 && trackWidth > 0) {
+      const min = CAPSULE_MIN_W / trackWidth;
+      if (r - l < min) { const c = (l + r) / 2; l = c - min / 2; r = c + min / 2; }
+      if (l < 0) { r -= l; l = 0; }
+      if (r > 1) { l -= r - 1; r = 1; }
+      l = Math.max(0, l);
+    }
+    return { l, w: Math.max(0, r - l) };
+  }
 
-  const scrubbing = $derived(dragMode === 'scrub');
   const displayFraction = $derived(fraction);
   const targetFraction = $derived(requestedFraction);
 
@@ -222,15 +230,17 @@
           </div>
         {/if}
         {#if targetFraction != null && inWindow(targetFraction)}
-          <div class="requested-playhead" style="left: {targetFraction * 100}%" title={scrubbing ? 'Scrub preview' : 'Requested time: the clock holds at the last time that can be shown until it loads'}></div>
+          <div class="requested-playhead" style="left: {targetFraction * 100}%" aria-hidden="true"></div>
         {/if}
         {#if nowFraction != null && inWindow(nowFraction)}
-          <div class="now-line" style="left: {nowFraction * 100}%" title="Now (wall clock)"><span>Now</span></div>
+          <div class="now-line" style="left: {nowFraction * 100}%" aria-label="Now (wall clock)"><span>Now</span></div>
         {/if}
         <div class="marks">
           {#each markers as marker}
             {@const lifted = marker.selected || marker.preview || marker.previewed}
             {@const banded = bands > 1 && marker.band != null && !lifted}
+            {@const b = box(marker)}
+            {@const capsule = (marker.count ?? 0) > 1 && marker.display === 'capsule' && (banded ? bandPx : trackHeight - 2 - MINIMAP_PX) >= CAPSULE_MIN_H}
             <!-- No native title: the timeline's own callout names the event. -->
             <button
               type="button"
@@ -242,7 +252,7 @@
               class:previewed={marker.previewed}
               data-ev-kind={marker.kind ?? ''}
               data-ev-state={marker.state}
-              style="left: {(marker.boxFraction ?? marker.fraction) * 100}%; width: {Math.max(0, (marker.boxEndFraction ?? marker.endFraction ?? marker.fraction) - (marker.boxFraction ?? marker.fraction)) * 100}%;{banded
+              style="left: {b.l * 100}%; width: {b.w * 100}%;{banded
                 ? ` top: ${(marker.band! / bands) * 100}%; height: ${100 / bands}%; bottom: auto;`
                 : ''}"
               aria-label={marker.title ?? 'Select timeline event'}
@@ -250,10 +260,9 @@
               onfocus={marker.onPreview}
               onblur={marker.onPreviewEnd}
               class:tl-cluster={(marker.count ?? 0) > 1}
-              class:density={(marker.count ?? 0) > 1 && marker.display !== 'capsule'}
-              title={(marker.count ?? 0) > 1 ? marker.title : undefined}
+              class:density={(marker.count ?? 0) > 1 && !capsule}
               onclick={(event) => { event.stopPropagation(); marker.onSelect?.(event); }}
-            >{#if (marker.count ?? 0) > 1 && marker.display === 'capsule'}<span>{marker.count}</span>{/if}</button>
+            >{#if capsule}<span>{marker.count}</span>{/if}</button>
           {/each}
           {#if ghostLine && hoverFraction != null && !dragMode && hoverFraction >= 0 && hoverFraction <= 1}
             <div class="ghost-playhead" style="left: {hoverFraction * 100}%"></div>
@@ -265,24 +274,6 @@
           {/if}
         </div>
 
-        <!-- Minimap: the whole mission, the visible window as a neutral
-             viewport — full width until zoomed, then a draggable segment —
-             and the playhead. Navigation context, not an event. -->
-        <!-- Passive context (#344 re-review): where the window sits in the
-             mission, with no drag target of its own, so a press here is the
-             ruler's (seek, pan, scrub). The expanded dock's overview is the
-             interactive one. -->
-        {#if overview}
-        <div class="minimap" aria-hidden="true">
-          <div class="minimap-line">
-            <div
-              class="minimap-viewport"
-              style="left: {(isZoomed ? viewportStart : 0) * 100}%; width: {(isZoomed ? viewportEnd - viewportStart : 1) * 100}%; {isZoomed ? 'background: rgba(220, 224, 232, 0.4)' : ''}"
-            ></div>
-            <div class="minimap-playhead" style="left: {globalPlayhead * 100}%"></div>
-          </div>
-        </div>
-        {/if}
       </div>
       {#if buffer}
         <!-- The scene's readiness, under the ruler and apart from it: solid
@@ -560,7 +551,7 @@
   /* Labels read above the kernel buffer's spans. */
   .ruler.labelled { z-index: 2; }
   /* With marks on the track the labels sit beneath them, quieter. */
-  .ruler.with-marks .ruler-tick span { opacity: 0.6; }
+  .ruler.with-marks .ruler-tick span { opacity: 0.85; }
   .ruler.with-marks .ruler-tick { height: 100%; top: 0; border-left-color: rgb(255 255 255 / 7%); }
   .ruler-tick {
     position: absolute;
@@ -589,44 +580,6 @@
     inset: 0 0 var(--mini) 0;
   }
 
-  .minimap {
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    height: var(--mini);
-  }
-  .minimap { pointer-events: none; }
-
-  .minimap-line {
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    height: var(--mini);
-    border-top: 1px solid var(--color-chrome-divider);
-    background: rgba(0, 0, 0, 0.22);
-  }
-
-  .minimap-viewport {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    min-width: 4px;
-    background: rgba(220, 224, 232, 0.2);
-    transition: background var(--duration-chrome) var(--ease-chrome);
-  }
-
-  .minimap-playhead {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    width: 2px;
-    background: var(--color-text-primary);
-    opacity: 0.75;
-    transform: translateX(-50%);
-    pointer-events: none;
-  }
 
   /* ── Match icon-btn style from BottomBar ── */
 

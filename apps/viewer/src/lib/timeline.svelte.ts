@@ -154,6 +154,61 @@ export function hoverTarget(
   return { at: fraction, id: inside?.id ?? null };
 }
 
+/** A cluster as a row draws it, for the one tooltip: never one event. */
+export interface RowCluster {
+  readonly count: number;
+  /** Plural noun for what it counts: "events", "activities", "records". */
+  readonly noun: string;
+  readonly start: number;
+  readonly end: number;
+  /** Members' names, a few at most. */
+  readonly members: readonly string[];
+  /** What a click does: zoom in, or choose. */
+  readonly hint: string;
+}
+
+/**
+ * What each row draws, published by the row itself (#344 Dec 27): its marks'
+ * snap edges and spans, and its clusters. A hover on a row snaps to the
+ * marks that row actually renders, with their identity and geometry, never
+ * to a separate approximate aggregation; a cluster's span previews the
+ * cluster, never a synthetic date as one event.
+ */
+export const rowHover = $state({
+  targets: {} as Record<string, TimelineGestureOptions>,
+  clusters: {} as Record<string, RowCluster>,
+});
+
+/** The id a cluster's hover span carries: `cluster:` and the row's own key. */
+export const isClusterId = (id: string | null | undefined): boolean => !!id?.startsWith('cluster:');
+
+/**
+ * Publish what a row draws: single marks (snap to a point, or to an
+ * interval's start and end, and preview it inside) and clusters (preview
+ * the cluster inside its box, no snap). Returns the unpublish function.
+ */
+export function publishRowHover(
+  row: string,
+  singles: readonly { id: string; fraction: number; endFraction: number }[],
+  clusters: readonly (RowCluster & { id: string; fraction: number; endFraction: number })[],
+): () => void {
+  const own = eventHoverTargets(singles);
+  rowHover.targets[row] = {
+    snapTargets: own.snapTargets,
+    spans: [...(own.spans ?? []), ...clusters.map((c) => ({ start: c.fraction, end: c.endFraction, id: c.id }))],
+  };
+  const prefix = `cluster:${row}:`;
+  for (const id of Object.keys(rowHover.clusters)) if (id.startsWith(prefix)) delete rowHover.clusters[id];
+  for (const c of clusters) {
+    const { id, fraction: _f, endFraction: _e, ...detail } = c;
+    rowHover.clusters[id] = detail;
+  }
+  return () => {
+    delete rowHover.targets[row];
+    for (const id of Object.keys(rowHover.clusters)) if (id.startsWith(prefix)) delete rowHover.clusters[id];
+  };
+}
+
 /** Snap targets and hover spans for a set of drawn events. */
 export function eventHoverTargets(ticks: readonly { id: string; fraction: number; endFraction: number }[]):
   Pick<TimelineGestureOptions, 'snapTargets' | 'spans'> {
