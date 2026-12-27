@@ -3,7 +3,7 @@ import { archiveSpans, ANALYTIC_INVENTORY, subtractCoverage, type CoverageInvent
 import type { SpiceInstance } from '../spice-injection.js';
 import { StateUnavailableError, intersectCoverage, kernelsAround, unionCoverage, type CoverageInterval, type KernelCandidate, type KernelCoverage, type StateAvailability } from '../availability.js';
 import { kernelArchiveOf, kernelSourcesOf, type ArchiveIndex, type KernelArchiveProvider } from '../kernel-sources.js';
-import { resolveCkStructure, INERTIAL_FRAME_CLASS, PCK_FRAME_CLASS, type CkResolution } from '../frame-metadata.js';
+import { resolveCkStructure, isAnalyticFrame, frameInfoOf, type CkResolution } from '../frame-metadata.js';
 import { spiceFrameGeneration } from '../trajectories/SpiceTrajectory.js';
 import type {
   InertialFrameName,
@@ -54,6 +54,8 @@ export class SpiceRotation implements RotationModel {
   private readonly poolGeneration: { readonly current: number };
   private structureGeneration = -1;
   private resolution: CkResolution = { kind: 'unknown', why: 'unsupported' };
+  /** Whether the frame's definition makes it a closed-form model (see `isAnalyticFrame`). */
+  private analyticFrame = false;
   private ckGeneration = -1;
   private ckCoverage: readonly CoverageInterval[] | undefined;
   private ckKernels: readonly KernelCoverage[] | undefined;
@@ -107,6 +109,7 @@ export class SpiceRotation implements RotationModel {
     this.structureGeneration = this.poolGeneration.current;
     const explicit = this.options.ckId;
     this.resolution = explicit !== undefined ? { kind: 'ck', structure: explicit } : resolveCkStructure(this.spice, this.bodyFixedFrame);
+    this.analyticFrame = this.resolution.kind === 'not-ck' && isAnalyticFrame(frameInfoOf(this.spice, this.bodyFixedFrame));
   }
 
   private queryCk(): void {
@@ -245,12 +248,11 @@ export class SpiceRotation implements RotationModel {
     const classification = this.options.classification;
     const extra = { sourceId: `spice:${this.bodyFixedFrame}`, ...(classification ? { classification } : {}) };
     this.resolveStructure();
-    // An inertial frame is a fixed transform, and a PCK body-fixed frame
-    // (IAU_SATURN) evaluates the PCK's rotation elements: both at any time,
-    // with no data to load (#344 re-review: natural bodies read Analytic,
-    // never Coverage unknown beside a Loaded readout).
-    if (!this.coverage && this.resolution.kind === 'not-ck'
-      && (this.resolution.frameClass === INERTIAL_FRAME_CLASS || this.resolution.frameClass === PCK_FRAME_CLASS)) return ANALYTIC_INVENTORY;
+    // An inertial frame is a fixed transform, and a text-PCK body-fixed frame
+    // (IAU_SATURN) evaluates its rotation elements: both at any time, with no
+    // data to load. A binary-PCK frame (MOON_PA_DE421) has finite segments
+    // and is not analytic: its coverage stays undetermined here (#344 Dec 27).
+    if (!this.coverage && this.analyticFrame) return ANALYTIC_INVENTORY;
     this.queryCk();
     const loaded = this.ckCoverage ?? [];
     const index = this.archiveIndex();

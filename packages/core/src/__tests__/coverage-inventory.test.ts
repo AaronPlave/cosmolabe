@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   HostDataAdapter, InterpolatedStatesTrajectory, MissionStateManager, Universe, archiveSpans, overlayUsable, subtractCoverage, usableSpans,
-  SpiceRotation, type CatalogJson, type MissionStateSink, type PositionConvention, type SpiceInstance,
+  SpiceRotation, isAnalyticFrame, type CatalogJson, type MissionStateSink, type PositionConvention, type SpiceInstance,
 } from '../index.js';
 
 const adapter = new HostDataAdapter('test-host');
@@ -161,6 +161,7 @@ describe('SpiceRotation coverage inventory', () => {
   const engine = (ck: { start: number; end: number }[] = []) => ({
     frameInfo: (name: string) => name === 'J2000' ? { id: 1, center: 0, frameClass: 1, classId: 1 }
       : name === 'IAU_SATURN' ? { id: 10016, center: 699, frameClass: 2, classId: 699 }
+      : name === 'MOON_PA_DE421' ? { id: 31006, center: 301, frameClass: 2, classId: 31006 }
       : name === 'SC_BUS' ? { id: -9000, center: -9, frameClass: 3, classId: -9000 } : null,
     ckSources: (id: number) => (id === -9000 && ck.length ? [{ kernel: 'bus.bc', coverage: ck }] : []),
     spkSourceIndex: () => new Map(),
@@ -178,5 +179,22 @@ describe('SpiceRotation coverage inventory', () => {
   });
   it('treats a PCK body-fixed frame as analytic, never coverage unknown', () => {
     expect(new SpiceRotation(engine(), 'IAU_SATURN', 'J2000').coverageInventory().basis).toBe('analytic');
+  });
+  it('never treats a binary-PCK frame as analytic, even where it evaluates', () => {
+    // MOON_PA_DE421 reads binary PCK segments with finite coverage: a good
+    // evaluation at one epoch (inside them) says nothing about another
+    // (outside them), so its coverage is undetermined, not all time.
+    const r = new SpiceRotation({ ...engine(), pxform: () => [[1, 0, 0], [0, 1, 0], [0, 0, 1]] } as unknown as SpiceInstance, 'MOON_PA_DE421', 'J2000');
+    const inv = r.coverageInventory();
+    expect(inv.basis).not.toBe('analytic');
+    expect(inv.spans.some(s => s.state === 'usable' && s.start === -Infinity && s.end === Infinity)).toBe(false);
+  });
+  it('reads frame definitions: inertial and text-PCK analytic, binary-PCK not', () => {
+    expect(isAnalyticFrame({ id: 1, center: 0, frameClass: 1, classId: 1 })).toBe(true);
+    expect(isAnalyticFrame({ id: 10020, center: 301, frameClass: 2, classId: 301 })).toBe(true);
+    expect(isAnalyticFrame({ id: 31006, center: 301, frameClass: 2, classId: 31006 })).toBe(false);
+    expect(isAnalyticFrame({ id: 13000, center: 399, frameClass: 2, classId: 3000 })).toBe(false);
+    expect(isAnalyticFrame({ id: -9000, center: -9, frameClass: 3, classId: -9000 })).toBe(false);
+    expect(isAnalyticFrame(null)).toBe(false);
   });
 });
