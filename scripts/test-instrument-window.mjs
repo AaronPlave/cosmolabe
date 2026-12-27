@@ -127,6 +127,16 @@ try {
       const { calls, triangles } = window.renderer.renderer.info.render;
       return { calls, triangles };
     });
+    // A surface tile that arrives between two counts changes them, so the counts to
+    // compare start once the scene has stopped loading.
+    let last = '';
+    for (let same = 0, tries = 0; same < 8; tries++) {
+      assert.ok(tries < 240, 'the scene never stopped loading');
+      const now = JSON.stringify(await stats());
+      same = now === last ? same + 1 : 0;
+      last = now;
+      await page.waitForTimeout(250);
+    }
     const visibleStats = await stats();
     await button(page, 'Minimize').click();
     assert.equal(await instrumentDraws(page), 0, 'minimized window renders nothing');
