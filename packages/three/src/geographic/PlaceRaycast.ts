@@ -1,4 +1,4 @@
-import { BackSide, DoubleSide, type Material, Matrix4, Mesh, Ray, Vector3, type BufferGeometry, type Object3D } from 'three';
+import { BackSide, DoubleSide, Matrix4, Mesh, Ray, Vector3, type BufferGeometry, type Object3D } from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 import type { BodyMesh } from '../BodyMesh.js';
 import { authoritativeSurfaceTargets, renderedSurfaceIsDrawn, renderedSurfaceReachable } from '../RenderedSurfaceQuery.js';
@@ -9,17 +9,25 @@ export interface PlaceRayHit { body: BodyMesh; point: Vector3; distance: number;
  * on the geometry, so that picking and other queries are unaffected. */
 const globeTrees = new WeakMap<BufferGeometry, MeshBVH>();
 
-/** A mesh's search tree, or undefined while its triangles must be scanned. */
-function searchTree(object: Mesh, body: BodyMesh, seating: boolean): MeshBVH | undefined {
-  const { geometry } = object;
-  if (Array.isArray(object.material)) return undefined;
-  if (geometry.boundsTree instanceof MeshBVH) return geometry.boundsTree;
-  if (!seating || object !== body.mesh || body.body.geometryType !== 'Globe') return undefined;
-  // Built on the spot, as the graticule does: about 10 ms, once per
-  // globe. Waiting for a worker would cost each name a second full scan.
+function globeTree(geometry: BufferGeometry): MeshBVH {
+  // Built on the spot, as the graticule does: about 10 ms, once per globe.
   let tree = globeTrees.get(geometry);
   if (!tree) globeTrees.set(geometry, tree = new MeshBVH(geometry, { indirect: true }));
   return tree;
+}
+
+/** The point of a plain globe's drawn triangles along `normal` through
+ * `offsetKm`, both in globe mesh axes, or null when it is not drawn. A single
+ * lookup in the globe's own coordinates: it needs no scene matrices, and it is
+ * cheap enough not to delay the line-of-sight work that shares its budget. */
+export function seatOnDrawnGlobe(body: BodyMesh, offsetKm: Vector3, normal: Vector3, spanKm: number, scaleFactor: number): Vector3 | null {
+  const { geometry, material, scale } = body.mesh;
+  if (!geometry.index || Array.isArray(material) || !renderedSurfaceIsDrawn(body.mesh, body)) return null;
+  const tree = globeTree(geometry);
+  const toMesh = new Vector3(scaleFactor, scaleFactor, scaleFactor).divide(scale);
+  const origin = offsetKm.clone().addScaledVector(normal, spanKm).multiply(toMesh);
+  const hit = tree.raycastFirst(new Ray(origin, normal.clone().negate().multiply(toMesh).normalize()), material.side);
+  return hit ? hit.point.clone().divide(toMesh) : null;
 }
 
 /** What a scan saw of one object, to tell later which parts of the drawn
@@ -33,10 +41,8 @@ interface Pending { object: Object3D; body: BodyMesh }
  * targets and broad phase as `castRenderedSurfaces`. Each step tests at most
  * 128 triangles and never changes the source mesh. Shape models carry a search
  * tree for picking and answer in one step, where scanning 200,000 triangles
- * would keep a name waiting for hundreds of frames. Plain globes get one
- * for seating names, which happens once per name; their line of sight, and all
- * terrain tiles, are scanned.
- * Picking and scientific queries retain their existing synchronous path.
+ * would keep a name waiting for hundreds of frames. Plain globes do so for a
+ * name's first answer only (`first`). All else is scanned.
  *
  * The scan spans animation frames, so tiles can load, unload, show or hide
  * under it (REPLACE and ADD refinement handoffs). The query remembers every
@@ -53,8 +59,11 @@ export class PlaceRayQuery {
   private readonly poses = new Map<BodyMesh, Matrix4>();
 
   constructor(readonly ray: Ray, readonly far: number, readonly bodies: readonly BodyMesh[], scaleFactor: number,
-    /** The ray finds the surface under a name, rather than what hides it. */
-    private readonly seating = false) {
+    /** Answer from a plain globe's search tree too, for a name that has no
+     * answer yet and so cannot be shown. Later checks of the same name are
+     * scanned: they refresh a label that is already placed, and hurrying them
+     * makes neighbouring labels trade places more often during a zoom. */
+    private readonly first = false) {
     const unitScale = new Vector3(1, 1, 1);
     // Meshes may be visited in later animation frames. Keep each body at the
     // query's pose while allowing its resident LOD geometry to remain shared.
@@ -162,9 +171,9 @@ export class PlaceRayQuery {
         const distance = point.distanceTo(ray.origin);
         if (distance <= far && (!this.best || distance < this.best.distance)) this.best = { body, distance, point: point.clone(), object, geometry };
       };
-      const tree = searchTree(object, body, this.seating);
-      if (tree) {
-        const first = tree.raycastFirst(local, (object.material as Material).side);
+      const tree = geometry.boundsTree ?? (this.first && object === body.mesh && body.body.geometryType === 'Globe' && geometry.index ? globeTree(geometry) : undefined);
+      if (tree instanceof MeshBVH && !Array.isArray(object.material)) {
+        const first = tree.raycastFirst(local, object.material.side);
         if (first) keep(first.point);
         continue;
       }
@@ -198,11 +207,4 @@ function isWithin(object: Object3D, root: Object3D): boolean {
 /** One settled cooperative place ray; see `PlaceRayQuery`. */
 export function* placeRaycast(ray: Ray, far: number, bodies: readonly BodyMesh[], scaleFactor: number): Generator<void, PlaceRayHit | null> {
   return yield* new PlaceRayQuery(ray, far, bodies, scaleFactor).run();
-}
-
-/** Finish a query within this frame, for one known to be cheap. */
-export function runToEnd<T>(steps: Generator<void, T>): T {
-  let step = steps.next();
-  while (!step.done) step = steps.next();
-  return step.value;
 }

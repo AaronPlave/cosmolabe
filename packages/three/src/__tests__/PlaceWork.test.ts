@@ -82,11 +82,11 @@ describe('cooperative rendered place placement', () => {
         placeNames: { metrics: { raycasts: 0, revalidations: 0 } } }, UniverseRenderer.prototype);
       context.camera.position.copy(camera);
       const work = (UniverseRenderer.prototype as unknown as { _placeWork: (...args: unknown[]) => Generator<void, PlaceWorkResult | null> })._placeWork.call(context, place, body, undefined, true);
-      // Seating must not cost a name a second full scan of the triangles.
+      // A name cannot be shown before its first answer, so scanning every
+      // triangle for it (190 steps on a real globe) is too slow.
       let steps = 0;
-      let step = work.next(); while (!step.done && context.placeNames.metrics.raycasts < 2) { step = work.next(); steps++; }
-      if (kind === 'Globe' || tree) expect(steps).toBeLessThan(10);
-      while (!step.done) step = work.next();
+      let step = work.next(); while (!step.done) { step = work.next(); steps++; }
+      if (kind === 'Globe' || tree) expect(steps).toBeLessThan(20);
       return step.value!;
     };
     // A jump moves the scene origin; matrices still describe the last drawn frame.

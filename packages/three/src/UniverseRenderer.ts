@@ -4,7 +4,7 @@ import { DEFAULT_GRID_SETTINGS, gridBodyState, normalizeGridSettings, type GridS
 import * as THREE from 'three';
 import type { SolarShadowDebugMode, SolarShadowQuality, SolarShadowStatus } from './SolarShadowClipmap.js';
 import { LIGHTING_MODES, aimSunLight, applyLightingMode, pickIlluminationReceiver, solarGeometryAt, type SolarGeometry, type ImageryLightingMode } from './SurfaceIllumination.js';
-import { runToEnd, PlaceRayQuery, type PlaceRayHit } from './geographic/PlaceRaycast.js';
+import { seatOnDrawnGlobe, PlaceRayQuery, type PlaceRayHit } from './geographic/PlaceRaycast.js';
 import { placeAnchor, hasDrawnSurface, placeToWorldQuaternion } from './geographic/PlaceSurface.js';
 import { ContourOcclusion } from './ContourOcclusion.js';
 import { castRenderedSurfaces, type SurfaceRayHit } from './RenderedSurfaceQuery.js';
@@ -4100,12 +4100,14 @@ export class UniverseRenderer {
       // surface: both rays are settled against the same drawn frame below.
       let attach: ReturnType<UniverseRenderer['_placeAttachQuery']> | undefined;
       let attachedKm: THREE.Vector3 | undefined;
-      if (refresh && hasDrawnSurface(body) && anchor.source !== 'source-height') {
+      if (refresh && plainGlobe && anchor.source !== 'source-height') {
+        const ray = this._placeSurfaceRay(body, anchor);
+        const seat = seatOnDrawnGlobe(body, ray.local, ray.normal, body.displayRadius * .01 + 30, this.scaleFactor);
+        if (seat) anchor = { offsetKm: seat, source: 'rendered-surface' };
+      } else if (refresh && hasDrawnSurface(body) && anchor.source !== 'source-height') {
         attach = this._placeAttachQuery(body, this._placeSurfaceRay(body, anchor));
         this.placeNames.metrics.raycasts++;
-        // A plain globe answers from its search tree at once. Waiting between
-        // steps would cost every name another turn in the frame budget.
-        const hit = plainGlobe ? runToEnd(attach.query.run()) : yield* attach.query.run();
+        const hit = yield* attach.query.run();
         if (hit) {
           attachedKm = attach.offsetKm(hit);
           anchor = { offsetKm: attachedKm.clone(), source: 'rendered-surface' };
@@ -4118,7 +4120,7 @@ export class UniverseRenderer {
       const world = anchor.offsetKm.clone().multiplyScalar(scale).applyQuaternion(placeToWorldQuaternion(body)).add(body.position);
       const eye = this.camera.position.clone(), direction = world.clone().sub(eye), distance = direction.length();
       this.placeNames.metrics.raycasts++;
-      const sight = new PlaceRayQuery(new THREE.Ray(eye, direction.divideScalar(distance)), distance, bodies, scale);
+      const sight = new PlaceRayQuery(new THREE.Ray(eye, direction.divideScalar(distance)), distance, bodies, scale, !previous);
       yield* sight.run();
       // Tiles load, unload, show and hide (REPLACE and ADD handoffs) while
       // these rays span frames. Each query rescans only what changed under
@@ -4175,7 +4177,7 @@ export class UniverseRenderer {
     const world = ray.local.clone().multiplyScalar(scale).applyQuaternion(rotation).add(origin);
     const up = ray.normal.clone().applyQuaternion(rotation);
     const span = (body.displayRadius * .01 + 30) * scale;
-    const query = new PlaceRayQuery(new THREE.Ray(world.clone().addScaledVector(up, span), up.negate()), span * 2, [body], scale, true);
+    const query = new PlaceRayQuery(new THREE.Ray(world.clone().addScaledVector(up, span), up.negate()), span * 2, [body], scale);
     return { query, offsetKm: (hit: PlaceRayHit) => hit.point.clone().sub(origin).applyQuaternion(inverse).divideScalar(scale) };
   }
 
