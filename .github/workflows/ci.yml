@@ -232,6 +232,8 @@ jobs:
               - 'packages/control/**'
               - 'examples/embed-host/**'
               - 'scripts/test-embed-*.mjs'
+              - 'scripts/test-tool-rail.mjs'
+              - 'scripts/lib/viewer-tools.mjs'
             # Streamed surface-site analysis on the hosted Cassini mission (#471).
             sitestream:
               - '.github/workflows/ci.yml'
@@ -337,6 +339,18 @@ jobs:
         run: node scripts/test-embed-package.mjs
       - name: Reference host acceptance (fixtures, sync, coverage, isolation, lifecycle)
         run: node scripts/test-embed-host.mjs
+      - name: Tool rail and panel lifetime in the viewer (#341)
+        run: bash scripts/ci/run-viewer-smoke.sh rail pr
+      - name: Upload tool rail screenshots and recordings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tool-rail
+          path: |
+            /tmp/tool-rail/
+            /tmp/viewer-smoke-vite.log
+          if-no-files-found: ignore
+          retention-days: 14
 
   stars:
     name: Targeted StarField WebGL and viewer

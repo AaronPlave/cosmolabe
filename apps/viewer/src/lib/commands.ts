@@ -9,8 +9,9 @@ import {
   clearProbePin, navigateToSurfacePoint, showNextInstrument, applyViewPreset,
 } from './viewer-state.svelte';
 import { exportCameraView, importCameraViewFromFile } from './camera-view-io';
-import { shell, openTool } from './shell.svelte';
-import { CATEGORIES, ENTRIES, openEntry, shortcutOf, stateOf, toggleEntry } from './tool-registry.svelte';
+import { shell } from './shell.svelte';
+import { CATEGORIES, ENTRIES, entry, openEntry, shortcutOf, stateOf, toggleEntry } from './tool-registry.svelte';
+import { workspace } from './workspace.svelte';
 import { getUniverse } from './loader';
 import { showReference } from './spatial-measurements.svelte';
 import { shortcutFor } from './keymap';
@@ -41,6 +42,8 @@ export function matchesCommand(command: Command, query: string): boolean {
 
 const r0 = getRenderer;
 
+const usable = (id: string) => entry(id).availability().state === 'ready';
+
 /**
  * Every tool the rail, its flyouts and the Tools sheet offer, from the same
  * registry. Choosing one opens, restores or raises it, and never closes it; the
@@ -67,7 +70,7 @@ function getBuiltinCommands(): Command[] {
   const center = vs.trackedBodyName ?? vs.selectedBodyName;
   return [
     // Catalog
-    { id: 'catalog:open', label: 'Open catalog…', shortcut: shortcutFor('catalog:open'), category: 'Catalog', execute: () => { shell.catalogBrowserOpen = true; } },
+    ...(workspace.ui.catalogBrowser ? [{ id: 'catalog:open', label: 'Open catalog…', shortcut: shortcutFor('catalog:open'), category: 'Catalog', execute: () => { shell.catalogBrowserOpen = true; } }] : []),
 
     ...getToolCommands(),
 
@@ -89,7 +92,8 @@ function getBuiltinCommands(): Command[] {
       category: 'Camera',
       execute: () => { const r = applyViewPreset(preset, center); if (!r.ok) recordViewerLog('warning', 'Camera view', `${preset} view of ${center} unavailable: ${r.reason}`); },
     })) : []),
-    { id: 'cam:go-to-coordinates', label: 'Go to coordinates…', category: 'Camera', execute: () => { vs.navigateMode = 'coordinates'; openTool('navigate'); } },
+    // These two are a panel's own actions, so they are offered where the panel is.
+    ...(usable('navigate') ? [{ id: 'cam:go-to-coordinates', label: 'Go to coordinates…', category: 'Camera', execute: () => { vs.navigateMode = 'coordinates'; openEntry(entry('navigate')); } }] : []),
     ...(vs.flight ? [{ id: 'cam:stop-flight', label: 'Stop camera flight', shortcut: shortcutFor('cam:escape'), category: 'Camera', execute: () => stopFlight() }] : []),
     { id: 'cam:cycle', label: 'Cycle camera mode', shortcut: shortcutFor('cam:cycle'), category: 'Camera', execute: () => cycleCamera() },
     { id: 'cam:reset', label: 'Reset to Free Orbit', shortcut: shortcutFor('cam:escape'), category: 'Camera', execute: () => resetCamera() },
@@ -140,7 +144,7 @@ function getBuiltinCommands(): Command[] {
 
     // Instrument
     // Sensor cycling is an explicit palette action, separate from open/focus.
-    { id: 'instr:cycle', label: 'Next instrument sensor', category: 'Display', execute: () => showNextInstrument() },
+    ...(usable('instrument') ? [{ id: 'instr:cycle', label: 'Next instrument sensor', category: 'Display', execute: () => showNextInstrument() }] : []),
   ];
 }
 

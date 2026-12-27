@@ -13,6 +13,8 @@
     compact?: boolean;
     active?: boolean;
     initialTarget?: string;
+    /** Changes when the list is opened for a target again, so a target the user picked since gives way. */
+    request?: number;
     onChoose: (row: LoadedObservation) => void;
     onPreview: (row: LoadedObservation | null) => void;
     rowControls?: Snippet<[LoadedObservation]>;
@@ -20,9 +22,9 @@
     listActions?: Snippet;
     photoProvider?: (productId: string | null) => ObservationArchiveProvider['photo'];
   }
-  let { compact = false, active = true, initialTarget = '', onChoose, onPreview, rowControls, rowDetails, listActions, photoProvider }: Props = $props();
+  let { compact = false, active = true, initialTarget = '', request = 0, onChoose, onPreview, rowControls, rowDetails, listActions, photoProvider }: Props = $props();
   let query = $state('');
-  let target = $derived(initialTarget);
+  let target = $derived((void request, initialTarget));
   let instrument = $state('');
   let from = $state('');
   let through = $state('');

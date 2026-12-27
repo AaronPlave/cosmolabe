@@ -3,25 +3,23 @@
    * The phone's tool bar (#341): five labeled buttons that always fit, in place
    * of a row of icons that scrolled.
    *
-   * Tools opens the sheet that names everything. The last button is whichever
-   * tool was used last, so putting it away to see the scene and bringing it
-   * back are the same press in the same place. Body info has its own button and
-   * never takes that one.
+   * Tools opens the sheet that names everything. The last button is always the
+   * tool used last, whether it is showing, put away or closed, so putting it away
+   * to see the scene and bringing it back are the same press in the same place.
+   * Nothing else changes it: Body info has its own button and never takes that one.
    */
   import { FolderOpen, Search, LayoutGrid } from 'lucide-svelte';
-  import { shell, isToolId, type ToolState } from '../../lib/shell.svelte';
+  import { shell, type ToolState } from '../../lib/shell.svelte';
   import { keepPress, ownKeys } from '../../lib/own-keys';
   import { workspace } from '../../lib/workspace.svelte';
   import { ENTRIES, entry, isFaulted, openEntry, reasonOf, stateOf, toggleEntry, type ToolEntry } from '../../lib/tool-registry.svelte';
-  import ShortcutsPopover from './ShortcutsPopover.svelte';
   import ToolMark from './ToolMark.svelte';
 
   let { onOpenSearch }: { onOpenSearch: () => void } = $props();
 
   const info = entry('info');
   const current = $derived.by(() => {
-    const id = shell.activeSheet && isToolId(shell.activeSheet) ? shell.activeSheet : shell.lastTool;
-    const e = entry(id);
+    const e = entry(shell.lastTool);
     return e.availability().state === 'ready' ? e : entry('catalog');
   });
   const listed = $derived(ENTRIES.filter((e) => e.availability().state !== 'hidden'));
@@ -79,6 +77,7 @@
   </button>
   <button
     bind:this={toolsButton}
+    data-tools-button
     class="bar-btn"
     class:on={shell.toolsSheetOpen}
     aria-label="Tools"
@@ -87,7 +86,7 @@
     title={faulted ? 'Tools: a fault is active' : openCount ? `Tools: ${openCount} open` : 'Tools'}
     onclick={() => (shell.toolsSheetOpen = !shell.toolsSheetOpen)}
   >
-    <LayoutGrid size={18} aria-hidden="true" /><span class="bar-label">Tools</span>
+    <LayoutGrid size={18} aria-hidden="true" /><span class="bar-label" class:fault-label={faulted}>Tools</span>
     {#if faulted}<span class="badge fault" aria-hidden="true">!</span>
     {:else if openCount}<span class="badge" aria-hidden="true">{openCount}</span>{/if}
   </button>
@@ -96,8 +95,6 @@
     {@render slot(current)}
   {/if}
 </nav>
-
-<ShortcutsPopover anchor={toolsButton} side="top" />
 
 <style>
   .phone-bar {
@@ -154,4 +151,9 @@
     text-align: center;
   }
   .badge.fault { background: var(--color-error); }
+  .fault-label { color: var(--color-error); font-weight: 600; }
+  @media (orientation: landscape) and (max-height: 600px) {
+    .phone-bar { grid-auto-columns: 60px; padding: 0 4px; }
+    .bar-btn { height: 48px; }
+  }
 </style>

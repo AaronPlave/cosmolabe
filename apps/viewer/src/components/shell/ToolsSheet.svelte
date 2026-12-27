@@ -5,15 +5,16 @@
    * closing it hands that sheet back, and choosing a tool replaces it.
    */
   import { onMount } from 'svelte';
-  import { X } from 'lucide-svelte';
+  import { TriangleAlert, X } from 'lucide-svelte';
   import { shell } from '../../lib/shell.svelte';
   import { keepPress, ownKeys } from '../../lib/own-keys';
-  import { CATEGORIES, ENTRIES, entriesIn, isFaulted, openEntry, reasonOf, stateOf, statusOf, type ToolEntry } from '../../lib/tool-registry.svelte';
+  import { CATEGORIES, ENTRIES, entriesIn, isFaulted, openEntries, openEntry, reasonOf, stateOf, statusOf, type ToolEntry } from '../../lib/tool-registry.svelte';
   import ToolMark from './ToolMark.svelte';
 
   const uid = $props.id();
 
-  const openNow = $derived(ENTRIES.filter((e) => e.availability().state !== 'hidden' && stateOf(e) !== 'closed'));
+  const listed = $derived(ENTRIES.filter((e) => e.availability().state !== 'hidden'));
+  const openNow = $derived(openEntries());
   const groups = $derived([
     ...CATEGORIES.filter((c) => c.id !== 'more').map((c) => ({ id: c.id as string, title: c.label as string, items: entriesIn(c.id) })),
     { id: 'more', title: 'Display and more', items: [...entriesIn('direct'), ...entriesIn('more')] },
@@ -46,11 +47,17 @@
     <button class="close" aria-label="Close tools" onclick={close}><X size={16} /></button>
   </header>
   <div class="body">
+    {#each listed.filter(isFaulted) as e (e.id)}
+      <button class="alert" onclick={() => choose(e)}><TriangleAlert size={16} aria-hidden="true" /><span>A fault is active</span><span class="alert-go">{e.label}</span></button>
+    {/each}
     {#if openNow.length}
       <h3 id="{uid}-open">Open now</h3>
       <div class="chips" role="group" aria-labelledby="{uid}-open">
         {#each openNow as e (e.id)}
-          <button class="chip" aria-label="{e.label}, {statusOf(e)}" onclick={() => choose(e)}><ToolMark state={stateOf(e)} size={7} />{e.label}</button>
+          <span class="chip">
+            <button class="chip-name" aria-label="{e.label}, {statusOf(e)}" onclick={() => choose(e)}><ToolMark state={stateOf(e)} size={7} />{e.label}</button>
+            {#if e.close}<button class="chip-close" aria-label="Close {e.label}" onclick={() => { e.close?.(); root?.focus(); }}><X size={14} /></button>{/if}
+          </span>
         {/each}
       </div>
     {/if}
@@ -121,15 +128,33 @@
   .chip {
     display: flex;
     align-items: center;
-    gap: 7px;
     height: 44px;
-    padding: 0 12px;
+    box-sizing: border-box;
     border: 1px solid var(--color-border-strong);
+    border-radius: 6px;
     font-size: 13px;
     font-weight: 500;
     white-space: nowrap;
   }
-  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 4px; }
+  .chip-name { display: flex; align-items: center; gap: 7px; height: 100%; padding: 0 4px 0 12px; }
+  .chip-name:last-child { padding-right: 12px; }
+  .chip-close { display: flex; align-items: center; justify-content: center; width: 40px; height: 100%; padding: 0; color: var(--color-text-secondary); }
+  .alert {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 44px;
+    margin-top: 8px;
+    padding: 0 12px;
+    border: 1px solid var(--color-error);
+    color: var(--color-error);
+    font-size: 13px;
+    font-weight: 600;
+    text-align: left;
+  }
+  .alert-go { margin-left: auto; text-decoration: underline; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 0 4px; }
   .tool { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 46px; padding: 0 8px; text-align: left; }
   .tool[data-state='showing'] { background: var(--color-control-hover); }
   .tool[aria-disabled='true'] { color: var(--color-text-secondary); opacity: 0.8; cursor: default; }

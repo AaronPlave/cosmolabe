@@ -1,12 +1,17 @@
 <script lang="ts">
   import { CameraModeName } from '@cosmolabe/three';
   import { cameraFrameLabel } from '../lib/camera-summary';
-  import { openTool } from '../lib/shell.svelte';
+  import { shell } from '../lib/shell.svelte';
+  import { entry, openEntry } from '../lib/tool-registry.svelte';
   import type { PluginOverlay } from '@cosmolabe/three';
   import { vs, clearLookAt, getRenderer, stopFlight, releaseSurfaceTarget } from '../lib/viewer-state.svelte';
-  import { ArrowRight, X } from 'lucide-svelte';
+  import { ArrowRight, Camera, X } from 'lucide-svelte';
 
   const frameLabel = $derived(cameraFrameLabel());
+
+  /** Clear of the side sheet a phone in landscape uses. */
+  const clear = $derived(shell.layout === 'compact' && shell.wide && shell.sheetHeight > 0
+    ? 'left: 0.5rem; right: calc(var(--size-side-sheet) + 1rem); width: fit-content; max-width: none; translate: none' : undefined);
 
   /** Collect plugin overlays grouped by corner position */
   function getPluginOverlays(): Record<string, PluginOverlay[]> {
@@ -42,7 +47,7 @@
      it top-centred gives tracking, look-at, a flight in progress and reference
      frame one stable home without competing with the rail or timeline. -->
 {#if vs.flight || vs.trackedBodyName || vs.lookAtBodyName || vs.surfaceTarget || vs.cameraMode !== CameraModeName.FREE_ORBIT}
-  <div data-scene-occluder class="view-context pointer-events-auto absolute left-1/2 top-3 z-10 flex max-w-[calc(100%-7rem)] -translate-x-1/2 items-center">
+  <div data-scene-occluder class="view-context pointer-events-auto absolute left-1/2 top-3 z-10 flex max-w-[calc(100%-7rem)] -translate-x-1/2 items-center" style={clear}>
     {#if vs.flight}
       <!-- The flight owns the camera until it lands; a drag, a zoom, a movement
            key, Escape or this button stops it where it is. -->
@@ -90,10 +95,15 @@
       <span class="context-divider" aria-hidden="true"></span>
     {/if}
     <!-- The way into the Camera panel, which shows the same state in full. -->
-    <button class="context-group context-open min-w-0" title="Open the Camera panel" onclick={() => openTool('camera')}>
-      <span class="context-label">Frame</span>
-      <span class="frame-value truncate">{frameLabel}</span>
-    </button>
+    {#if entry('camera').availability().state === 'ready'}
+      <button class="context-group context-open min-w-0" title="Open the Camera panel" aria-label="Camera: {frameLabel}" onclick={() => openEntry(entry('camera'))}>
+        <span class="context-label">Frame</span>
+        <span class="frame-value truncate">{frameLabel}</span>
+        <Camera class="context-camera" size={13} aria-hidden="true" />
+      </button>
+    {:else}
+      <span class="context-group min-w-0"><span class="context-label">Frame</span><span class="frame-value truncate">{frameLabel}</span></span>
+    {/if}
   </div>
 {/if}
 
@@ -140,6 +150,8 @@
 <style>
   .context-open { border: 0; background: transparent; padding: 0; font: inherit; color: inherit; cursor: pointer; }
   .context-open:hover .frame-value { color: var(--color-text-primary); }
+  .context-open :global(.context-camera) { flex: none; color: var(--color-text-muted); stroke-width: 1.75; }
+  .context-open:hover :global(.context-camera) { color: var(--color-text-primary); }
   .context-open:focus-visible { outline: 1px solid var(--color-border-strong); outline-offset: 2px; }
   .view-context {
     min-height: 34px;

@@ -18,22 +18,20 @@
   import { geo, clearGeographicSelection } from './lib/geographic-layers.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
   import ContextMenu from './components/ContextMenu.svelte';
-  import BodyInfoPanel from './components/BodyInfoPanel.svelte';
   import ToolRail from './components/shell/ToolRail.svelte';
   import PhoneBar from './components/shell/PhoneBar.svelte';
   import ToolsSheet from './components/shell/ToolsSheet.svelte';
   import ShareNotice from './components/shell/ShareNotice.svelte';
-  import PanelDock from './components/shell/PanelDock.svelte';
-  import ToolPanels from './components/shell/ToolPanels.svelte';
+  import ShortcutsPopover from './components/shell/ShortcutsPopover.svelte';
+  import WorkspacePanels from './components/shell/WorkspacePanels.svelte';
   import TimelineDock from './components/shell/TimelineDock.svelte';
-  import ProbePanel from './components/ProbePanel.svelte';
-  import { vs, getRenderer, setDisplayOption, cycleCamera, flyToTracked, resetCamera, stopFlight, dismissGeographicContext, togglePlay, reverse, faster, slower, stepForward, stepBackward, selectBody, closeBodyInfo, effectiveCompactSheet, setProbeActive, clearProbePin } from './lib/viewer-state.svelte';
+  import { vs, getRenderer, setDisplayOption, cycleCamera, flyToTracked, resetCamera, stopFlight, dismissGeographicContext, togglePlay, reverse, faster, slower, stepForward, stepBackward, selectBody, closeBodyInfo, setProbeActive, clearProbePin } from './lib/viewer-state.svelte';
   import {
     shell, closeTool, watchLayout, watchPointer,
     enableTool, disableTool, reclampFloats, topVisiblePanel, minimizePanel, isToolId, toggleExpanded, expandedPanel,
-    isToolOpen, setLayout, COMPACT_MAX_WIDTH,
+    isToolOpen, setLayout, layoutFor, isWide,
   } from './lib/shell.svelte';
-  import { entry, loadRail, rail, railMetrics, toggleEntry } from './lib/tool-registry.svelte';
+  import { entry, loadRail, openEntry, rail, railWidth, toggleEntry } from './lib/tool-registry.svelte';
   import { askAvailable } from './lib/ask/ask.svelte';
   import { ef, clearSelection } from './lib/event-finder.svelte';
   import { loadDemo, demoCatalogUrl, loadCatalogUrl, handleDrop, handleFileList, resize, getCurrentRenderer, isSessionDisposed } from './lib/loader';
@@ -73,7 +71,6 @@
     else untrack(() => disableTool('observations'));
   });
   let commandPaletteOpen = $state(false);
-  let uiHidden = $state(false);
   let contextMenu = $state<{ x: number; y: number; bodyName: string | null; surfacePoint: SurfacePoint | null } | null>(null);
 
   const compact = $derived(shell.layout === 'compact');
@@ -117,12 +114,10 @@
     // collapsing the variable is what spares every left-docked surface a
     // compact branch of its own.
     // Otherwise the width is the rail's own, from the function that sizes its
-    // buttons, so the two cannot drift: labels and touch both widen it.
-    const railOverride = `--size-rail: ${compact ? '0rem' : `${railMetrics(rail.labels, shell.coarsePointer).width}px`};`;
-    return `${railOverride} --size-bottom-chrome: ${shell.chromeBottom}px; --size-dock-base: ${dockBase}px`;
+    // buttons, so the two cannot drift: expanding it and touch both widen it.
+    const railOverride = `--size-rail: ${compact ? '0rem' : `${railWidth(rail.expanded, shell.coarsePointer)}px`};`;
+    return `${railOverride} --size-bottom-chrome: ${shell.chromeBottom}px; --size-dock-base: ${dockBase}px; --size-side-sheet: min(380px, 50%)`;
   });
-
-  const compactSheet = $derived(effectiveCompactSheet());
 
   /**
    * One condition for the whole load, so there is one loading screen rather than
@@ -189,8 +184,9 @@
     // A floating panel must not be stranded off-screen by a workspace that
     // shrank under it — there would be no header left to drag it back by.
     reclampFloats({ width, height });
-    // Embedded, the host element's width decides the layout, not the window's.
-    if (embedded) setLayout(width <= COMPACT_MAX_WIDTH ? 'compact' : 'desktop');
+    // Embedded, the host element's size decides the layout, not the window's.
+    if (embedded) setLayout(layoutFor(width, height, shell.coarsePointer));
+    shell.wide = isWide(width, height);
   }
 
   function onDocDragOver(e: DragEvent) { e.preventDefault(); }
@@ -256,6 +252,15 @@
     // marks it handled, so the Escape does not go on to dismiss a panel too.
     if ((ui.catalogBrowser && shell.catalogBrowserOpen) || e.defaultPrevented) return;
 
+    // The flyout and the Tools sheet are only for finding a tool, so Escape puts
+    // them away and leaves everything else as it was: a drawing, an edit, a pick.
+    if (e.key === 'Escape' && (shell.launcher || shell.toolsSheetOpen)) {
+      e.preventDefault();
+      shell.launcher = null;
+      shell.toolsSheetOpen = false;
+      return;
+    }
+
     // Transient controls own Escape before focus or scene dismissal.
     if (e.key === 'Escape' && workspaceNode().querySelector('[data-popover-content], [data-dropdown-menu-content], [data-select-content], [popover]:popover-open')) return;
     if (
@@ -314,15 +319,13 @@
       case 'disp:grid': setDisplayOption('grid', !vs.showGrid); return;
       case 'disp:axes': setDisplayOption('axes', !vs.showAxes); return;
       case 'probe:toggle': toggleEntry(entry('probe')); return;
-      case 'catalog:open': shell.catalogBrowserOpen = true; return;
+      case 'catalog:open': if (ui.catalogBrowser) shell.catalogBrowserOpen = true; return;
       case 'tool:catalog': toggleEntry(entry('catalog')); return;
-      case 'instr:open': toggleEntry(entry('instrument')); return;
+      case 'instr:open': openEntry(entry('instrument')); return;
       case 'tool:script': toggleEntry(entry('script')); return;
       case 'help:toggle': shell.shortcutsOpen = !shell.shortcutsOpen; return;
-      case 'shell:zen': uiHidden = !uiHidden; return;
+      case 'shell:zen': shell.zen = !shell.zen; return;
       case 'cam:escape':
-        // It covers everything else on a phone, so it goes first.
-        if (shell.toolsSheetOpen) { shell.toolsSheetOpen = false; return; }
         if (escapeRegionPick()) return;
         if (cancelAppearancePick()) return;
         if (cancelSitePick()) return;
@@ -753,11 +756,18 @@
     </div>
   {/if}
 
-  {#if !uiHidden}
+  {#if !shell.zen}
     <FaultToast />
   {/if}
 
-  {#if !loading && !uiHidden}
+  <!-- Instruments overlay the scene; none of them places itself, and any of
+       them can be dragged out of its dock. Compact shows one sheet at a time
+       — the scene is the point, and a phone has room for it and one
+       instrument. Outside zen mode's condition: it hides them, and a script in
+       one of them keeps running. -->
+  {#if !loading && ui.analysisPanels}<WorkspacePanels />{/if}
+
+  {#if !loading && !shell.zen}
     <ViewportHud />
     <GeographicLabels />
     <GeographicCallout />
@@ -766,45 +776,16 @@
     <ObservationRegionOverlay />
     <DrawToolbar />
 
-    <!-- Instruments overlay the scene; none of them places itself, and any of
-         them can be dragged out of its dock. Compact shows one sheet at a time
-         — the scene is the point, and a phone has room for it and one
-         instrument. -->
-    {#if ui.analysisPanels}
-      {#if compact}
-        <PanelDock side="sheet">
-          <!-- The Tools sheet stands in for the active one while it is up. -->
-          {#if !shell.toolsSheetOpen}
-            <ToolPanels dock="all" />
-            {#if compactSheet === 'info'}
-              <BodyInfoPanel />
-            {/if}
-            {#if compactSheet === 'probe'}
-              <ProbePanel />
-            {/if}
-          {/if}
-        </PanelDock>
-      {:else}
-        <PanelDock side="left">
-          <ToolPanels dock="left" />
-        </PanelDock>
-        <PanelDock side="right">
-          <BodyInfoPanel />
-          <ToolPanels dock="right" />
-          <ProbePanel width={240} />
-        </PanelDock>
-      {/if}
-    {/if}
-
     {#if compact && (ui.timeline || ui.toolRail)}
       <!-- One bar, not two: the rail and the transport share a box so the
            chrome costs the scene one strip instead of a third of the screen. -->
       <div
         bind:clientHeight={shell.chromeBottom}
+        class:wide={shell.wide}
         class="compact-dock shell-surface pointer-events-auto absolute inset-x-2 bottom-2 z-20 overflow-hidden rounded-md border backdrop-blur-md"
       >
-        {#if ui.timeline}<TimelineDock inline />{/if}
-        {#if ui.timeline && ui.toolRail}<div class="shell-divider mx-2 border-t"></div>{/if}
+        {#if ui.timeline}<div class="compact-timeline"><TimelineDock inline /></div>{/if}
+        {#if ui.timeline && ui.toolRail}<div class="shell-divider" class:mx-2={!shell.wide} class:border-t={!shell.wide} class:border-l={shell.wide}></div>{/if}
         {#if ui.toolRail}
           <PhoneBar onOpenSearch={() => commandPaletteOpen = true} />
         {/if}
@@ -818,6 +799,7 @@
     {/if}
 
     <ShareNotice />
+    {#if ui.shortcuts}<ShortcutsPopover />{/if}
     <CommandPalette open={commandPaletteOpen} onClose={() => commandPaletteOpen = false} />
 
     {#if contextMenu}
@@ -837,6 +819,12 @@
   .compact-dock {
     box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.24);
   }
+  /* On its side a phone has no height for two rows, so they share one. */
+  .compact-dock.wide {
+    display: flex;
+    align-items: stretch;
+  }
+  .compact-timeline { min-width: 0; flex: 1 1 0; align-self: end; }
   .cosmolabe-root {
     container-type: size;
   }

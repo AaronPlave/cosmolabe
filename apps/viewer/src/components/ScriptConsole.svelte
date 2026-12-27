@@ -107,15 +107,14 @@
   /**
    * Mount the editor on its element, and tear it down with it.
    *
-   * An action rather than a one-off in `onMount`: the panel body — this
-   * element included — unmounts when the panel is minimized, and a restored
-   * panel needs a new view built from the current `source`.
+   * The panel's body is hidden, not removed, when it is minimized, so the view
+   * lasts as long as the panel, with its undo history and cursor.
    */
   function mountEditor(node: HTMLElement) {
     let handle: ScriptEditorHandle | null = null;
     let destroyed = false;
     void import('../lib/script-editor').then(({ createScriptEditor }) => {
-      // The panel may have been minimized or closed while the module loaded.
+      // The panel may have been closed while the module loaded.
       if (destroyed) return;
       handle = createScriptEditor(node, {
         doc: source,
@@ -156,8 +155,8 @@
   });
 
   // Closing the console — or anything that unmounts it, loading a catalog
-  // included — ends its script immediately. Minimizing does not come through
-  // here: it hides the panel body, not this component.
+  // included — ends its script immediately. Minimizing, zen mode, another sheet
+  // and a change of layout do not come through here: they only hide it.
   onDestroy(() => runner.stop('the console closed'));
 
   function safe(read: () => readonly string[]): readonly string[] {

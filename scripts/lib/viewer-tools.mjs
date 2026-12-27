@@ -30,6 +30,11 @@ export async function findTool(page, label) {
     await sheet.waitFor();
     return { list: sheet, row: sheet.locator('[data-tool-row]').and(sheet.getByRole('button', { name: label, exact: true })) };
   }
+  // Expanded, the rail lists every tool itself.
+  if (await toolNav(page).getByRole('button', { name: 'Collapse the tool rail' }).count()) {
+    const nav = toolNav(page);
+    return { list: nav, row: nav.locator('[data-tool-row]').and(nav.getByRole('button', { name: label, exact: true })) };
+  }
   const category = CATEGORY[label];
   if (!category) throw new Error(`No category for the tool "${label}"`);
   const flyout = page.getByRole('dialog', { name: category, exact: true });
@@ -42,18 +47,17 @@ export async function findTool(page, label) {
 export async function showTool(page, label) {
   const { list, row } = await findTool(page, label);
   await row.click();
-  await list.waitFor({ state: 'hidden' });
+  if (await list.getAttribute('role') === 'dialog') await list.waitFor({ state: 'hidden' });
 }
 
-/** What a press on a pinned tool does: opens it, or puts it away when it is showing. */
+/**
+ * Press a tool's own button: it opens the tool, or puts it away when it is
+ * showing, which closes it on a desktop and minimizes it on a phone. A tool has
+ * one while it is pinned or open (the phone's last button is the tool last used);
+ * one that has neither is opened by name, since there is nothing to put away.
+ */
 export async function toggleTool(page, label) {
-  const pinned = toolNav(page).getByRole('button', { name: label, exact: true });
-  if (await pinned.count()) { await pinned.click(); return; }
-  const { list, row } = await findTool(page, label);
-  if ((await row.getAttribute('data-state')) !== 'showing') await row.click();
-  else {
-    await list.getByRole('button', { name: `Close ${label}`, exact: true }).click();
-    await page.keyboard.press('Escape');
-  }
-  await list.waitFor({ state: 'hidden' });
+  const own = toolNav(page).locator('[data-state]').and(toolNav(page).getByRole('button', { name: label, exact: true }));
+  if (await own.count()) await own.first().click();
+  else await showTool(page, label);
 }

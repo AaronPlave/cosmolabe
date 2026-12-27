@@ -99,13 +99,11 @@ try {
     await page.waitForTimeout(1500);
     await page.evaluate(() => window.renderer.stop());
 
-    // `I` shows and closes the window without changing the physical sensor.
+    // `I` opens and raises the window, and never closes it or changes the sensor.
     await page.keyboard.press('i');
     await win(page).waitFor();
     await page.evaluate(() => window.renderer.renderFrame());
     assert.equal((await info(page)).sensor, 'ISS NAC');
-    await page.keyboard.press('i');
-    await win(page).waitFor({ state: 'detached' });
     await page.keyboard.press('i');
     await win(page).waitFor();
     await page.evaluate(() => window.renderer.renderFrame());
@@ -157,10 +155,9 @@ try {
     await page.evaluate(() => window.renderer.renderFrame());
     await page.screenshot({ path: `${output}/display-over-instrument.png` });
     box = await feedBox(page);
-    // Choosing it by name raises it; only the key, or a pin, would close it.
-    await showTool(page, 'Instrument view');
-    assert.equal((await info(page)).sensor, 'ISS NAC', 'raising it changed the obscured window sensor');
-    assert.match(await topAt(probe), /ISS NAC/, 'its flyout row raised the window over Display');
+    await page.keyboard.press('i');
+    assert.equal((await info(page)).sensor, 'ISS NAC', 'I changed the obscured window sensor');
+    assert.match(await topAt(probe), /ISS NAC/, 'I raised the window over Display');
     await page.evaluate(() => window.renderer.renderFrame());
     await page.screenshot({ path: `${output}/instrument-over-display.png` });
 

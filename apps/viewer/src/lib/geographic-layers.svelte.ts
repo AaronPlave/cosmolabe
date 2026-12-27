@@ -39,6 +39,8 @@ export const geo = $state({
   imageryBody: null as string | null,
   imagerySelection: null as string | null,
   browsingImagery: false,
+  /** Bring this body's group into view when the list next shows. */
+  revealBody: null as string | null,
   /** Search across every layer, in the list of layers. */
   globalQuery: '',
   /** Open "About this layer" when the layer is next shown. */

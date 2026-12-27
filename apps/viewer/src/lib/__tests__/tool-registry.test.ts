@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CATEGORIES, DEFAULT_PINS, ENTRIES, RAIL_GAP, RAIL_PADDING, RAIL_RULE, entriesIn, entry, isPinned, loadRail, openEntry, pinnedEntries,
-  pinsAreDefault, pinsThatFit, rail, railMetrics, resetPins, setRailLabels, shortcutOf, stateOf, statusOf, toggleEntry, togglePin,
+  pinsAreDefault, extrasThatFit, openEntries, rail, railButton, railWidth, resetPins, setRailExpanded, toggleGroup, shortcutOf, stateOf, statusOf, toggleEntry, togglePin,
 } from '../tool-registry.svelte';
 import {
-  TOOLS, PANEL_KEYS, shell, closeAllTools, disableTool, enableTool, isMinimized, isToolOpen, minimizePanel, openTool, setLayout,
+  TOOLS, PANEL_KEYS, shell, closeAllTools, disableTool, enableTool, isMinimized, isToolOpen, minimizePanel, openTool, restorePanel, setLayout,
+  COMPACT_MAX_TOUCH_HEIGHT, isWide, layoutFor,
 } from '../shell.svelte';
-import { getToolCommands, matchesCommand } from '../commands';
+import { getCommands, getToolCommands, matchesCommand } from '../commands';
 import { KEYMAP } from '../keymap';
 import { loadPrefs, savePrefs } from '../persistence';
 import { vs } from '../viewer-state.svelte';
@@ -177,6 +178,32 @@ describe('availability', () => {
     expect(ids(entriesIn('analyze'))).toEqual([]);
   });
 
+  it('says what the catalog declares it has none of, and never judges a scene that is still loading', () => {
+    vs.sceneLoaded = false;
+    expect(entry('instrument').availability().state).toBe('ready');
+    vs.sceneLoaded = true;
+    vs.bodies = [];
+    expect(entry('instrument').availability()).toEqual({ state: 'absent', reason: 'No instruments in this catalog' });
+    // Declared by the catalog: no pointing for it need have loaded.
+    vs.bodies = [{ name: 'ISS NAC', role: 'instrument', parentName: 'Cassini' }] as typeof vs.bodies;
+    expect(entry('instrument').availability().state).toBe('ready');
+    vs.bodies = [];
+    vs.sceneLoaded = false;
+  });
+
+  it('offers no command for a surface the host has turned off', () => {
+    const offered = () => getCommands().map((c) => c.id);
+    expect(offered()).toEqual(expect.arrayContaining(['catalog:open', 'cam:go-to-coordinates', 'instr:cycle', 'tool:keys']));
+    Object.assign(workspace.ui, { catalogBrowser: false, analysisPanels: false, shortcuts: false });
+    for (const id of ['catalog:open', 'cam:go-to-coordinates', 'instr:cycle', 'tool:keys', 'tool:camera']) expect(offered()).not.toContain(id);
+    expect(offered()).toContain('time:play');
+  });
+
+  it('keeps the keyboard reference without a rail', () => {
+    workspace.ui.toolRail = false;
+    expect(entry('keys').availability().state).toBe('ready');
+  });
+
   it('holds Copy view link while the catalog loads, and says why', () => {
     vs.showLoading = true;
     expect(statusOf(entry('link'))).toBe('Wait for the catalog to load');
@@ -225,46 +252,82 @@ describe('pins', () => {
   });
 
   it('falls back to the defaults for anything stored that is not a list', () => {
-    stored.set('cosmolabe-viewer-prefs', JSON.stringify({ pinnedTools: 'events', railLabels: 'yes' }));
+    stored.set('cosmolabe-viewer-prefs', JSON.stringify({ pinnedTools: 'events', railExpanded: 'yes', railFolded: 7 }));
     loadRail();
     expect(pinsAreDefault()).toBe(true);
-    expect(rail.labels).toBe(false);
+    expect(rail.expanded).toBe(false);
+    expect(rail.folded).toEqual([]);
   });
 
-  it('stores the label choice beside the others without disturbing them', () => {
+  it('stores the expanded rail and its folded groups beside the others without disturbing them', () => {
     savePrefs({ fov: 42 });
-    setRailLabels(true);
+    setRailExpanded(true);
+    toggleGroup('views');
     togglePin('camera');
-    rail.labels = false;
+    rail.expanded = false;
+    rail.folded = [];
     loadRail();
-    expect(rail.labels).toBe(true);
+    expect(rail.expanded).toBe(true);
+    expect(rail.folded).toEqual(['views']);
     expect(loadPrefs().fov).toBe(42);
   });
 });
 
 describe('the rail on a short window', () => {
-  const FIXED = 9;
-  const used = (button: number, pins: number) =>
-    2 * RAIL_PADDING + (FIXED + pins) * (button + RAIL_GAP) + (pins ? 3 : 2) * RAIL_RULE;
+  const FIXED = 10;
+  const used = (button: number, extras: number) =>
+    2 * RAIL_PADDING + (FIXED + extras) * (button + RAIL_GAP) + (extras ? 3 : 2) * RAIL_RULE;
 
-  it('leaves off exactly the pins that would not fit', () => {
-    for (const [labels, coarse] of [[false, false], [true, false], [false, true]] as const) {
-      const { button } = railMetrics(labels, coarse);
+  it('leaves off exactly what would not fit', () => {
+    for (const coarse of [false, true]) {
       for (let height = 200; height < 1000; height += 7) {
-        const fit = pinsThatFit(height, button, FIXED, 2);
+        const button = railButton(height, FIXED, coarse);
+        const fit = extrasThatFit(height, button, FIXED);
         if (fit > 0) expect(used(button, fit)).toBeLessThanOrEqual(height);
         expect(used(button, fit + 1)).toBeGreaterThan(height);
       }
     }
   });
 
-  it('has room for the defaults on a 1280 by 720 window', () => {
-    expect(pinsThatFit(720 - 36 - 8, railMetrics(false, false).button, FIXED, 2)).toBeGreaterThanOrEqual(DEFAULT_PINS.length);
+  it('shrinks its buttons before it would have to scroll', () => {
+    expect(railButton(900, FIXED, false)).toBe(36);
+    for (let height = 332; height < 1000; height += 3) expect(used(railButton(height, FIXED, false), 0), `${height}`).toBeLessThanOrEqual(height);
   });
 
-  it('gives touch its 44 px, labels or not', () => {
-    expect(railMetrics(false, true).button).toBeGreaterThanOrEqual(44);
-    expect(railMetrics(true, true).button).toBeGreaterThanOrEqual(44);
+  it('has room for the defaults on a 1280 by 720 window', () => {
+    const height = 720 - 36 - 8;
+    expect(extrasThatFit(height, railButton(height, FIXED, false), FIXED)).toBeGreaterThanOrEqual(DEFAULT_PINS.length);
+  });
+
+  it('gives a finger 44 px on every screen that shows the rail', () => {
+    const shortest = COMPACT_MAX_TOUCH_HEIGHT + 1 - 48 - 8;
+    expect(railButton(shortest, FIXED, true)).toBe(44);
+    expect(used(44, 0)).toBeLessThanOrEqual(shortest);
+  });
+});
+
+describe('the layout', () => {
+  it('treats a phone on its side as a phone, and a short desktop window as a desktop', () => {
+    expect(layoutFor(844, 390, true)).toBe('compact');
+    expect(layoutFor(390, 844, true)).toBe('compact');
+    expect(layoutFor(1280, 480, false)).toBe('desktop');
+    expect(layoutFor(1024, 768, true)).toBe('desktop');
+    expect(layoutFor(700, 900, false)).toBe('compact');
+    expect(isWide(844, 390)).toBe(true);
+    expect(isWide(390, 844)).toBe(false);
+    expect(isWide(600, 480)).toBe(false);
+  });
+
+  it('moves a floating panel out from under a rail that grew', () => {
+    workspace.width = 1440;
+    workspace.height = 900;
+    shell.panels.events.float = { x: 20, y: 40, w: 384, h: 300 };
+    shell.panels.measure.float = { x: 600, y: 40, w: 344, h: 300 };
+    setRailExpanded(true);
+    expect(shell.panels.events.float?.x).toBeGreaterThan(railWidth(true, false));
+    expect(shell.panels.measure.float?.x).toBe(600);
+    shell.panels.events.float = null;
+    shell.panels.measure.float = null;
   });
 });
 
@@ -331,6 +394,16 @@ describe('the phone', () => {
     openEntry(entry('info'));
     expect(shell.activeSheet).toBe('info');
     expect(shell.lastTool).toBe('events');
+  });
+
+  it('names the last tool however it came forward, and lists what is open', () => {
+    openEntry(entry('events'));
+    openEntry(entry('measure'));
+    restorePanel('events');
+    expect(shell.lastTool).toBe('events');
+    minimizePanel('events');
+    expect(shell.lastTool).toBe('events');
+    expect(ids(openEntries())).toEqual(['events', 'measure']);
   });
 
   it('puts the sheet and the flyout away when the layout changes', () => {

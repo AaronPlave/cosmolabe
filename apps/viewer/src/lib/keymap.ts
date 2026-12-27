@@ -45,7 +45,7 @@ export const KEYMAP: readonly KeyBinding[] = [
   { id: 'probe:toggle', key: 'p', display: 'P', label: 'Probe point', category: 'Inspect' },
   { id: 'catalog:open', key: 'o', display: 'O', label: 'Open catalog browser', category: 'Catalog' },
   { id: 'tool:catalog', key: 'b', display: 'B', label: 'Show / close Bodies', category: 'Tools' },
-  { id: 'instr:open', key: 'i', display: 'I', label: 'Show / close Instrument view', category: 'Tools' },
+  { id: 'instr:open', key: 'i', display: 'I', label: 'Open Instrument view', category: 'Tools' },
   { id: 'tool:script', key: '`', display: '`', label: 'Show / close Script', category: 'Tools' },
   { id: 'search:open', key: 'k', display: 'Cmd+K', label: 'Search commands', category: 'Tools', primary: true },
   { id: 'help:toggle', key: '?', display: '?', label: 'Keyboard help', category: 'Tools', shift: true },

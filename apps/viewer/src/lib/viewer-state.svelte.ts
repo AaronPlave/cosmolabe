@@ -25,7 +25,7 @@ import { surfaceNavDebugEnabled, surfaceNavLog, surfaceNavSnapshot, describeTarg
 import { surfaceBasemapPreferenceKey, loadPrefs, savePrefs } from './persistence';
 import { LoadProgress, type LoadPhase } from './load-progress';
 import { windowFollowing } from './scrubber-math';
-import { openTool, closeTool, isToolOpen, isPanelVisible, restorePanel, shell, isMinimized } from './shell.svelte';
+import { openTool, closeTool, isToolOpen, isPanelVisible, restorePanel, shell, isMinimized, type PanelKey } from './shell.svelte';
 import { workspaceNode } from './workspace.svelte';
 import { faultIdentity, clearViewerFault, recordViewerFault, recordViewerLog, setViewerFault } from './viewer-log.svelte';
 import { navigateToPlace, selectPlace, viewportPlace } from './places';
@@ -397,8 +397,16 @@ export function effectiveCompactSheet() {
   return null;
 }
 
+/**
+ * Whether a panel is the one in use, rather than put away. A phone's Tools sheet
+ * only covers it, so work in progress there carries on underneath.
+ */
+export function isPanelInUse(key: PanelKey): boolean {
+  return !isMinimized(key) && (shell.layout !== 'compact' || effectiveCompactSheet() === key);
+}
+
 export function bodyInfoVisible() {
-  return vs.bodyInfoOpen && !isMinimized('info') && (shell.layout !== 'compact' || effectiveCompactSheet() === 'info');
+  return vs.bodyInfoOpen && isPanelInUse('info');
 }
 export function toggleBodyInfo() {
   if (bodyInfoVisible()) closeBodyInfo();
@@ -925,8 +933,8 @@ export function unbindRenderer() {
 
 /**
  * Palette command: open the Instrument view window, or step to the next sensor
- * once it is on screen. Wraps around. The `I` shortcut shows and closes it,
- * and never changes the sensor.
+ * once it is on screen. Wraps around. The `I` shortcut opens or raises it, and
+ * never changes the sensor.
  */
 export function showNextInstrument() {
   if (!isPanelVisible('instrument')) {

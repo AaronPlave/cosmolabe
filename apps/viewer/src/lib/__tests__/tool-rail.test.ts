@@ -51,7 +51,8 @@ beforeEach(() => {
   shell.lastTool = 'catalog';
   shell.chromeBottom = 36;
   rail.pins = [...DEFAULT_PINS];
-  rail.labels = false;
+  rail.expanded = false;
+  rail.folded = [];
   workspace.embedded = false;
   workspace.width = 1440;
   workspace.height = 900;
@@ -63,20 +64,30 @@ beforeEach(() => {
 });
 
 describe('the desktop rail', () => {
-  it('is nine fixed entries and then the pins', () => {
+  it('is ten fixed buttons and then the pins', () => {
     expect(buttons(railHtml()).map((b) => b.label)).toEqual([
-      'Open catalog', 'Search commands', 'Explore', 'Analyze', 'Observe', 'Surface', 'Views', 'Display', 'More',
+      'Open catalog', 'Search commands', 'Explore', 'Analyze', 'Observe', 'Surface', 'Views', 'Display', 'More', 'Expand the tool rail',
       'Bodies', 'Events', 'Geometry',
     ]);
+  });
+
+  it('keeps an open tool in reach at the end while it is open, pinned or not', () => {
+    openTool('camera');
+    minimizePanel('camera');
+    openTool('events');
+    const markup = railHtml();
+    expect(buttons(markup).map((b) => b.label).slice(10)).toEqual(['Bodies', 'Events', 'Geometry', 'Camera']);
+    expect(button(markup, 'Camera').attrs).toContain('data-state="minimized"');
+    expect(button(markup, 'Camera').attrs).toContain('has-stowed');
   });
 
   it('leaves off pins a short window has no room for, and never a launcher', () => {
     rail.pins = ['catalog', 'camera', 'events', 'measure', 'layers', 'script'];
     workspace.height = 560;
     const labels = buttons(railHtml()).map((b) => b.label);
-    expect(labels.slice(0, 9)).toContain('More');
-    expect(labels.length).toBeGreaterThanOrEqual(9);
-    expect(labels.length).toBeLessThan(15);
+    expect(labels.slice(0, 10)).toContain('More');
+    expect(labels.length).toBeGreaterThanOrEqual(10);
+    expect(labels.length).toBeLessThan(16);
   });
 
   it('marks open and minimized tools on the pin and on the category', () => {
@@ -86,32 +97,48 @@ describe('the desktop rail', () => {
     const markup = railHtml();
     const marks = (label: string) => [...button(markup, label).inner.matchAll(/data-mark="(\w+)"/g)].map((m) => m[1]);
     expect(marks('Analyze')).toEqual(['showing', 'minimized']);
-    expect(marks('Events')).toEqual(['showing']);
-    expect(marks('Geometry')).toEqual(['minimized']);
-    expect(marks('Bodies')).toEqual([]);
+    expect(button(markup, 'Events').attrs).toContain('has-open');
+    expect(button(markup, 'Geometry').attrs).toContain('has-stowed');
+    expect(button(markup, 'Bodies').attrs).not.toMatch(/has-/);
     expect(button(markup, 'Events').attrs).toContain('aria-pressed="true"');
     expect(button(markup, 'Geometry').attrs).toContain('aria-pressed="false"');
-    expect(button(markup, 'Analyze').attrs).toContain('title="Analyze: Events showing, Geometry minimized"');
+    expect(markup).toMatch(/<span id="[^"]*-analyze" hidden[^>]*>Events showing, Geometry minimized<\/span>/);
+    expect(button(markup, 'Analyze').attrs).toContain('has-open');
   });
 
   it('shows a fault on More while Diagnostics is not pinned', () => {
     viewerLog.activeFaultId = 3;
     const more = button(railHtml(), 'More');
-    expect(more.attrs).toContain('a fault is active');
+    expect(railHtml()).toMatch(/-more" hidden[^>]*>a fault is active</);
     expect(more.inner).toContain('rail-fault');
   });
 
-  it('prints names under the icons when asked', () => {
-    rail.labels = true;
+  it('expanded, names every tool in its group, with what is open first', () => {
+    rail.expanded = true;
+    openTool('camera');
+    minimizePanel('camera');
     const markup = railHtml();
-    expect(button(markup, 'Analyze').inner).toContain('>Analyze</span>');
-    expect(button(markup, 'Search commands').inner).toContain('>Search</span>');
+    const labels = buttons(markup).map((b) => b.label);
+    expect(labels.slice(0, 5)).toEqual(['Collapse the tool rail', 'Open catalog', 'Search commands', 'Camera, Minimized', 'Close Camera']);
+    for (const name of ['Explore', 'Bodies', 'Navigate', 'Analyze', 'Events', 'Timeline profile', 'Display', 'More', 'Diagnostics']) expect(labels, name).toContain(name);
+    expect(button(markup, 'Bodies').inner).toContain('<kbd');
+    for (const b of buttons(markup)) expect(b.inner).not.toMatch(/<(button|a|input|select)\b/);
+  });
+
+  it('expanded, a folded group keeps its tools out of the way and says a fault is in it', () => {
+    rail.expanded = true;
+    rail.folded = ['more'];
+    viewerLog.activeFaultId = 3;
+    const markup = railHtml();
+    expect(button(markup, 'More').attrs).toContain('aria-expanded="false"');
+    expect(button(markup, 'More').inner).toContain('Fault');
+    expect(markup).toMatch(/aria-label="More tools" hidden/);
   });
 
   it('drops the catalog button and the empty categories a host has turned off', () => {
     Object.assign(workspace.ui, { catalogBrowser: false, analysisPanels: false });
     workspace.embedded = true;
-    expect(buttons(railHtml()).map((b) => b.label)).toEqual(['Search commands', 'Analyze', 'More']);
+    expect(buttons(railHtml()).map((b) => b.label)).toEqual(['Search commands', 'Analyze', 'More', 'Expand the tool rail']);
   });
 });
 
@@ -146,8 +173,6 @@ describe('a flyout', () => {
 
   it('has the rail’s own options under More', () => {
     const markup = html(ToolFlyout, { category: 'more', onDone: () => {} });
-    expect(markup).toContain('Show labels on the rail');
-    expect(markup).toMatch(/role="switch" aria-checked="false"/);
     expect(markup).toContain('Reset pinned tools');
   });
 });
@@ -174,9 +199,16 @@ describe('the phone', () => {
   it('names every tool in the sheet, open ones first', () => {
     openTool('events');
     const labels = buttons(html(ToolsSheet)).map((b) => b.label);
-    expect(labels.slice(0, 2)).toEqual(['Close tools', 'Events, Showing']);
+    expect(labels.slice(0, 3)).toEqual(['Close tools', 'Events, Showing', 'Close Events']);
     for (const label of ['Bodies', 'Navigate', 'Camera', 'Body info', 'Events', 'Geometry', 'Probe point', 'Timeline profile', 'Observations', 'Instrument view',
       'Surface layers', 'Surface planner', 'Copy view link', 'Saved views', 'Display', 'Script', 'Diagnostics', 'Keyboard shortcuts']) expect(labels).toContain(label);
+  });
+
+  it('leads with a fault, in words', () => {
+    viewerLog.activeFaultId = 2;
+    const markup = html(ToolsSheet);
+    expect(buttons(markup)[1].inner).toContain('A fault is active');
+    expect(button(bar(), 'Tools').attrs).toContain('a fault is active');
   });
 
   it('keeps Tools, and not the panel buttons, where a host turned panels off', () => {

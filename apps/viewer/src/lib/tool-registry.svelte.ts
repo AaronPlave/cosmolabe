@@ -11,17 +11,18 @@
  *   search results and links from the inspector use it: someone who picked a
  *   tool by name wants to see it.
  * - `toggleEntry` also puts a showing tool away. Pins and shortcuts use it,
- *   because they are pressed again and again in one place.
+ *   because they are pressed again and again in one place. `I` alone opens, as
+ *   it always has.
  */
 import { tick } from 'svelte';
 import {
   Compass, ChartSpline, Telescope, Mountain, Bookmark, Ellipsis, ChartLine, Crosshair, Info, Link, Keyboard,
 } from 'lucide-svelte';
 import {
-  shell, toolDef, toolState, openTool, closeTool, toggleTool, isToolOpen, isToolAvailable, setTimelineDepth,
+  shell, clearFloatsOf, toolDef, toolState, openTool, closeTool, toggleTool, isToolOpen, isToolAvailable, setTimelineDepth,
   type IconComponent, type ToolId, type ToolState,
 } from './shell.svelte';
-import { vs, openBodyInfo, closeBodyInfo, bodyInfoVisible, toggleBodyInfo, setProbeActive } from './viewer-state.svelte';
+import { vs, getRenderer, openBodyInfo, closeBodyInfo, bodyInfoVisible, toggleBodyInfo, setProbeActive } from './viewer-state.svelte';
 import { shareBlocked, shareView } from './share-link.svelte';
 import { loadPrefs, savePrefs } from './persistence';
 import { shortcutFor } from './keymap';
@@ -79,6 +80,16 @@ const HIDDEN: Availability = { state: 'hidden' };
 
 /** Tool panels, the inspector and the probe go together when a host turns panels off. */
 const needsPanels = (): Availability => (workspace.ui.analysisPanels ? READY : HIDDEN);
+
+/**
+ * As `needsPanels`, and absent where the open catalog has nothing for it. `has`
+ * reads what the catalog declares, never what has loaded: a streamed scene has an
+ * instrument before it has the instrument's pointing, and that is not absence.
+ */
+function whereCatalogHas(has: () => boolean, reason: string): Availability {
+  if (!workspace.ui.analysisPanels) return HIDDEN;
+  return !vs.sceneLoaded || has() ? READY : { state: 'absent', reason };
+}
 
 function panel(
   id: ToolId, category: ToolEntry['category'], description: string,
@@ -147,10 +158,16 @@ export const ENTRIES: readonly ToolEntry[] = [
       openTool('observations');
     },
   }),
-  panel('instrument', 'observe', 'See through a sensor', { short: 'Instrument', binding: 'instr:open' }),
+  panel('instrument', 'observe', 'See through a sensor', {
+    short: 'Instrument', binding: 'instr:open',
+    availability: () => whereCatalogHas(() => vs.bodies.some((b) => b.role === 'instrument') || !!getRenderer()?.getSensorNames().length, 'No instruments in this catalog'),
+  }),
 
   panel('layers', 'surface', 'Imagery, places and drawings', { short: 'Layers' }),
-  panel('planner', 'surface', 'Plan surface data builds', { short: 'Planner' }),
+  panel('planner', 'surface', 'Plan surface data builds', {
+    short: 'Planner',
+    availability: () => whereCatalogHas(() => vs.bodies.some((b) => getRenderer()?.getBodyMesh(b.name)?.body.geometryType === 'Globe'), 'No globe in this catalog'),
+  }),
 
   {
     id: 'link', category: 'views', label: 'Copy view link', short: 'Link', icon: Link,
@@ -183,8 +200,8 @@ export const ENTRIES: readonly ToolEntry[] = [
     id: 'keys', category: 'more', label: 'Keyboard shortcuts', short: 'Shortcuts', icon: Keyboard,
     description: 'Every key, by group',
     binding: 'help:toggle',
-    // The reference is anchored to the rail, or to the phone's bar.
-    availability: () => (workspace.ui.toolRail ? READY : HIDDEN),
+    // Nothing to list where the host has turned the keys off.
+    availability: () => (workspace.ui.shortcuts ? READY : HIDDEN),
     takesFocus: true,
     open: () => { void tick().then(() => { shell.shortcutsOpen = true; }); },
     toggle: () => { shell.shortcutsOpen = !shell.shortcutsOpen; },
@@ -249,17 +266,21 @@ export const DEFAULT_PINS: readonly string[] = ['catalog', 'events', 'measure'];
 export const rail = $state({
   /** Ids as stored: one this build or catalog does not have is kept, not shown. */
   pins: [...DEFAULT_PINS] as string[],
-  labels: false,
+  /** Names and groups beside the icons, instead of flyouts. */
+  expanded: false,
+  /** Groups the user has folded in the expanded rail. */
+  folded: [] as string[],
 });
 resettable(rail);
 
 /** Read the stored rail. Called as the workspace mounts, so a remount sees the last choice. */
 export function loadRail(): void {
-  const { pinnedTools, railLabels } = loadPrefs();
+  const { pinnedTools, railExpanded, railFolded } = loadPrefs();
   rail.pins = Array.isArray(pinnedTools)
     ? [...new Set(pinnedTools.filter((id) => typeof id === 'string'))]
     : [...DEFAULT_PINS];
-  rail.labels = railLabels === true;
+  rail.expanded = railExpanded === true;
+  rail.folded = Array.isArray(railFolded) ? railFolded.filter((id) => typeof id === 'string') : [];
 }
 
 export function isPinned(id: string): boolean {
@@ -280,9 +301,21 @@ export function resetPins(): void {
   savePrefs({ pinnedTools: null });
 }
 
-export function setRailLabels(on: boolean): void {
-  rail.labels = on;
-  savePrefs({ railLabels: on });
+export function setRailExpanded(on: boolean): void {
+  rail.expanded = on;
+  shell.launcher = null;
+  if (on && workspace.width > 0) clearFloatsOf(railWidth(true, shell.coarsePointer), { width: workspace.width, height: workspace.height });
+  savePrefs({ railExpanded: on });
+}
+
+export function toggleGroup(id: string): void {
+  rail.folded = rail.folded.includes(id) ? rail.folded.filter((g) => g !== id) : [...rail.folded, id];
+  savePrefs({ railFolded: [...rail.folded] });
+}
+
+/** Every open tool, showing or put away, in registry order. */
+export function openEntries(): ToolEntry[] {
+  return ENTRIES.filter((e) => e.availability().state !== 'hidden' && stateOf(e) !== 'closed');
 }
 
 /** Pins in registry order, so pinning one never moves another past it. */
@@ -301,16 +334,31 @@ export const RAIL_PADDING = 10;
 /** A rule and the gap after it. */
 export const RAIL_RULE = 11 + RAIL_GAP;
 
-export function railMetrics(labels: boolean, coarse: boolean): { width: number; button: number } {
-  if (labels) return { width: 76, button: 46 };
-  return coarse ? { width: 58, button: 44 } : { width: 50, button: 36 };
+/** The names beside the icons need this much; the rail scrolls rather than narrowing. */
+export const RAIL_EXPANDED_WIDTH = 208;
+
+export function railWidth(expanded: boolean, coarse: boolean): number {
+  if (expanded) return RAIL_EXPANDED_WIDTH;
+  return coarse ? 58 : 50;
+}
+
+const RAIL_RULES = 2;
+const used = (buttons: number, button: number) => 2 * RAIL_PADDING + buttons * (button + RAIL_GAP) + RAIL_RULES * RAIL_RULE;
+
+/**
+ * How tall a button is in a rail of `height` that must show `fixed` of them.
+ * A short window gets smaller ones rather than a rail that scrolls; a finger
+ * keeps its 44 px, because a screen that short uses the phone layout instead.
+ */
+export function railButton(height: number, fixed: number, coarse: boolean): number {
+  if (coarse) return 44;
+  return [36, 32, 28].find((size) => used(fixed, size) <= height) ?? 26;
 }
 
 /**
- * How many pins a rail of `height` has room for after its fixed buttons. The
+ * How many more buttons a rail of `height` has room for after its fixed ones. The
  * rest are left off rather than clipped: each is still in its category.
  */
-export function pinsThatFit(height: number, button: number, fixedButtons: number, rules: number): number {
-  const used = 2 * RAIL_PADDING + fixedButtons * (button + RAIL_GAP) + rules * RAIL_RULE;
-  return Math.max(0, Math.floor((height - used - RAIL_RULE) / (button + RAIL_GAP)));
+export function extrasThatFit(height: number, button: number, fixed: number): number {
+  return Math.max(0, Math.floor((height - used(fixed, button) - RAIL_RULE) / (button + RAIL_GAP)));
 }

@@ -27,6 +27,8 @@
     surfacePanelView, openLayer, openImagery, showLayerList, searchAllFeatures, selectFeature, featureRef,
     GLOBAL_SEARCH_LIMIT, isPlannerDisplayLayer, showDeferredLayer,
   } from '../lib/geographic-layers.svelte';
+  import { tick as tickDom } from 'svelte';
+  import { workspaceNode } from '../lib/workspace.svelte';
   import { layerSwatch, layerIssue } from '../lib/geographic-layer-labels';
   import { geoStyles, openStyleEditor } from '../lib/geographic-styles.svelte';
 
@@ -86,6 +88,14 @@
     else if (view.kind !== 'imagery' || view.body !== lastBrowserBody) lastBrowserBody = undefined;
   });
   let search = $derived(searchAllFeatures(geo.globalQuery));
+
+  // Opened from a body, the list starts at that body's layers.
+  $effect(() => {
+    const body = geo.revealBody;
+    if (!body || view.kind !== 'layers' || !vs.assetsReady) return;
+    geo.revealBody = null;
+    void tickDom().then(() => workspaceNode().querySelector(`[data-layer-body="${CSS.escape(body)}"]`)?.scrollIntoView({ block: 'start' }));
+  });
 
   function close() {
     hoverFeature(null);
@@ -187,7 +197,7 @@
       {/if}
     {:else}
       {#each groups as group (group.body)}
-        <section class="body-group" aria-label="{group.body} surface layers">
+        <section class="body-group" data-layer-body={group.body} aria-label="{group.body} surface layers">
           <div class="body-header">
             <span class="ui-section-label">{group.body}</span>
             {#if group.deferred.length || group.layers.some((l) => !layerVisible(l.id))}

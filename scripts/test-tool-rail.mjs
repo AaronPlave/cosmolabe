@@ -6,14 +6,16 @@
  *   npm --prefix apps/viewer run dev
  *   node scripts/test-tool-rail.mjs [http://localhost:5173/]
  *
- * CL_CATALOG picks the scene (default test-catalogs/cassini-soi). Screenshots
- * and report.json go to CL_OUTPUT (default /tmp/tool-rail).
+ * CL_CATALOG picks the scene (default test-catalogs/cassini-soi); the pull request
+ * check uses sensor-demo, which downloads nothing. Any catalog with an instrument
+ * will do, streamed ones included. Screenshots, short recordings and report.json go
+ * to CL_OUTPUT (default /tmp/tool-rail).
  */
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { viewerBrowserOptions } from './lib/viewer-browser.mjs';
-import { findTool, showTool, toolNav, toolsReady } from './lib/viewer-tools.mjs';
+import { findTool, showTool, toggleTool, toolNav, toolsReady } from './lib/viewer-tools.mjs';
 
 const base = process.argv[2] ?? process.env.CL_VIEWER_URL ?? 'http://localhost:5173/';
 const catalog = process.env.CL_CATALOG ?? 'test-catalogs/cassini-soi';
@@ -21,7 +23,7 @@ const out = process.env.CL_OUTPUT ?? '/tmp/tool-rail';
 await mkdir(out, { recursive: true });
 
 const browser = await chromium.launch(viewerBrowserOptions());
-const report = { catalog, passed: [], screenshots: [] };
+const report = { catalog, passed: [], screenshots: [], recordings: [] };
 
 /** `window.cosmo` is always there; `__cosmolabe` exists only with `?test=1`. */
 async function sceneReady(page) {
@@ -29,8 +31,8 @@ async function sceneReady(page) {
   await toolsReady(page);
 }
 
-async function open(viewport, options = {}) {
-  const context = await browser.newContext({ viewport, ...options });
+async function open(viewport, options = {}, record = null) {
+  const context = await browser.newContext({ viewport, ...options, ...(record ? { recordVideo: { dir: out, size: viewport } } : {}) });
   const page = await context.newPage();
   page.setDefaultTimeout(30_000);
   const errors = [];
@@ -38,7 +40,11 @@ async function open(viewport, options = {}) {
   await page.goto(new URL(`?catalog=${catalog}`, base).href, { waitUntil: 'domcontentloaded' });
   await sceneReady(page);
   await page.evaluate(() => window.cosmo.setPlaying(false));
-  return { page, errors, close: () => context.close() };
+  return { page, errors, close: async () => {
+    const video = page.video();
+    await context.close();
+    if (video && record) { await rename(await video.path(), `${out}/${record}.webm`); report.recordings.push(`${record}.webm`); }
+  } };
 }
 
 const shot = async (page, name) => { await page.screenshot({ path: `${out}/${name}.png` }); report.screenshots.push(`${name}.png`); };
@@ -51,19 +57,46 @@ const inside = (locator) => locator.evaluate((el) => {
   return { fits: r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth, scroll: el.scrollHeight - el.clientHeight };
 });
 
-const FIXED = ['Open catalog', 'Search commands', 'Explore', 'Analyze', 'Observe', 'Surface', 'Views', 'Display', 'More'];
+const FIXED = ['Open catalog', 'Search commands', 'Explore', 'Analyze', 'Observe', 'Surface', 'Views', 'Display', 'More', 'Expand the tool rail'];
+const FLYOUTS = ['Explore', 'Analyze', 'Observe', 'Surface', 'Views', 'More'];
+
+// ── Panels with something in them to lose ──
+
+const panel = (page, title) => page.locator('section.instrument', { has: page.locator(`h2[title="${title}"]`) });
+/** A search typed in Bodies, and a script that is waiting. */
+async function fillPanels(page) {
+  await showTool(page, 'Script');
+  const editor = panel(page, 'Script').locator('.cm-content');
+  await editor.click();
+  await editor.pressSequentially('wait 600');
+  await panel(page, 'Script').getByRole('button', { name: /^Run/ }).first().click();
+  await panel(page, 'Script').getByRole('button', { name: /^Stop/ }).first().waitFor();
+  await showTool(page, 'Bodies');
+  await panel(page, 'Bodies').getByRole('searchbox').or(panel(page, 'Bodies').getByRole('textbox')).first().fill('ear');
+  // Marks this very element: a panel made again would not have it.
+  await page.evaluate(() => { for (const s of document.querySelectorAll('section.instrument')) s.dataset.kept = 'yes'; });
+}
+/** The same panels, the same text, and the script still running. */
+async function expectKept(page, when) {
+  const kept = await page.evaluate(() => {
+    const at = (title) => [...document.querySelectorAll('section.instrument')].find((s) => s.querySelector('h2')?.title === title);
+    return { bodies: at('Bodies')?.dataset.kept, text: at('Bodies')?.querySelector('input')?.value, script: at('Script')?.dataset.kept,
+      source: at('Script')?.querySelector('.cm-content')?.textContent, running: [...(at('Script')?.querySelectorAll('button') ?? [])].some((b) => /^Stop/.test(b.getAttribute('aria-label') ?? b.textContent.trim())) };
+  });
+  assert.deepEqual(kept, { bodies: 'yes', text: 'ear', script: 'yes', source: 'wait 600', running: true }, `${when} lost a panel's work`);
+}
 
 try {
   console.log('Desktop');
   {
-    const { page, errors, close } = await open({ width: 1440, height: 900 });
+    const { page, errors, close } = await open({ width: 1440, height: 900 }, {}, 'desktop');
     const nav = toolNav(page);
-    await check('nine fixed entries, then the default pins', async () => {
+    await check('ten fixed buttons, then the default pins', async () => {
       assert.deepEqual(await names(nav), [...FIXED, 'Bodies', 'Events', 'Geometry']);
       await shot(page, 'desktop');
     });
     await check('every flyout fits, and no pin moves a launcher', async () => {
-      for (const name of FIXED.slice(2).filter((n) => n !== 'Display')) {
+      for (const name of FLYOUTS) {
         await nav.getByRole('button', { name, exact: true }).click();
         const flyout = page.getByRole('dialog', { name, exact: true });
         await flyout.waitFor();
@@ -78,41 +111,126 @@ try {
         assert.equal(await focused(page), name, 'focus returns to the launcher');
       }
     });
-    await check('open, minimized and closed read differently on tool and category', async () => {
+    await check('a hover previews, follows the rail, and leaves focus and tools alone', async () => {
+      const button = (name) => nav.getByRole('button', { name, exact: true });
+      const flyout = (name) => page.getByRole('dialog', { name, exact: true });
+      const middle = async (locator) => { const b = await locator.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+      await page.evaluate(() => document.activeElement?.blur());
+      await page.mouse.move(700, 400);
+      // Crossing the rail opens nothing.
+      await page.mouse.move(...await middle(button('Analyze')));
+      await page.mouse.move(700, 400);
+      await page.waitForTimeout(400);
+      assert.equal(await page.locator('[data-flyout]').count(), 0, 'crossing the rail opened a flyout');
+      await page.mouse.move(...await middle(button('Analyze')));
+      await flyout('Analyze').waitFor();
+      assert.equal(await focused(page), null, 'a hover took the focus');
+      // The next category at once, in the same flyout, with no second arrival.
+      await page.locator('[data-flyout]').evaluate((el) => { el.dataset.first = 'yes'; });
+      await page.mouse.move(...await middle(button('Observe')), { steps: 4 });
+      await flyout('Observe').waitFor({ timeout: 1_000 });
+      assert.equal(await flyout('Observe').getAttribute('data-first'), 'yes', 'the flyout was made again');
+      await shot(page, 'flyout-hover');
+      // Diagonally over the launchers below, to the last row.
+      await page.mouse.move(...await middle(button('Analyze')), { steps: 4 });
+      await flyout('Analyze').waitFor();
+      await page.waitForTimeout(250);
+      await page.mouse.move(...await middle(flyout('Analyze').locator('[data-tool-row]').last()), { steps: 12 });
+      await page.waitForTimeout(400);
+      assert.equal(await flyout('Analyze').isVisible(), true, 'the way to the flyout was lost to another launcher');
+      await page.mouse.move(900, 600);
+      await page.locator('[data-flyout]').waitFor({ state: 'detached' });
+      assert.equal(await page.locator('section.instrument:visible').count(), 0, 'a hover opened a tool');
+      // A press keeps it.
+      await button('Views').click();
+      await page.mouse.move(900, 600);
+      await page.waitForTimeout(500);
+      assert.equal(await flyout('Views').isVisible(), true, 'a pressed flyout closed by itself');
+      await page.mouse.click(900, 600);
+      await page.locator('[data-flyout]').waitFor({ state: 'detached' });
+      // A drag of the scene that ends on the rail opens nothing.
+      await page.mouse.down();
+      await page.mouse.move(...await middle(button('Analyze')), { steps: 6 });
+      await page.waitForTimeout(400);
+      assert.equal(await page.locator('[data-flyout]').count(), 0, 'a drag opened a flyout');
+      await page.mouse.up();
+      await page.mouse.move(900, 600);
+      await page.locator('[data-flyout]').waitFor({ state: 'detached' });
+    });
+    await check('open, minimized and closed read differently, and an open tool stays in reach', async () => {
       await showTool(page, 'Events');
+      await showTool(page, 'Camera');
       await showTool(page, 'Geometry');
-      await page.getByRole('button', { name: /^Minimize Reference Geometry/ }).click();
+      await panel(page, 'Reference Geometry').getByRole('button', { name: /^Minimize/ }).click();
+      await panel(page, 'Camera').getByRole('button', { name: /^Minimize/ }).click();
       const marks = (name) => nav.getByRole('button', { name, exact: true }).locator('[data-mark]').evaluateAll((all) => all.map((m) => m.dataset.mark));
       assert.deepEqual(await marks('Analyze'), ['showing', 'minimized']);
+      const open = nav.getByRole('group', { name: 'Open tools' });
+      assert.deepEqual(await names(open), ['Camera'], 'an unpinned tool that was put away is on the rail');
       await nav.getByRole('button', { name: 'Analyze', exact: true }).click();
       await shot(page, 'flyout-states');
       await page.keyboard.press('Escape');
+      await open.getByRole('button', { name: 'Camera', exact: true }).click();
+      assert.equal(await open.getByRole('button', { name: 'Camera', exact: true }).getAttribute('data-state'), 'showing');
       await showTool(page, 'Geometry');
       assert.deepEqual(await marks('Analyze'), ['showing', 'showing']);
+      await shot(page, 'several-tools');
+      for (const name of ['Events', 'Geometry', 'Camera']) await toggleTool(page, name);
     });
-    await check('pins and labels survive a reload', async () => {
+    await check('pins, the expanded rail and its folded groups survive a reload', async () => {
       const { list } = await findTool(page, 'Camera');
       await list.getByRole('button', { name: 'Pin Camera', exact: true }).click();
       await page.keyboard.press('Escape');
-      await nav.getByRole('button', { name: 'More', exact: true }).click();
-      await page.getByRole('switch', { name: /Show labels/ }).click();
-      await page.keyboard.press('Escape');
+      assert.deepEqual(await names(nav), [...FIXED, 'Bodies', 'Camera', 'Events', 'Geometry']);
+      await nav.getByRole('button', { name: 'Expand the tool rail' }).click();
+      await showTool(page, 'Surface layers');
+      const rail = await nav.boundingBox();
+      const docked = await panel(page, 'Surface layers').boundingBox();
+      assert.ok(docked.x >= rail.x + rail.width, 'a docked panel is under the expanded rail');
+      for (const name of ['Bodies', 'Timeline profile', 'Diagnostics']) assert.equal(await nav.locator('[data-tool-row]').and(nav.getByRole('button', { name, exact: true })).count(), 1, `${name} is not listed`);
+      await shot(page, 'desktop-expanded');
+      await nav.getByRole('button', { name: 'Views', exact: true }).click();
       await page.reload({ waitUntil: 'domcontentloaded' });
       await sceneReady(page);
+      assert.equal(await nav.getByRole('button', { name: 'Views', exact: true }).getAttribute('aria-expanded'), 'false');
+      await nav.getByRole('button', { name: 'Collapse the tool rail' }).click();
       assert.deepEqual(await names(nav), [...FIXED, 'Bodies', 'Camera', 'Events', 'Geometry']);
-      await nav.getByText('Analyze', { exact: true }).waitFor();
-      await shot(page, 'desktop-labels');
     });
-    await check('a short window keeps every launcher and drops pins instead of clipping them', async () => {
-      await page.setViewportSize({ width: 1280, height: 640 });
-      await page.waitForTimeout(300);
-      const shown = await names(nav);
-      assert.deepEqual(shown.slice(0, FIXED.length), FIXED);
-      assert.ok((await inside(nav)).scroll <= 0, 'the rail is clipped');
-      await shot(page, 'short-window');
+    await check('a short window keeps every launcher without scrolling', async () => {
+      for (const height of [720, 640, 480, 420]) {
+        await page.setViewportSize({ width: 1280, height });
+        await page.waitForTimeout(300);
+        assert.deepEqual((await names(nav)).slice(0, FIXED.length), FIXED);
+        const { fits, scroll } = await inside(nav);
+        assert.ok(fits && scroll <= 0, `the rail is clipped at ${height}`);
+        await nav.getByRole('button', { name: 'More', exact: true }).click();
+        assert.ok((await inside(page.getByRole('dialog', { name: 'More', exact: true }))).fits, `More runs off a ${height} px window`);
+        await page.keyboard.press('Escape');
+        if (height === 640 || height === 420) await shot(page, `short-window-${height}`);
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+    });
+    await check('a script, its source and a search outlive minimizing, zen mode and a narrow window', async () => {
+      await fillPanels(page);
+      await panel(page, 'Bodies').getByRole('button', { name: /^Minimize/ }).click();
+      await expectKept(page, 'minimizing');
+      await showTool(page, 'Bodies');
+      await page.evaluate(() => document.activeElement?.blur());
+      await page.keyboard.press('\\');
+      await nav.waitFor({ state: 'hidden' });
+      await expectKept(page, 'zen mode');
+      await page.keyboard.press('\\');
+      await nav.waitFor();
+      await page.setViewportSize({ width: 600, height: 900 });
+      await page.locator('.compact-dock').waitFor();
+      await expectKept(page, 'a narrow window');
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.locator('.compact-dock').waitFor({ state: 'detached' });
+      await expectKept(page, 'widening it again');
+      await toggleTool(page, 'Script');
+      await toggleTool(page, 'Bodies');
     });
     await check('Timeline profile and Keyboard shortcuts keep the focus they take', async () => {
-      await page.setViewportSize({ width: 1440, height: 900 });
       await showTool(page, 'Timeline profile');
       await page.getByRole('button', { name: 'Add', exact: true }).waitFor();
       await page.waitForTimeout(300);
@@ -143,7 +261,7 @@ try {
 
   console.log('Phone');
   {
-    const { page, errors, close } = await open({ width: 390, height: 844 }, { hasTouch: true, isMobile: true });
+    const { page, errors, close } = await open({ width: 390, height: 844 }, { hasTouch: true, isMobile: true }, 'phone');
     const nav = toolNav(page);
     await check('five labeled buttons that do not scroll', async () => {
       assert.deepEqual(await names(nav), ['Open catalog', 'Search commands', 'Tools', 'Body info', 'Bodies']);
@@ -153,7 +271,7 @@ try {
     await check('one sheet at a time, and the last button follows the tool', async () => {
       await showTool(page, 'Events');
       await showTool(page, 'Geometry');
-      assert.equal(await page.locator('[data-sheet] section.instrument').count(), 1);
+      assert.equal(await page.locator('[data-sheet] section.instrument:visible').count(), 1);
       await shot(page, 'phone-sheet');
       await nav.getByRole('button', { name: 'Tools', exact: true }).click();
       const sheet = page.getByRole('dialog', { name: 'All tools', exact: true });
@@ -162,6 +280,36 @@ try {
       await sheet.getByRole('button', { name: 'Close tools' }).click();
       assert.equal(await nav.getByRole('button', { name: 'Geometry', exact: true }).getAttribute('aria-pressed'), 'true');
     });
+    await check('looking for a tool ends nothing: a running script, its source and a search are still there', async () => {
+      await fillPanels(page);
+      await nav.getByRole('button', { name: 'Tools', exact: true }).click();
+      const sheet = page.getByRole('dialog', { name: 'All tools', exact: true });
+      await sheet.waitFor();
+      await expectKept(page, 'the Tools sheet');
+      await sheet.getByRole('button', { name: 'Close tools' }).click();
+      await showTool(page, 'Camera');
+      await expectKept(page, 'another sheet');
+      await showTool(page, 'Script');
+      await expectKept(page, 'coming back');
+      await shot(page, 'phone-restored');
+      await page.setViewportSize({ width: 844, height: 390 });
+      await page.waitForTimeout(300);
+      await expectKept(page, 'turning the phone');
+      await page.setViewportSize({ width: 390, height: 844 });
+    });
+    await check('Escape closes the Tools sheet and leaves a pick or a probe as it was', async () => {
+      await showTool(page, 'Probe point');
+      await nav.getByRole('button', { name: 'Tools', exact: true }).click();
+      const sheet = page.getByRole('dialog', { name: 'All tools', exact: true });
+      await page.evaluate(() => document.activeElement?.blur());
+      await page.keyboard.press('Escape');
+      await sheet.waitFor({ state: 'detached' });
+      const { row } = await findTool(page, 'Probe point');
+      assert.equal(await row.getAttribute('data-state'), 'showing', 'Escape ended the probe too');
+      await page.keyboard.press('Escape');
+      await sheet.waitFor({ state: 'detached' });
+      await page.keyboard.press('Escape');
+    });
     await check('the narrowest phone still fits', async () => {
       await page.setViewportSize({ width: 320, height: 568 });
       await nav.getByRole('button', { name: 'Tools', exact: true }).click();
@@ -169,6 +317,27 @@ try {
       assert.ok((await inside(sheet)).fits);
       assert.ok(await nav.evaluate((el) => el.scrollWidth <= el.clientWidth));
       await shot(page, 'phone-320');
+    });
+    assert.deepEqual(errors, []);
+    await close();
+  }
+  console.log('Phone on its side');
+  {
+    const { page, errors, close } = await open({ width: 844, height: 390 }, { hasTouch: true, isMobile: true });
+    const nav = toolNav(page);
+    await check('every main tool is on screen, and the scene keeps most of it', async () => {
+      assert.deepEqual(await names(nav), ['Open catalog', 'Search commands', 'Tools', 'Body info', 'Bodies']);
+      assert.ok((await inside(nav)).fits);
+      const dock = await page.locator('.compact-dock').boundingBox();
+      assert.ok(dock.height <= 90, `the timeline and tools take ${dock.height} of 390 px`);
+      await shot(page, 'landscape');
+      await showTool(page, 'Camera');
+      const sheet = await panel(page, 'Camera').boundingBox();
+      assert.ok(sheet.x >= 844 / 2 - 8 && sheet.y >= 0 && sheet.y + sheet.height <= dock.y, `the sheet is at ${JSON.stringify(sheet)}`);
+      await shot(page, 'landscape-sheet');
+      await nav.getByRole('button', { name: 'Tools', exact: true }).click();
+      assert.ok((await inside(page.getByRole('dialog', { name: 'All tools', exact: true }))).fits);
+      await shot(page, 'landscape-tools');
     });
     assert.deepEqual(errors, []);
     await close();

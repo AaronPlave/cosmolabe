@@ -23,8 +23,10 @@ export interface ViewerPrefs {
   fov: number;
   /** Tools pinned to the rail, by registry id. `null` follows the defaults. */
   pinnedTools: string[] | null;
-  /** Names under the rail's icons. */
-  railLabels: boolean;
+  /** The rail lists its tools by name instead of opening flyouts. */
+  railExpanded: boolean;
+  /** Groups folded in that list, by category id. */
+  railFolded: string[];
 }
 
 const DEFAULTS: ViewerPrefs = {
@@ -42,7 +44,8 @@ const DEFAULTS: ViewerPrefs = {
   surfaceInterpolation: {},
   fov: 60,
   pinnedTools: null,
-  railLabels: false,
+  railExpanded: false,
+  railFolded: [],
 };
 
 export function loadPrefs(): ViewerPrefs {

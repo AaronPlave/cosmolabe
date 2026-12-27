@@ -43,12 +43,13 @@ The shell lives in `apps/viewer/src/lib/shell.svelte.ts` (state) and
 | `PhoneBar`, `ToolsSheet` | The same registry at phone width: five labeled buttons, and every tool in one sheet. |
 | `InstrumentPanel` | The one panel primitive: quiet chrome, a caption, an optional `actions` snippet, and the minimize / float / dock / close controls. Owns the drag and resize gestures. |
 | `PanelDock` | Lays open panels out down one side, or into one bottom sheet when compact. |
-| `ToolPanels` | Maps the open `panel` tools to their components, in open order. |
+| `WorkspacePanels` | Renders every open panel once and places its element in the dock the layout calls for, so changing dock, sheet or window size never makes a panel again. |
+| `ToolPanel` | Maps a tool to its component. |
 | `TimelineDock` | Transport, time axis and playhead, plus the expandable region that event lanes and geometry profiles share. |
 
 ## Adding an analysis surface
 
-Add a row to `TOOLS`, a branch to `ToolPanels`, and a `panel(…)` line to
+Add a row to `TOOLS`, a branch to `ToolPanel`, and a `panel(…)` line to
 `ENTRIES` that gives it a category and a few words on what it does. A test fails
 if a tool has no entry. The component wraps its own content in `InstrumentPanel` and positions nothing:
 
@@ -72,8 +73,9 @@ bottom-sheet presentation all follow from those rows. A shortcut is a line in
 ## Finding a tool
 
 The rail holds Open catalog, Search, five categories (Explore, Analyze, Observe,
-Surface, Views), Display and More, then the tools the user pinned. Bodies, Events
-and Geometry are pinned to begin with.
+Surface, Views), Display, More and the button that expands the rail, then the
+tools the user pinned, then any other tool that is open. Bodies, Events and
+Geometry are pinned to begin with.
 
 | Category | Tools |
 | --- | --- |
@@ -92,26 +94,55 @@ and Geometry are pinned to begin with.
 - *A pin or a shortcut* toggles: it opens a closed tool, restores a minimized
   one and closes one that is showing. On a phone it puts the sheet away instead.
 
-A flyout's × closes the tool and leaves the flyout open. Escape closes the flyout
-and nothing else, and focus returns to its launcher.
+`I` is the exception: it opens or raises Instrument view and never closes it, as it
+did before there was a rail to toggle from.
 
-**Marks.** A dot is showing and a ring is minimized, on a tool and once per open
-tool on its category. A launcher's pressed ground means only that its flyout is
+A flyout's × closes the tool and leaves the flyout open. Escape closes the flyout,
+or a phone's Tools sheet, and nothing else: a drawing, an edit, a pick and the probe
+carry on. Focus returns to the launcher.
+
+**Hovering** is a preview, for a mouse (`flyout-intent.ts`). A flyout opens after a
+220 ms rest on its launcher, changes at once along the rail, and closes 260 ms after
+the pointer leaves both. A launcher crossed on the way to the flyout does not take
+it. A hover moves no focus and opens no tool. Pressing the launcher, or using the
+flyout, keeps it open until it is dismissed. There is one flyout, so changing
+category does not animate it again. Touch and the keyboard open it by pressing.
+
+**Expanded**, the rail lists every tool by name with its shortcut, in groups that
+fold, with open tools first (`ToolDirectory`). It is 208 px wide, optional and
+remembered. Docked panels move over through `--size-rail`, and a floating panel it
+would cover is moved clear.
+
+**Marks.** An open tool is brighter and has a bar on its edge, solid while it is
+showing and hollow while it is minimized. A category has the same bar, and one mark
+for each of its open tools: a dot is showing and a ring is minimized. A flyout row
+says it in words too. A launcher's pressed ground means only that its flyout is
 open. An active fault puts a badge on More, so it is seen whether or not
-Diagnostics is pinned.
+Diagnostics is pinned, and leads the phone's Tools sheet.
 
 **Pins** are stored with the viewer's other preferences, by registry id, and are
-always drawn in registry order. They come last, so pinning never moves a
-launcher. When a window is too short for them all, the ones that do not fit are
-left off rather than clipped; each is still in its flyout. An id this build does
+always drawn in registry order. They come after the launchers, so pinning never
+moves one. An open tool that is not pinned follows them until it is closed, so a
+panel that was put away stays in reach. A short window gets smaller buttons
+first; then what does not fit is left off rather than clipped, and is still in its
+flyout. An id this build does
 not know, or a tool the open catalog has nothing for, is kept in storage and not
-drawn. *More* has *Show labels on the rail* and *Reset pinned tools*.
+drawn. *More* has *Reset pinned tools*.
 
 **Availability** has three ways of not being ready. A tool the deployment or host
 does not have (Ask without a model, panels with `analysisPanels: false`) is not
 mentioned. One the open catalog has nothing for (Observations without records or
-archives) is listed with the reason. One that must wait (Copy view link while a
-search runs) stays where it is, with the reason.
+archives, Instrument view without an instrument) is listed with the reason. That is
+judged by what the catalog declares, never by what has loaded, so a streamed scene
+does not lose a tool between segments. One that must wait (Copy view link while a
+search runs) stays where it is, with the reason. A command or shortcut that opens a
+surface follows the same rule: *Open catalog*, *Go to coordinates…* and *Next
+instrument sensor* are not offered where the host turned their surface off.
+
+**From a body**, the inspector's *Tools for …* row goes to that body: its sensors at
+any depth, its layers whatever its shape, and its observations, in the scene or, when
+only an archive has them, in Discover. The Camera panel also opens from the
+tracking and frame readout at the top of the scene and from the right-click menu.
 
 ## Presentations
 
@@ -171,8 +202,7 @@ Two CSS variables, published by `App.svelte` onto the shell root:
 
 - `--size-rail` — the rail's width, or `0` when the bar is at the bottom, so
   left-docked surfaces need no compact branch of their own. It comes from
-  `railMetrics`, which also sizes the buttons: labels and a coarse pointer both
-  widen the rail.
+  `railWidth`: expanding it and a coarse pointer both widen the rail.
 - `--size-dock-base` — bottom of the viewport to the top of whatever docks above
   the bottom chrome.
 
@@ -200,11 +230,25 @@ Two rules shape it, both in service of keeping the scene primary:
   bars with a three-row wrapped transport cost the scene about a third of a
   phone screen before a sheet was even open.
 
+**Out of sight is not closed.** A minimized panel, one behind another sheet or
+under the Tools sheet, and every panel in zen mode or across a change of layout is
+hidden, never unmounted. Its search, its draft and a running script last until the
+tool is closed or another catalog loads. Work that needs the panel in front, such as
+fetching archive pages, asks `isPanelInUse`, which the Tools sheet does not change.
+
+**Which layout.** Up to 767 px wide is compact. So is a touch screen up to 600 px
+high whatever its width: a phone on its side is as wide as a small laptop but has no
+room for the rail (`layoutFor`). On its side, the timeline and the tools share one
+row and the sheet stands at the right (`shell.wide`). A short window with a mouse
+keeps the rail.
+
 The bar has five labeled buttons and never scrolls: Open, Search, Tools, Info and
 the tool used last. Tools opens a sheet that names every tool by category. It
 covers the active sheet while it is up, so closing it hands that sheet back and
 choosing a tool replaces it. The last button puts its tool away and brings it
-back in the same place; Body info has its own button and never takes that one.
+back in the same place, and stays the same tool after it is closed; Body info has its
+own button and never takes that one. The sheet lists open tools first, each with a
+close button.
 
 Every layout marks a stowed tool differently from both a closed one and the one on
 screen. That distinction is the point of minimizing: it is what tells the user

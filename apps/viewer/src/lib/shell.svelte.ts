@@ -242,7 +242,10 @@ export const shell = $state({
    */
   sheetHeight: 0,
 
+  /** The body Observations was last opened for, or null for all of them. */
   observationTarget: null as string | null,
+  /** Counts those requests, so asking again for the same body is still a request. */
+  observationRequest: 0,
 
   /** The rail category whose flyout is open. One at a time. */
   launcher: null as string | null,
@@ -252,6 +255,15 @@ export const shell = $state({
    * it: closing it hands back what was there, and choosing a tool closes it.
    */
   toolsSheetOpen: false,
+
+  /** Zen mode: every surface is put out of sight, and none is closed. */
+  zen: false,
+
+  /**
+   * Compact on its side (a phone in landscape): the sheet sits beside the scene
+   * and the timeline and tools share one row, since height is what is short.
+   */
+  wide: false,
 
   /** The tool most recently opened, which the phone's last button names. */
   lastTool: 'catalog' as ToolId,
@@ -478,6 +490,7 @@ export function restorePanel(key: PanelKey) {
   raisePanel(key);
   shell.toolsSheetOpen = false;
   if (shell.layout === 'compact') shell.activeSheet = key;
+  if (isToolId(key)) shell.lastTool = key;
 }
 
 export function toggleMinimized(key: PanelKey) {
@@ -545,10 +558,18 @@ export function reclampFloats(viewport: Viewport) {
   //
   // At these widths the rects are a stored desktop arrangement rather than
   // anything on screen (see `setLayout`), and clamping them would destroy it.
-  if (viewport.width <= COMPACT_MAX_WIDTH) return;
+  if (layoutFor(viewport.width, viewport.height, shell.coarsePointer) === 'compact') return;
   for (const key of PANEL_KEYS) {
     const rect = shell.panels[key].float;
     if (rect) shell.panels[key].float = clampFloat(rect, viewport);
+  }
+}
+
+/** Moves floating panels out from under a rail that has just grown to `left` px wide. */
+export function clearFloatsOf(left: number, viewport: Viewport) {
+  for (const key of PANEL_KEYS) {
+    const rect = shell.panels[key].float;
+    if (rect && rect.x < left) shell.panels[key].float = clampFloat({ ...rect, x: left + 12 }, viewport);
   }
 }
 
@@ -566,24 +587,44 @@ export function setLayout(layout: 'desktop' | 'compact') {
   // panels back in their docks. `reclampFloats` leaves them alone while compact
   // for the same reason: clamping a desktop rect to a phone viewport would
   // destroy it on the way through.
-  if (layout === 'compact') shell.activeSheet = lastOpenPanel();
+  if (layout === 'compact') {
+    shell.activeSheet = lastOpenPanel();
+    if (shell.activeSheet && isToolId(shell.activeSheet)) shell.lastTool = shell.activeSheet;
+  }
 }
 
 export function setTimelineDepth(depth: 'transport' | 'expanded') {
   shell.timelineDepth = depth;
 }
 
-/** The width below which the shell uses its compact presentation. */
+/** The width up to which the shell uses its compact presentation. */
 export const COMPACT_MAX_WIDTH = 767;
 
 /**
- * Binds `shell.layout` to the viewport width. Returns a teardown, and is a
+ * The height up to which a touch screen does too, whatever its width: a phone on
+ * its side has the width of a small laptop and room for a third of its rail. A
+ * mouse keeps the rail, which has smaller buttons and shrinks them to fit.
+ */
+export const COMPACT_MAX_TOUCH_HEIGHT = 600;
+
+/** The presentation for a workspace of this size. */
+export function layoutFor(width: number, height: number, coarse: boolean): 'desktop' | 'compact' {
+  return width <= COMPACT_MAX_WIDTH || (coarse && height <= COMPACT_MAX_TOUCH_HEIGHT) ? 'compact' : 'desktop';
+}
+
+/** Whether a compact workspace of this size is on its side; see `shell.wide`. */
+export function isWide(width: number, height: number): boolean {
+  return width >= 640 && width > height && height <= COMPACT_MAX_TOUCH_HEIGHT;
+}
+
+/**
+ * Binds `shell.layout` to the viewport. Returns a teardown, and is a
  * no-op where `matchMedia` is absent (tests, non-DOM hosts) so importing this
  * module never requires a browser.
  */
 export function watchLayout(): () => void {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
-  const mq = window.matchMedia(`(max-width: ${COMPACT_MAX_WIDTH}px)`);
+  const mq = window.matchMedia(`(max-width: ${COMPACT_MAX_WIDTH}px), (pointer: coarse) and (max-height: ${COMPACT_MAX_TOUCH_HEIGHT}px)`);
   const apply = () => setLayout(mq.matches ? 'compact' : 'desktop');
   apply();
   mq.addEventListener('change', apply);

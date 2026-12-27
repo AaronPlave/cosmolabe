@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Shared browser harness for targeted PR checks and the scheduled/manual full run.
-# Usage: bash scripts/ci/run-viewer-smoke.sh stars|geographic pr|full
+# Usage: bash scripts/ci/run-viewer-smoke.sh stars|geographic|rail pr|full
 set -euo pipefail
 
-suite="${1:?expected stars or geographic}"
+suite="${1:?expected stars, geographic or rail}"
 level="${2:?expected pr or full}"
 if [[ "$level" != pr && "$level" != full ]]; then
   echo "Unknown smoke level: $level" >&2
@@ -13,7 +13,7 @@ fi
 if [[ "$suite" == stars ]]; then
   # Shader/readback is an independent WebGL fixture; no viewer server needed.
   CL_STAR_OUTPUT=/tmp/starfield-webgl npm run test:stars:webgl
-elif [[ "$suite" != geographic ]]; then
+elif [[ "$suite" != geographic && "$suite" != rail ]]; then
   echo "Unknown smoke suite: $suite" >&2
   exit 2
 fi
@@ -38,6 +38,10 @@ if [[ "$ready" != 1 ]]; then
 fi
 
 case "$suite" in
+  rail)
+    # The tool rail and panel lifetime (#341), on a scene that downloads nothing.
+    CL_CATALOG=test-catalogs/sensor-demo CL_OUTPUT=/tmp/tool-rail node scripts/test-tool-rail.mjs "$CL_VIEWER_URL"
+    ;;
   stars)
     if [[ "$level" == pr ]]; then
       CL_STAR_SMOKE=1 CL_STAR_OUTPUT=/tmp/starfield-viewer npm run capture:stars

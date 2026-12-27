@@ -34,6 +34,7 @@
   } from '../../lib/shell.svelte';
   import { moveFloat, resizeFloat, floatFromDocked, type FloatRect } from '../../lib/panel-geometry';
   import { toWorkspace, workspaceSize } from '../../lib/workspace.svelte';
+  import { effectiveCompactSheet } from '../../lib/viewer-state.svelte';
 
   interface Props {
     /**
@@ -60,17 +61,24 @@
 
   let root = $state<HTMLElement | null>(null);
 
-  // A rendered panel is one the shell can consider on screen — which is what
-  // lets Escape dismiss what the user is actually looking at without the shell
+  const compact = $derived(shell.layout === 'compact');
+  /**
+   * Out of sight, not unmounted: another sheet, the Tools sheet or zen mode is in
+   * front. A panel holds searches, drafts and a running script, and none of those
+   * may end because the user looked at something else.
+   */
+  const shown = $derived(!shell.zen && (key == null || !compact || (effectiveCompactSheet() === key && !shell.toolsSheetOpen)));
+
+  // A panel on screen is one the shell can consider so — which is what lets
+  // Escape dismiss what the user is actually looking at without the shell
   // having to model why each panel is up.
   $effect(() => {
-    if (key == null) return;
+    if (key == null || !shown) return;
     const k = key;
     setPanelMounted(k, true);
     return () => setPanelMounted(k, false);
   });
 
-  const compact = $derived(shell.layout === 'compact');
   const minimized = $derived(key != null && isMinimized(key));
   // Floating is a desktop gesture: at a phone width a panel is the sheet, and
   // there is no room to put it anywhere else.
@@ -177,6 +185,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <section
   bind:this={root}
+  hidden={!shown}
   data-scene-occluder
   class="instrument shell-surface pointer-events-auto flex min-h-7 shrink flex-col overflow-hidden rounded-[5px] border backdrop-blur-sm"
   class:w-full={compact}
@@ -244,15 +253,14 @@
     {/if}
   </header>
 
-  {#if !minimized}
-    <div class="instrument-body min-h-0 overflow-y-auto overflow-x-hidden" class:fill>
-      {@render children()}
-    </div>
+  <!-- Hidden, not removed, for the same reason as `shown`. -->
+  <div class="instrument-body min-h-0 overflow-y-auto overflow-x-hidden" class:fill hidden={minimized}>
+    {@render children()}
+  </div>
 
-    {#if floating && !expanded}
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="grip" onpointerdown={onGripPointerDown} title="Resize"></div>
-    {/if}
+  {#if floating && !expanded && !minimized}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="grip" onpointerdown={onGripPointerDown} title="Resize"></div>
   {/if}
 </section>
 
@@ -309,7 +317,8 @@
     font-weight: 420;
     line-height: var(--leading-interface);
   }
-  .instrument-body.fill {
+  .instrument-body[hidden] { display: none; }
+  .instrument-body.fill:not([hidden]) {
     display: flex;
     flex: 1;
     flex-direction: column;

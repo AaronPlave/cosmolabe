@@ -64,9 +64,12 @@
   let canFinish = $derived((edits.draft?.vertices.length ?? 0) >= (edits.tool === 'line' ? 2 : 3));
 
   // Compact: just above the sheet (or the bottom dock when none shows), from
-  // the sheet's measured height, so it never covers the panel being used.
+  // the sheet's measured height, so it never covers the panel being used. On its
+  // side the sheet stands at the right, so the bar keeps to the left of it.
   const placement = $derived(shell.layout === 'compact'
-    ? `bottom: calc(var(--size-dock-base) + ${shell.sheetHeight ? shell.sheetHeight + 16 : 8}px)`
+    ? shell.wide && shell.sheetHeight
+      ? 'bottom: calc(var(--size-dock-base) + 8px); left: 0.5rem; right: calc(var(--size-side-sheet) + 1rem); max-width: none; transform: none; translate: none'
+      : `bottom: calc(var(--size-dock-base) + ${shell.sheetHeight ? shell.sheetHeight + 16 : 8}px)`
     : undefined);
 </script>
 

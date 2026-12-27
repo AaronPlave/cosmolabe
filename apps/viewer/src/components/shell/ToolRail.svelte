@@ -1,108 +1,189 @@
 <script lang="ts">
   /**
-   * The desktop and tablet tool rail (#341): a short, fixed set of launchers,
-   * then the tools the user pinned.
+   * The desktop and tablet tool rail (#341): a short, fixed set of launchers, then
+   * the tools the user pinned, then any other tool that is open.
    *
    * The rail opens things and never contains them (#59). What changed is how
    * many buttons that takes: a tool belongs to a category, and the category's
    * flyout names it, so adding a tool adds no icon. Display opens directly
    * because it is the one tool every scene uses.
    *
-   * Pins come last, so pinning never moves a launcher. Those a short window has
-   * no room for are left off, not clipped: each is still in its flyout.
+   * What the user can change comes last, so it never moves a launcher. A short
+   * window gets smaller buttons, then leaves off what does not fit rather than
+   * clipping it: each is still in its flyout.
    *
-   * A launcher carries one mark for each open tool in its category, and its
-   * pressed ground only while its flyout is open. A phone has `PhoneBar`
-   * instead, over the same registry.
+   * There is one flyout, which moves and changes its contents, rather than one per
+   * launcher. It is the rail's own and not the shared popover, because it can be a
+   * hover preview: it opens without taking focus, follows the pointer along the
+   * rail, and must not animate again each time (`flyout-intent.ts`).
+   *
+   * Expanded, the rail is `ToolDirectory`. A phone has `PhoneBar`. All three read
+   * the same registry.
    */
-  import { FolderOpen, Search } from 'lucide-svelte';
-  import * as Popover from '$lib/components/ui/popover';
+  import { tick } from 'svelte';
+  import { prefersReducedMotion } from 'svelte/motion';
+  import { ChevronsRight, FolderOpen, Search } from 'lucide-svelte';
   import { shell } from '../../lib/shell.svelte';
   import { shortcutFor } from '../../lib/keymap';
   import { vs } from '../../lib/viewer-state.svelte';
+  import { createFlyoutIntent } from '../../lib/flyout-intent';
   import { keepPress, ownKeys } from '../../lib/own-keys';
-  import { workspace } from '../../lib/workspace.svelte';
+  import { toWorkspace, workspace } from '../../lib/workspace.svelte';
   import {
-    CATEGORIES, RAIL_GAP, RAIL_PADDING, entriesIn, isFaulted, pinnedEntries, pinsThatFit, rail, railMetrics, reasonOf, shortcutOf, stateOf,
-    toggleEntry, type CategoryId, type ToolEntry,
+    CATEGORIES, RAIL_GAP, RAIL_PADDING, RAIL_RULE, entriesIn, extrasThatFit, isFaulted, isPinned, openEntries, pinnedEntries, rail,
+    railButton, reasonOf, setRailExpanded, shortcutOf, stateOf, toggleEntry, type CategoryId, type ToolEntry,
   } from '../../lib/tool-registry.svelte';
+  import ToolDirectory from './ToolDirectory.svelte';
   import ToolFlyout from './ToolFlyout.svelte';
   import ToolMark from './ToolMark.svelte';
-  import ShortcutsPopover from './ShortcutsPopover.svelte';
 
   let { onOpenSearch }: { onOpenSearch: () => void } = $props();
 
+  const uid = $props.id();
   const launchers = $derived(CATEGORIES.filter((c) => c.id !== 'more' && entriesIn(c.id).length > 0));
   const more = $derived(CATEGORIES.filter((c) => c.id === 'more' && entriesIn(c.id).length > 0));
   const direct = $derived(entriesIn('direct'));
-  const metrics = $derived(railMetrics(rail.labels, shell.coarsePointer));
 
   /** The rail's room: down to the timeline, less the gap it keeps from it. */
-  const height = $derived(workspace.height - shell.chromeBottom - 8);
-  const pins = $derived.by(() => {
-    const all = pinnedEntries();
-    if (workspace.height <= 0) return all; // not measured yet
-    const buttons = (workspace.ui.catalogBrowser ? 1 : 0) + 1 + launchers.length + direct.length + more.length;
-    return all.slice(0, pinsThatFit(height, metrics.button, buttons, 2));
-  });
+  const height = $derived(workspace.height > 0 ? workspace.height - shell.chromeBottom - 8 : Infinity);
+  /** Open, Search, the launchers, Display, More and the button that expands the rail. */
+  const fixed = $derived((workspace.ui.catalogBrowser ? 1 : 0) + 2 + launchers.length + direct.length + more.length);
+  const button = $derived(railButton(height, fixed, shell.coarsePointer));
+  const pinned = $derived(pinnedEntries());
+  const others = $derived(openEntries().filter((e) => e.category !== 'direct' && !isPinned(e.id)));
+  const room = $derived(extrasThatFit(height - (pinned.length && others.length ? RAIL_RULE : 0), button, fixed));
+  const pins = $derived(pinned.slice(0, room));
+  const open = $derived(others.slice(0, room - pins.length));
 
-  /** Each launcher's button. The popover places its flyout by this, so every one is bound. */
+  // ── The flyout ──
+
+  let nav = $state<HTMLElement | null>(null);
+  let flyout = $state<HTMLElement | null>(null);
+  let flyoutHeight = $state(0);
   const refs = $state(Object.fromEntries(CATEGORIES.map((c) => [c.id, null])) as Record<CategoryId, HTMLElement | null>);
+
+  const isOpen = $derived(shell.launcher !== null && !rail.expanded);
+  /** What it shows, kept while it fades out. */
+  let category = $state<CategoryId>('explore');
+  $effect.pre(() => { if (shell.launcher) category = shell.launcher as CategoryId; });
+
+  /** Beside its launcher, and moved up as far as it takes to end above the timeline. */
+  const top = $derived.by(() => {
+    void rail.pins.length;
+    const launcher = refs[category];
+    if (!launcher || !isOpen) return null;
+    const at = toWorkspace(0, launcher.getBoundingClientRect().top).y - 6;
+    return Math.max(8, Math.min(at, height - flyoutHeight));
+  });
+  let placed = $state(8);
+  $effect.pre(() => { if (top !== null) placed = top; });
+
+  const intent = createFlyoutIntent({
+    current: () => shell.launcher,
+    show: (id) => { shell.launcher = id; },
+    hide: () => { shell.launcher = null; },
+    box: () => flyout?.getBoundingClientRect() ?? null,
+  });
+  $effect(() => intent.cancel);
+
+  /** Only a mouse hovers, and one that is dragging the scene is not pointing at the rail. */
+  const hovers = (e: PointerEvent) => e.pointerType === 'mouse' && e.buttons === 0;
+
+  function onRailMove(e: PointerEvent) {
+    if (!hovers(e)) return;
+    const at = { x: e.clientX, y: e.clientY };
+    const id = (e.target as Element | null)?.closest('[data-launcher]')?.getAttribute('data-launcher') ?? null;
+    if (id !== over) {
+      over = id;
+      if (id) intent.enter(id, at);
+      else intent.leave();
+    }
+    intent.move(at);
+  }
+  /** The launcher under the mouse. */
+  let over: string | null = null;
+  function onLeave(e: PointerEvent) {
+    if (e.pointerType !== 'mouse') return;
+    over = null;
+    intent.leave();
+  }
+
+  function press(id: CategoryId) {
+    // The keyboard goes into what a press opened. A hover never moves it.
+    if (intent.press(id)) void tick().then(focusFirst);
+  }
+  function focusFirst() {
+    flyout?.querySelector<HTMLElement>('[data-tool-row]')?.focus({ preventScroll: true });
+  }
 
   /** The chosen tool opened something that holds focus itself. */
   let handoff = false;
-
   function onDone(e: ToolEntry) {
     handoff = !!e.takesFocus;
     shell.launcher = null;
   }
 
-  /** What has focus in `el`'s own tree: the page, or an embedding's shadow root. */
-  function focusedNear(el: HTMLElement | null): Element | null {
-    return (el?.getRootNode() as Document | ShadowRoot | undefined)?.activeElement ?? null;
-  }
-
-  /**
-   * Focus the first row, once. The popover enters its focus scope twice as it
-   * opens, and can queue the second focus for the frame after the first. An
-   * arrow key pressed in between would then be undone, so whether focus is
-   * already inside is decided when the frame comes, not when it is queued.
-   */
-  function takeFocus(e: Event, id: CategoryId) {
-    e.preventDefault();
-    requestAnimationFrame(() => {
-      const launcher = refs[id];
-      if (shell.launcher !== id || !launcher || focusedNear(launcher)?.closest('[data-popover-content]')) return;
-      (launcher.getRootNode() as Document | ShadowRoot).querySelector<HTMLElement>(`[data-flyout="${id}"] [data-tool-row]`)?.focus();
-    });
-  }
-
-  /**
-   * Back to the launcher, unless the user has already put focus elsewhere. Done
-   * here rather than by the popover, which looks for it in the page's document
-   * and so misses it inside an embedding's shadow root.
-   */
-  function returnFocus(e: Event, id: CategoryId) {
-    e.preventDefault();
-    // The popover re-enters its focus scope as it opens, which is not a close.
-    if (shell.launcher === id) return;
-    if (handoff) { handoff = false; return; }
-    const launcher = refs[id];
-    const active = focusedNear(launcher);
-    if (!active || active === document.body || active.closest('[data-popover-content]')) launcher?.focus();
-  }
+  // Closing it gives the keyboard back to its launcher, before the flyout goes and
+  // takes the focus with it.
+  let was: string | null = null;
+  $effect.pre(() => {
+    const now = shell.launcher;
+    if (was && !now) {
+      intent.cancel();
+      const active = (nav?.getRootNode() as Document | ShadowRoot | undefined)?.activeElement;
+      if (!handoff && active && flyout?.contains(active)) refs[was as CategoryId]?.focus({ preventScroll: true });
+      handoff = false;
+    }
+    was = now;
+  });
 
   // Hidden with the rest of the chrome, it comes back closed.
   $effect(() => () => { shell.launcher = null; });
 
-  function openIn(id: CategoryId): ToolEntry[] {
-    return entriesIn(id).filter((e) => stateOf(e) !== 'closed');
+  /** A press anywhere else dismisses it, and still does what it was for. */
+  function onOutsidePress(e: PointerEvent) {
+    if (!shell.launcher) return;
+    const path = e.composedPath();
+    if ((nav && path.includes(nav)) || (flyout && path.includes(flyout))) return;
+    shell.launcher = null;
   }
 
-  function categoryTitle(label: string, open: ToolEntry[], faulted: boolean): string {
-    const parts = open.map((e) => `${e.label} ${stateOf(e)}`);
+  /** So does tabbing on past its last control. */
+  function onFocusOut(e: FocusEvent) {
+    const to = e.relatedTarget as Node | null;
+    if (to && !flyout?.contains(to) && !nav?.contains(to)) shell.launcher = null;
+  }
+
+  function onKeys(e: KeyboardEvent, node: HTMLElement) {
+    keepPress(e, node);
+    if (e.key === 'Escape' && shell.launcher) {
+      e.preventDefault();
+      e.stopPropagation();
+      shell.launcher = null;
+      return;
+    }
+    const id = (e.target as Element | null)?.closest('[data-launcher]')?.getAttribute('data-launcher') as CategoryId | undefined;
+    if (!id || (e.key !== 'ArrowRight' && !(e.key === 'ArrowDown' && shell.launcher === id))) return;
+    // Into the flyout, rather than stepping the clock.
+    e.preventDefault();
+    if (shell.launcher === id) { intent.hold(); focusFirst(); }
+    else press(id);
+  }
+
+  /** In from the rail on opening, out faster, and neither when it only changes category. */
+  function slide(_node: Element, _params: undefined, { direction }: { direction?: 'in' | 'out' | 'both' } = {}) {
+    if (prefersReducedMotion.current) return { duration: 0 };
+    return direction === 'out'
+      ? { duration: 90, css: (t: number) => `opacity: ${t}` }
+      : { duration: 160, easing: (t: number) => 1 - (1 - t) ** 3, css: (t: number, u: number) => `opacity: ${t}; transform: translateX(${-8 * u}px)` };
+  }
+
+  // ── Names ──
+
+  function launcherState(id: CategoryId, faulted: boolean): string | undefined {
+    const parts = entriesIn(id).filter((e) => stateOf(e) !== 'closed').map((e) => `${e.label} ${stateOf(e)}`);
     if (faulted) parts.push('a fault is active');
-    return parts.length ? `${label}: ${parts.join(', ')}` : label;
+    return parts.length ? parts.join(', ') : undefined;
   }
 
   function toolTitle(e: ToolEntry): string {
@@ -114,36 +195,33 @@
   }
 </script>
 
+<svelte:window onpointerdowncapture={onOutsidePress} />
+
 {#snippet launcher(c: (typeof CATEGORIES)[number])}
   {@const Icon = c.icon}
-  {@const open = openIn(c.id)}
+  {@const states = entriesIn(c.id).map(stateOf).filter((s) => s !== 'closed')}
   {@const faulted = entriesIn(c.id).some(isFaulted)}
-  <Popover.Root
-    bind:open={() => shell.launcher === c.id, (o) => { if (o) shell.launcher = c.id; else if (shell.launcher === c.id) shell.launcher = null; }}
+  {@const described = launcherState(c.id, faulted)}
+  <!-- No tooltip: the flyout is one, and names what is in it. -->
+  <button
+    bind:this={refs[c.id]}
+    class="rail-btn"
+    class:has-open={states.includes('showing')}
+    class:has-stowed={states.length > 0 && !states.includes('showing')}
+    data-rail-item={c.id}
+    data-launcher={c.id}
+    aria-label={c.label}
+    aria-describedby={described ? `${uid}-${c.id}` : undefined}
+    aria-haspopup="dialog"
+    aria-expanded={isOpen && shell.launcher === c.id}
+    aria-controls={isOpen && shell.launcher === c.id ? `${uid}-flyout` : undefined}
+    onclick={() => press(c.id)}
   >
-    <Popover.Trigger class="rail-btn" data-rail-item={c.id} aria-label={c.label} title={categoryTitle(c.label, open, faulted)}
-      bind:ref={refs[c.id]}>
-      <Icon size={16} aria-hidden="true" />
-      {#if rail.labels}<span class="rail-label">{c.label}</span>{/if}
-      {#if open.length}<span class="rail-marks">{#each open as e (e.id)}<ToolMark state={stateOf(e)} size={5} />{/each}</span>{/if}
-      {#if faulted}<span class="rail-fault" aria-hidden="true">!</span>{/if}
-    </Popover.Trigger>
-    <Popover.Content
-      role="dialog"
-      side="right"
-      align="start"
-      sideOffset={12}
-      collisionPadding={{ top: 8, left: 8, right: 8, bottom: shell.chromeBottom + 8 }}
-      onOpenAutoFocus={(e) => takeFocus(e, c.id)}
-      onCloseAutoFocus={(e) => returnFocus(e, c.id)}
-      class="block max-h-(--bits-popover-content-available-height) w-[320px] overflow-y-auto border border-border-default bg-popover p-1.5 shadow-xl"
-      aria-label={c.label}
-      data-flyout={c.id}
-      data-scene-occluder
-    >
-      <ToolFlyout category={c.id} {onDone} />
-    </Popover.Content>
-  </Popover.Root>
+    <Icon size={16} aria-hidden="true" />
+    {#if states.length}<span class="rail-marks">{#each states as s, i (i)}<ToolMark state={s} size={5} />{/each}</span>{/if}
+    {#if faulted}<span class="rail-fault" aria-hidden="true">!</span>{/if}
+  </button>
+  {#if described}<span id="{uid}-{c.id}" hidden>{described}</span>{/if}
 {/snippet}
 
 {#snippet tool(e: ToolEntry)}
@@ -151,6 +229,8 @@
   {@const state = stateOf(e)}
   <button
     class="rail-btn"
+    class:has-open={state === 'showing'}
+    class:has-stowed={state === 'minimized'}
     class:faulted={isFaulted(e)}
     data-rail-item={e.id}
     data-state={state}
@@ -161,51 +241,86 @@
     onclick={() => toggleEntry(e)}
   >
     <Icon size={16} aria-hidden="true" />
-    {#if rail.labels}<span class="rail-label">{e.short}</span>{/if}
-    {#if state !== 'closed'}<span class="rail-marks"><ToolMark {state} size={5} /></span>{/if}
   </button>
 {/snippet}
 
 <nav
-  use:ownKeys={keepPress}
+  bind:this={nav}
+  use:ownKeys={onKeys}
   data-scene-occluder
   aria-label="Tools"
   class="rail pointer-events-auto"
-  style="--rail-button: {metrics.button}px; --rail-gap: {RAIL_GAP}px; --rail-pad: {RAIL_PADDING}px"
+  class:expanded={rail.expanded}
+  style="--rail-button: {button}px; --rail-gap: {RAIL_GAP}px; --rail-pad: {RAIL_PADDING}px"
+  onpointermove={onRailMove}
+  onpointerleave={onLeave}
 >
-  {#if workspace.ui.catalogBrowser}
-    <!-- The catalog browser (#94) replaces the scene; Bodies lists what is in it. -->
-    <button
-      class="rail-btn"
-      aria-haspopup="dialog"
-      aria-expanded={shell.catalogBrowserOpen}
-      aria-label="Open catalog"
-      title={vs.catalogName ? `Open catalog (O). Current: ${vs.catalogName}` : 'Open catalog (O)'}
-      onclick={() => (shell.catalogBrowserOpen = true)}
-    >
-      <FolderOpen size={16} aria-hidden="true" />
-      {#if rail.labels}<span class="rail-label">Open</span>{/if}
+  {#if rail.expanded}
+    <ToolDirectory {onOpenSearch} />
+  {:else}
+    {#if workspace.ui.catalogBrowser}
+      <!-- The catalog browser (#94) replaces the scene; Bodies lists what is in it. -->
+      <button
+        class="rail-btn"
+        aria-haspopup="dialog"
+        aria-expanded={shell.catalogBrowserOpen}
+        aria-label="Open catalog"
+        title={vs.catalogName ? `Open catalog (O). Current: ${vs.catalogName}` : 'Open catalog (O)'}
+        onclick={() => (shell.catalogBrowserOpen = true)}
+      >
+        <FolderOpen size={16} aria-hidden="true" />
+      </button>
+    {/if}
+    <button class="rail-btn" aria-label="Search commands" title="Search commands ({shortcutFor('search:open')})" onclick={onOpenSearch}>
+      <Search size={16} aria-hidden="true" />
     </button>
-  {/if}
-  <button class="rail-btn" aria-label="Search commands" title="Search commands ({shortcutFor('search:open')})" onclick={onOpenSearch}>
-    <Search size={16} aria-hidden="true" />
-    {#if rail.labels}<span class="rail-label">Search</span>{/if}
-  </button>
 
-  <div class="rail-divider"></div>
-  {#each launchers as c (c.id)}{@render launcher(c)}{/each}
-
-  <div class="rail-divider"></div>
-  {#each direct as e (e.id)}{@render tool(e)}{/each}
-  {#each more as c (c.id)}{@render launcher(c)}{/each}
-
-  {#if pins.length}
     <div class="rail-divider"></div>
-    {#each pins as e (e.id)}{@render tool(e)}{/each}
+    {#each launchers as c (c.id)}{@render launcher(c)}{/each}
+
+    <div class="rail-divider"></div>
+    {#each direct as e (e.id)}{@render tool(e)}{/each}
+    {#each more as c (c.id)}{@render launcher(c)}{/each}
+    <button class="rail-btn" data-rail-item="expand" aria-label="Expand the tool rail" title="Show tool names" onclick={() => setRailExpanded(true)}>
+      <ChevronsRight size={16} aria-hidden="true" />
+    </button>
+
+    {#if pins.length}
+      <div class="rail-divider"></div>
+      {#each pins as e (e.id)}{@render tool(e)}{/each}
+    {/if}
+    {#if open.length}
+      <!-- Not pinned, so here only while they are open: a panel put away stays in reach. -->
+      <div class="rail-divider"></div>
+      <div class="rail-open" role="group" aria-label="Open tools">{#each open as e (e.id)}{@render tool(e)}{/each}</div>
+    {/if}
   {/if}
 </nav>
 
-<ShortcutsPopover anchor={refs.more} side="right" />
+{#if isOpen}
+  <div
+    bind:this={flyout}
+    bind:offsetHeight={flyoutHeight}
+    id="{uid}-flyout"
+    class="rail-flyout pointer-events-auto"
+    role="dialog"
+    tabindex="-1"
+    aria-label={CATEGORIES.find((c) => c.id === category)?.label}
+    data-flyout={category}
+    data-scene-occluder
+    style="top: {placed}px; max-height: {height === Infinity ? '100%' : `${height - 8}px`}"
+    in:slide
+    out:slide
+    use:ownKeys={onKeys}
+    onpointerenter={() => intent.inside()}
+    onpointerleave={onLeave}
+    onpointerdown={() => intent.hold()}
+    onfocusin={() => intent.hold()}
+    onfocusout={onFocusOut}
+  >
+    <ToolFlyout {category} {onDone} />
+  </div>
+{/if}
 
 <style>
   .rail {
@@ -234,8 +349,7 @@
   }
   .rail::-webkit-scrollbar { display: none; }
 
-  /* Global because the launchers are rendered by the popover's trigger. */
-  .rail :global(.rail-btn) {
+  .rail-btn {
     position: relative;
     display: flex;
     flex-direction: column;
@@ -256,31 +370,58 @@
       background var(--duration-chrome) var(--ease-chrome),
       transform var(--duration-chrome) var(--ease-chrome);
   }
-  .rail :global(.rail-btn:hover:not([aria-disabled='true'])) {
+  .rail-btn:hover:not([aria-disabled='true']) {
     color: var(--color-text-primary);
     background: var(--color-control-hover);
   }
-  .rail :global(.rail-btn:active:not([aria-disabled='true'])) { transform: scale(0.94); }
-  .rail :global(.rail-btn[aria-disabled='true']) { opacity: 0.5; cursor: default; }
+  .rail-btn:active:not([aria-disabled='true']) { transform: scale(0.94); }
+  .rail-btn[aria-disabled='true'] { opacity: 0.5; cursor: default; }
   /* Active state is monochrome and low-salience: selection and mission data
      own the strong colors in this UI, chrome does not. */
-  .rail :global(.rail-btn[aria-pressed='true']),
-  .rail :global(.rail-btn[aria-expanded='true']) {
+  .rail-btn[aria-pressed='true'],
+  .rail-btn[aria-expanded='true'] {
     color: var(--color-chrome-active);
     background: var(--color-chrome-active-bg);
   }
-  .rail :global(.rail-btn.faulted) { color: var(--color-error); }
-  .rail :global(.rail-btn svg) { flex-shrink: 0; stroke-width: 1.75; }
+  .rail-btn.faulted { color: var(--color-error); }
+  .rail-btn :global(svg) { flex-shrink: 0; stroke-width: 1.75; }
 
-  .rail-label {
-    max-width: 100%;
-    overflow: hidden;
-    font-family: var(--font-sans);
-    font-size: 10px;
-    font-weight: 500;
-    line-height: 12px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  /* An open tool, or a category with one, is brighter and has an edge; hollow is
+     put away. Seen before a 5 px mark is. */
+  .rail-btn.has-open, .rail-btn.has-stowed { color: var(--color-text-primary); }
+  .rail-btn.has-open::before, .rail-btn.has-stowed::before {
+    position: absolute;
+    top: 22%;
+    bottom: 22%;
+    left: -5px;
+    width: 3px;
+    box-sizing: border-box;
+    border: 1px solid var(--color-chrome-active);
+    border-radius: 2px;
+    background: var(--color-chrome-active);
+    content: '';
+  }
+  .rail-btn.has-stowed::before { background: none; }
+  .rail-open { display: flex; flex-direction: column; gap: var(--rail-gap); }
+
+  .rail.expanded { gap: 0; padding: 0; overflow: hidden; }
+  .rail-flyout {
+    position: absolute;
+    left: calc(var(--size-rail) + 6px);
+    z-index: 26;
+    width: 320px;
+    max-width: calc(100% - var(--size-rail) - 14px);
+    box-sizing: border-box;
+    padding: 6px;
+    overflow-y: auto;
+    border: 1px solid var(--color-border-default);
+    border-radius: 8px;
+    background: var(--color-popover, var(--color-panel-raised));
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.36);
+    outline: none;
+    /* Categories differ in length and in where they start. It moves to the next
+       one at once, which reads as one flyout changing, not as another arriving. */
+    transition: none;
   }
   .rail-marks {
     position: absolute;

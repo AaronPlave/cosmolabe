@@ -49,9 +49,9 @@
     if (renderer && sensor) renderer.setInstrumentView(sensor);
   });
 
-  // Hand the renderer this window's canvas. A minimized window unmounts it but
-  // the renderer keeps the detached element, which renders nothing — rather
-  // than falling back to the corner inset.
+  // Hand the renderer this window's canvas. Out of sight the canvas has no size,
+  // so nothing renders into it, rather than the feed falling back to the corner
+  // inset.
   $effect(() => {
     if (renderer && surface) renderer.setInstrumentViewSurface(surface);
   });
@@ -240,7 +240,7 @@
     aspect-ratio: var(--feed-aspect);
     max-height: 60cqh;
   }
-  @media (max-width: 767px) {
+  @media (max-width: 767px), (pointer: coarse) and (max-height: 600px) {
     .feed.sized { max-height: 30cqh; }
   }
   canvas {
