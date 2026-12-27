@@ -37,7 +37,8 @@ export async function findTool(page, label) {
   }
   const category = CATEGORY[label];
   if (!category) throw new Error(`No category for the tool "${label}"`);
-  const flyout = page.getByRole('dialog', { name: category, exact: true });
+  // Not one that is fading out, which is no longer there to use.
+  const flyout = page.locator('[data-flyout]:not([inert])').and(page.getByRole('dialog', { name: category, exact: true }));
   if (!(await flyout.count())) await toolNav(page).getByRole('button', { name: category, exact: true }).click();
   await flyout.waitFor();
   return { list: flyout, row: flyout.locator('[data-tool-row]').and(flyout.getByRole('button', { name: label, exact: true })) };

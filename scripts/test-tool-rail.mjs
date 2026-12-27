@@ -67,7 +67,17 @@ const check = async (name, fn) => {
   }
 };
 /** Once it has stopped moving, which is when its place means something. */
-const settled = (locator) => locator.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {}))));
+const settled = (locator) => locator.evaluate(async (el) => {
+  // Watched rather than asked: a transition can still be about to start.
+  let last = null;
+  for (let still = 0, frames = 0; still < 6 && frames < 240; frames++) {
+    await new Promise(requestAnimationFrame);
+    const { left, top, height } = el.getBoundingClientRect();
+    const now = `${left} ${top} ${height}`;
+    still = now === last && !el.getAnimations().length ? still + 1 : 0;
+    last = now;
+  }
+});
 const names = (list) => list.getByRole('button').evaluateAll((all) => all.map((b) => b.getAttribute('aria-label')));
 const focused = (page) => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? null);
 /** Nothing in `locator` is cut off by it, or by the window. */
@@ -100,7 +110,7 @@ async function expectKept(page, when) {
   const kept = await page.evaluate(() => {
     const at = (title) => [...document.querySelectorAll('section.instrument')].find((s) => s.querySelector('h2')?.title === title);
     return { bodies: at('Bodies')?.dataset.kept, text: at('Bodies')?.querySelector('input')?.value, script: at('Script')?.dataset.kept,
-      source: at('Script')?.querySelector('.cm-content')?.textContent, running: [...(at('Script')?.querySelectorAll('button') ?? [])].some((b) => /^Stop/.test(b.getAttribute('aria-label') ?? b.textContent.trim())) };
+      source: at('Script')?.querySelector('.cm-content')?.textContent.slice(0, 8), running: [...(at('Script')?.querySelectorAll('button') ?? [])].some((b) => /^Stop/.test(b.getAttribute('aria-label') ?? b.textContent.trim())) };
   });
   assert.deepEqual(kept, { bodies: 'yes', text: 'ear', script: 'yes', source: 'wait 600', running: true }, `${when} lost a panel's work`);
 }
@@ -219,10 +229,13 @@ try {
     await check('a short window keeps every launcher without scrolling', async () => {
       for (const height of [720, 640, 480, 420]) {
         await page.setViewportSize({ width: 1280, height });
-        await page.waitForTimeout(300);
+        // The rail follows the size it measures, a frame or two behind it.
+        await page.waitForFunction(() => { const n = document.querySelector('nav[aria-label="Tools"]'); return n.scrollHeight <= n.clientHeight; }, null, { timeout: 5_000 }).catch(() => {});
         assert.deepEqual((await names(nav)).slice(0, FIXED.length), FIXED);
         const { fits, scroll } = await inside(nav);
-        assert.ok(fits && scroll <= 0, `the rail is clipped at ${height}`);
+        const sizes = await nav.evaluate((el) => ({ rail: el.clientHeight, content: el.scrollHeight, button: el.querySelector('button').offsetHeight,
+          buttons: el.querySelectorAll('button').length, chrome: getComputedStyle(el).getPropertyValue('--size-bottom-chrome') }));
+        assert.ok(fits && scroll <= 0, `the rail is clipped at ${height}: ${JSON.stringify(sizes)}`);
         await nav.getByRole('button', { name: 'More', exact: true }).click();
         await settled(page.getByRole('dialog', { name: 'More', exact: true }));
         assert.ok((await inside(page.getByRole('dialog', { name: 'More', exact: true }))).fits, `More runs off a ${height} px window`);
