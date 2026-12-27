@@ -257,19 +257,21 @@ const FADES_MS = 350;
 /** How long place names may take after everything else. */
 const NAMES_MS = 5000;
 
-/** A pause between frames in which several downloads can arrive and be decoded. */
-const LOAD_MS = 150;
 /**
- * Finish the frames that are queued and stop drawing for a moment. On the CPU
- * a frame of detailed ground takes most of a second and the browser queues a
- * few; each step of a download would otherwise wait behind all of them.
+ * Wait for the frames that are queued, and say how long that took. A machine
+ * that draws slowly otherwise queues frames faster than it draws them, and
+ * both the picture and every step of a download wait behind them.
  */
-async function letLoad() {
+function finishDrawing(): number {
   const gl = scene().renderer.getContext();
   const started = performance.now();
   // Reading a pixel waits for the drawing; `finish` alone may not.
   gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
-  if (performance.now() - started < 50) return;
+  return performance.now() - started;
+}
+/** A pause between slow frames in which several downloads can arrive and be decoded. */
+const LOAD_MS = 150;
+async function letLoad() {
   scene().stop();
   await sleep(LOAD_MS);
   scene().start({ play: false });
@@ -287,6 +289,7 @@ async function settle(allow: GapKind[], budgetMs: number) {
   for (;;) {
     holdClock();
     await frame();
+    const drawMs = finishDrawing();
     const now = performance.now();
     const gaps = viewGaps(scene(), plan.mode);
     for (const g of [...since.keys()]) if (!gaps.some(x => `${x.kind}:${x.name}` === g)) since.delete(g);
@@ -319,7 +322,7 @@ async function settle(allow: GapKind[], budgetMs: number) {
     }
     const text = `waiting for ${[...new Set(waiting.map(g => `${g.kind} (${g.name})`))].slice(0, 4).join(', ')}`;
     if (text !== said) progress(said = text);
-    await letLoad();
+    if (drawMs > 50) await letLoad();
   }
   return { settleMs: performance.now() - started, missing: accepted.map(plain) };
 }
