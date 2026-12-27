@@ -1525,7 +1525,7 @@
     <div
       bind:this={regionEl}
       class="lane-region"
-      style="--tl-gutter: {axis.left}px; --tl-axis: {axis.width}px; --tl-rail-end: {axis.railEnd}px;{regionSize}"
+      style="--tl-gutter: {axis.left}px; --tl-axis: {axis.width}px; --tl-rail-end: {axis.railEnd}px;{arranged.showGroupHeaders ? ' --tl-indent: var(--tl-indent-step);' : ''}{regionSize}"
     >
       <!-- No default "no records" line: an empty catalog is not a status to
            report on every scene. With nothing shown, offer to add a track. -->
@@ -1539,10 +1539,10 @@
                there seeks, a drag pans (#344 owner review). -->
           <div class="track-group" class:wide={wideLanes} data-tl-row={`group:${group.key}`}>
             <button class="track-group-toggle" data-tl-no-axis aria-expanded={!group.collapsed}
-              title={group.collapsed ? `Show ${group.label}` : `Collapse ${group.label}`}
+              aria-label={group.collapsed ? `Show ${group.label}` : `Collapse ${group.label}`}
               onclick={() => setTimelineGroupCollapsed(group.key, !group.collapsed)}>
-              {#if group.collapsed}<ChevronRight size={12} />{:else}<ChevronDown size={12} />{/if}
-              <span>{group.label}</span>
+              <span class="tl-disclosure" aria-hidden="true">{#if group.collapsed}<ChevronRight size={12} />{:else}<ChevronDown size={12} />{/if}</span>
+              <span class="group-name">{group.label}</span>
             </button>
           </div>
         {/if}
@@ -1919,23 +1919,31 @@
     flex: none;
     max-width: 100%;
     align-items: center;
-    gap: 4px;
-    padding: 3px 6px 2px calc(var(--tl-label-inset) - 4px);
+    gap: 0;
+    padding: 2px 6px 2px calc(var(--tl-label-inset) - 4px);
     overflow: hidden;
-    color: var(--color-text-muted);
+    border: none;
+    background: none;
+    cursor: pointer;
+    color: var(--color-text-secondary);
     font-size: var(--text-section);
     letter-spacing: 0.04em;
     text-transform: uppercase;
     text-align: left;
     white-space: nowrap;
   }
-  .track-group-toggle span {
+  .track-group-toggle .group-name {
+    padding-left: 4px;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .track-group-toggle:hover, .track-group-toggle:focus-visible {
-    color: var(--color-text-secondary);
+    color: var(--color-text-primary);
+  }
+  .track-group-toggle:hover .tl-disclosure, .track-group-toggle:focus-visible .tl-disclosure {
+    color: var(--color-text-primary);
+    background: var(--color-control-hover);
   }
   /* Fixed size in both states: Follow never reflows the rail or the axis. */
   .lane-region {

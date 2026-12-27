@@ -468,6 +468,12 @@
      content, so a plot can never spill into — and double-paint — the next. */
   :root, :host {
     --tl-label-inset: 9px;
+    /* Row hierarchy (#344 Dec 27): every track label reserves one chevron
+       column, so names align whether or not a row discloses children. A
+       grouped track sits one indent step inside its group heading; a
+       channel inside its track sits one more. */
+    --tl-chevron-col: 16px;
+    --tl-indent-step: 10px;
     /* One stacking order for the timeline. A transient label or callout is
        never under structural chrome. */
     --tl-z-plot: 1;
@@ -530,7 +536,39 @@
     align-items: center;
     gap: 2px;
     min-width: 0;
-    padding: 0 10px 0 calc(var(--tl-label-inset) - var(--tl-label-pad));
+    padding: 0 10px 0 calc(var(--tl-label-inset) + var(--tl-indent, 0px) + var(--tl-chevron-col) - var(--tl-label-pad));
+  }
+  /* A row that discloses children puts its chevron in the reserved column. */
+  .tl-label.has-disclosure {
+    padding-left: calc(var(--tl-label-inset) + var(--tl-indent, 0px) - var(--tl-label-pad));
+  }
+  /* A channel inside a track: one more step in, and quieter. */
+  .tl-label.level-3 {
+    padding-left: calc(var(--tl-label-inset) + var(--tl-indent, 0px) + var(--tl-chevron-col) + var(--tl-indent-step));
+  }
+  .tl-label.level-3 .tl-secondary { color: var(--color-text-muted); }
+  /* One disclosure control for groups and tracks: same chevron, column,
+     pointer, hover and focus. It sits above the label button's full-cell
+     selection target, so a press on it never selects the row. */
+  .tl-disclosure {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: var(--tl-chevron-col);
+    height: 18px;
+    padding: 0;
+    border: none;
+    border-radius: 3px;
+    background: none;
+    color: var(--color-text-muted);
+    cursor: pointer;
+  }
+  .tl-disclosure:hover, .tl-disclosure:focus-visible {
+    color: var(--color-text-primary);
+    background: var(--color-control-hover);
   }
   .tl-label.top {
     align-items: flex-start;
@@ -647,7 +685,7 @@
   .tl-row.stacked .tl-label-main {
     grid-area: label;
     align-self: center;
-    padding-left: 0;
+    padding-left: calc(var(--tl-indent, 0px) + var(--tl-chevron-col) - var(--tl-label-pad));
   }
   .tl-row.stacked .tl-label-controls {
     grid-area: controls;

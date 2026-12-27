@@ -41,7 +41,7 @@
     showEntity?: boolean;
   }
 
-  let { entity, track, wide, height = null }: Props = $props();
+  let { entity, track, wide, height = null, showEntity = true }: Props = $props();
   let menu = $state<ReturnType<typeof TrackMenu>>();
   let expanded = $state(false);
   let plotWidth = $state(0);
@@ -172,21 +172,28 @@
        and each channel below draws the only plot of its data. -->
   <div class="tl-row" class:stacked={!wide} class:focused class:inspected={timeline.hoverRow === track.id} class:header-only={expanded}
     data-tl-row={track.id} data-tl-resize-base style="height: {expanded ? channelH : H}px">
-    <div data-tl-no-axis class="tl-label">
+    <div data-tl-no-axis class="tl-label has-disclosure">
       <!-- The chevron and the name are one grid item: a stacked row lays the
            label out with display: contents, and a loose chevron there took a
            cell of its own and pushed the name and the band out of the row. -->
       <span class="src-head">
-      <button class="tl-icon-btn src-toggle" onclick={() => { expanded = !expanded; }} aria-expanded={expanded}
+      <button class="tl-disclosure src-toggle" onclick={() => { expanded = !expanded; }} aria-expanded={expanded}
         aria-label={expanded ? 'Hide position and attitude rows' : 'Show position and attitude rows'}>
-        {#if expanded}<ChevronDown size={14} />{:else}<ChevronRight size={14} />{/if}
+        {#if expanded}<ChevronDown size={12} />{:else}<ChevronRight size={12} />{/if}
       </button>
       <button class="tl-label-main" onclick={() => toggleTrackFocus(track.id)} aria-pressed={focused}
         oncontextmenu={e => menu?.contextMenu(e)} title="{label}: is there usable position and attitude data, and where it comes from — {focused ? 'selected; click again to clear' : 'click to select this track'}">
         <!-- The kind of row, then whose: a tracked-entity row says so before
              the name, so the two kinds stay apart when the name truncates. -->
         <span class="tl-primary">Data coverage</span>
-        <span class="tl-secondary src-entity">{#if follows}<span class="src-tracked">Tracked</span>{/if}{follows ? (body ?? 'none') : entity}</span>
+        <!-- Grouped by body, the group heading names it: only a tracked
+             row keeps its designation, which tells it from the fixed one. -->
+        {#if showEntity}
+          <span class="tl-secondary src-entity">{#if follows}<span class="src-tracked">Tracked</span>{/if}{follows ? (body ?? 'none') : entity}</span>
+        {:else if follows}
+          <span class="tl-secondary src-entity"><span class="src-tracked">Tracked</span></span>
+        {/if}
+        <span class="sr-only">{follows ? `tracked body ${body ?? 'none'}` : entity}</span>
       </button>
       </span>
       <span class="tl-label-controls">
@@ -231,7 +238,7 @@
   {#if expanded && bands}
     {#each [['position', 'Position', bands.position], ['attitude', 'Attitude', bands.attitude]] as const as [ch, name, list] (ch)}
       <div class="tl-row src-channel" class:stacked={!wide} class:focused data-tl-row="{track.id}:{ch}" style="height: {channelH}px">
-        <div data-tl-no-axis class="tl-label src-channel-label"><span class="tl-secondary">{name}</span></div>
+        <div data-tl-no-axis class="tl-label level-3 src-channel-label"><span class="tl-secondary">{name}</span></div>
         <div class="tl-plot src-plot" data-tl-plot>
           {#if list}{@render lane(list, '0', '100%')}
           {:else}<div class="src-none">No attitude model</div>{/if}
@@ -263,12 +270,12 @@
   .cov.merged { box-shadow: inset 0 -2px 0 rgb(255 255 255 / 35%); }
   .header-only .src-plot { visibility: hidden; }
   .src-none { position: absolute; inset: 0; display: flex; align-items: center; padding-left: 4px; font-size: var(--text-label); color: var(--color-text-muted); }
-  .src-toggle { flex: none; }
   /* One line at any width: the name truncates, the chevron and legend stay. */
   .source-lane :global(.tl-label) { flex-wrap: nowrap; min-width: 0; }
   .source-lane :global(.tl-label-main) { min-width: 0; overflow: hidden; }
   .src-head { display: flex; align-items: center; flex: 1; min-width: 0; }
-  .tl-row.stacked .src-head { grid-area: label; align-self: center; }
+  .tl-row.stacked .src-head { grid-area: label; align-self: center; padding-left: var(--tl-indent, 0px); }
+  .tl-row.stacked .src-head :global(.tl-label-main) { padding-left: 0; }
   /* Stacked, the readout shares the label line: quieter and capped, so the
      name always shows. */
   .tl-row.stacked :global(.tl-readout) { max-width: 46vw; }
@@ -277,8 +284,7 @@
   .source-lane :global(.tl-label-controls) { flex: none; }
   /* A long readout ends in an ellipsis; it never loses its start. */
   .source-lane :global(.tl-readout .tl-num) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-  .src-channel-label { padding-left: calc(var(--tl-label-inset) + 18px); }
-  .tl-row.stacked .src-channel-label .tl-secondary { grid-area: label; align-self: center; padding-left: 18px; }
+  .tl-row.stacked .src-channel-label .tl-secondary { grid-area: label; align-self: center; padding-left: calc(var(--tl-indent, 0px) + var(--tl-chevron-col) + var(--tl-indent-step)); }
   :global(.cov-legend) { font-size: var(--text-label); }
   :global(.cov-legend) ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
   :global(.cov-legend) li { display: flex; align-items: center; gap: 8px; color: var(--color-text-secondary); }

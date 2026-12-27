@@ -139,7 +139,7 @@
   .cluster-choice button:disabled { opacity:.45; }
   .cluster-choice small { color:var(--color-text-secondary); font-variant-numeric:tabular-nums; }
   .activity-lane:hover .tl-label-controls { opacity:1; }
-  .activity-label { display:flex; align-items:center; min-width:0; padding:2px 10px 2px calc(var(--tl-label-inset, 9px) - 4px); }
+  .activity-label { display:flex; align-items:center; min-width:0; padding:2px 10px 2px calc(var(--tl-label-inset, 9px) + var(--tl-indent, 0px) + var(--tl-chevron-col, 16px) - 4px); }
   .activity-lane:not(.focused):not(:hover) .tl-primary { color:var(--color-text-secondary); }
   .activity-lane { padding:2px 0; font-size:11px; }
   .activity-lane.wide { display:grid; align-items:center; }

@@ -126,25 +126,49 @@
   type Mode = 'pan' | 'start' | 'end' | 'pending' | 'range' | 'seek' | 'event';
   // A gesture keeps the plot's mapping from its press: nothing that moves
   // or resizes during the drag changes what a pointer x means.
-  let drag = $state<{ id: number; mode: Mode; x: number; fromEt: number; window: { start: number; end: number }; moved: boolean; offset: number; rect: { left: number; width: number }; eventEt?: number } | null>(null);
+  let drag = $state<{ id: number; mode: Mode; x: number; fromEt: number; window: { start: number; end: number }; moved: boolean; offset: number; rect: { left: number; width: number }; eventEt?: number; inBrush?: boolean } | null>(null);
   const etAt = (clientX: number, rect: { left: number; width: number } = drag?.rect ?? plot!.getBoundingClientRect()) =>
     input.start + clamp01((clientX - rect.left) / Math.max(1, rect.width)) * span;
+  /**
+   * What is under the pointer, from the rendered elements at that point, by
+   * one priority for hover, cursor, click and drag (#344 Dec 27): the
+   * playhead grip, then a window edge, then an event pin or label, then the
+   * window (pan), then empty space. Stacking order no longer decides: the
+   * pan target covers the window, but an event inside it is still an event.
+   */
+  type Pick = { kind: 'grip' } | { kind: 'edge'; edge: 'start' | 'end' } | { kind: 'event'; id: string; et: number; inBrush: boolean } | { kind: 'brush' } | { kind: 'empty' };
+  function pickAt(clientX: number, clientY: number): Pick {
+    if (!plot) return { kind: 'empty' };
+    const els = (typeof document.elementsFromPoint === 'function' ? document.elementsFromPoint(clientX, clientY) : [])
+      .filter(el => plot!.contains(el));
+    const inBrush = els.some(el => el.classList.contains('mo-brush-hit'));
+    if (onSeek && els.some(el => el.closest('.mo-grip'))) return { kind: 'grip' };
+    const edgeEl = els.find(el => (el as HTMLElement).dataset?.edge);
+    if (edgeEl) return { kind: 'edge', edge: (edgeEl as HTMLElement).dataset.edge === 'start' ? 'start' : 'end' };
+    // A label wins over a pin under it: hovering a label names that label's
+    // record, even where its pin is farther than another's.
+    const eventEls = els.filter(el => (el as HTMLElement).dataset?.moEvent);
+    const eventEl = (eventEls.find(el => el.classList.contains('mo-label')) ?? eventEls[0]) as HTMLElement | undefined;
+    const rec = eventEl ? model.encounters.find(t => t.id === eventEl.dataset.moEvent) : undefined;
+    if (rec) return { kind: 'event', id: rec.id, et: rec.et, inBrush };
+    return inBrush ? { kind: 'brush' } : { kind: 'empty' };
+  }
+  let pick = $state<Pick['kind']>('empty');
   function down(e: PointerEvent) {
     if (e.button !== 0 || !plot || !(span > 0)) return;
-    const target = e.target as Element;
-    const eventEl = target.closest('[data-mo-event]') as HTMLElement | null;
-    const eventEt = eventEl ? model.encounters.find(t => t.id === eventEl.dataset.moEvent)?.et : undefined;
-    const mode: Mode = target.closest('.mo-grip') && onSeek ? 'seek'
-      : eventEt != null && onSeek ? 'event'
-      : target.closest('[data-edge="start"]') ? 'start' : target.closest('[data-edge="end"]') ? 'end'
-      : target.closest('.mo-brush-hit') ? 'pan' : 'pending';
+    const at = pickAt(e.clientX, e.clientY);
+    const eventEt = at.kind === 'event' ? at.et : undefined;
+    const mode: Mode = at.kind === 'grip' ? 'seek'
+      : at.kind === 'event' && onSeek ? 'event'
+      : at.kind === 'edge' ? at.edge
+      : at.kind === 'brush' || (at.kind === 'event' && at.inBrush) ? 'pan' : 'pending';
     const r = plot.getBoundingClientRect();
     const rect = { left: r.left, width: r.width };
     const fromEt = etAt(e.clientX, rect);
     // An edge keeps the pointer's offset from it: the edge moves with the
     // pointer from where it is, not to the pointer.
     const offset = mode === 'start' ? windowStart - fromEt : mode === 'end' ? windowEnd - fromEt : 0;
-    drag = { id: e.pointerId, mode, x: e.clientX, fromEt, window: { start: windowStart, end: windowEnd }, moved: false, offset, rect, ...(eventEt != null ? { eventEt } : {}) };
+    drag = { id: e.pointerId, mode, x: e.clientX, fromEt, window: { start: windowStart, end: windowEnd }, moved: false, offset, rect, inBrush: at.kind === 'event' && at.inBrush, ...(eventEt != null ? { eventEt } : {}) };
     tip(null);
     plot.setPointerCapture(e.pointerId);
     e.preventDefault();
@@ -161,10 +185,11 @@
       }
       return;
     }
-    // A press on an event that turns into a drag is a range drag, as on empty space.
+    // A press on an event that turns into a drag pans the window when the
+    // event is inside it, and draws a range outside it, as on empty space.
     if (drag.mode === 'event') {
       if (!drag.moved) return;
-      drag.mode = 'range';
+      drag.mode = drag.inBrush ? 'pan' : 'range';
     }
     if (drag.mode === 'pending') {
       if (!drag.moved) return;
@@ -267,9 +292,11 @@
     if (!plot || !(span > 0)) return;
     const r = plot.getBoundingClientRect();
     const f = (e.clientX - r.left) / Math.max(1, r.width), y = e.clientY - r.top;
-    if (f < 0 || f > 1) { tip(null); return; }
+    if (f < 0 || f > 1) { tip(null); pick = 'empty'; return; }
     const anchor = { x: e.clientX, y: r.top - 14 };
     const L = layout;
+    const at = pickAt(e.clientX, e.clientY);
+    pick = at.kind;
     // Phase band: the phase and its exact interval.
     if (L.phase && y >= L.phase.top && y <= L.phase.top + L.phase.h) {
       const p = model.phases.find(q => f >= q.left && f <= q.right);
@@ -281,15 +308,14 @@
     }
     // Axis row: the time at the pointer.
     if (y >= L.axis.top) { tip({ title: timelineTimestamp(input.start + f * span), lines: [], timestamp: true, ...anchor }); return; }
-    // Marks and labels: the nearest encounter within reach.
-    const reach = 5 / Math.max(1, r.width);
-    let near: (typeof model.encounters)[number] | null = null;
-    for (const t of model.encounters) if (Math.abs(t.x - f) <= reach && (!near || Math.abs(t.x - f) < Math.abs(near.x - f))) near = t;
+    // Marks and labels: the record whose rendered pin or label is under the
+    // pointer, the same one a click would go to.
+    const near = at.kind === 'event' ? model.encounters.find(t => t.id === at.id) ?? null : null;
     if (near) {
       // Every record at that pixel, not only the one that stands for it.
       const others = near.members.slice(1);
       const more = others.length ? [`and ${others.length} more: ${others.slice(0, 4).join(', ')}${others.length > 4 ? ', …' : ''}`] : [];
-      tip({ title: near.label, lines: [etToUtcString(input.start + near.x * span), ...more], ...anchor });
+      tip({ title: near.label, lines: [timelineTimestamp(near.et), ...more], timestamp: true, x: r.left + near.x * r.width, y: anchor.y });
       return;
     }
     // Density: the bin's interval and what it counts, only where it counts
@@ -319,11 +345,11 @@
 <div class="mission-overview" data-tl-no-axis role="group" aria-label="Mission overview">
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div bind:this={plot} class="mo-plot" bind:clientWidth={width} style="height: {layout.height}px"
-    class:dragging={drag != null} class:seeking={drag?.mode === 'seek'}
+    class:dragging={drag != null} class:seeking={drag?.mode === 'seek'} data-pick={drag ? null : pick}
     onpointerdown={down} onpointermove={e => { e.stopPropagation(); move(e); }} onpointerup={up}
     onpointercancel={cancel} onlostpointercapture={cancel}
     onwheel={wheel}
-    onpointerleave={() => { if (!drag) tip(null); }}>
+    onpointerleave={() => { if (!drag) { tip(null); pick = 'empty'; } }}>
     {#if layout.phase}
       <div class="mo-phases" style="top:{layout.phase.top}px; height:{layout.phase.h}px">
         {#each model.phases as p, i (p.id)}
@@ -400,6 +426,9 @@
   .mission-overview { padding: 12px 0 2px; border-bottom: 1px solid var(--color-chrome-border); }
   .mo-plot { position: relative; margin-left: var(--tl-gutter, 0px); width: var(--tl-axis, 100%); cursor: crosshair; touch-action: none; user-select: none; }
   .mo-plot.seeking, .mo-plot.seeking * { cursor: ew-resize; }
+  /* The cursor follows the same pick as the click: an event inside the
+     window is a pointer, not the window's grab. */
+  .mo-plot[data-pick='event'], .mo-plot[data-pick='event'] * { cursor: pointer; }
   .mo-plot.dragging:not(.seeking), .mo-plot.dragging:not(.seeking) * { cursor: grabbing; }
   /* Phases: contiguous tonal bands, one separator between neighbours. */
   .mo-phases { position: absolute; left: 0; right: 0; }
