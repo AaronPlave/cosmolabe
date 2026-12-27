@@ -23,7 +23,7 @@ const out = process.env.CL_OUTPUT ?? '/tmp/tool-rail';
 await mkdir(out, { recursive: true });
 
 const browser = await chromium.launch(viewerBrowserOptions());
-const report = { catalog, passed: [], screenshots: [], recordings: [] };
+const report = { catalog, passed: [], failed: [], screenshots: [], recordings: [] };
 
 /** `window.cosmo` is always there; `__cosmolabe` exists only with `?test=1`. */
 async function sceneReady(page) {
@@ -35,6 +35,7 @@ async function open(viewport, options = {}, record = null) {
   const context = await browser.newContext({ viewport, ...options, ...(record ? { recordVideo: { dir: out, size: viewport } } : {}) });
   const page = await context.newPage();
   page.setDefaultTimeout(30_000);
+  current = page;
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(new URL(`?catalog=${catalog}`, base).href, { waitUntil: 'domcontentloaded' });
@@ -47,8 +48,26 @@ async function open(viewport, options = {}, record = null) {
   } };
 }
 
-const shot = async (page, name) => { await page.screenshot({ path: `${out}/${name}.png` }); report.screenshots.push(`${name}.png`); };
-const check = async (name, fn) => { await fn(); report.passed.push(name); console.log(`  ok  ${name}`); };
+const shot = async (page, name) => {
+  await page.evaluate(() => Promise.all(document.getAnimations().filter((x) => x.effect?.getTiming().iterations !== Infinity).map((x) => x.finished.catch(() => {}))));
+  await page.screenshot({ path: `${out}/${name}.png` }); report.screenshots.push(`${name}.png`);
+};
+let current = null;
+/** Runs every check, whatever an earlier one found, and says so in the report. */
+const check = async (name, fn) => {
+  try {
+    await fn();
+    report.passed.push(name);
+    console.log(`  ok  ${name}`);
+  } catch (error) {
+    report.failed.push({ name, error: error.message });
+    console.log(`  ✗   ${name}\n${String(error.stack ?? error).split('\n').slice(0, 14).join('\n')}`);
+    await current?.screenshot({ path: `${out}/failed-${report.failed.length}.png` }).catch(() => {});
+    await current?.keyboard.press('Escape').catch(() => {});
+  }
+};
+/** Once it has stopped moving, which is when its place means something. */
+const settled = (locator) => locator.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {}))));
 const names = (list) => list.getByRole('button').evaluateAll((all) => all.map((b) => b.getAttribute('aria-label')));
 const focused = (page) => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? null);
 /** Nothing in `locator` is cut off by it, or by the window. */
@@ -100,6 +119,7 @@ try {
         await nav.getByRole('button', { name, exact: true }).click();
         const flyout = page.getByRole('dialog', { name, exact: true });
         await flyout.waitFor();
+        await settled(flyout);
         const { fits } = await inside(flyout);
         assert.ok(fits, `${name} runs off the window`);
         assert.equal(await flyout.evaluate((el) => el.offsetWidth), 320, `${name} is not the designed width`);
@@ -204,6 +224,7 @@ try {
         const { fits, scroll } = await inside(nav);
         assert.ok(fits && scroll <= 0, `the rail is clipped at ${height}`);
         await nav.getByRole('button', { name: 'More', exact: true }).click();
+        await settled(page.getByRole('dialog', { name: 'More', exact: true }));
         assert.ok((await inside(page.getByRole('dialog', { name: 'More', exact: true }))).fits, `More runs off a ${height} px window`);
         await page.keyboard.press('Escape');
         if (height === 640 || height === 420) await shot(page, `short-window-${height}`);
@@ -241,7 +262,7 @@ try {
       await shot(page, 'shortcuts');
       await page.keyboard.press('Escape');
     });
-    assert.deepEqual(errors, []);
+    await check('no page errors', () => assert.deepEqual(errors, []));
     await close();
   }
 
@@ -255,7 +276,7 @@ try {
       await page.getByRole('dialog', { name: 'Analyze', exact: true }).waitFor();
       await shot(page, 'tablet');
     });
-    assert.deepEqual(errors, []);
+    await check('no page errors', () => assert.deepEqual(errors, []));
     await close();
   }
 
@@ -318,7 +339,7 @@ try {
       assert.ok(await nav.evaluate((el) => el.scrollWidth <= el.clientWidth));
       await shot(page, 'phone-320');
     });
-    assert.deepEqual(errors, []);
+    await check('no page errors', () => assert.deepEqual(errors, []));
     await close();
   }
   console.log('Phone on its side');
@@ -339,11 +360,12 @@ try {
       assert.ok((await inside(page.getByRole('dialog', { name: 'All tools', exact: true }))).fits);
       await shot(page, 'landscape-tools');
     });
-    assert.deepEqual(errors, []);
+    await check('no page errors', () => assert.deepEqual(errors, []));
     await close();
   }
-  report.ok = true;
-  console.log(`All passed. Screenshots in ${out}`);
+  report.ok = report.failed.length === 0;
+  console.log(`${report.passed.length} passed, ${report.failed.length} failed. Screenshots in ${out}`);
+  if (!report.ok) process.exitCode = 1;
 } finally {
   await writeFile(`${out}/report.json`, JSON.stringify(report, null, 2));
   await browser.close();

@@ -340,6 +340,7 @@ jobs:
       - name: Reference host acceptance (fixtures, sync, coverage, isolation, lifecycle)
         run: node scripts/test-embed-host.mjs
       - name: Tool rail and panel lifetime in the viewer (#341)
+        if: ${{ !cancelled() }}
         run: bash scripts/ci/run-viewer-smoke.sh rail pr
       - name: Upload tool rail screenshots and recordings
         if: always()
