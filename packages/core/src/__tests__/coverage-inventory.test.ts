@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   HostDataAdapter, InterpolatedStatesTrajectory, MissionStateManager, Universe, archiveSpans, overlayUsable, subtractCoverage, usableSpans,
-  SpiceRotation, isAnalyticFrame, type CatalogJson, type MissionStateSink, type PositionConvention, type SpiceInstance,
+  SpiceRotation, isAnalyticFrame, setKernelArchive, StateUnavailableError, type CatalogJson, type MissionStateSink, type PositionConvention, type SpiceInstance,
 } from '../index.js';
 
 const adapter = new HostDataAdapter('test-host');
@@ -188,6 +188,33 @@ describe('SpiceRotation coverage inventory', () => {
     const inv = r.coverageInventory();
     expect(inv.basis).not.toBe('analytic');
     expect(inv.spans.some(s => s.state === 'usable' && s.start === -Infinity && s.end === Infinity)).toBe(false);
+  });
+  it('asks for the kernels a drawn attitude needs, and never for a readout', () => {
+    // An articulated part whose structure nobody else needs: its fault comes
+    // before the pxform that would have asked, so the rotation itself asks
+    // (#344 Dec 27), or the part stays hidden for good.
+    const spice = { ...engine(), pxform: () => { throw new Error('pxform must not be reached'); } } as unknown as SpiceInstance;
+    let readiness: 'absent' | 'pending' | 'resident' = 'absent';
+    const asked: number[] = [];
+    setKernelArchive(spice, {
+      ckIndex: (id) => (id === -9000 ? {
+        coverage: [{ start: 0, end: 100 }], complete: true,
+        readinessAt: () => readiness,
+        candidatesAt: () => [],
+        request: () => { asked.push(id); },
+      } : undefined),
+      spkIndex: () => undefined,
+    });
+    const r = new SpiceRotation(spice, 'SC_BUS', 'J2000');
+    // A readout at another time loads nothing.
+    expect(r.availabilityAt(50)).toMatchObject({ available: false, reason: 'not-loaded' });
+    expect(asked).toEqual([]);
+    // Drawing asks, and keeps asking while it waits (which keeps the demand alive).
+    expect(() => r.rotationAt(50)).toThrow(StateUnavailableError);
+    readiness = 'pending';
+    expect(() => r.rotationAt(50)).toThrow(StateUnavailableError);
+    expect(asked).toEqual([-9000, -9000]);
+    setKernelArchive(spice, null);
   });
   it('reads frame definitions: inertial and text-PCK analytic, binary-PCK not', () => {
     expect(isAnalyticFrame({ id: 1, center: 0, frameClass: 1, classId: 1 })).toBe(true);

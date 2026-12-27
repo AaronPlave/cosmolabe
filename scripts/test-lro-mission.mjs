@@ -318,6 +318,17 @@ try {
       && !s.residency.current.wanted.some(name => /^lro(sa|hg)_/.test(name));
   }, articulationIds, { timeout: 45_000 });
   await page.evaluate(parts => parts.forEach(name => window.cosmo.setObjectVisible(name, true)), parts);
+  // Shown again with their CKs expired and evicted, the parts must ask for
+  // their own pointing and come back, paused, with nothing from the harness
+  // warming the demand (no attitudeReadiness or pxform for their frames):
+  // the renderer's own evaluation asks (#344 Dec 27).
+  stage = 'articulation recovers after expiry';
+  await page.waitForFunction(({ parts, ids }) => {
+    const r = window.renderer, s = window.kernelStreaming;
+    const active = s?.activeStructures();
+    return (!active || ids.every(id => active.has(id)))
+      && parts.every(name => { const m = r.getBodyMesh(name); return m.visible && m.isModelVisible && m.attitudeAvailable; });
+  }, { parts, ids: articulationIds }, timeout);
 
   stage = 'forward and reverse playback';
   const playback = [];

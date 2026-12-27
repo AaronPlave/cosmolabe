@@ -152,6 +152,17 @@ describe('the full Cassini mission manifest as the archive', () => {
   const manifest = parseKernelManifest(JSON.parse(readFileSync(file('apps/viewer/test-catalogs/cassini-mission.prepared.kernels.json'), 'utf8')));
   const archive = residencyArchive(manifest, () => 'absent');
 
+  it('lets a drawn attitude ask for its CK structure, and only CK structures', () => {
+    const asked: number[] = [];
+    const requesting = residencyArchive(manifest, () => 'absent', (id) => asked.push(id));
+    requesting.ckIndex(-82000)!.request!(0);
+    expect(asked).toEqual([-82000]);
+    // Positions are planned by epoch already: an SPK index asks for nothing.
+    expect(requesting.spkIndex(-82)!.request).toBeUndefined();
+    // Without a hook, nothing is offered.
+    expect(archive.ckIndex(-82000)!.request).toBeUndefined();
+  });
+
   it('indexes the bus CKs and the SPKs completely: every file records what it holds', () => {
     const bus = archive.ckIndex(-82000)!;
     expect(bus.complete).toBe(true);

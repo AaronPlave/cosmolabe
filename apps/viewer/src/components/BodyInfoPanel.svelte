@@ -116,6 +116,24 @@
     return mesh?.present ? mesh.attitudeUnavailableReason : null;
   });
 
+  // Attached parts (a solar array, an antenna) that are hidden because their
+  // own attitude is not available here: say so on the spacecraft, so a
+  // missing part reads as missing data, not a broken model (#344 Dec 27).
+  const hiddenParts = $derived.by(() => {
+    void vs.frameTick;
+    const u = getUniverse(), r = getRenderer(), name = vs.selectedBodyName;
+    if (!u || !r || !name) return [];
+    return u.getAllBodies()
+      .filter(b => b.attached && b.parentName === name)
+      .map(b => ({ name: b.name, mesh: r.getBodyMesh(b.name) }))
+      .filter(p => p.mesh?.present && p.mesh.userVisible !== false && !p.mesh.attitudeAvailable)
+      .map(p => ({ name: p.name, why: partWhy(p.mesh!.attitudeUnavailableReason) }));
+  });
+  const partWhy = (r: string | null | undefined) => r === 'pending' ? 'pointing is loading'
+    : r === 'not-loaded' ? 'pointing for this time is not loaded'
+    : r === 'coverage' ? 'no pointing data at this time'
+    : 'pointing unavailable';
+
   // Camera and mesh positions can change while the clock is paused.
   let distance = $derived.by(() => {
     void vs.frameTick;
@@ -418,6 +436,13 @@
         {/each}
         {#each stateProvenance as { label, note } (label)}
           <div class="ui-data-row" data-state-provenance={label} data-availability="available"><span class="ui-label">{label}</span><span class="ui-body">{note}</span></div>
+        {/each}
+      </div>
+    {/if}
+    {#if hiddenParts.length}
+      <div class="state-status" data-hidden-parts>
+        {#each hiddenParts as p (p.name)}
+          <div class="ui-data-row" data-hidden-part={p.name}><span class="ui-label">{p.name}</span><span class="ui-body">Not shown: {p.why}</span></div>
         {/each}
       </div>
     {/if}

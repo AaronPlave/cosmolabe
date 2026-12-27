@@ -345,7 +345,7 @@ export class KernelStreaming {
     });
     // Faults read the whole source, not only the pool: data on its way or that
     // failed to load is not reported as a gap (#43).
-    this.archive = residencyArchive(manifest, (name) => this.residency.state(name));
+    this.archive = residencyArchive(manifest, (name) => this.residency.state(name), (id) => this.requestStructure(id));
     setKernelArchive(spice, this.archive);
   }
 
@@ -384,6 +384,20 @@ export class KernelStreaming {
     if (now - this.demandAll < KernelStreaming.ATTITUDE_DEMAND_MS) return null;
     for (const [id, at] of this.demand) if (now - at >= KernelStreaming.ATTITUDE_DEMAND_MS) this.demand.delete(id);
     return new Set(this.demand.keys());
+  }
+
+  /**
+   * A display evaluation needs CK structure `id` and found it not resident:
+   * plan it, as a pxform through the guard would (#344 Dec 27). The renderer
+   * asks every frame while it waits, which also keeps the demand alive.
+   */
+  requestStructure(id: number): void {
+    if (!this.hasCkRefs || this.disposed) return;
+    const now = performance.now();
+    const added = !this.demand.has(id);
+    this.demand.set(id, now);
+    if (added) this.queueReplan();
+    this.scheduleDemandExpiry(now);
   }
 
   /** CK structures `frames` depend on; null when every CK must be assumed. */

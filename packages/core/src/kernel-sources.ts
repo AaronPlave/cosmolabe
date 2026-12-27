@@ -101,6 +101,16 @@ export interface ArchiveIndex {
   boundaries?(): readonly number[];
   /** For a fault only: the kernels around `et`, with relation and residency. */
   candidatesAt(et: number): readonly KernelCandidate[];
+  /**
+   * Ask the source to load this object's kernels for `et`: what the scene
+   * draws there needs them. A source that loads on demand (streamed CK
+   * structures) plans them; one that loads everything ignores it. Cheap and
+   * repeated: called each time an evaluation for display finds the data not
+   * resident, so a part that is hidden until its data arrives still asks for
+   * it (#344 Dec 27: an articulated part whose kernels nobody else asked for
+   * stayed hidden, because the fault came before the call that asks).
+   */
+  request?(et: number): void;
 }
 
 /**

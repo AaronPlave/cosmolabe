@@ -162,11 +162,15 @@ export class SpiceRotation implements RotationModel {
    * attitude meanwhile), and a source gap only when the index is complete;
    * a partial index leaves an uncovered epoch to SPICE.
    */
-  private sourceFault(et: number): { gap: boolean; fault: StateAvailability } | undefined {
+  private sourceFault(et: number, display = false): { gap: boolean; fault: StateAvailability } | undefined {
     const index = this.archiveIndex();
     if (!index) return undefined;
     const readiness = index.readinessAt(et);
     if (readiness === 'resident') return undefined;
+    // What the scene draws asks for its data: without this, the fault comes
+    // before the pxform that would have asked, and a part nobody else needs
+    // stays hidden for good. A readout or a coverage read never loads.
+    if (display && (readiness === 'absent' || readiness === 'pending')) index.request?.(et);
     if (readiness === 'uncovered') {
       if (!index.complete) return undefined;
       const fault = this.outsideCoverage(et, index.coverage, false);
@@ -281,13 +285,13 @@ export class SpiceRotation implements RotationModel {
   }
 
   rotationAt(et: number): Quaternion {
-    return this.evaluate(et).q;
+    return this.evaluate(et, true).q;
   }
 
   /** The attitude at `et`, and whether it came from the fallback frame. */
-  private evaluate(et: number): { q: Quaternion; fallback: boolean } {
+  private evaluate(et: number, display = false): { q: Quaternion; fallback: boolean } {
     const declared = this.coverage !== undefined;
-    const source = declared ? undefined : this.sourceFault(et);
+    const source = declared ? undefined : this.sourceFault(et, display);
     if (source?.gap && this.fallbackFrame) {
       return { q: rotationMatrixToQuaternion(this.spice.pxform(this.inertialFrame, this.fallbackFrame, et)), fallback: true };
     }

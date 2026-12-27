@@ -28,13 +28,15 @@ type Entry = { readonly name: string; readonly coverage: readonly CoverageInterv
 export function residencyArchive(
   manifest: KernelManifest,
   state: (name: string) => KernelState,
+  /** Called when a display evaluation needs a CK structure that is not resident. */
+  requestStructure?: (id: number) => void,
 ): KernelArchiveProvider {
   const residency = (name: string): KernelResidencyState => {
     const s = state(name);
     return s === 'staged' ? 'pending' : s;
   };
   type Windows = readonly (readonly [number, number])[];
-  const build = (kind: 'CK' | 'SPK', objectsOf: (k: KernelManifest['kernels'][number]) => ReadonlyMap<number, Windows | undefined> | undefined) => {
+  const build = (kind: 'CK' | 'SPK', request: ((id: number) => void) | undefined, objectsOf: (k: KernelManifest['kernels'][number]) => ReadonlyMap<number, Windows | undefined> | undefined) => {
     const ofKind = manifest.kernels.filter((k) => k.kind === kind);
     const metadataComplete = ofKind.every((k) => objectsOf(k) !== undefined);
     const byId = new Map<number, { entries: Entry[]; coverageKnown: boolean }>();
@@ -52,7 +54,7 @@ export function residencyArchive(
       const slot = byId.get(id);
       const complete = metadataComplete && !!slot?.coverageKnown;
       // Listed, with exact windows, and none of them: known to have no data.
-      const index = slot && (slot.entries.length || complete) ? makeIndex(slot.entries, complete, residency) : undefined;
+      const index = slot && (slot.entries.length || complete) ? makeIndex(slot.entries, complete, residency, request && (() => request(id))) : undefined;
       built.set(id, index);
       return index;
     };
@@ -71,12 +73,12 @@ export function residencyArchive(
     return byObject;
   };
   // Exact windows for each object win over the merged ones wherever a kernel has both.
-  const ck = build('CK', (k) => (k.ck && exact(k.ck.map((c) => [c.id, c.windows]))) ?? merged(k.structures, k.coverage));
-  const spk = build('SPK', (k) => (k.spk && exact(k.spk.map((c) => [c.body, c.windows]))) ?? merged(k.bodies, k.coverage));
+  const ck = build('CK', requestStructure, (k) => (k.ck && exact(k.ck.map((c) => [c.id, c.windows]))) ?? merged(k.structures, k.coverage));
+  const spk = build('SPK', undefined, (k) => (k.spk && exact(k.spk.map((c) => [c.body, c.windows]))) ?? merged(k.bodies, k.coverage));
   return { ckIndex: ck, spkIndex: spk };
 }
 
-function makeIndex(entries: readonly Entry[], complete: boolean, residency: (name: string) => KernelResidencyState): ArchiveIndex {
+function makeIndex(entries: readonly Entry[], complete: boolean, residency: (name: string) => KernelResidencyState, request?: () => void): ArchiveIndex {
   // Every window, by start, with the running maximum end: a stabbing query
   // walks back from the last window that starts by `et` only while some
   // earlier window can still reach it. Faults (which the renderer also asks
@@ -130,6 +132,7 @@ function makeIndex(entries: readonly Entry[], complete: boolean, residency: (nam
     boundaries(): readonly number[] {
       return edges;
     },
+    ...(request ? { request: () => request() } : {}),
     requestedCoverage(): readonly CoverageInterval[] {
       // Only kernels actually asked for and on their way: never one nobody requested.
       return unionCoverage(windows.filter((w) => residency(w.name) === 'pending').map((w) => ({ start: w.start, end: w.end })));
