@@ -56,7 +56,7 @@ const keys = (...k: string[]): KeySet => new Set(k);
 // ── Catalog and item level ──────────────────────────────────────────────────
 
 const CATALOG_KEYS = keys(
-  'name', 'version', 'require', 'deferredRequire', 'items', 'spiceKernels', 'spkImport', 'displayNote',
+  'name', 'version', 'require', 'items', 'spiceKernels', 'spkImport', 'displayNote',
   'activities', 'missionExtent', 'defaultTime', 'defaultViewpoint', 'defaultGeographicNames', 'observationArchives', 'frames', 'geographicLayers', 'geographicCoordinates', 'surfaceRasters',
   // Experimental (#440): read by the viewer's loader, which streams the
   // listed kernels by epoch instead of furnishing them all up front.

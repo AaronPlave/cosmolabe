@@ -5,9 +5,7 @@
   "require": [
     "inner-planets.json",
     "outer-planets.json",
-    "small-bodies.json"
-  ],
-  "deferredRequire": [
+    "small-bodies.json",
     "../places/mercury.json",
     "../places/venus.json",
     "../places/mars.json",

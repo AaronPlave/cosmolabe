@@ -45,7 +45,7 @@ export function catalogInventory({ root = defaultRoot, dist } = {}) {
     if (scenes.has(path)) return;
     scenes.add(path);
     const json = read(resolve(root, path));
-    for (const dep of [...json.require ?? [], ...json.deferredRequire ?? []]) {
+    for (const dep of json.require ?? []) {
       const target = resolveLocalPath(dep, path);
       assert.ok(target && existsSync(resolve(root, target)), `${path}: missing require ${dep}`);
       visit(target);

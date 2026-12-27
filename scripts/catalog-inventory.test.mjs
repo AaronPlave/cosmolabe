@@ -145,8 +145,8 @@ describe('USGS place names (#290)', () => {
     const added = new Set(sources.slice(2).map(s => `places/${s.catalog}`));
     const users = {};
     for (const file of [...readdirSync(root), ...readdirSync(join(root, 'base')).map(f => `base/${f}`)].filter(f => f.endsWith('.json'))) {
-      const { require: now = [], deferredRequire: later = [] } = read(file);
-      const required = [now, later].flat();
+      const required = read(file).require;
+      if (!Array.isArray(required)) continue;
       const found = required.filter(path => typeof path === 'string').map(path => path.replace(/^(\.\.?\/)+/, '')).filter(path => added.has(path));
       if (found.length) users[file] = found;
     }
@@ -155,21 +155,15 @@ describe('USGS place names (#290)', () => {
   });
 
   // Mars and Moon data came first in sources.json; the Moon's names stay with the lunar scenes.
-  it('gives the Solar System every official body but the Moon, after startup, shown by default', () => {
+  it('gives the Solar System every official body but the Moon, shown by default', () => {
     const scene = read('base/solarsys.json');
     const expected = sources.filter(s => s.body !== 'Moon');
-    expect(scene.deferredRequire.toSorted()).toEqual(expected.map(s => `../places/${s.catalog}`).sort());
+    expect(scene.require.filter(p => p.startsWith('../places/')).sort()).toEqual(expected.map(s => `../places/${s.catalog}`).sort());
     expect(scene.defaultGeographicNames.toSorted()).toEqual(expected.map(s => s.body).sort());
     expect(expected.reduce((n, s) => n + s.features, 0)).toBe(6569);
-    // Startup reads `require` only, through every library this scene is built from.
-    const seen = new Set();
-    (function visit(file) {
-      if (seen.has(file)) return;
-      seen.add(file);
-      for (const path of read(file).require ?? []) visit(join(file, '..', path));
-    })('base/solarsys.json');
-    expect([...seen].filter(file => file.startsWith('places/'))).toEqual([]);
-    expect([...seen].filter(file => file !== 'base/solarsys.json' && read(file).deferredRequire)).toEqual([]);
+    // The loader reads at most 64 sources and 16 MiB for one scene.
+    expect(expected.length).toBeLessThanOrEqual(64);
+    expect(expected.reduce((n, s) => n + s.geojsonBytes, 0)).toBeLessThan(16 * 1024 * 1024);
   });
 
   it('gives Earth from Orbit Natural Earth cities, marked as unofficial and hidden by default', () => {
