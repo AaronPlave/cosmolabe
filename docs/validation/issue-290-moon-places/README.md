@@ -44,7 +44,7 @@ Each label's drawn position was rebuilt from the body's own rotation, separately
 - **Speed.** After a camera jump, sight lines used to be tested against the globe's old position, so some names passed unchecked. With that corrected, a name's first check uses a search tree: names appear within the smoke test's window with the CPU slowed 3×. Using the tree for later checks too gave 33 label handoffs in the zoom test, over its limit of 32, so those are still scanned (27 at most).
 - **Fallback.** Rhea's names carry "≈" until its shape model has loaded, then sit on it.
 - **Mission sites.** "MoonFall base (synthetic)" and "Wright Brothers Field" are found in Places as "Mission / user site" and Jump lands on them. Suva is listed as "Capital city".
-- **Bad data.** A Rhea file that is not JSON is reported as failed; the scene and Titan's names still load. A Rhea file whose only point has longitude 999 loads no names and breaks nothing, but no failure is shown.
+- **Bad data.** A Rhea file that is not JSON is reported as failed; the scene and Titan's names still load. A Rhea file whose only point has longitude 999 loads no names and breaks nothing, but showed no failure in this run. Such files have since been made to report as failed; that is covered by unit tests and was not run again in a browser.
 - **Not covered:** hardware rendering, label speed on a real GPU, and Enceladus labels against the finest streamed detail tiles, whose loading was not confirmed. Dione's points were not compared with the USGS pages.
 
 ![Dunyazad, Tore, Palinurus, Loki Patera, Valhalla and Dorothy on the drawn surface](labels-on-surface.jpg)
