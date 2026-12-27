@@ -879,6 +879,15 @@ export class BodyMesh extends THREE.Object3D {
     return meshes;
   }
 
+  /** The streamed detail tiles while they replace the native shape on screen.
+   * For annotations, which must sit on what is drawn; physical raycasts use
+   * getDskMeshes. */
+  get drawnDskRefinement(): THREE.Object3D | null {
+    return this.visible && this.dskTiles?.tiles.group.visible ? this.dskTiles.tiles.group : null;
+  }
+
+  dskRefinementTree(geometry: THREE.BufferGeometry): MeshBVH | undefined { return this.dskTiles?.surfaceTree(geometry); }
+
   dskVisualOffset(origin: THREE.Vector3, direction: THREE.Vector3, physicalDistanceKm: number): number | null {
     if (!this.dskTiles?.tiles.group.visible) return 0;
     const ray = new THREE.Raycaster(origin, direction);

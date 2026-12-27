@@ -21,6 +21,7 @@
       case 'rendered-surface': return 'On the drawn surface.';
       case 'terrain-sample': return 'On a terrain sample.';
       case 'source-height': return 'At the height the source gives.';
+      case 'last-surface': return 'Approximate (≈): where the surface was last drawn. No drawn surface is found here now.';
       case 'reference-shape': return 'Approximate (≈): on the source\'s reference shape, because no drawn surface was found here, or its shape model has not loaded yet.';
       default: return 'Not placed yet. Labels sit on the drawn surface where there is one; otherwise they are marked ≈.';
     }

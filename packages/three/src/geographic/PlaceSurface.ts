@@ -4,7 +4,9 @@ import type { BodyMesh } from '../BodyMesh.js';
 
 export interface PlaceAnchor {
   offsetKm: Vector3;
-  source: 'source-height' | 'terrain-sample' | 'rendered-surface' | 'reference-shape';
+  /** 'last-surface': where the surface was last drawn under the name. The latest
+   * query found none there, so the position is unconfirmed. */
+  source: 'source-height' | 'terrain-sample' | 'rendered-surface' | 'last-surface' | 'reference-shape';
 }
 
 /** Globe mesh axes (x, z, -y) to body-fixed axes (x, y, z). */

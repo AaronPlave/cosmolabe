@@ -38,7 +38,8 @@ interface Seen { body: BodyMesh; parent: Object3D | null; visible: boolean; chil
 interface Pending { object: Object3D; body: BodyMesh }
 
 /** Cooperative annotation-only triangle query over the same authoritative
- * targets and broad phase as `castRenderedSurfaces`. Each step tests at most
+ * targets and broad phase as `castRenderedSurfaces`, except that streamed shape
+ * detail stands in for the native shape while it is drawn. Each step tests at most
  * 128 triangles and never changes the source mesh. Shape models carry a search
  * tree for picking and answer in one step, where scanning 200,000 triangles
  * would keep a name waiting for hundreds of frames. Plain globes do so for a
@@ -101,7 +102,10 @@ export class PlaceRayQuery {
   }
 
   private targets(body: BodyMesh): Object3D[] {
-    return authoritativeSurfaceTargets(body, this.reachable.get(body) ?? false);
+    // Detail tiles replace the native shape on screen, and differ from it by
+    // up to hundreds of metres. A label belongs on the one that is drawn.
+    const refined = body.visible ? body.drawnDskRefinement : null;
+    return refined ? [refined] : authoritativeSurfaceTargets(body, this.reachable.get(body) ?? false);
   }
 
   private *rescan(): Generator<void> {
@@ -171,7 +175,7 @@ export class PlaceRayQuery {
         const distance = point.distanceTo(ray.origin);
         if (distance <= far && (!this.best || distance < this.best.distance)) this.best = { body, distance, point: point.clone(), object, geometry };
       };
-      const tree = geometry.boundsTree ?? (this.first && object === body.mesh && body.body.geometryType === 'Globe' && geometry.index ? globeTree(geometry) : undefined);
+      const tree = geometry.boundsTree ?? body.dskRefinementTree?.(geometry) ?? (this.first && object === body.mesh && body.body.geometryType === 'Globe' && geometry.index ? globeTree(geometry) : undefined);
       if (tree instanceof MeshBVH && !Array.isArray(object.material)) {
         const first = tree.raycastFirst(local, object.material.side);
         if (first) keep(first.point);

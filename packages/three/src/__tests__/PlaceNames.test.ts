@@ -108,6 +108,27 @@ describe('optional geographic name annotations', () => {
     f.update(false); expect(f.names.pick(400, 400)?.featureId).toBe('string:back');
     f.names.setBodyVisible('Moon', false); f.names.selectedRef = null; f.update(); expect(f.names.metrics.drawn).toBe(0);
   });
+  it('asks for the slot of a selected name that another label occupies, but never for a hidden one', () => {
+    const f = fixture();
+    f.names.setBodyVisible('Moon', true); f.update();
+    expect(f.names.selectedRect).toBeNull();
+    f.names.selectedRef = f.names.index.places.find(p => p.name.startsWith('Front'))!.ref;
+    const label = { x0: 380, y0: 390, x1: 420, y1: 410 };
+    f.update(false, [label]);
+    expect(f.names.metrics.drawn).toBe(0);
+    const slot = f.names.selectedRect!;
+    expect(slot.x0 < label.x0 && slot.x1 > label.x1 && slot.y0 < 400 && slot.y1 > 400).toBe(true);
+    f.update(); // The other label has yielded.
+    expect(f.names.pick(400, 400)).not.toBeNull();
+    f.update(true);
+    expect(f.names.selectedRect).toBeNull();
+  });
+  it('marks a name whose surface is no longer drawn', () => {
+    const f = fixture();
+    f.names.setBodyVisible('Moon', true);
+    f.update(false, [], (_p, _b, a) => ({ ...a, source: 'last-surface' }));
+    expect(f.elements.find(e => e.style.display === 'block')?.textContent).toMatch(/^≈ /);
+  });
   it('retains the same element through tiny motion and skipped LOS work, and tracks picking', () => {
     const f=fixture();f.names.setBodyVisible('Moon',true);f.update();
     const el=f.elements[0];const enters=f.names.metrics.enters;

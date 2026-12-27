@@ -100,6 +100,54 @@ describe('cooperative rendered place placement', () => {
     expect(run(outward.clone().multiplyScalar(-30).add(body.position)).hidden).toBe(true);
   });
 
+  it('follows the shape that is drawn: detail tiles, the native shape, then nothing', () => {
+    const layer = parseGeographicGeoJson(JSON.stringify({ type: 'FeatureCollection', features: [
+      { type: 'Feature', id: 'site', properties: { name: 'Site' }, geometry: { type: 'Point', coordinates: [40, 25] } },
+    ] }), { id: 'sites', body: 'Rhea', name: 'Sites', source: 'sites.geojson',
+      coordinates: { latitude: 'planetocentric', longitudeDirection: 'east', longitudeDomain: '-180..180',
+        referenceShape: { kind: 'sphere', radiusKm: 10 } } }, { kind: 'local-file', identity: 'sites.geojson' });
+    const place = new PlaceIndex([layer]).places[0];
+    const sphere = (radius: number) => new Mesh(new SphereGeometry(radius, 64, 32), new MeshBasicMaterial());
+    const body = new Group() as unknown as BodyMesh;
+    const native = sphere(12), tiles = new Group(), tile = sphere(11.6), cached = sphere(12.4);
+    cached.visible = false; // A loaded tile outside the drawn cover.
+    tiles.add(tile, cached); body.add(native, tiles);
+    let nativeLoaded = true;
+    Object.assign(body, { body: { name: 'Rhea', geometryType: 'Dsk' }, hasTerrain: false, displayRadius: 12,
+      mesh: Object.assign(new Mesh(), { visible: false }), getDskMeshes: () => nativeLoaded ? [native] : [],
+      bodyToWorldQuaternion: (out: Quaternion) => out.identity(), terrainBodyFixedToGeodetic: () => null, sampleTerrainBodyFixed: () => null });
+    Object.defineProperty(body, 'drawnDskRefinement', { get: () => tiles.visible ? tiles : null });
+    body.updateMatrixWorld(true);
+    const context = Object.setPrototypeOf({ bodyMeshes: new Map([['Rhea', body]]), scaleFactor: 1, camera: new PerspectiveCamera(),
+      placeNames: { metrics: { raycasts: 0, revalidations: 0 } } }, UniverseRenderer.prototype);
+    context.camera.position.set(Math.cos(.436) * Math.cos(.698), Math.cos(.436) * Math.sin(.698), Math.sin(.436)).multiplyScalar(30);
+    const run = (previous?: PlaceWorkResult['anchor']) => {
+      const work = (UniverseRenderer.prototype as unknown as { _placeWork: (...args: unknown[]) => Generator<void, PlaceWorkResult | null> })._placeWork.call(context, place, body, previous, true);
+      let step = work.next(); while (!step.done) step = work.next();
+      return step.value!;
+    };
+    // The native shape encloses the tile here. It is not drawn, so it must not hide the name.
+    const fine = run();
+    expect(fine.anchor.source).toBe('rendered-surface');
+    expect(fine.anchor.offsetKm.length()).toBeCloseTo(11.6, 1);
+    expect(fine.hidden).toBe(false);
+    tiles.visible = false;
+    const coarse = run(fine.anchor);
+    expect(coarse.anchor.source).toBe('rendered-surface');
+    expect(coarse.anchor.offsetKm.length()).toBeCloseTo(12, 1);
+    // With no surface left, the label holds its place but stops claiming one.
+    nativeLoaded = false;
+    const lost = run(coarse.anchor);
+    expect(lost.anchor.source).toBe('last-surface');
+    expect(lost.anchor.offsetKm.distanceTo(coarse.anchor.offsetKm)).toBeLessThan(1e-9);
+    expect(run(lost.anchor).anchor.source).toBe('last-surface');
+    expect(run().anchor.source).toBe('reference-shape');
+    tiles.visible = true;
+    const back = run(lost.anchor);
+    expect(back.anchor.source).toBe('rendered-surface');
+    expect(back.anchor.offsetKm.length()).toBeCloseTo(11.6, 1);
+  });
+
   /** One heightless place over a flat rendered terrain tile, facing +Z. */
   function scene() {
     const layer = parseGeographicGeoJson(JSON.stringify({ type: 'FeatureCollection', features: [

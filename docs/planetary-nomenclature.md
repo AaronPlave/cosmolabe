@@ -150,9 +150,11 @@ A layer can declare how well its points match the drawn map in `provenance.regis
 
 ### Where labels sit
 
-A name without a source height is seated on the triangles the viewer draws: the shape model on Enceladus and Rhea, the globe elsewhere, terrain where it is loaded. Selection, picking and the check for hidden names use that same position. Enceladus and Rhea names used to be drawn far from their features, and names on Callisto, Io, Charon and parts of Mimas and Ceres were hidden inside the globe ([#500](https://github.com/AaronPlave/cosmolabe/issues/500)).
+A name without a source height is seated on the triangles the viewer draws: the shape model on Enceladus and Rhea or its detail tiles once they replace it, the globe elsewhere, terrain where it is loaded. Selection, picking and the check for hidden names use that same position. Enceladus and Rhea names used to be drawn far from their features, and names on Callisto, Io, Charon and parts of Mimas and Ceres were hidden inside the globe ([#500](https://github.com/AaronPlave/cosmolabe/issues/500)).
 
-If no drawn surface is found under a name, it stays on the source's reference shape and is marked with "≈" in the scene and "Approximate" in Place details. On Enceladus and Rhea this happens until the shape model has loaded.
+If no drawn surface is found under a name, it stays on the source's reference shape and is marked with "≈" in the scene and "Approximate" in Place details. On Enceladus and Rhea this happens until the shape model has loaded. If a surface found earlier is no longer drawn, the name holds its position and gets the same mark.
+
+A selected name takes precedence over body labels: an ordinary one gives way, and the tracked body's moves beside it.
 
 ## Planets, dwarf planets, and the moons of Uranus and Neptune (#290)
 

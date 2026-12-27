@@ -90,6 +90,9 @@ export class PlaceNames {
     const hit = this.drawn.find(({ box }) => x >= box.x0 && x <= box.x1 && y >= box.y0 && y <= box.y1);
     return hit ? { layerId: hit.place.layer.id, featureId: hit.place.feature.id, bodyName: hit.place.layer.body } : null;
   }
+  /** Slot the selected name needs on screen, whether or not it has it yet, or
+   * null when it is out of view or behind a surface. Ordinary labels yield it. */
+  selectedRect: ScreenRect | null = null;
   getScreenRects(): ScreenRect[] { return this.drawn.map(d => d.box); }
 
   update(camera: PerspectiveCamera, meshes: ReadonlyMap<string, BodyMesh>, scale: number, width: number, height: number,
@@ -129,7 +132,7 @@ export class PlaceNames {
       // A plain globe's triangles also sag below its own shape, by under 0.1%.
       // Until a shape model has loaded nothing occludes its names, so they get
       // the plain globe's horizon test.
-      const rugged = body.hasTerrain || (body.body.geometryType === 'Dsk' && body.getDskMeshes().length > 0);
+      const rugged = body.hasTerrain || (body.body.geometryType === 'Dsk' && (!!body.drawnDskRefinement || body.getDskMeshes().length > 0));
       const relief = rugged ? body.displayRadius * .01 + 30 : hasDrawnSurface(body) ? body.displayRadius * .001 : 0;
       const ratio = eye.length() / (Math.max(body.displayRadius * .5, body.displayRadius - relief) * scale);
       const angle = Math.min(100, Math.max(.1, Math.acos(Math.min(1, 1 / Math.max(1, ratio))) * 180 / Math.PI * 1.5));
@@ -316,6 +319,10 @@ export class PlaceNames {
       return { ...p, renderBox: p.box, eligibility: enteringAtEdge && !p.selected ? 0 : p.eligibility, entryBox,
         box: { x0: p.box.x0-spacing, x1:p.box.x1+spacing, y0:p.box.y0-spacing*.45, y1:p.box.y1+spacing*.45 } };
     });
+    const wanted = layoutCandidates.find(p => p.selected && p.eligibility > 0);
+    // Wider than the layout needs, because body labels answer a frame later
+    // and must stay clear while the camera moves.
+    this.selectedRect = wanted ? { x0: wanted.box.x0 - 8, x1: wanted.box.x1 + 8, y0: wanted.box.y0 - 3, y1: wanted.box.y1 + 3 } : null;
     const states = this.layout.update(layoutCandidates, obstacles, start, invalidated);
     this.drawn = [];
     const alive = new Set<string>();
@@ -330,8 +337,8 @@ export class PlaceNames {
         el.dataset.placeRef = p.id;
         this.container.appendChild(el); this.labels.set(p.id, el);
       }
-      // No drawn surface was found under this name: say that its position is approximate.
-      const label = p.source === 'reference-shape' ? `≈ ${p.place.name}` : p.place.name;
+      // No drawn surface is under this name now: say that its position is approximate.
+      const label = p.source === 'reference-shape' || p.source === 'last-surface' ? `≈ ${p.place.name}` : p.place.name;
       if (el.textContent !== label) el.textContent = label;
       el.style.display = 'block'; el.style.left = `${p.box.x0 + 3}px`; el.style.top = `${p.box.y0 + 3}px`;
       el.style.fontSize = `${p.font}px`; el.style.fontWeight = p.selected ? '600' : '400';

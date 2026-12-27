@@ -1932,7 +1932,7 @@ export class UniverseRenderer {
       pixelRatio: this.renderer.getPixelRatio(),
     };
     for (const bm of bodyMeshArr) bm.updateGrid(this.camera, gridViewport, this.labelManager, bodyMeshArr);
-    contourLabelObstacles.push(...(this.labelManager?.getContextAnnotationRects() ?? []));
+    contourLabelObstacles.push(...(this.labelManager?.getContextAnnotationRects('selected-place') ?? []));
     this.placeNames.update(this.camera, this.bodyMeshes, this.scaleFactor,
       this.renderer.domElement.clientWidth, this.renderer.domElement.clientHeight,
       contourLabelObstacles, world => {
@@ -1945,6 +1945,8 @@ export class UniverseRenderer {
         return !!hit && hit.distance < distance - 0.01 * this.scaleFactor;
       }, (_place, body, anchor) => this._renderedPlaceAnchor(body, anchor),
       (place, body, previous, refresh) => this._placeWork(place, body, previous, refresh));
+    // A name the user selected outranks the label of the body it is on.
+    this.labelManager?.setReservedRects(this.placeNames.selectedRect ? [this.placeNames.selectedRect] : [], 'selected-place');
     contourLabelObstacles.push(...this.placeNames.getScreenRects());
     for (const bm of this.bodyMeshes.values()) {
       if (bm.hasTerrain) bm.updateTerrainLabels(this.camera, this.renderer, contourLabelObstacles);
@@ -4113,7 +4115,9 @@ export class UniverseRenderer {
           anchor = { offsetKm: attachedKm.clone(), source: 'rendered-surface' };
         } else {
           attach = undefined;
-          if (previous) anchor = previous;
+          // Hold the last position, so that a gap between tiles does not throw
+          // the label about, but stop claiming that a surface is there.
+          if (previous?.source === 'rendered-surface' || previous?.source === 'last-surface') anchor = { offsetKm: previous.offsetKm, source: 'last-surface' };
         }
       }
       const scale = this.scaleFactor;
