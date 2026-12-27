@@ -1258,10 +1258,14 @@
     if ((vs.rate < 0 ? -1 : 1) !== sign) setTimeRate(-vs.rate || sign);
   }
   let trackManager = $state<ReturnType<typeof TimelineTrackManager>>();
+  // A narrow desktop window (#344 Dec 27): the rails give the plots room —
+  // a narrower controls column (Tracks as its icon) and the clock without
+  // " UTC" — at fixed widths, so no label change moves the axis.
+  const narrowGrid = $derived(gridded && transportWidth > 0 && transportWidth < 960);
   const clockRoom = $derived.by(() => {
     // Collapsed on a desktop the axis comes first: the clock drops its
     // " UTC" suffix (the readout's label and the go-to dialog say it).
-    if (!compact) return expanded ? Infinity : 19 * 7.3 + 16;
+    if (!compact) return expanded && !narrowGrid ? Infinity : 19 * 7.3 + 16;
     // A phone's collapsed bar: date over time, so the scrubber keeps the room.
     if (!expanded) return 0;
     // Collapsed, the track keeps a usable width beside the clock; expanded,
@@ -1395,6 +1399,7 @@
     class="transport"
     class:gridded
     class:phone-stacked={phoneStacked}
+    class:narrow-grid={narrowGrid}
     bind:clientWidth={transportWidth}
   >
     <div class="transport-controls flex shrink-0 items-center gap-1.5" bind:clientWidth={controlsWidth}>
@@ -1837,6 +1842,12 @@
     min-width: 24ch;
     text-align: right;
   }
+  .transport.gridded.narrow-grid {
+    grid-template-columns: clamp(216px, 26%, 284px) minmax(0, 1fr) max-content;
+  }
+  .transport.gridded.narrow-grid :global(.current-time) {
+    min-width: 19ch;
+  }
   .playback-group {
     display: flex;
     flex: none;
@@ -1984,12 +1995,16 @@
   /* A compact control that reads as one: border, chevron, states. */
   /* The speed trigger: the shared toolbar control, sized for the longest
      rate with its minus ("−1 day/s") so a new rate never moves the axis. */
+  /* A reserved slot (fixed width, so a longer rate never shifts the axis)
+     holding one group: the label and its chevron together, a small gap
+     apart, as on the range and Tracks controls (#344 Dec 27). */
   :global(.speed-btn) {
-    justify-content: space-between;
+    justify-content: flex-start;
+    gap: 4px;
     width: calc(9ch + 22px);
-    padding: 0 4px 0 6px;
+    padding: 0 6px;
   }
-  :global(.speed-btn .speed-text) { flex: 1; text-align: left; white-space: nowrap; }
+  :global(.speed-btn .speed-text) { flex: none; white-space: nowrap; }
   :global(.play-reverse) { transform: scaleX(-1); }
   :global(.speed-menu) { width: max-content; min-width: 11rem; max-width: calc(100vw - 16px); max-height: min(28rem, var(--bits-popover-content-available-height, 28rem)); overflow-y: auto; }
   :global(.speed-menu .speed-heading) { margin: 2px 6px 6px; color: var(--color-text-primary); font-size: var(--text-label); font-weight: 600; }

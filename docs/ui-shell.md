@@ -121,8 +121,18 @@ height and which track has focus; the components only draw what it returns.
   or expanded, the ruler is the same. A cancelled or interrupted scrub
   withdraws the seek it was holding for (a streamed seek not yet shown); a
   seek already shown stays, the window never moves on cancel, and Follow
-  is left as the scrub set it. The overview minimap and the readiness strip
-  are chrome with their own handling and never preview an event.
+  is left as the scrub set it. The readiness strip is chrome with its own
+  handling and never previews an event. Collapsed, the ruler leads with its
+  dates and a quiet row of marks: no minimap (the expanded overview and the
+  range menu give the mission context) and no mission-phase fills; a
+  cluster shows its count only where the capsule fits, and stays inside the
+  ruler.
+- **Snapping.** A hover snaps to the marks its own row draws, with their
+  identity and geometry (each row publishes them): a point to its exact
+  epoch, an interval to its start or end (the callout says which) and,
+  inside it, the time at the cursor; a cluster previews as its count, range
+  and members, never as one event at a synthetic date. Plot targets carry no
+  browser tooltip; the one callout names them.
 - **One tooltip.** Every transient hover (an event, observation or cluster
   on a lane or the ruler, the overview, the readiness strip) shows in one
   tooltip: a surface with its own hover owns it while the pointer is on it,
@@ -175,7 +185,12 @@ height and which track has focus; the components only draw what it returns.
   edges, never a fill; hovering the trace reads a value at any time, not the
   card of a phase it sits in. Phase emphasis stays in the phase lane.
 - **Rows.** The whole left cell of a row selects its track (a second click
-  clears it); its menus, chevrons and legend stay their own targets.
+  clears it); its menus, chevrons and legend stay their own targets, above
+  the selection target, on wide and stacked layouts alike. One disclosure
+  chevron serves groups and coverage tracks. Every track label reserves the
+  chevron column, so names align; grouped tracks sit one step inside their
+  group heading and a coverage track's Position and Attitude one more,
+  quieter. Grouped by body, a coverage row does not repeat the body's name.
 - **Callouts and timestamps.** Event, phase, coverage and date callouts sit
   above the whole dock when there is room, clamped to the viewport; a
   profile's value stays beside its line. One callout at a time. A bare time
@@ -183,8 +198,12 @@ height and which track has focus; the components only draw what it returns.
   time) uses one timestamp text and monospace style (`timelineTimestamp`).
 - **Overview events.** An event's tick and label on the mission overview
   have hover and focus, and a click or Enter seeks to the record's exact
-  time; dragging its playhead shows the requested time while the clock
-  waits for data.
+  time, inside the visible window or outside it; dragging its playhead
+  shows the requested time while the clock waits for data. Hover, cursor,
+  click and drag share one pick from what is under the pointer, in order:
+  the playhead grip, a window edge, an event pin or label (a label names its
+  own record), the window, empty space. A drag from an event inside the
+  window pans it; outside, it draws a range.
 - **Choosing a record.** A deliberate click on an identifiable mark (an
   activity, an event, an observation or plugin interval, in a lane or on
   the overview strip) focuses its track, selects the record and moves the

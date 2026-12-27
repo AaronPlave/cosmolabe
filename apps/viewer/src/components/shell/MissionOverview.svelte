@@ -452,19 +452,22 @@
   .mo-tick:hover { background: var(--color-text-primary); }
   .mo-tick { position: absolute; top: 0; bottom: 0; width: 1px; background: rgb(255 255 255 / 30%); }
   .mo-tick.labelled { background: rgb(255 255 255 / 65%); }
-  .mo-labels { position: absolute; left: 0; right: 0; z-index: 2; pointer-events: none; }
+  /* Names read above the window's outline and edges, so a brush border
+     never crosses one; which target a press goes to is decided by the one
+     pick (pickAt), not by stacking. */
+  .mo-labels { position: absolute; left: 0; right: 0; z-index: 4; pointer-events: none; }
   .mo-labels .mo-label { pointer-events: auto; cursor: pointer; padding: 0; border: 0; background: none; border-radius: 2px; }
   .mo-labels .mo-label:hover, .mo-labels .mo-label:focus-visible { color: var(--color-text-primary); background: rgb(255 255 255 / 8%); outline: none; }
   .mo-labels .mo-label:focus-visible { box-shadow: 0 0 0 1px var(--color-accent); }
   .mo-label[data-anchor="start"] { transform: translateX(-2px); }
   .mo-label[data-anchor="end"] { transform: translateX(calc(-100% + 2px)); }
-  .mo-label { position: absolute; transform: translateX(-50%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); font-size: var(--text-section); line-height: 11px; }
+  .mo-label { position: absolute; transform: translateX(-50%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); font-size: var(--text-section); line-height: 11px; text-shadow: 0 0 2px var(--color-panel), 0 0 3px var(--color-panel); }
   .mo-shade { position: absolute; top: 0; background: rgb(8 10 14 / 38%); pointer-events: none; z-index: 1; }
   /* The reference range's ends, inset, in the timeline's date type. */
   .mo-axis { position: absolute; left: 0; right: 0; display: flex; justify-content: space-between; padding: 0 2px; color: var(--color-text-muted); font-family: var(--font-mono); font-size: var(--text-metadata); font-variant-numeric: tabular-nums; line-height: 12px; pointer-events: none; z-index: 2; }
-  .mo-playhead { position: absolute; top: 0; width: 2px; margin-left: -1px; background: var(--color-playhead, #ffffff); pointer-events: none; z-index: 4; }
+  .mo-playhead { position: absolute; top: 0; width: 2px; margin-left: -1px; background: var(--color-playhead, #ffffff); pointer-events: none; z-index: 5; }
   /* The grip is a cap above the strip: it never covers the brush. */
-  .mo-grip { position: absolute; top: -12px; height: 10px; width: 13px; margin-left: -6.5px; cursor: ew-resize; z-index: 5; }
+  .mo-grip { position: absolute; top: -12px; height: 10px; width: 13px; margin-left: -6.5px; cursor: ew-resize; z-index: 6; }
   .mo-knob { position: absolute; left: 3px; top: 2px; width: 0; height: 0; border-left: 3.5px solid transparent; border-right: 3.5px solid transparent; border-top: 6px solid var(--color-playhead, #ffffff); }
   /* The brush: a thin neutral outline at its true width; brighter on hover,
      focus and drag; quiet when it holds the whole range. */

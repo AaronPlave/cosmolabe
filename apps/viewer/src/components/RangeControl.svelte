@@ -59,18 +59,18 @@
 
 <Popover.Root bind:open>
   <Popover.Trigger
-    class="tl-control range-btn justify-center {variant === 'inline' ? 'inline' : 'caption'}"
-    title={`${extent ? `${extent} · ` : ''}Set the time range (pinch or Ctrl/⌘+scroll over the timeline, or scroll over the time bar, to zoom)`}
-    aria-label={`Time range: ${name}${extent ? `, ${extent}` : ''}`}
+    class="tl-control range-btn justify-center {variant === 'inline' ? 'range-inline' : 'range-caption'}"
+    aria-label={`Time range: ${name}${extent ? `, ${extent}` : ''}. Pinch or Ctrl/⌘+scroll over the timeline to zoom.`}
   >
     <span class="range-icon" aria-hidden="true"><CalendarRange size={13} /></span>
     <span class="range-name">{name}</span>
-    <ChevronDown size={10} />
+    <span class="range-chevron" aria-hidden="true"><ChevronDown size={12} /></span>
   </Popover.Trigger>
   <Popover.Portal>
     <Popover.Content side="top" sideOffset={8} class="w-max min-w-40 max-w-[calc(100cqw-16px)] p-1">
       <div class="flex flex-col gap-0.5" role="menu" aria-label="Time range">
         {#if extent}<p class="range-heading">{extent}</p>{/if}
+        <p class="range-hint">Pinch or Ctrl/⌘+scroll over the timeline to zoom</p>
         {#each presets as preset (preset.id)}
           <button class="zoom-preset" role="menuitemradio" aria-checked={active === preset.id}
             onclick={() => choose(() => onSetZoom?.(preset.seconds))}>
@@ -117,15 +117,22 @@
 <style>
   /* The range is a control, not microcopy: 12 px beside the track, 11 px in
      the quieter axis caption (10 px stays for the caption's date labels). */
+  /* One non-wrapping row: name and chevron together, the chevron never
+     shrinks or drops to a second line (#344 Dec 27). The modifier classes
+     are unambiguous: a bare `inline` was Tailwind's display: inline. */
   :global(.range-btn) {
+    display: inline-flex;
+    flex-wrap: nowrap;
+    align-items: center;
     gap: 4px;
     font-size: var(--text-label);
     white-space: nowrap;
   }
+  .range-chevron { display: inline-flex; flex: none; }
   /* A fixed slot: "Mission", "Day" or "3 hr 20 min" never resizes the
      axis beside it. The full extent is in the title and the menu. */
-  :global(.range-btn.inline),
-  :global(.range-btn.caption) {
+  :global(.range-btn.range-inline),
+  :global(.range-btn.range-caption) {
     flex: none;
     width: 11ch;
   }
@@ -134,13 +141,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  :global(.range-btn.caption) {
+  :global(.range-btn.range-caption) {
     justify-content: flex-end;
   }
   /* Beside the collapsed scrubber the axis comes first: no inset padding or
      border, and a narrower slot on a phone (the full name is in the title
      and the menu). */
-  :global(.range-btn.inline) {
+  :global(.range-btn.range-inline) {
     padding: 0 2px;
     border-width: 0;
   }
@@ -148,15 +155,22 @@
   /* On a phone the collapsed scrubber needs the room: beside it the range
      is an icon (its name is in the title, the label and the menu). */
   @media (max-width: 480px) {
-    :global(.range-btn.inline) { width: auto; gap: 1px; }
-    :global(.range-btn.inline) .range-name { display: none; }
-    :global(.range-btn.inline) .range-icon { display: inline-flex; }
+    :global(.range-btn.range-inline) { width: auto; gap: 1px; }
+    :global(.range-btn.range-inline) .range-name { display: none; }
+    :global(.range-btn.range-inline) .range-icon { display: inline-flex; }
   }
   .range-name {
     color: var(--color-text-secondary);
   }
   .range-key {
     color: var(--color-text-muted);
+  }
+  .range-hint {
+    margin: 0 0 2px;
+    padding: 0 8px 3px;
+    color: var(--color-text-muted);
+    font-size: var(--text-metadata);
+    white-space: nowrap;
   }
   .range-heading {
     margin: 0;
