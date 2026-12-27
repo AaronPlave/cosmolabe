@@ -46,8 +46,10 @@ export async function findTool(page, label) {
 /** Open, restore or raise a tool. Never closes it. */
 export async function showTool(page, label) {
   const { list, row } = await findTool(page, label);
+  // Asked first: once it has closed there is nothing to ask. The expanded rail stays.
+  const closes = await list.getAttribute('role') === 'dialog';
   await row.click();
-  if (await list.getAttribute('role') === 'dialog') await list.waitFor({ state: 'hidden' });
+  if (closes) await list.waitFor({ state: 'hidden' });
 }
 
 /**
