@@ -32,13 +32,15 @@ const REPEAT = 1e-4;
 // ── Requests ────────────────────────────────────────────────────────────────
 
 const scene = (catalog, utc, view, widthPx, heightPx, more = {}) =>
-  ({ version: 1, mode: 'scene', catalog, time: { utc }, view: typeof view === 'string' ? { viewpoint: view } : view, image: { widthPx, heightPx, chrome: false }, timeoutS: 120, ...more });
+  ({ version: 1, mode: 'scene', catalog, time: { utc }, view: typeof view === 'string' ? { viewpoint: view } : view, image: { widthPx, heightPx, chrome: false }, timeoutS: 240, ...more });
 const SPHERES = `${FIXTURES}/spheres.json`, MOON = `${FIXTURES}/moon-imagery.json`;
-const front = scene(SPHERES, EPOCH, 'Front', 640, 480);
+// Small, since they are compared exactly: a larger picture costs time on a slow machine and shows nothing more.
+const front = scene(SPHERES, EPOCH, 'Front', 320, 240);
+const panels = { image: { widthPx: 640, heightPx: 480, chrome: true } };
 const exposure = {
   version: 1, mode: 'instrument', catalog: SPHERES, exposure: { utc: LATER }, target: 'Anchor',
-  camera: { widthPx: 512, heightPx: 512, focalLengthPx: [1000, 1000], principalPointPx: [256, 256], source: 'ideal pinhole' },
-  pose: { source: 'explicit', frame: 'J2000', center: 'Anchor', positionKm: [10000, 0, 0], cameraToFrame: [0.5, -0.5, -0.5, 0.5] }, timeoutS: 120,
+  camera: { widthPx: 256, heightPx: 256, focalLengthPx: [500, 500], principalPointPx: [128, 128], source: 'ideal pinhole' },
+  pose: { source: 'explicit', frame: 'J2000', center: 'Anchor', positionKm: [10000, 0, 0], cameraToFrame: [0.5, -0.5, -0.5, 0.5] }, timeoutS: 240,
 };
 /** A view that changes everything a view state carries. */
 const changed = (utc, more = {}) => ({
@@ -52,13 +54,18 @@ const measured = changed(EPOCH, { measurements: { version: 1, items: [
 
 // ── Comparing with the one-shot command ─────────────────────────────────────
 
+/** Printed at once, so that a slow run shows where its time went even when it is stopped. */
+function timed(how, { request, timingsMs, browser }) {
+  const { widthPx, heightPx } = request.image ?? request.camera;
+  console.log(`${how} ${request.catalog.split('/').at(-1)} ${request.mode} ${widthPx}x${heightPx}: ${JSON.stringify(timingsMs)} ${browser.version}`);
+}
 const oneShots = new Map();
 /** The request's own one-shot picture, made once however often it is asked for. */
 function oneShot(request) {
   const key = JSON.stringify(request);
   if (!oneShots.has(key)) {
     const out = join(OUT, `one-shot-${oneShots.size}.png`);
-    oneShots.set(key, capture(validateRequest(request), { out, overwrite: false, signal: new AbortController().signal, log: () => {} }));
+    oneShots.set(key, capture(validateRequest(request), { out, overwrite: false, signal: new AbortController().signal, log: () => {} }).then(result => { timed('one-shot', result); return result; }));
   }
   return oneShots.get(key);
 }
@@ -95,6 +102,7 @@ async function sequence(t, name, steps, tolerance) {
     delete printed.image.path;
     assert.deepEqual(JSON.parse(readFileSync(sidecar, 'utf8')), printed);
     line.image.path = captures[i].out;
+    timed(expect, line);
     const share = await sameAsOneShot(line, request, what, tolerance);
     t.diagnostic(`${what} (${expect}): ${(share * 100).toFixed(4)} % of pixels over 2, ${line.timingsMs.total} ms, one-shot ${(await oneShot(request)).timingsMs.total} ms`);
   }
@@ -135,8 +143,8 @@ class Service {
 }
 const filesOf = name => readdirSync(OUT).filter(f => f.startsWith(`${name}.`));
 
-const parallel = { concurrency: 2, timeout: 400_000 };
-describe('repeated captures', { concurrency: 2 }, () => {
+// One check at a time: each comparison already draws a batch and its one-shot pictures beside each other.
+describe('repeated captures', { timeout: 900_000 }, () => {
   const never = createServer(() => {});
   let dir, hung;
   before(async () => {
@@ -154,39 +162,39 @@ describe('repeated captures', { concurrency: 2 }, () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  describe('nothing carries over to the next picture', parallel, () => {
+  describe('nothing carries over to the next picture', () => {
     it('of a small scene: time, pose, selection, layers, size, mode, panels and catalog', t => sequence(t, 'small', [
       { request: front, expect: 'loaded' },
-      { request: scene(SPHERES, LATER, changed(LATER), 500, 400), expect: 'reused' },
+      { request: scene(SPHERES, LATER, changed(LATER), 300, 260), expect: 'reused' },
       { request: front, expect: 'reused' },
       { request: exposure, expect: 'reused' },
       { request: front, expect: 'reused' },
-      { request: { ...front, image: { ...front.image, chrome: true } }, expect: 'loaded' },
-      { request: scene(SPHERES, LATER, changed(LATER), 900, 700, { image: { widthPx: 900, heightPx: 700, chrome: true } }), expect: 'reused' },
-      { request: { ...front, image: { ...front.image, chrome: true } }, expect: 'reused' },
-      { request: scene(`${CATALOGS}/earth-moon.json`, '2024-07-04T00:00:00Z', 'Lunar Orbit', 640, 480), expect: 'loaded' },
-      { request: scene(`${CATALOGS}/earth-moon.json`, '2024-08-10T00:00:00Z', 'Lunar Orbit', 700, 400), expect: 'reused' },
-      { request: scene(`${CATALOGS}/earth-moon.json`, '2024-07-04T00:00:00Z', 'Lunar Orbit', 640, 480), expect: 'reused' },
+      { request: { ...front, ...panels }, expect: 'loaded' },
+      { request: scene(SPHERES, LATER, changed(LATER), 0, 0, { image: { widthPx: 800, heightPx: 600, chrome: true } }), expect: 'reused' },
+      { request: { ...front, ...panels }, expect: 'reused' },
+      { request: scene(`${CATALOGS}/earth-moon.json`, '2024-07-04T00:00:00Z', 'Lunar Orbit', 320, 240), expect: 'loaded' },
+      { request: scene(`${CATALOGS}/earth-moon.json`, '2024-08-10T00:00:00Z', 'Lunar Orbit', 400, 220), expect: 'reused' },
+      { request: scene(`${CATALOGS}/earth-moon.json`, '2024-07-04T00:00:00Z', 'Lunar Orbit', 320, 240), expect: 'reused' },
       { request: front, expect: 'loaded' },
       { request: front, fresh: true, expect: 'loaded' },
-      { request: scene(SPHERES, EPOCH, measured, 640, 480), expect: 'reused' },
+      { request: scene(SPHERES, EPOCH, measured, 320, 240), expect: 'reused' },
       { request: front, expect: 'loaded' },
     ]));
     it('of streamed terrain with imagery and shadows: near and far, a grid, a detector', t => {
-      const low = scene(MOON, EPOCH, 'Low over the south', 320, 240);
-      const far = scene(MOON, '2026-03-24T12:00:00.000Z', 'Sunlit side', 400, 400);
+      const low = scene(MOON, EPOCH, 'Low over the south', 240, 180);
+      const far = scene(MOON, '2026-03-24T12:00:00.000Z', 'Sunlit side', 240, 240);
       const grid = scene(MOON, LATER, {
         version: 1, catalog: { catalog: 'moon-imagery' }, time: { kind: 'fixed', source: 'ET', et: etFromCalendarString(LATER) },
         view: { kind: 'pose', version: 1, frame: 'ECLIPJ2000', origin: 'Moon', camera: { position: [-2000, 1500, -2500], target: [0, 0, 0], up: [0, 0, 1], fov: 45 } },
         navigation: { selected: 'Moon', tracked: null, lookAt: null, mode: 'free-orbit' }, playback: { playing: false, rate: 1 },
         display: { trajectories: false, labels: true, grid: true, axes: true, sensors: false, sensorLabels: false },
-      }, 320, 240);
-      const below = { ...exposure, catalog: MOON, target: 'Moon', camera: { ...exposure.camera, widthPx: 256, heightPx: 256, focalLengthPx: [750, 750], principalPointPx: [128, 128] },
+      }, 240, 180);
+      const below = { ...exposure, catalog: MOON, target: 'Moon', camera: { ...exposure.camera, widthPx: 192, heightPx: 192, focalLengthPx: [560, 560], principalPointPx: [96, 96] },
         pose: { source: 'explicit', frame: 'J2000', center: 'Moon', positionKm: [0, 0, -3000], cameraToFrame: [1, 0, 0, 0] } };
       return sequence(t, 'terrain', [low, far, grid, below, low, below, far].map((request, i) => ({ request, expect: i ? 'reused' : 'loaded' })));
     });
     it('of the streamed Cassini mission, across years of kernels', t => {
-      const cassini = (utc, viewpoint) => scene(`${CATALOGS}/cassini-mission.json`, utc, viewpoint, 640, 400, { allowMissing: ['assets'], timeoutS: 170 });
+      const cassini = (utc, viewpoint) => scene(`${CATALOGS}/cassini-mission.json`, utc, viewpoint, 320, 200, { allowMissing: ['assets'] });
       const titan = cassini('2004-10-26T15:30:00Z', 'Titan T-A flyby (2004-10-26)');
       // Ten minutes later the kernels are the same, and a trail sampled for the last picture would nearly fit.
       const soon = cassini('2004-10-26T15:40:00Z', 'Titan T-A flyby (2004-10-26)');
@@ -230,7 +238,7 @@ describe('repeated captures', { concurrency: 2 }, () => {
     });
   });
 
-  describe('a batch', parallel, () => {
+  describe('a batch', () => {
     it('with one bad request draws nothing, and names each bad one', async () => {
       const captures = [{ out: join(OUT, 'bad-0.png'), request: front }, { out: join(OUT, 'bad-1.png'), request: { ...front, surprise: 1 } }, { out: join(OUT, 'bad-0.png'), request: front }];
       const r = await run(['batch', '--requests', '-'], { input: JSON.stringify({ version: 1, captures }) });
@@ -256,7 +264,7 @@ describe('repeated captures', { concurrency: 2 }, () => {
     });
   });
 
-  describe('the service', parallel, () => {
+  describe('the service', () => {
     it('gives what the one-shot command gives, and keeps failures to their own request', async t => {
       const service = new Service();
       const { socket } = await service.ready;
@@ -330,7 +338,7 @@ describe('repeated captures', { concurrency: 2 }, () => {
         pid = (await cdp.send('SystemInfo.getProcessInfo')).processInfo.find(p => p.type === 'browser').id;
         await cdp.detach();
       };
-      const request = validateRequest({ ...front, timeoutS: 30 });
+      const request = validateRequest({ ...front, timeoutS: 60 });
       try {
         for (const delay of [5, 10, 15, 20, 25, 40]) {
           const { session: made } = await session.take(request, { out: join(OUT, 'after.png'), overwrite: true, signal: new AbortController().signal, log: () => {}, onPage });
