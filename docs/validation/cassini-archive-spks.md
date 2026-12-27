@@ -26,7 +26,10 @@ python scripts/check-cassini-archive-spks.py \
 
 The builder pins the meta-kernel filenames and SHA-256, indexes archive SPK
 coverage directly with CSPICE, and records original identities, DAF segment
-types and annual load lists in the coverage manifest. Source paths and ET
+types and annual load lists in the coverage manifest. Every SPK entry, original
+or subset, also records its `(body, center, frame)` chains (`spk`, #361), which
+a search's frame closure walks; its CK entries come from the v1 manifest
+(`--v1`), so rebuild that first for their structures and base frames. Source paths and ET
 bounds on each subset describe the inputs to SPKSUB. The candidate uses the
 existing CK inventory from the v1 source manifest.
 

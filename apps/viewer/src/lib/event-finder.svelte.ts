@@ -30,7 +30,7 @@ import {
   eventEnd,
   eventStart,
   focusForEvent,
-  SpiceTrajectory,
+  resolveEventQuery,
   MissionStateTrajectory,
   type ConfiguredEventQuery,
   type EtInterval,
@@ -40,7 +40,6 @@ import {
   type EventSearchFault,
   type EventMetric,
   type GeometryEvent,
-  type AngleMeasurement,
   type GeometryFinderProvider,
   type AberrationCorrection,
   type CoverageAssessment,
@@ -58,8 +57,12 @@ export { spiceCoverageSource };
 import { withCallProgress } from './event-search-progress';
 import { siteAnalysisUnsupported } from './site-analysis-support';
 import { distanceKind, type DistanceFind, type DistanceFrom } from './event-families';
-import { geometryScopeForWindow, getGeometryWorker, getSpice, getStreamedAnalysis, getUniverse } from './loader';
-import { chunkedProvider } from './streamed-analysis';
+import { geometryScopeForWindow, getGeometryWorker, getSpice, getStreamedAnalysis, getUniverse, searchScopeForWindow } from './loader';
+import type { SearchDependencies } from './search-frame-closure';
+import { searchDependenciesOf } from './search-kernels';
+import { searchSpiceName, spiceNameForBody, streamedSpiceName, withSpiceNames } from './search-participants';
+export { searchSpiceName, spiceNameForBody, streamedSpiceName, withSpiceNames };
+import { AnalysisBudgetError, chunkedProvider } from './streamed-analysis';
 import { siteAnalysisAttitude, siteFrameStructurallyFixed, streamedSiteSource } from './streamed-site-analysis';
 import {
   activeEventAtTime,
@@ -108,35 +111,11 @@ import { frameBody, setPlaying } from './viewer-state.svelte';
 import { runTrajectoryEventQuery, trajectoryMetricAvailability } from './trajectory-analysis.svelte';
 import { eventQuerySignature, resolveViewerEventQuery } from './event-query-signature';
 import { cancelSitePick } from './site-picking.svelte';
-import { streamedSpiceName } from './streamed-names';
 
 /** The kinds the panel offers. Registered once; the picker reads this. */
 const registry = builtinEventKinds();
 
 export const EVENT_KINDS: EventKind<never>[] = registry.list();
-
-/**
- * The name SPICE should be given for a catalog body.
- *
- * The finder's form, its results and the 3D highlight all speak catalog display
- * names, but a display name is not a SPICE name: the Psyche frames kernel maps
- * `PSYCHE` to the asteroid (2000016) while the catalog's "Psyche" is the
- * spacecraft (-255), so passing the name through silently measured the wrong
- * object. The catalog already says which SPICE object a body is — its `naifId`,
- * or the target of its SPICE trajectory — and only a body that says neither
- * falls back to its name.
- */
-export function spiceNameForBody(
-  body: { naifId?: number; trajectory?: unknown } | undefined,
-  name: string,
-): string {
-  if (body?.naifId != null) return String(body.naifId);
-  if (body?.trajectory instanceof SpiceTrajectory) return body.trajectory.spiceTarget;
-  return name;
-}
-
-/** A streamed worker can only recover a catalog participant from its actual SPICE source. */
-export { streamedSpiceName };
 
 /** The body of the site a site search's form holds, if it holds a valid one. */
 function formSiteBody(form: EventQueryForm | null): string | undefined {
@@ -180,47 +159,9 @@ function sceneSpiceName(name: string): string {
   return spiceNameForBody(getUniverse()?.getBody(name), name);
 }
 
-/**
- * A provider that takes catalog display names and hands SPICE the bodies they
- * mean. Only body arguments are translated; frames and shapes pass untouched.
- */
-export function withSpiceNames(
-  provider: GeometryFinderProvider,
-  toSpice: (name: string) => string,
-): GeometryFinderProvider {
-  const range = provider.range;
-  const altitude = provider.altitude;
-  const angle = provider.angle;
-  return {
-    gfdist: (target, abcorr, observer, ...rest) =>
-      provider.gfdist(toSpice(target), abcorr, toSpice(observer), ...rest),
-    gfsep: (t1, s1, f1, t2, s2, f2, abcorr, observer, ...rest) =>
-      provider.gfsep(toSpice(t1), s1, f1, toSpice(t2), s2, f2, abcorr, toSpice(observer), ...rest),
-    ...(provider.gfpa
-      ? { gfpa: (target: string, illuminator: string, abcorr: string, observer: string, relate: string, refval: number,
-          adjust: number, step: number, cnfine: EtInterval[], onProgress?: (fraction: number) => void) =>
-          provider.gfpa!(toSpice(target), toSpice(illuminator), abcorr, toSpice(observer), relate, refval, adjust, step, cnfine, onProgress) }
-      : {}),
-    gfoclt: (occtyp, front, fshape, fframe, back, bshape, bframe, abcorr, observer, ...rest) =>
-      provider.gfoclt(occtyp, toSpice(front), fshape, fframe, toSpice(back), bshape, bframe, abcorr, toSpice(observer), ...rest),
-    gfposc: (target, frame, abcorr, observer, ...rest) =>
-      provider.gfposc(toSpice(target), frame, abcorr, toSpice(observer), ...rest),
-    ...(range
-      ? { range: (target: string, abcorr: string, observer: string, et: number) =>
-          range(toSpice(target), abcorr, toSpice(observer), et) }
-      : {}),
-    ...(altitude
-      ? { altitude: (target: string, abcorr: string, observer: string, et: number) =>
-          altitude(toSpice(target), abcorr, toSpice(observer), et) }
-      : {}),
-    ...(angle
-      ? { angle: (m: AngleMeasurement, et: number) => angle(
-          m.quantity === 'phase'
-            ? { ...m, target: toSpice(m.target), illuminator: toSpice(m.illuminator), observer: toSpice(m.observer) }
-            : { ...m, target: toSpice(m.target), secondary: toSpice(m.secondary), observer: toSpice(m.observer) },
-          et) }
-      : {}),
-  };
+/** Display name → the SPICE name a search over the scene that is up uses, for its calls and its kernel plan. */
+function currentSearchSpiceName(name: string): string {
+  return searchSpiceName(getUniverse()?.getBody(name), name, !!getStreamedAnalysis());
 }
 
 /**
@@ -310,12 +251,14 @@ function beginSearch(
   spice: HeritageSpice,
   window: EtInterval,
   dependencies: () => EventGeometryDependencies | null | undefined = () => null,
+  deps: SearchDependencies | null = null,
 ): RunningSearch {
   const streamed = getStreamedAnalysis();
   if (streamed) {
     // A streamed catalog (#440): never the playback pool. The search runs in
     // its own worker over working sets planned from the full manifest, chunk
-    // by chunk when one window's kernels would not fit in one.
+    // by chunk when one window's kernels would not fit in one -- each holding
+    // the attitude kernels its frame closure needs there (#361).
     let report: ((fraction: number) => void) | undefined;
     const run = chunkedProvider(
       streamed.plan,
@@ -325,6 +268,7 @@ function beginSearch(
       // The playback pool says nothing about these working sets, so each
       // chunk's coverage is assessed in its own worker, over its own kernels.
       { dependencies, formatEt: (et) => etToUtcString(et) },
+      deps,
     );
     return {
       get cancelled() { return run.cancelled; },
@@ -343,8 +287,10 @@ function beginSearch(
       // coverage misses it cannot contribute to the answer, and the geometry
       // worker holds its own copy of everything it is given. For a mission-length
       // catalog that is the difference between a second copy of the catalog and a
-      // second copy of the two files this search can actually reach.
-      scope: geometryScopeForWindow(window),
+      // second copy of the two files this search can actually reach. Its
+      // dependencies add the frame, clock and attitude kernels the search's
+      // SPK chains pass through (#361), and only those.
+      scope: geometryScopeForWindow(window, deps),
       onProgress: (progress) => {
         report?.(progress.fraction);
       },
@@ -783,7 +729,10 @@ function catalogWindow(): EtInterval {
  * on them, and the ones that will (an instrument, a frame) are a matter for
  * the kind's own `geometry`.
  */
-function geometryForBodies(kind: EventKind<never>, bodies: EventParticipants, abcorr = searchAbcorr(kind), query?: EventQuery) {
+function geometryForBodies(
+  kind: EventKind<never>, bodies: EventParticipants, abcorr = searchAbcorr(kind), query?: EventQuery,
+  toSpice: (name: string) => string = sceneSpiceName,
+) {
   const geometry = eventGeometry(
     query ?? { id: 'coverage', kind: kind.kind, bodies, abcorr, window: { start: 0, end: 1 } },
     kind,
@@ -793,11 +742,11 @@ function geometryForBodies(kind: EventKind<never>, bodies: EventParticipants, ab
     ...geometry,
     vectors: geometry.vectors.map((vector) => ({
       ...vector,
-      target: sceneSpiceName(vector.target),
-      observer: sceneSpiceName(vector.observer),
-      ...(vector.readAt ? { readAt: { ...vector.readAt, target: sceneSpiceName(vector.readAt.target), observer: sceneSpiceName(vector.readAt.observer) } } : {}),
+      target: toSpice(vector.target),
+      observer: toSpice(vector.observer),
+      ...(vector.readAt ? { readAt: { ...vector.readAt, target: toSpice(vector.readAt.target), observer: toSpice(vector.readAt.observer) } } : {}),
     })),
-    radii: geometry.radii?.map(sceneSpiceName),
+    radii: geometry.radii?.map(toSpice),
   };
 }
 
@@ -806,7 +755,8 @@ function streamedGeometry(query: EventQuery): EventGeometryDependencies | null {
   const kind = registry.get(query.kind);
   const geometry = kind ? eventGeometry(query, kind) : null;
   if (!geometry) return null;
-  const name = (body: string) => streamedSpiceName(getUniverse()?.getBody(body)) ?? body;
+  // The resolver the search's calls and its kernel plan use (#361).
+  const name = (body: string) => searchSpiceName(getUniverse()?.getBody(body), body, true);
   return {
     ...geometry,
     vectors: geometry.vectors.map((vector) => ({
@@ -817,6 +767,56 @@ function streamedGeometry(query: EventQuery): EventGeometryDependencies | null {
     })),
     radii: geometry.radii?.map(name),
   };
+}
+
+/**
+ * What the configured search will read over `window`, for deciding its kernels
+ * (#361): the bodies of the resolved query's vectors, as NAIF ids, the frames
+ * it reads, and the light time its corrections reach across. Bodies are named
+ * by the same resolver the search's provider calls use. Null only when there
+ * is no scene; anything the planner cannot resolve -- a participant, the
+ * query, a kind without declared geometry -- is recorded as unresolved, which
+ * selects every attitude, frame and clock kernel in reach rather than a
+ * position-only set.
+ *
+ * This only selects kernels. Whether they answer is the search's own CSPICE
+ * evaluation in the worker, which holds everything the selection could need.
+ */
+function searchDependencies(item: NonNullable<ReturnType<typeof syncConfiguredQuery>>, window: EtInterval): SearchDependencies | null {
+  const spice = getSpice();
+  if (!spice) return null;
+  let deps: SearchDependencies;
+  try {
+    const query = resolveEventQuery(item, analysisContext());
+    const kind = registry.get(query.kind);
+    const geometry = kind
+      ? geometryForBodies(kind, query.bodies, query.abcorr ?? searchAbcorr(kind), query, currentSearchSpiceName)
+      : null;
+    deps = geometry ? searchDependenciesOf(geometry, spice, window) : { bodies: [], unresolved: ['the search declares no geometry'] };
+  } catch (err) {
+    deps = { bodies: [], unresolved: [`the search's participants (${err instanceof Error ? err.message : String(err)})`] };
+  }
+  const closure = getStreamedAnalysis()?.plan.closure(window, deps) ?? searchScopeForWindow(window, deps).closure;
+  if (closure?.incomplete.length) console.info('[Cosmolabe] Event search kernels chosen conservatively:', closure.incomplete.join('; '));
+  return deps;
+}
+
+/**
+ * A streamed search whose working sets cannot be split to fit the analysis
+ * budget, as a fault before anything is loaded; null when it fits or
+ * the scene is not streamed. The search plans its chunks again with its own
+ * step and refuses the same way if that pad changes the answer.
+ */
+function budgetFault(window: EtInterval, deps: SearchDependencies | null): EventSearchFault | null {
+  const streamed = getStreamedAnalysis();
+  if (!streamed) return null;
+  try {
+    streamed.plan.chunks(window, deps ?? false, undefined, streamed.plan.pad);
+    return null;
+  } catch (err) {
+    if (!(err instanceof AnalysisBudgetError)) throw err;
+    return { code: 'unavailable', message: err.message, window: { start: err.window.start, end: err.window.end }, cause: err };
+  }
 }
 
 function assessFor(kind: EventKind<never>, bodies: EventParticipants, abcorr = searchAbcorr(kind), query?: EventQuery, edgeMargin?: number): CoverageAssessment | null {
@@ -1330,6 +1330,21 @@ export async function runSearch() {
 
   const item = syncConfiguredQuery(true);
   if (!item || !item.enabled) return;
+  const searchWindow = { start: ef.form.startEt, end: ef.form.endEt };
+  const deps = numerical ? null : searchDependencies(item, searchWindow);
+  const tooLarge = numerical ? null : budgetFault(searchWindow, deps);
+  if (tooLarge) {
+    ef.events = [];
+    ef.searched = false;
+    ef.fault = tooLarge;
+    recordViewerLog('error', 'Event search', faultMessage(tooLarge), { showStatus: false });
+    recordEventSearchOutcome(item.id, ++inFlight, 'failed');
+    setEventResults(item.id, [], false);
+    dropSelectionIn(item.id);
+    syncEventResultsInScene();
+    emit('events', {});
+    return;
+  }
   previewEvent(null);
   // A search the user has replaced is work nobody wants done; stopping it also
   // frees the worker for the one they do want.
@@ -1348,7 +1363,7 @@ export async function runSearch() {
       (name) => streamedSpiceName(siteUniverse.getBody(name)), searchSite ? siteAnalysisAttitude(streamed.plan, siteUniverse, searchSite) : false)
     : null;
   const base = numerical ? beginNumericalSearch()
-    : beginSearch(spice!, { start: ef.form.startEt, end: ef.form.endEt }, () => geometry);
+    : beginSearch(spice!, searchWindow, () => geometry, deps);
   const running: RunningSearch = streamedSite ? {
     provider: base.provider, signal: base.signal,
     get cancelled() { return base.cancelled; },
@@ -1358,9 +1373,7 @@ export async function runSearch() {
   active = running;
   const search = new EventSearch({
     registry,
-    provider: withSpiceNames(running.provider, getStreamedAnalysis()
-      ? (name) => streamedSpiceName(getUniverse()?.getBody(name)) ?? name
-      : sceneSpiceName),
+    provider: withSpiceNames(running.provider, currentSearchSpiceName),
     trajectoryAnalysis: query => {
       const options = { signal: running.signal ?? { get aborted() { return running.cancelled; } }, onProgress: (fraction: number) => { if (active === running) ef.progress = { fraction }; } };
       return runTrajectoryEventQuery(query,options);
@@ -1419,8 +1432,10 @@ export async function runSearch() {
     } else {
       ef.events = [];
       setEventResults(item.id, [], false);
-      ef.fault = result.fault;
-      recordViewerLog('error', 'Event search', faultMessage(result.fault), { showStatus: false });
+      // The analysis budget's refusal is not SPICE's: say it as it is.
+      const refused = result.fault.code === 'provider-error' && result.fault.cause instanceof AnalysisBudgetError;
+      ef.fault = refused ? { ...result.fault, code: 'unavailable' } : result.fault;
+      recordViewerLog('error', 'Event search', faultMessage(ef.fault), { showStatus: false });
       ef.hint = null;
     }
     ef.searched = result.ok;

@@ -8,6 +8,7 @@ vi.mock('../loader', () => ({
   getUniverse: () => ({ getBody: () => runtime.missing ? undefined : { naifId: 399 } }),
   getGeometryWorker: () => null,
   geometryScopeForWindow: () => ({}),
+  searchScopeForWindow: () => ({ scope: {}, closure: null }),
   getStreamedAnalysis: () => null,
 }));
 
