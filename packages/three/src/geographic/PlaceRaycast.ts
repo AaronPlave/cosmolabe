@@ -199,3 +199,10 @@ function isWithin(object: Object3D, root: Object3D): boolean {
 export function* placeRaycast(ray: Ray, far: number, bodies: readonly BodyMesh[], scaleFactor: number): Generator<void, PlaceRayHit | null> {
   return yield* new PlaceRayQuery(ray, far, bodies, scaleFactor).run();
 }
+
+/** Finish a query within this frame, for one known to be cheap. */
+export function runToEnd<T>(steps: Generator<void, T>): T {
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}

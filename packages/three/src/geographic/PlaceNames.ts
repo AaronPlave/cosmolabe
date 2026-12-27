@@ -53,7 +53,9 @@ export class PlaceNames {
   private readonly text = document.createElement('canvas').getContext('2d');
   private readonly widths = new Map<string, number>();
   private readonly visibility = new Map<string, Visibility>();
-  private readonly anchors = new Map<string, { offset: Vector3; normal: Vector3 }>();
+  /** Fixed facts per name. The per-frame loop runs over thousands of names, so it
+   * reads these and not the source feature. */
+  private readonly anchors = new Map<string, { offset: Vector3; normal: Vector3; heightless: boolean; seated: Vector3; seatedFor: BodyMesh | null }>();
   private readonly advancedAt = new Map<string, number>();
   /** When each still-unanswered candidate first waited for its surface query. */
   private readonly waitingSince = new Map<string, number>();
@@ -73,7 +75,8 @@ export class PlaceNames {
         if (place.feature.geometry.type !== 'Point') continue;
         const pos = place.feature.geometry.coordinates, p = geodeticToBodyFixed(pos, place.layer.datum);
         const lat = pos.latDeg * Math.PI / 180, lon = pos.lonDeg * Math.PI / 180;
-        this.anchors.set(place.ref, { offset: new Vector3(p.xKm, p.zKm, -p.yKm), normal: new Vector3(Math.cos(lat) * Math.cos(lon), Math.sin(lat), -Math.cos(lat) * Math.sin(lon)) });
+        const offset = new Vector3(p.xKm, p.zKm, -p.yKm);
+        this.anchors.set(place.ref, { offset, seated: offset, seatedFor: null, heightless: place.feature.geometry.coordinates.heightKm === undefined, normal: new Vector3(Math.cos(lat) * Math.cos(lon), Math.sin(lat), -Math.cos(lat) * Math.sin(lon)) });
       }
       this.indexBuildMs = performance.now() - start;
       if (this.selectedRef && !this.index.byRef.has(this.selectedRef)) this.selectedRef = null;
@@ -146,10 +149,10 @@ export class PlaceNames {
         if (!cached) continue;
         const normal = cached.normal.clone().applyQuaternion(toWorld);
         const sampled = this.visibility.get(place.ref)?.anchor;
-        const heightless = place.feature.geometry.type === 'Point' && place.feature.geometry.coordinates.heightKm === undefined;
-        const world = (sampled?.offsetKm ?? (heightless ? seatOnGlobe(cached.offset, body) : cached.offset)).clone().multiplyScalar(scale).applyQuaternion(toWorld).add(body.position);
+        if (cached.seatedFor !== body) { cached.seated = cached.heightless ? seatOnGlobe(cached.offset, body) : cached.offset; cached.seatedFor = body; }
+        const world = (sampled?.offsetKm ?? cached.seated).clone().multiplyScalar(scale).applyQuaternion(toWorld).add(body.position);
         const view = camera.position.clone().sub(world);
-        const provisional = heightless && view.length() < relief * scale * 2;
+        const provisional = cached.heightless && view.length() < relief * scale * 2;
         // Full physical disk, independent of Sun lighting. Ellipsoid normals
         // are geodetic, not radial. Hide immediately on a proven backside.
         if (normal.dot(rugged || provisional ? camera.position.clone().sub(body.position) : view) <= 0) { invalidated.add(place.ref); continue; }

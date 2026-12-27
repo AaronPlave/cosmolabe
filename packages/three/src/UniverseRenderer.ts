@@ -4,7 +4,7 @@ import { DEFAULT_GRID_SETTINGS, gridBodyState, normalizeGridSettings, type GridS
 import * as THREE from 'three';
 import type { SolarShadowDebugMode, SolarShadowQuality, SolarShadowStatus } from './SolarShadowClipmap.js';
 import { LIGHTING_MODES, aimSunLight, applyLightingMode, pickIlluminationReceiver, solarGeometryAt, type SolarGeometry, type ImageryLightingMode } from './SurfaceIllumination.js';
-import { PlaceRayQuery, type PlaceRayHit } from './geographic/PlaceRaycast.js';
+import { runToEnd, PlaceRayQuery, type PlaceRayHit } from './geographic/PlaceRaycast.js';
 import { placeAnchor, hasDrawnSurface, placeToWorldQuaternion } from './geographic/PlaceSurface.js';
 import { ContourOcclusion } from './ContourOcclusion.js';
 import { castRenderedSurfaces, type SurfaceRayHit } from './RenderedSurfaceQuery.js';
@@ -4089,7 +4089,8 @@ export class UniverseRenderer {
     Generator<void, import('./geographic/PlaceNames.js').PlaceWorkResult | null> {
     for (;;) {
       // A plain globe never changes shape: one attachment lasts.
-      if (previous?.source === 'rendered-surface' && body.body.geometryType === 'Globe' && !body.hasTerrain) refresh = false;
+      const plainGlobe = body.body.geometryType === 'Globe' && !body.hasTerrain;
+      if (previous?.source === 'rendered-surface' && plainGlobe) refresh = false;
       // Reference/source height conversion is cheap; rendered triangles supply
       // heightless label attachment without an analytical CPU terrain sample.
       let anchor = refresh ? placeAnchor(place, body, 'reference') : previous;
@@ -4102,7 +4103,9 @@ export class UniverseRenderer {
       if (refresh && hasDrawnSurface(body) && anchor.source !== 'source-height') {
         attach = this._placeAttachQuery(body, this._placeSurfaceRay(body, anchor));
         this.placeNames.metrics.raycasts++;
-        const hit = yield* attach.query.run();
+        // A plain globe answers from its search tree at once. Waiting between
+        // steps would cost every name another turn in the frame budget.
+        const hit = plainGlobe ? runToEnd(attach.query.run()) : yield* attach.query.run();
         if (hit) {
           attachedKm = attach.offsetKm(hit);
           anchor = { offsetKm: attachedKm.clone(), source: 'rendered-surface' };
