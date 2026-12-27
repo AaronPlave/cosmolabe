@@ -160,10 +160,12 @@ No kind of scene has to be reloaded every time. Reused pictures were compared wi
 
 | Scene | One-shot | First | Later | Peak browser memory |
 |---|---|---|---|---|
-| Earth and Moon | 3.7 s | 3.3 s | 1.1 s | 0.5 GB |
-| Streamed Cassini, 10 minutes apart | 14.0 s | 13.8 s | 3.0 s | 1.5 GB |
-| Streamed Cassini, years apart | 16.5 s | 12.9 s | 8.7 s | 1.7 GB |
-| Moon terrain with imagery | 41.6 s | 39.0 s | 18.2 s | 0.9 GB |
+| Earth and Moon | 3.5 s | 3.1 s | 1.2 s | 0.5 GB |
+| Streamed Cassini, 10 minutes apart | 13.8 s | 13.3 s | 3.1 s | 1.4 GB |
+| Streamed Cassini, years apart | 17.1 s | 13.6 s | 8.6 s | 1.6 GB |
+| Moon terrain with imagery | 41.7 s | 42.9 s | 18.3 s | 0.9 GB |
+
+Reuse saves the loading, not the drawing. On GitHub's shared runners, where drawing on the CPU is several times slower, small pictures from a reused scene often took as long as one-shot ones.
 
 ## When a picture is written
 
