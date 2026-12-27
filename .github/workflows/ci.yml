@@ -358,7 +358,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.browser == 'true' || needs.changes.outputs.capture == 'true'
     runs-on: ubuntu-24.04
-    # About 14 minutes; a slow runner has taken half as long again.
+    # About 16 minutes, and 22 on a slow runner.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
