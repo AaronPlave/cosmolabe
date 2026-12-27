@@ -27,7 +27,7 @@ Fly and Jump landed on the source point for every body tried:
 
 | Scene | Places |
 |---|---|
-| `solar-system-places` | Debussy (Mercury), Cleopatra (Venus), Gale (Mars), Elliot (Pluto), Dorothy (Charon), Ruach Planitia (Triton), Occator (Ceres), Pwyll, Tros, Kraken Mare, Dunyazad, Obatala, Almeric |
+| Solar System (`base/solarsys`; until 2026-12-27 a separate scene) | Debussy (Mercury), Cleopatra (Venus), Gale (Mars), Elliot (Pluto), Dorothy (Charon), Ruach Planitia (Triton), Occator (Ceres), Pwyll, Tros, Kraken Mare, Dunyazad, Obatala, Almeric |
 | `voyagers` | Leviathan Patera (Triton), Arden Corona (Miranda), Yangoor (Ariel), Wunda (Umbriel), Ursula (Titania), Hamlet (Oberon) |
 | `iss` | Sydney, Cairo (labels on the drawn surface) |
 
@@ -52,6 +52,24 @@ Each label's drawn position was rebuilt from the body's own rotation, separately
 ![Uncertainty shown for an Enceladus name](enceladus-uncertainty.jpg)
 ![Occator, Ceres](ceres-occator.jpg)
 ![Elliot, Pluto](pluto-elliot.jpg)
+
+## Solar System demo, 2026-12-27
+
+Names of 23 bodies, on by default. Production build from a local gzip server, 50 Mbit/s and 40 ms latency, software WebGL, four loads each, before and now alternating (two loads for the last column, run earlier on the same machine). Four asteroid kernel files were missing from the test machine in every run.
+
+| | Before | Now | If names were in `require` |
+|---|---:|---:|---:|
+| Scene ready, s | 33.0–33.4 | 32.1–32.9 | 35.9, 36.7 (31.6–32.1 without names in that session) |
+| Names searchable, s after ready | – | 8.0–8.4 | 0 |
+| Transfer, MB | 150.2 | 150.8 | 150.8 |
+| JavaScript heap after garbage collection, MB | 19.2 | 30.8 | 31.2–31.5 |
+
+- **Names arrive in one step.** With drawing paused they are in 1.3 s after the scene is ready; the rest of the wait is software rendering. A search typed before then finds the names when they arrive, but meanwhile says no place data is loaded.
+- **Frame cost.** Every body with names on was scanned each frame, 14 ms in the whole-system view. A body too far away for any of its names is now skipped: 0.1 ms there, and 1–7 ms near a body. The names drawn are the same.
+- **Views.** No names in the whole-system and inner-system views, 0–2 on a whole body and 0–5 in regional views, for 11 bodies.
+- **Search, Jump, Fly** reach Debussy, Cleopatra, Gale, Pwyll, Tros, Kraken Mare, Dunyazad, Ruach Planitia, Elliot and Occator. Each name showed after both, and with the view turned 35°, 50° and 60° either way.
+- **Switches.** Hiding Mars, or its source's labels, keeps Gale searchable; excluding the source does not.
+- **Missing files.** Without `mercury.json` and `europa-001.geojson`, the other 21 bodies' names load and both failures are reported. Opening another scene while names load stops the remaining reads, and no name reaches the new scene.
 
 Enceladus craters, drawn map minus Gazetteer point:
 

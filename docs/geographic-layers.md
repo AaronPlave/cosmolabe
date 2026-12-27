@@ -49,6 +49,12 @@ fetches it when opened or shown. The off state uses no vector buffers.
 `display.fillOpacity` specifies the default polygon fill alpha before the
 layer opacity is applied.
 
+A scene opened by URL can list catalogs under `deferredRequire` instead of
+`require`. The viewer reads them once the scene's first models and textures are
+in, a few at a time, and adds their `geographicLayers` in one step. It reads
+nothing else from them, and ignores the list in a catalog reached through
+`require`. Each file fails alone, with a 15-second limit per catalog.
+
 For local data, use **Open local catalog…** or drag/drop and select the catalog
 JSON **together with** the referenced `.geojson` (or GeoJSON `.json`) files and
 any required catalogs/assets. A catalog with only `geographicLayers` is valid.

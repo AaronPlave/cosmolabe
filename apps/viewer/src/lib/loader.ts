@@ -12,6 +12,7 @@ import {
   loadCatalogFromUrl,
   etFromCalendarString,
   type CatalogFetcher,
+  type ResolvedCatalog,
   type ResolvedCatalogGraph,
   type UniverseOptions,
 } from '@cosmolabe/core';
@@ -72,7 +73,7 @@ import { showDeclaredObservationImages } from './observation-projection-control'
 import { absolutizeCatalogAssets, catalogsUseDsk } from './catalog-assets';
 import { textKernelFrameNames } from './geometry-frames';
 import { stopHero, resizeHero } from './hero';
-import { prepareGeographicCatalogs, type PreparedGeographicCatalog } from './geographic-loading';
+import { prepareDeferredCatalogs, prepareGeographicCatalogs, type PreparedGeographicCatalog } from './geographic-loading';
 import { categorizeFiles, resolveCatalogOrder, rememberLocalFilePath } from './local-files';
 import { workspace } from './workspace.svelte';
 import type { MissionPluginRegistration } from '@cosmolabe/three';
@@ -674,6 +675,8 @@ function attachStreaming(): void {
  * collector honours.
  */
 function teardownScene(): void {
+  deferredCatalogs?.abort();
+  deferredCatalogs = null;
   resetMeasurementsForScene();
   // The debug handle would otherwise keep the old SPICE instance (and its
   // WASM heap) alive past the switch.
@@ -1230,6 +1233,31 @@ export function demoCatalogUrl(name: string): string {
   return new URL(`./${name}.json`, location.href).href;
 }
 
+/** Reads still running for the scene on screen; they end with it. */
+let deferredCatalogs: AbortController | null = null;
+
+/** Add the opened catalog's `deferredRequire` layers once the scene is on
+ * screen. They go in together, so names and search update once. */
+async function loadDeferredCatalogs(entry: ResolvedCatalog, fetcher?: CatalogFetcher): Promise<void> {
+  const urls = (entry.json.deferredRequire ?? []).map(path => new URL(path, entry.url).href);
+  const scene = universe, r = renderer;
+  if (!urls.length || !scene || !r) return;
+  const { signal } = deferredCatalogs = new AbortController();
+  try {
+    await r.waitForInitialAssets();
+    signal.throwIfAborted();
+    const prepared = await prepareDeferredCatalogs(urls, signal, fetcher);
+    signal.throwIfAborted();
+    for (const { source, loads } of prepared) {
+      scene.geographicLayers.replaceCatalog(source, loads);
+      for (const load of loads) for (const d of load.diagnostics.slice(0, 5)) console.warn(`[Cosmolabe] geographic layer "${load.id}": ${d.message}`);
+    }
+    scene.events.emit('geographic:changed', {});
+  } catch (error) {
+    if (!signal.aborted) console.error('[Cosmolabe] deferred catalogs failed', error);
+  }
+}
+
 /** Load a catalog by URL. The catalog drives kernel furnishing via `require` + `spiceKernels`. */
 export async function loadCatalogUrl(canvas: HTMLCanvasElement, entryUrl: string, name: string, fetcher?: CatalogFetcher) {
   const geographicController = beginGeographicImport();
@@ -1284,6 +1312,7 @@ export async function loadCatalogUrl(canvas: HTMLCanvasElement, entryUrl: string
     for (const { url, json } of graph.catalogs) absolutizeCatalogAssets(json, url);
     initScene(canvas, graph.catalogs.map(c => c.json as Record<string, unknown>), dataFiles, undefined, undefined, geographicCatalogs);
     attachStreaming();
+    if (entry) void loadDeferredCatalogs(entry, fetcher);
   } catch (err) {
     // Its record stays as the report of where it died; the next scene starts its own.
     markStartupStage(`load failed: ${(err instanceof Error ? err.message : String(err)).slice(0, 160)}`, {}, recordId);

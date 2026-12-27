@@ -446,7 +446,6 @@ export class DskVisualTiles {
     return distance;
   }
 
-  /** A tile's tree, or none while a worker builds it (the caller then uses other tiles or the physical shape). */
   /** Search tree of a drawn tile, or undefined while a worker builds it. It is
    * shared with navigation, and by the standby copies of a tile. */
   surfaceTree(geometry: THREE.BufferGeometry): MeshBVH | undefined {
@@ -454,6 +453,7 @@ export class DskVisualTiles {
     return nav ? this.navigationTree(source, nav) : undefined;
   }
 
+  /** A tile's tree, or none while a worker builds it (the caller then uses other tiles or the physical shape). */
   private navigationTree(mesh: THREE.Mesh, nav: { tree?: MeshBVH | Promise<MeshBVH> }): MeshBVH | undefined {
     if (!nav.tree) {
       nav.tree = buildIndirectBvh(mesh.geometry);

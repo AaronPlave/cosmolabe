@@ -94,6 +94,12 @@ export interface CatalogJson {
   displayNote?: string;
   version?: string;
   require?: string[];
+  /**
+   * Viewer: catalogs whose `geographicLayers` load once the opened scene is on
+   * screen, so they never delay it. Nothing else in those catalogs is read, and
+   * the list is ignored in a catalog reached through `require`.
+   */
+  deferredRequire?: string[];
   items?: CatalogItem[];
   /**
    * SPICE kernels needed by this catalog. Resolved relative to the catalog's URL.

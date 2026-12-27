@@ -145,21 +145,31 @@ describe('USGS place names (#290)', () => {
     const added = new Set(sources.slice(2).map(s => `places/${s.catalog}`));
     const users = {};
     for (const file of [...readdirSync(root), ...readdirSync(join(root, 'base')).map(f => `base/${f}`)].filter(f => f.endsWith('.json'))) {
-      const required = read(file).require;
-      if (!Array.isArray(required)) continue;
+      const { require: now = [], deferredRequire: later = [] } = read(file);
+      const required = [now, later].flat();
       const found = required.filter(path => typeof path === 'string').map(path => path.replace(/^(\.\.?\/)+/, '')).filter(path => added.has(path));
       if (found.length) users[file] = found;
     }
-    expect(Object.keys(users).sort()).toEqual(['cassini-mission.json', 'cassini-soi.json', 'europa-clipper.json', 'solar-system-places.json', 'voyagers.json']);
+    expect(Object.keys(users).sort()).toEqual(['base/solarsys.json', 'cassini-mission.json', 'cassini-soi.json', 'europa-clipper.json', 'voyagers.json']);
     expect(users['voyagers.json']).toEqual(['triton', 'miranda', 'ariel', 'umbriel', 'titania', 'oberon'].map(b => `places/${b}.json`));
-    expect(users['solar-system-places.json'].sort()).toEqual([...added].sort());
   });
 
-  it('keeps the all-bodies scene inside the loader\'s 8 MiB limit, each source once', () => {
-    const { require: required } = read('solar-system-places.json');
-    expect(new Set(required).size).toBe(required.length);
-    const bytes = required.filter(p => p.startsWith('places/')).reduce((n, p) => n + sources.find(s => `places/${s.catalog}` === p).geojsonBytes, 0);
-    expect(bytes).toBeLessThan(8 * 1024 * 1024);
+  // Mars and Moon data came first in sources.json; the Moon's names stay with the lunar scenes.
+  it('gives the Solar System every official body but the Moon, after startup, shown by default', () => {
+    const scene = read('base/solarsys.json');
+    const expected = sources.filter(s => s.body !== 'Moon');
+    expect(scene.deferredRequire.toSorted()).toEqual(expected.map(s => `../places/${s.catalog}`).sort());
+    expect(scene.defaultGeographicNames.toSorted()).toEqual(expected.map(s => s.body).sort());
+    expect(expected.reduce((n, s) => n + s.features, 0)).toBe(6569);
+    // Startup reads `require` only, through every library this scene is built from.
+    const seen = new Set();
+    (function visit(file) {
+      if (seen.has(file)) return;
+      seen.add(file);
+      for (const path of read(file).require ?? []) visit(join(file, '..', path));
+    })('base/solarsys.json');
+    expect([...seen].filter(file => file.startsWith('places/'))).toEqual([]);
+    expect([...seen].filter(file => file !== 'base/solarsys.json' && read(file).deferredRequire)).toEqual([]);
   });
 
   it('gives Earth from Orbit Natural Earth cities, marked as unofficial and hidden by default', () => {

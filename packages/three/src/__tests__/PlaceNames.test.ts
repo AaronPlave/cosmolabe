@@ -41,6 +41,29 @@ describe('optional geographic name annotations', () => {
     place.layer.frame = 'MOON_ME_DE421';
     expect(placeAnchor(place, f.body)?.offsetKm.length()).toBeCloseTo(1);
   });
+  it('skips a body too far away for any name, without changing which names show', () => {
+    const sweep = (skip: boolean) => {
+      const f = fixture();
+      f.camera.far = 1e5; f.camera.updateProjectionMatrix();
+      if (!skip) (f.names as unknown as { tooFar: () => boolean }).tooFar = () => false;
+      f.names.setBodyVisible('Moon', true);
+      // Out until every name is gone, then back in; off-axis views included.
+      const out = Array.from({ length: 40 }, (_, i) => 3 * 1.12 ** i);
+      return [...out, ...[...out].reverse()].map((z, i) => {
+        f.camera.position.set(0, 0, z); f.camera.lookAt(i % 3 ? z * .4 : 0, 0, 0); f.camera.updateMatrixWorld(true);
+        for (let n = 0; n < 3; n++) f.update();
+        const { drawn } = f.names as unknown as { drawn: Array<{ place: Place }> };
+        return { drawn: drawn.map(d => d.place.name), scanned: f.names.metrics.scanned };
+      });
+    };
+    const skipped = sweep(true), full = sweep(false);
+    expect(skipped.map(x => x.drawn)).toEqual(full.map(x => x.drawn));
+    expect(skipped[0].drawn).toEqual(['Front <script>']);
+    expect(skipped.at(-1)!.drawn).toEqual(['Front <script>']);
+    expect(new Set(full.map(x => x.drawn.length))).toEqual(new Set([0, 1]));
+    expect(full[39].scanned).toBeGreaterThan(0);
+    expect(skipped[39]).toEqual({ drawn: [], scanned: 0 });
+  });
   it('places, picks and hides names on a shape model in its body-fixed axes', () => {
     const f = fixture();
     // An arbitrary attitude. A shape model's own mesh quaternion is in native

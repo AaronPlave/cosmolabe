@@ -1,6 +1,6 @@
 import {
   GEOGRAPHIC_LIMITS, fetchGeographicText, loadGeographicLayers,
-  type GeographicLayer, type GeographicLayerLoad, type ResolvedCatalog, type parseGeographicGeoJson,
+  type GeographicLayer, type GeographicLayerLoad, type CatalogFetcher, type CatalogJson, type ResolvedCatalog, type parseGeographicGeoJson,
 } from '@cosmolabe/core';
 import { resolveLocalFile } from './local-paths';
 
@@ -77,4 +77,33 @@ export async function prepareGeographicCatalogs(
     }
     return prepared;
   } finally { clearTimeout(timer); performance.measure('geographic:scene-import', { start: started }); }
+}
+
+/** Files read at once after startup: enough to hide round trips, few enough to leave the scene responsive. */
+const DEFERRED_WORKERS = 4;
+
+/**
+ * Read the catalogs of a scene's `deferredRequire`, in the order listed. Each
+ * has its own deadline and fails alone, as an error record under its URL.
+ */
+export async function prepareDeferredCatalogs(
+  urls: readonly string[], signal: AbortSignal, fetcher?: CatalogFetcher, parser = parseGeographicInWorker,
+): Promise<PreparedGeographicCatalog[]> {
+  const prepared: PreparedGeographicCatalog[] = [];
+  let next = 0;
+  const read = async (url: string): Promise<PreparedGeographicCatalog> => {
+    try {
+      const json = fetcher ? await fetcher(url) : JSON.parse(await fetchGeographicText(
+        url, GEOGRAPHIC_LIMITS.maxBytes, AbortSignal.any([signal, AbortSignal.timeout(GEOGRAPHIC_SCENE_WAIT_MS)]))) as CatalogJson;
+      return (await prepareGeographicCatalogs([{ url, json }], signal, undefined, parser))[0]!;
+    } catch (error) {
+      signal.throwIfAborted();
+      return { source: url, loads: [{ id: url, source: { kind: 'catalog', identity: url, catalog: url }, status: 'error',
+        diagnostics: [{ severity: 'error', code: 'layer-load', message: error instanceof Error ? error.message : String(error) }] }] };
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(DEFERRED_WORKERS, urls.length) }, async () => {
+    while (next < urls.length) { const i = next++; prepared[i] = await read(urls[i]!); }
+  }));
+  return prepared;
 }

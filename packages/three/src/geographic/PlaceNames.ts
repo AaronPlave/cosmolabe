@@ -62,6 +62,9 @@ export class PlaceNames {
   private readonly pending = new Map<string, { body: BodyMesh; takenAt: number; steps: Generator<void, Visibility | null> }>();
   /** Last view of each body (camera in its body-fixed frame) and when it last jumped. */
   private readonly views = new Map<BodyMesh, { eye: Vector3; jumpedAt: number }>();
+  /** Per body: the most any name's size can exceed its own threshold (km per
+   * required pixel), and the least threshold of names without a size. */
+  private readonly reach = new Map<string, { sized: number; unsized: number }>();
   private readonly unsubscribe: () => void;
 
   constructor(universe: Universe, private readonly container: HTMLElement) {
@@ -70,8 +73,12 @@ export class PlaceNames {
       const start = performance.now();
       this.index = new PlaceIndex(universe.geographicLayers.layers);
       for (const pending of this.pending.values()) pending.steps.return(null); this.pending.clear();
-      this.advancedAt.clear(); this.waitingSince.clear(); this.widths.clear(); this.visibility.clear(); this.anchors.clear(); this.layout.clear();
+      this.advancedAt.clear(); this.waitingSince.clear(); this.widths.clear(); this.visibility.clear(); this.anchors.clear(); this.layout.clear(); this.reach.clear();
       for (const place of this.index.places) {
+        const reach = this.reach.get(place.layer.body) ?? { sized: 0, unsized: Infinity };
+        if (place.diameterKm === undefined) reach.unsized = Math.min(reach.unsized, place.label.minPixels);
+        else reach.sized = Math.max(reach.sized, place.diameterKm / place.label.minPixels);
+        this.reach.set(place.layer.body, reach);
         if (place.feature.geometry.type !== 'Point') continue;
         const pos = place.feature.geometry.coordinates, p = geodeticToBodyFixed(pos, place.layer.datum);
         const lat = pos.latDeg * Math.PI / 180, lon = pos.lonDeg * Math.PI / 180;
@@ -95,6 +102,20 @@ export class PlaceNames {
   selectedRect: ScreenRect | null = null;
   getScreenRects(): ScreenRect[] { return this.drawn.map(d => d.box); }
 
+  /** Whether no name of a body can be large enough to show from here, so its
+   * names need no scan. A body with names still on screen or fading never is. */
+  private tooFar(name: string, body: BodyMesh, distanceKm: number, focalPixels: number, camera: PerspectiveCamera): boolean {
+    const reach = this.reach.get(name);
+    if (!reach) return true;
+    // Least depth of any on-screen point of the body, with room for relief and triaxial shapes.
+    const tan = Math.tan(camera.fov * Math.PI / 360);
+    const depthKm = (distanceKm - body.displayRadius * 1.5) / Math.hypot(1, tan, tan * camera.aspect);
+    if (depthKm <= 0) return false;
+    const largest = Math.max(reach.sized, body.displayRadius * .005 / reach.unsized);
+    if (largest * focalPixels / depthKm >= .75) return false;
+    for (const id of this.layout.states.keys()) if (this.index.byRef.get(id)?.layer.body === name) return false;
+    return true;
+  }
   update(camera: PerspectiveCamera, meshes: ReadonlyMap<string, BodyMesh>, scale: number, width: number, height: number,
     obstacles: readonly ScreenRect[], occluded: (world: Vector3) => boolean,
     renderedAnchor?: (place: Place, body: BodyMesh, anchor: PlaceAnchor) => PlaceAnchor | null,
@@ -124,6 +145,7 @@ export class PlaceNames {
         }
         view.eye.copy(eye);
       }
+      if (selected?.layer.body !== name && this.tooFar(name, body, eye.length() / scale, focalPixels, camera)) continue;
       const lat = Math.atan2(eye.y, Math.hypot(eye.x, eye.z)) * 180 / Math.PI;
       const lon = Math.atan2(-eye.z, eye.x) * 180 / Math.PI;
       // A camera can be below the reference ellipsoid in a terrain basin.

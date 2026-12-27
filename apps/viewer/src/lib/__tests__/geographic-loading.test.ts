@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { parseGeographicGeoJson, type CatalogJson, type GeographicLayer } from '@cosmolabe/core';
-import { prepareGeographicCatalogs, parseGeographicInWorker, GEOGRAPHIC_SCENE_WAIT_MS } from '../geographic-loading';
+import { prepareDeferredCatalogs, prepareGeographicCatalogs, parseGeographicInWorker, GEOGRAPHIC_SCENE_WAIT_MS } from '../geographic-loading';
 
 const json: CatalogJson = { name: 'Local Moon', geographicCoordinates: {
   latitude: 'planetographic', longitudeDirection: 'east', longitudeDomain: '-180..180',
@@ -95,5 +95,44 @@ describe('viewer geographic loading', () => {
     await vi.advanceTimersByTimeAsync(GEOGRAPHIC_SCENE_WAIT_MS);
     expect((await loading)[0].loads[0].status).toBe('error');
     expect(worker.terminate).toHaveBeenCalledOnce();
+  });
+
+  it('reads deferred catalogs a few at a time, keeps their order, and lets each fail alone', async () => {
+    const names = Array.from({ length: 9 }, (_, i) => `https://data.test/places/${i}.json`);
+    let active = 0, most = 0;
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      most = Math.max(most, ++active);
+      await new Promise(resolve => setTimeout(resolve, url.includes('/0.json') ? 20 : 1));
+      active--;
+      if (url.endsWith('/3.json')) return new Response('', { status: 404 });
+      return new Response(url.endsWith('.geojson') ? text : JSON.stringify({ ...json, require: ['never.json'],
+        geographicLayers: [{ ...json.geographicLayers![0], id: url, source: 'sites.geojson' }] }));
+    });
+    const result = await prepareDeferredCatalogs(names, new AbortController().signal, undefined, parser);
+    expect(result.map(x => x.source)).toEqual(names);
+    expect(result.map(x => x.loads[0].status)).toEqual(names.map((_, i) => i === 3 ? 'error' : 'ready'));
+    expect(result[3].loads[0]).toMatchObject({ id: names[3], diagnostics: [{ message: expect.stringContaining('404') }] });
+    expect(most).toBe(4);
+    expect(fetcher.mock.calls.some(([url]) => String(url).includes('never'))).toBe(false);
+  });
+  it('gives up a stalled deferred catalog at its deadline and stops altogether when the scene goes', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => {
+      const c = new AbortController(); setTimeout(() => c.abort(new Error('timed out')), ms); return c.signal;
+    });
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, options) => String(url).includes('slow')
+      ? new Promise((_resolve, reject) => options!.signal!.addEventListener('abort', () => reject(options!.signal!.reason), { once: true }))
+      : Promise.resolve(new Response(String(url).endsWith('.geojson') ? text : JSON.stringify(json))));
+    const urls = ['https://data.test/slow.json', 'https://data.test/good.json'];
+    const loading = prepareDeferredCatalogs(urls, new AbortController().signal, undefined, parser);
+    await vi.advanceTimersByTimeAsync(GEOGRAPHIC_SCENE_WAIT_MS);
+    expect((await loading).map(x => x.loads[0].status)).toEqual(['error', 'ready']);
+
+    const scene = new AbortController();
+    const abandoned = expect(prepareDeferredCatalogs(urls, scene.signal, undefined, parser)).rejects.toThrow('scene closed');
+    await vi.advanceTimersByTimeAsync(0);
+    scene.abort(new Error('scene closed'));
+    await abandoned;
   });
 });
