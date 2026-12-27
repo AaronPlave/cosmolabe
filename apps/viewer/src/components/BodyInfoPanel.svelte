@@ -126,11 +126,15 @@
     return u.getAllBodies()
       .filter(b => b.attached && b.parentName === name)
       .map(b => ({ name: b.name, mesh: r.getBodyMesh(b.name) }))
-      .filter(p => p.mesh?.present && p.mesh.userVisible !== false && !p.mesh.attitudeAvailable)
+      // An attached part's `present` is false whenever it is hidden for want
+      // of attitude (the renderer's attachment pass), so test the attitude
+      // and the user's own visibility, not `present`.
+      .filter(p => !!p.mesh && p.mesh.userVisible !== false && !p.mesh.attitudeAvailable && p.mesh.attitudeUnavailableReason != null)
       .map(p => ({ name: p.name, why: partWhy(p.mesh!.attitudeUnavailableReason) }));
   });
   const partWhy = (r: string | null | undefined) => r === 'pending' ? 'pointing is loading'
     : r === 'not-loaded' ? 'pointing for this time is not loaded'
+    : r === 'failed' ? 'pointing failed to load'
     : r === 'coverage' ? 'no pointing data at this time'
     : 'pointing unavailable';
 

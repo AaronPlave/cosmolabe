@@ -44,6 +44,8 @@ export interface Band {
   message?: string;
   /** Several spans narrower than a pixel, merged: zoom in for detail. */
   merged?: boolean;
+  /** Internal to `toPixels`: the band holding the playhead, kept as itself. */
+  pinned?: boolean;
   /** The body positions are relative to here (a composite arc's centre). */
   center?: string;
   /** For `dependency`: the centre's own state there. */
@@ -249,14 +251,20 @@ const PRIORITY: Record<CoverageState, number> = { problem: 7, loading: 6, gap: 5
  * never looks more continuous (or more broken) than it is, and the DOM stays
  * bounded by the width.
  */
-export function toPixels(bands: readonly Band[], start: number, end: number, widthPx: number): Band[] {
+export function toPixels(bands: readonly Band[], start: number, end: number, widthPx: number, pin?: number): Band[] {
   if (!(end > start) || !(widthPx > 0)) return [...bands];
   const px = (end - start) / widthPx;
+  // The band holding the playhead (its index in `bands`) is never merged or
+  // folded away, however narrow (#344 Dec 27): the row at the playhead must
+  // say what its readout says, as a hairline if need be.
+  const pinned = pin != null ? bands[pin] : undefined;
   const out: Band[] = [];
   for (const b of bands) {
     const last = out[out.length - 1];
     const narrow = b.end - b.start < px;
-    if (last && narrow && (last.merged || last.end - last.start < px) && b.start - last.end <= px) {
+    const holdsPin = b === pinned || (!!last && last.pinned);
+    if (b === pinned) { out.push({ ...b, pinned: true }); continue; }
+    if (last && narrow && !holdsPin && (last.merged || last.end - last.start < px) && b.start - last.end <= px) {
       const keep = PRIORITY[b.state] > PRIORITY[last.state] ? b : last;
       out[out.length - 1] = { ...keep, start: last.start, end: b.end, merged: true };
     } else if (last && !narrow && !last.merged && last.state === b.state && last.end === b.start && !!last.notMeasured === !!b.notMeasured
@@ -274,20 +282,32 @@ export function toPixels(bands: readonly Band[], start: number, end: number, wid
   const folded: Band[] = [];
   for (let i = 0; i < out.length; i++) {
     const b = out[i]!;
-    const narrow = b.end - b.start < px && !b.merged;
+    const narrow = b.end - b.start < px && !b.merged && !b.pinned;
     const prev = folded[folded.length - 1];
     const next = out[i + 1];
-    if (narrow && prev && PRIORITY[prev.state] >= PRIORITY[b.state] && prev.end >= b.start - px) {
+    if (narrow && prev && !prev.pinned && PRIORITY[prev.state] >= PRIORITY[b.state] && prev.end >= b.start - px) {
       folded[folded.length - 1] = { ...prev, end: b.end, merged: true };
       continue;
     }
-    if (narrow && next && PRIORITY[next.state] >= PRIORITY[b.state] && next.start <= b.end + px) {
+    if (narrow && next && !next.pinned && PRIORITY[next.state] >= PRIORITY[b.state] && next.start <= b.end + px) {
       out[i + 1] = { ...next, start: b.start, merged: true };
       continue;
     }
     folded.push(b);
   }
-  return folded;
+  return folded.map(({ pinned: _p, ...b }) => b);
+}
+
+/** Index of the band holding `et` in a sorted, non-overlapping list, or undefined. */
+export function bandIndexAt(bands: readonly Band[], et: number): number | undefined {
+  let lo = 0, hi = bands.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1, b = bands[mid]!;
+    if (et < b.start) hi = mid - 1;
+    else if (et > b.end) lo = mid + 1;
+    else return mid;
+  }
+  return undefined;
 }
 
 /**

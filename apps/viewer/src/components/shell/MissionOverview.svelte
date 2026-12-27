@@ -404,7 +404,7 @@
     {/if}
     {#if playhead >= 0 && playhead <= 1}
       <div class="mo-playhead" style="left:{playhead * 100}%; height:{layout.axis.top}px"></div>
-      {#if onSeek}<div class="mo-grip" style="left:{playhead * 100}%" title="Drag to move the time"><span class="mo-knob"></span></div>{/if}
+      {#if onSeek}<div class="mo-grip" style="left:{playhead * 100}%" aria-hidden="true"><span class="mo-knob"></span></div>{/if}
     {/if}
     <!-- The visible window, at its true width; the target and handles are
          separate and never narrower than a finger. -->

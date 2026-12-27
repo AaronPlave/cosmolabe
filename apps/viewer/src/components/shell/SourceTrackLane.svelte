@@ -21,7 +21,7 @@
   import { getUniverse } from '../../lib/loader';
   import { timeline, ghostEt, toggleTrackFocus, TL_HEAD_PX } from '../../lib/timeline.svelte';
   import {
-    channelBands, toPixels, exactAt, exactText, bandDetail, primaryText, detailLines, coverageCache, exactCache, FOLLOW_TRACKED,
+    channelBands, toPixels, bandIndexAt, exactAt, exactText, bandDetail, primaryText, detailLines, coverageCache, exactCache, FOLLOW_TRACKED,
     type Band, type CoverageContext,
   } from '../../lib/source-coverage';
   import { coverageRevision } from '../../lib/scene-buffer.svelte';
@@ -73,11 +73,25 @@
   });
   const attitudeCtx = $derived<CoverageContext>({ streaming: ctx.streaming, existence: ctx.existence });
   // The window's bands, for drawing only: cached spans intersected, merged to pixels.
-  const bands = $derived.by(() => {
+  const raw = $derived.by(() => {
     if (!inventory) return null;
+    const start = vs.scrubMin, end = vs.scrubMax;
+    return {
+      position: channelBands(inventory.position, start, end, ctx),
+      attitude: inventory.attitude ? channelBands(inventory.attitude, start, end, attitudeCtx) : null,
+    };
+  });
+  // Which band holds the playhead: an index, so playback re-merges only when
+  // the playhead crosses into another band, never per frame.
+  const pinPosition = $derived(raw ? bandIndexAt(raw.position, vs.et) : undefined);
+  const pinAttitude = $derived(raw?.attitude ? bandIndexAt(raw.attitude, vs.et) : undefined);
+  const bands = $derived.by(() => {
+    if (!raw) return null;
     const start = vs.scrubMin, end = vs.scrubMax, w = plotWidth || 1000;
-    const position = toPixels(channelBands(inventory.position, start, end, ctx), start, end, w);
-    const attitude = inventory.attitude ? toPixels(channelBands(inventory.attitude, start, end, attitudeCtx), start, end, w) : null;
+    // The band under the playhead is never merged away: the row there says
+    // what its readout says (#344 Dec 27).
+    const position = toPixels(raw.position, start, end, w, pinPosition);
+    const attitude = raw.attitude ? toPixels(raw.attitude, start, end, w, pinAttitude) : null;
     return { position, attitude };
   });
 

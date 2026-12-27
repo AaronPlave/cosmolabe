@@ -6,13 +6,17 @@
  * - An overview event inside the visible window seeks to the record's exact
  *   time on click, the same as one outside it, with the whole mission shown.
  *
- * CL_VIEWER_URL selects an already-running checkout. No screenshots.
+ * CL_VIEWER_URL selects an already-running checkout; CL_CATALOG and
+ * CL_ENTITY (the body whose coverage row is used) another catalog, such as
+ * test-catalogs/cassini-mission with Cassini. No screenshots.
  */
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 
 const base = process.env.CL_VIEWER_URL ?? 'http://127.0.0.1:5199/';
 const catalog = process.env.CL_CATALOG ?? 'test-catalogs/lro-mission';
+const entity = process.env.CL_ENTITY ?? 'LRO';
+const row = `[data-tl-row="source:${entity}"]`;
 const browser = await chromium.launch({ headless: true, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const report = { passed: false, checks: [], errors: [] };
 try {
@@ -21,39 +25,39 @@ try {
     page.on('pageerror', e => report.errors.push(`${viewport.name}: ${e.message}`));
     await page.goto(new URL(`?catalog=${catalog}&test=1`, base).href, { waitUntil: 'domcontentloaded', timeout: 180000 });
     await page.waitForFunction(() => window.cosmo?.getScene()?.ready, null, { timeout: 180000 });
-    await page.evaluate(async () => {
+    await page.evaluate(async entity => {
       const loaded = path => performance.getEntriesByType('resource').map(e => e.name).find(url => new URL(url).pathname.endsWith(path));
       window.cosmo.setPlaying(false);
       const shell = await import(loaded('/src/lib/shell.svelte.ts'));
       const layout = await import(loaded('/src/lib/timeline-layout.svelte.ts'));
       shell.setTimelineDepth('expanded');
-      layout.setTimelineSourceTrack('LRO', true);
-    });
-    await page.waitForSelector('[data-tl-row="source:LRO"] .src-toggle', { timeout: 30000 });
+      layout.setTimelineSourceTrack(entity, true);
+    }, entity);
+    await page.waitForSelector(`${row} .src-toggle`, { timeout: 30000 });
 
     // The chevron is what the browser hit-tests at its own centre.
-    const hit = await page.evaluate(() => {
-      const t = document.querySelector('[data-tl-row="source:LRO"] .src-toggle');
+    const hit = await page.evaluate(row => {
+      const t = document.querySelector(`${row} .src-toggle`);
       const r = t.getBoundingClientRect();
       const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
       return { onToggle: !!at?.closest('.src-toggle'), onName: !!at?.closest('.tl-label-main') };
-    });
+    }, row);
     assert.ok(hit.onToggle && !hit.onName, `${viewport.name}: the chevron wins hit-testing over the row's selection target`);
-    const pressedBefore = await page.getAttribute('[data-tl-row="source:LRO"] .tl-label-main', 'aria-pressed');
-    await page.click('[data-tl-row="source:LRO"] .src-toggle');
-    await page.waitForSelector('[data-tl-row="source:LRO:position"]', { timeout: 5000 });
-    assert.equal(await page.getAttribute('[data-tl-row="source:LRO"] .src-toggle', 'aria-expanded'), 'true');
-    assert.equal(await page.getAttribute('[data-tl-row="source:LRO"] .tl-label-main', 'aria-pressed'), pressedBefore,
+    const pressedBefore = await page.getAttribute(`${row} .tl-label-main`, 'aria-pressed');
+    await page.click(`${row} .src-toggle`);
+    await page.waitForSelector(`[data-tl-row="source:${entity}:position"]`, { timeout: 5000 });
+    assert.equal(await page.getAttribute(`${row} .src-toggle`, 'aria-expanded'), 'true');
+    assert.equal(await page.getAttribute(`${row} .tl-label-main`, 'aria-pressed'), pressedBefore,
       `${viewport.name}: expanding does not select the track`);
-    await page.click('[data-tl-row="source:LRO"] .tl-label-main');
-    assert.notEqual(await page.getAttribute('[data-tl-row="source:LRO"] .tl-label-main', 'aria-pressed'), pressedBefore,
+    await page.click(`${row} .tl-label-main`);
+    assert.notEqual(await page.getAttribute(`${row} .tl-label-main`, 'aria-pressed'), pressedBefore,
       `${viewport.name}: the name selects the track`);
-    assert.equal(await page.getAttribute('[data-tl-row="source:LRO"] .src-toggle', 'aria-expanded'), 'true',
+    assert.equal(await page.getAttribute(`${row} .src-toggle`, 'aria-expanded'), 'true',
       `${viewport.name}: selecting does not collapse`);
     // Keyboard: the chevron toggles with Enter.
-    await page.focus('[data-tl-row="source:LRO"] .src-toggle');
+    await page.focus(`${row} .src-toggle`);
     await page.keyboard.press('Enter');
-    assert.equal(await page.getAttribute('[data-tl-row="source:LRO"] .src-toggle', 'aria-expanded'), 'false');
+    assert.equal(await page.getAttribute(`${row} .src-toggle`, 'aria-expanded'), 'false');
     report.checks.push(`${viewport.name}: coverage disclosure, selection and keyboard are independent`);
 
     if (viewport.name === 'wide') {

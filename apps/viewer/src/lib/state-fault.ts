@@ -44,7 +44,7 @@ const LABEL: Record<StateChannel, string> = { position: 'Position', attitude: 'P
  * The renderer's own view of a body's attitude, for when the universe has no
  * structured answer (a rotation that is not coverage-aware but threw).
  */
-export type RenderedAttitudeFault = 'coverage' | 'pending' | 'not-loaded' | 'unavailable' | 'error' | null | undefined;
+export type RenderedAttitudeFault = 'coverage' | 'pending' | 'not-loaded' | 'failed' | 'unavailable' | 'error' | null | undefined;
 
 /**
  * The notices for one body: at most one per state product, and none while it
@@ -60,7 +60,7 @@ export function stateNotices(
   if (state && !state.position.available) out.push(notice('position', state.position, formatEt));
   if (state?.attitude && !state.attitude.available) out.push(notice('attitude', state.attitude, formatEt));
   else if (renderedAttitude) {
-    const reason = renderedAttitude === 'coverage' ? 'gap' : renderedAttitude;
+    const reason = renderedAttitude === 'coverage' ? 'gap' : renderedAttitude === 'failed' ? 'load-failed' : renderedAttitude;
     out.push({ channel: 'attitude', label: LABEL.attitude, ...status('attitude', reason), reason, details: [] });
   }
   return out;

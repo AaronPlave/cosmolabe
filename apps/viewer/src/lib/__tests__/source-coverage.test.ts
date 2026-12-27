@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { CoverageInventory, Universe } from '@cosmolabe/core';
-import { STATE_LABELS, channelBands, toPixels, bandText, primaryText, exactText, bandDetail, detailLines, exactAt, CoverageCache, ExactCache, bandAt } from '../source-coverage';
+import { STATE_LABELS, channelBands, toPixels, bandIndexAt, bandText, primaryText, exactText, bandDetail, detailLines, exactAt, CoverageCache, ExactCache, bandAt } from '../source-coverage';
 
 const inv = (spans: CoverageInventory['spans'], basis: CoverageInventory['basis'] = 'complete'): CoverageInventory => ({ basis, revision: 'r', spans });
 
@@ -89,6 +89,28 @@ describe('toPixels', () => {
       { start: 10 * day + 4, end: w, state: 'usable' },
     ]), 0, w), 0, w, 900);
     expect(failed.some(b => b.state === 'problem')).toBe(true);
+  });
+
+  it('never merges away the band under the playhead, so the row agrees with its readout', () => {
+    // LRO at Mission range: a loaded 10-day CK in years of not-loaded files,
+    // under 1.5 px, with the playhead inside it.
+    const day = 86400, w = 9000 * day, at = 3004 * day;
+    const bands = channelBands(inv([
+      { start: 0, end: 2990 * day, state: 'not-loaded' },
+      { start: 2990 * day, end: 3000 * day, state: 'not-loaded' },
+      { start: 3000 * day, end: 3008 * day, state: 'usable' },
+      { start: 3008 * day, end: 3009 * day, state: 'not-loaded' },
+      { start: 3009 * day, end: w, state: 'not-loaded' },
+    ]), 0, w);
+    const pin = bandIndexAt(bands, at);
+    expect(bands[pin!]!.state).toBe('usable');
+    const px = toPixels(bands, 0, w, 900, pin);
+    const here = px.find(b => b.start <= at && at <= b.end);
+    expect(here?.state).toBe('usable');
+    expect(here?.merged).toBeFalsy();
+    // Without the playhead there, it folds away as before.
+    expect(toPixels(bands, 0, w, 900).find(b => b.start <= at && at <= b.end)?.state).not.toBe('usable');
+    expect(bandIndexAt(bands, -1)).toBeUndefined();
   });
 });
 
