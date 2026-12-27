@@ -11,7 +11,7 @@ const run = promisify(execFile);
 export const openBrowser = () => chromium.launch({ ...viewerBrowserOptions(), handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
 
 /** Bytes of one process. On Linux its share of what processes have in common, so that a sum counts nothing twice. */
-async function processBytes(pids) {
+export async function processBytes(pids) {
   if (process.platform === 'linux') {
     const kb = await Promise.all(pids.map(async pid => {
       for (const [file, field] of [['smaps_rollup', 'Pss'], ['status', 'VmRSS']]) {

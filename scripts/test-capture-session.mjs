@@ -13,12 +13,14 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { etFromCalendarString } from '@cosmolabe/core';
+import { etFromCalendarString, lookAtCameraToTarget } from '@cosmolabe/core';
+import sharp from 'sharp';
 import { callService } from './lib/capture/client.mjs';
+import { CaptureError } from './lib/capture/failure.mjs';
 import { validateRequest } from './lib/capture/request.mjs';
 import { capture } from './lib/capture/run.mjs';
 import { CaptureSession } from './lib/capture/session.mjs';
-import { difference, executable, gone, pixels, processesOf, run } from './lib/capture/testing.mjs';
+import { difference, executable, follow, gone, pixels, processesOf, run } from './lib/capture/testing.mjs';
 
 const OUT = resolve(process.env.CAPTURE_TEST_DIR ?? 'apps/viewer/test-screenshots/capture', 'session');
 rmSync(OUT, { recursive: true, force: true });
@@ -69,14 +71,13 @@ function oneShot(request) {
   }
   return oneShots.get(key);
 }
-/** The JSON without what two captures of one request may differ in: times, the picture's bytes and name, `session`, and data read earlier. */
-function comparable({ index: _index, timingsMs: _times, session: _session, data: _data, sidecar: _sidecar, image: { widthPx, heightPx }, ...rest }) {
+/** The JSON without what two captures of one request may differ in: times, the picture's bytes and name, and `session`. */
+function comparable({ index: _index, timingsMs: _times, session: _session, sidecar: _sidecar, image: { widthPx, heightPx }, ...rest }) {
   return { ...rest, image: { widthPx, heightPx } };
 }
 async function sameAsOneShot(result, request, what, tolerance = REPEAT) {
   const alone = await oneShot(request);
   assert.deepEqual(comparable(result), comparable(alone), what);
-  for (const entry of alone.data) assert.ok(result.data.some(d => JSON.stringify(d) === JSON.stringify(entry)), `${what}: ${JSON.stringify(entry)} is not recorded`);
   const { max, changed: share } = difference(await pixels(readFileSync(result.image.path)), await pixels(readFileSync(alone.image.path)));
   assert.ok(share <= tolerance, `${what} is not its one-shot picture: ${(share * 100).toFixed(4)} % of pixels differ, by up to ${max}`);
   return share;
@@ -119,7 +120,8 @@ class Service {
     this.child = spawn(process.execPath, ['scripts/capture.mjs', 'serve', '--name', this.name, '--out-dir', OUT, ...args], { env: { ...process.env, COSMOLABE_CAPTURE_TEST: this.mark } });
     this.stderr = '';
     this.child.stderr.on('data', d => { this.stderr += d; });
-    this.exited = new Promise(done => this.child.on('close', (code, signal) => { services.delete(this); done(signal ?? code); }));
+    const unfollow = follow(this.mark);
+    this.exited = new Promise(done => this.child.on('close', (code, signal) => { unfollow(); services.delete(this); done(signal ?? code); }));
     this.ready = new Promise((done, fail) => {
       let text = '';
       this.child.stdout.on('data', d => { text += d; if (text.endsWith('\n')) done(JSON.parse(text)); });
@@ -200,6 +202,41 @@ describe('repeated captures', { timeout: 900_000 }, () => {
       const soon = cassini('2004-10-26T15:40:00Z', 'Titan T-A flyby (2004-10-26)');
       const equinox = cassini('2009-09-20T06:00:00Z', 'Saturn equinox (2009-08-11)');
       return sequence(t, 'cassini', [titan, soon, equinox, titan].map((request, i) => ({ request, expect: i ? 'reused' : 'loaded' })));
+    });
+    it('of what each picture was made from: images and tiles of other hosts, cached or not', async t => {
+      const site = async colour => {
+        const image = await sharp({ create: { width: 64, height: 64, channels: 3, background: colour } }).png().toBuffer();
+        const server = createServer((_, res) => res.writeHead(200, { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'image/png', 'Cache-Control': 'max-age=3600' }).end(image));
+        await new Promise(done => server.listen(0, '127.0.0.1', done));
+        return { server, origin: `http://127.0.0.1:${server.address().port}` };
+      };
+      const overlay = await site('#14e614'), tiles = await site('#e61414');
+      try {
+        const catalog = join(dir, 'other-hosts.json');
+        const globe = (name, position, more) => ({ name, class: 'moon', trajectory: { type: 'FixedPoint', position }, rotationModel: { type: 'Fixed', quaternion: [1, 0, 0, 0], inertialFrame: 'ECLIPJ2000' }, geometry: { type: 'Globe', radius: 1000, ...more } });
+        const viewpoint = (name, center, eye, target = [0, 0, 0]) => ({ name, type: 'Viewpoint', center, eye, target, up: [0, 0, 1] });
+        writeFileSync(catalog, JSON.stringify({ name: 'Other hosts', defaultTime: LATER, defaultViewpoint: 'Away', items: [
+          viewpoint('Away', 'Ball', [60000, 0, 0], [120000, 0, 0]), viewpoint('Ball', 'Ball', [2500, 0, 0]), viewpoint('Painted', 'Painted', [1300, 0, 0]),
+          { name: 'Sun', class: 'star', trajectory: { type: 'FixedPoint', position: [149597870, 0, 0] }, geometry: { type: 'Globe', radius: 695000 } },
+          globe('Ball', [0, 0, 0]), globe('Painted', [0, 50000, 0], { imagery: [{ name: 'Red', url: `${tiles.origin}/{z}/{y}/{x}.png`, levels: 4 }] }),
+          { name: 'Camera', center: 'Ball', startTime: '2026-03-01T00:00:00Z', endTime: '2026-04-01T00:00:00Z', trajectoryFrame: { type: 'BodyFixed', body: 'Ball' }, bodyFrame: { type: 'BodyFixed', body: 'Ball' }, label: { visible: false },
+            geometry: { type: 'Observations', coverage: { kind: 'disk', subObsLatLon: [0, 0], distanceKm: 1500 }, groups: [{ startTime: '2026-03-20T11:00:00Z', endTime: '2026-03-20T13:00:00Z', recordId: 'image', image: {
+              url: `${overlay.origin}/image.png`, show: 'observation', provenance: 'simulated',
+              camera: { widthPx: 64, heightPx: 64, focalLengthPx: [240, 240], principalPointPx: [32, 32], calibrationSource: 'synthetic pinhole (test)' },
+              acquisition: { source: 'explicit', positionKm: [2500, 0, 0], cameraToTarget: lookAtCameraToTarget([2500, 0, 0], [0, 0, 0], [0, 0, 1]) } } }] } },
+        ] }));
+        const plain = scene(catalog, LATER, 'Ball', 240, 180), draped = scene(catalog, EPOCH, 'Ball', 240, 180), painted = scene(catalog, LATER, 'Painted', 240, 180);
+        // The third and the last two draw nothing, or only what is cached: no request says what they were made from.
+        const lines = await sequence(t, 'hosts', [plain, draped, plain, painted, draped, painted, plain].map((request, i) => ({ request, expect: i ? 'reused' : 'loaded' })));
+        const from = (...sites) => sites.map(s => ({ dataset: null, source: s.origin, revision: 'unknown' })).sort((a, b) => (a.source < b.source ? -1 : 1));
+        assert.deepEqual(lines.map(l => l.data), [[], from(overlay), [], from(tiles), from(overlay), from(tiles), []]);
+        assert.deepEqual(lines.map(l => l.session.earlierData), [[], [], from(overlay), from(overlay), from(tiles), from(overlay), from(overlay, tiles)]);
+        const { data, info } = await sharp(readFileSync(lines[4].image.path)).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+        const middle = 3 * (90 * info.width + 120);
+        assert.ok(data[middle + 1] > 1.5 * data[middle], 'the projected image is not drawn');
+      } finally {
+        for (const { server } of [overlay, tiles]) { server.closeAllConnections(); await new Promise(done => server.close(done)); }
+      }
     });
     it('after the catalog file has changed on disk', async () => {
       const path = join(dir, 'changing.json');
@@ -347,6 +384,50 @@ describe('repeated captures', { timeout: 900_000 }, () => {
           process.kill(pid, 'SIGKILL');
           await sleep(300);
         }
+      } finally { await session.close(); }
+    });
+    it('leaves no browser context behind when its start is interrupted', async () => {
+      const session = new CaptureSession({ mode: 'service' });
+      const take = (more = {}, signal = new AbortController().signal) => session.take(validateRequest({ ...front, ...more }), { out: join(OUT, 'opening.png'), overwrite: true, fresh: true, signal, log: () => {} });
+      /** The next context is opened after `delay`, or never answers. */
+      const slow = (browser, delay) => {
+        const { newContext } = browser;
+        const asked = new Promise(done => {
+          browser.newContext = async options => {
+            browser.newContext = newContext;
+            done();
+            if (delay === null) await new Promise(() => {});
+            await sleep(delay);
+            return newContext.call(browser, options);
+          };
+        });
+        return asked;
+      };
+      try {
+        await take();
+        const { browser } = session.scene;
+        void slow(browser, 2500);
+        await assert.rejects(take({ timeoutS: 1 }), error => error.code === 'timed-out');
+        assert.equal(browser.contexts().length, 0, 'after a timeout');
+        assert.equal((await take()).session.scene, 'loaded');
+        assert.deepEqual([session.scene.browser === browser, browser.contexts().length], [true, 1]);
+
+        const cancel = new AbortController();
+        const asked = slow(browser, 1500);
+        const cancelled = assert.rejects(take({}, cancel.signal), error => error.code === 'interrupted');
+        await asked;
+        cancel.abort(new CaptureError('interrupted', 'cancelled'));
+        await cancelled;
+        assert.equal(browser.contexts().length, 0, 'after a cancel');
+        await take();
+        assert.equal(browser.contexts().length, 1);
+
+        // One that never answers goes with its browser.
+        void slow(browser, null);
+        await assert.rejects(take({ timeoutS: 1 }), error => error.code === 'timed-out');
+        assert.equal(browser.isConnected(), false);
+        await take();
+        assert.deepEqual([session.scene.browser === browser, session.scene.browser.contexts().length], [false, 1]);
       } finally { await session.close(); }
     });
     it('draws in turn, refuses when 32 wait, and forgets who leaves', async () => {

@@ -148,6 +148,7 @@ It is loaded again, in a new page, when:
 - the entry says `"fresh": true`;
 - a file from another host failed to load, since it would stay missing;
 - something of the last picture could not be put back. The page checks this each time;
+- an earlier picture read from a new source, and the viewer cannot say whether the next one uses it. It can for images projected on a body, and for a globe covered by one imagery layer;
 - it has made 200 pictures, or the browser holds 4 GB, checked between pictures.
 
 One picture is drawn at a time and one scene is kept. A service holds 32 waiting requests and refuses more with exit code 7. `timeoutS` counts from when a picture's turn starts.
@@ -156,16 +157,27 @@ No kind of scene has to be reloaded every time. Reused pictures were compared wi
 
 ### What it saves
 
-`node scripts/benchmark-capture.mjs` on 4 CPU cores without a GPU (SwiftShader), 1600×900. One-shot is the median of three whole commands, later the median of four pictures at other times.
+`node scripts/benchmark-capture.mjs` draws every request twice: with the one-shot command, and with `send` to a service that keeps the scene. Both are timed from the command's start to its exit, and the memory of all of each browser's processes is sampled five times a second. The figures are medians of three later pictures at other times, each against its own one-shot; memory is the highest seen. On 4 CPU cores without a GPU (SwiftShader), 1600×900:
 
-| Scene | One-shot | First | Later | Peak browser memory |
+| Scene | One-shot | Reused | One-shot memory | Reused memory |
 |---|---|---|---|---|
-| Earth and Moon | 3.5 s | 3.1 s | 1.2 s | 0.5 GB |
-| Streamed Cassini, 10 minutes apart | 13.8 s | 13.3 s | 3.1 s | 1.4 GB |
-| Streamed Cassini, years apart | 17.1 s | 13.6 s | 8.6 s | 1.6 GB |
-| Moon terrain with imagery | 41.7 s | 42.9 s | 18.3 s | 0.9 GB |
+| Earth and Moon | 3.3 s | 1.4 s | 0.44 GB | 0.56 GB |
+| Streamed Cassini, 10 minutes apart | 15.2 s | 3.1 s | 1.85 GB | 1.50 GB |
+| Streamed Cassini, years apart | 18.2 s | 8.3 s | 1.77 GB | 1.72 GB |
+| Moon terrain with imagery | 39.4 s | 16.5 s | 0.81 GB | 0.90 GB |
 
-Reuse saves the loading, not the drawing. On GitHub's shared runners, where drawing on the CPU is several times slower, small pictures from a reused scene often took as long as one-shot ones.
+Where the time goes, one-shot / reused, in seconds:
+
+| Scene | Start browser | Load, or put back | Place clock and camera | Settle | Draw | Rest |
+|---|---|---|---|---|---|---|
+| Earth and Moon | 0.3 / 0 | 1.5 / 0.0 | 0.2 / 0.4 | 0.4 / 0.4 | 0.2 / 0.2 | 0.6 / 0.4 |
+| Streamed Cassini, 10 minutes apart | 0.3 / 0 | 9.7 / 0.6 | 2.7 / 0.5 | 0.7 / 0.7 | 1.1 / 0.9 | 0.7 / 0.4 |
+| Streamed Cassini, years apart | 0.3 / 0 | 9.8 / 0.7 | 4.3 / 4.6 | 0.9 / 0.9 | 1.9 / 1.6 | 0.7 / 0.4 |
+| Moon terrain with imagery | 0.4 / 0 | 0.5 / 3.4 | 0.3 / 2.5 | 30.9 / 4.4 | 6.7 / 5.8 | 0.7 / 0.4 |
+
+The first picture of a service takes as long as a one-shot. All of these pictures were complete, and none differed from its one-shot in any pixel by more than 2 of 255. The Cassini scenes need their models and textures from git-lfs.
+
+Reuse saves the loading and what is already streamed, not the drawing. On GitHub's shared runners, where drawing on the CPU is several times slower, small pictures from a reused scene often took as long as one-shot ones.
 
 ## When a picture is written
 
@@ -200,13 +212,13 @@ Stdout holds one JSON object: the result, or `{ "status": "failed", "error": { "
 | `epoch` | Requested, and the actual one as ET and UTC |
 | `pose`, `camera` | The resolved pose with its source, frame and light-time convention; the detector, or the scene camera |
 | `catalog` | The requested catalog: its `path`, the `sha256` of the file, and `effectiveSha256`. `files` lists the same for it and each catalog it requires |
-| `data` | What was read besides the catalogs, as `dataset`, `source` and `revision` |
+| `data` | What this picture was made from besides the catalogs, as `dataset`, `source` and `revision`: what loading the scene read, what the picture asked for, and what it drew from the scene's cache. The same for a one-shot picture and one from a reused scene |
 | `viewer` | Commit the viewer was built from, and whether tracked files had been modified |
 | `display` | [Exposure mode](exposure-policy.md) of the display |
 | `browser` | Version and graphics renderer |
 | `timingsMs` | Loading, waiting for streamed data, drawing, and the whole run |
 | `limitations` | What the picture does not show |
-| `session` | Only from a batch or service: `mode`, `sequence`, `scene` (`loaded` or `reused`) and `sceneLoadedAt`. `data` then lists everything read since that scene was loaded |
+| `session` | Only from a batch or service: `mode`, `sequence`, `scene` (`loaded` or `reused`), `sceneLoadedAt` and `earlierData`: what the scene has read since it was loaded and this picture was not made from, in the form of `data` |
 
 `effectiveSha256` is the catalog as the browser got it. It differs from `sha256` when [managed data](data-hosting.md) comes from its published build: the catalog's paths are then replaced by that build's addresses.
 

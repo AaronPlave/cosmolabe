@@ -66,9 +66,9 @@ export async function startCaptureServer({ pageDir, catalogPath, env = process.e
   const missing = new Map();
   /** Of each JSON file: SHA-256 as it is on disk, and as the browser got it, with managed data at its public address. */
   const hashes = new Map();
-  /** The data files served, by dataset and where they came from. */
-  const served = new Map();
-  const note = (dataset, source, revision) => served.set(`${dataset} ${source} ${revision}`, { dataset, source, revision });
+  /** Of each data file asked for: its source once it was served, null until then. */
+  const read = new Map();
+  const note = (rel, dataset, source, revision) => read.set(rel, { dataset, source, revision });
 
   const datasets = root === ROOT ? registry : {};
   const baseUrl = env.DATA_BASE_URL || DEFAULT_DEV_DATA_BASE_URL;
@@ -83,6 +83,7 @@ export async function startCaptureServer({ pageDir, catalogPath, env = process.e
 
   const refuse = (res, rel, status, reason) => {
     missing.set(rel, reason);
+    read.delete(rel);
     res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' }).end(reason);
   };
   const send = (req, res, path, body) => {
@@ -95,14 +96,21 @@ export async function startCaptureServer({ pageDir, catalogPath, env = process.e
 
   async function file(req, res, base, rel, isData) {
     if (rel.split('/').some(part => part.startsWith('.') || part.includes('\\') || part.includes('\0'))) return refuse(res, rel, 403, 'Hidden files and parent directories are not served.');
+    if (isData && !read.has(rel)) {
+      read.set(rel, null);
+      // Given up by the page before it was answered.
+      res.once('close', () => { if (read.get(rel) === null) read.delete(rel); });
+    }
     const managed = isData && rel.startsWith(CATALOGS) ? rel.slice(CATALOGS.length) : null;
     /** The pinned hosted copy, if this is managed data. `local`: why the file here cannot be used. */
     const fromHost = local => {
       if (managed === null) return false;
       const pinned = managed.startsWith('__hosted/') ? hostedDataset(managed.slice('__hosted/'.length), datasets) : matchDataset(managed, datasets);
       res.once('finish', () => {
-        if (res.statusCode >= 400) missing.set(rel, `${local} The hosted copy answered ${res.statusCode}.`);
-        else if (pinned) note(pinned.dataset ?? pinned.id, 'hosted', pinned.revision ?? pinned.ds.build);
+        if (res.statusCode >= 400) {
+          missing.set(rel, `${local} The hosted copy answered ${res.statusCode}.`);
+          read.delete(rel);
+        } else if (pinned) note(rel, pinned.dataset ?? pinned.id, 'hosted', pinned.revision ?? pinned.ds.build);
       });
       if (!managed.startsWith('__hosted/')) return hosted(req, res, managed);
       const path = managed.slice('__hosted/'.length);
@@ -126,9 +134,11 @@ export async function startCaptureServer({ pageDir, catalogPath, env = process.e
     if (isData && (!isJson || isManagedData(rel))) {
       const match = managed !== null && matchDataset(managed, datasets);
       if (match) localRevisions[match.id] ??= localRevision(resolve(ROOT, match.ds.localDir));
-      note(match ? match.id : null, 'local', match ? await localRevisions[match.id] : 'unknown');
+      note(rel, match ? match.id : null, 'local', match ? await localRevisions[match.id] : 'unknown');
     }
     if (isJson) {
+      // A JSON file is a catalog or, when the page does not name it as one, data without a version.
+      if (!isManagedData(rel)) note(rel, null, 'local', 'unknown');
       const bytes = await readFile(path);
       const raw = sha256(bytes);
       hashes.set(rel, { sha256: raw, effectiveSha256: raw });
@@ -172,27 +182,23 @@ export async function startCaptureServer({ pageDir, catalogPath, env = process.e
       return false;
     },
     /**
-     * Which version of what data was read: a published build, a local copy's manifest, or unknown.
-     * `catalogs` are the addresses recorded as such; `remote`, those the browser read elsewhere.
+     * The source of every data file asked for, by `placeOf` its address: a published build, a local copy's manifest, or
+     * unknown; null while its answer is still to come. `remote` are the addresses the browser asked elsewhere, with whether they were read.
+     * @param {Map<string, boolean>} remote
      */
-    dataSources(catalogs, remote) {
-      const all = new Map(served);
-      const unknown = { dataset: null, source: 'local', revision: 'unknown' };
-      const paths = new Set(catalogs.map(this.pathOf));
-      if ([...hashes.keys()].some(rel => !paths.has(rel) && !isManagedData(rel))) all.set(Object.values(unknown).join(' '), unknown);
-      for (const url of remote) {
-        if (catalogs.includes(url)) continue;
+    sources(remote) {
+      const all = new Map(read);
+      for (const [url, answered] of remote) {
         const known = url.startsWith(publicBase) && hostedDataset(new URL(url).pathname.slice(new URL(publicBase).pathname.length), registry);
-        const { origin: source } = new URL(url);
-        const entry = known ? { dataset: known.dataset, source: 'hosted', revision: known.revision } : { dataset: null, source, revision: 'unknown' };
-        all.set(Object.values(entry).join(' '), entry);
+        all.set(url, !answered ? null : known ? { dataset: known.dataset, source: 'hosted', revision: known.revision } : { dataset: null, source: new URL(url).origin, revision: 'unknown' });
       }
-      const order = s => `${s.dataset === null ? 1 : 0} ${s.dataset} ${s.source} ${s.revision}`;
-      return [...all.values()].sort((a, b) => (order(a) < order(b) ? -1 : 1));
+      return all;
     },
     // Otherwise a machine with 4 GiB or less gets a phone's limits, and with them another picture (docs/device-budget.md).
     pageUrl: `${origin}/${token}/app/capture.html?deviceBudget=standard`,
     catalogUrl: catalog && filesUrl + relative(root, catalog).split(sep).map(encodeURIComponent).join('/'),
+    /** One name for an address however it was encoded: its path here, or itself. */
+    placeOf(url) { return this.pathOf(url) ?? url; },
     /** The path a served address stands for, or null for any other address. */
     pathOf: url => (url.startsWith(filesUrl) ? decodeURIComponent(url.slice(filesUrl.length).split(/[?#]/)[0]) : null),
     close: () => new Promise(done => { server.close(() => done()); server.closeAllConnections(); }),

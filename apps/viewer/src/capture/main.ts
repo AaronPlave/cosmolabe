@@ -22,6 +22,7 @@ import { resolveEpoch } from '../lib/viewer-control';
 import type { ViewerViewState } from '../lib/view-state-url';
 import { etToUtcString, getRenderer, setTime } from '../lib/viewer-state.svelte';
 import { differences, restoreScene, sceneState, type SceneState } from './scene-state';
+import { drawnSources } from './drawn-sources';
 import { bodyInView, sceneBodies, viewGaps, type GapKind, type ViewGap } from './view-readiness';
 
 type Time = { utc: string } | { et: number };
@@ -380,7 +381,8 @@ async function draw() {
       tracked: viewer.control.getTracked() };
   }
   return { et: r.timeController.et, utc: utcOf(r.timeController.et), drawMs: performance.now() - started, png, camera,
-    exposure: r.getSolarExposureMetadata(), graphics: graphics(), limitations: limitations() };
+    exposure: r.getSolarExposureMetadata(), graphics: graphics(), limitations: limitations(),
+    sources: drawnSources(r, plan.mode) };
 }
 
 interface PictureSize { widthPx: number; heightPx: number }

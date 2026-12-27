@@ -70,7 +70,10 @@ export class CaptureSession {
       this.#saidBuild = true;
       touched = true;
       const reused = await this.#reuse(request, choice, build, fresh, turn, log);
-      if (!reused) await this.#load(request, choice, build, turn, log);
+      if (!reused) {
+        await this.#load(request, choice, build, turn, log);
+        this.scene.begin();
+      }
       const { scene } = this;
       const session = this.mode && { mode: this.mode, sequence, scene: reused ? 'reused' : 'loaded', sceneLoadedAt: scene.loadedAt };
       const result = await scene.take(request, { paths, overwrite, loadMs: reused ? 0 : scene.loadMs, session, onPage });
@@ -122,7 +125,8 @@ export class CaptureSession {
     if (scene.pictures >= this.limits.pictures) return `${scene.pictures} pictures`;
     if (this.memoryBytes > this.limits.memoryBytes) return TOO_MUCH_MEMORY;
     if (JSON.stringify(build) !== JSON.stringify(scene.build)) return 'the viewer was built again';
-    return await scene.catalogChanged() ? 'its catalog has changed' : null;
+    if (await scene.catalogChanged()) return 'its catalog has changed';
+    return scene.begin() ? null : 'it could not be told whether this picture uses what the last ones read';
   }
 
   async #load(request, choice, build, turn, log) {

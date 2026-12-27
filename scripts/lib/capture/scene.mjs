@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { stripAddresses } from './addresses.mjs';
 import { asFailure, CaptureError } from './failure.mjs';
 import { pngSize, sha256, writeOutput } from './output.mjs';
+import { Provenance } from './provenance.mjs';
 import { isUrl, pinholeOf, ROOT } from './request.mjs';
 import { startCaptureServer } from './server.mjs';
 
@@ -50,24 +51,32 @@ export function sceneChoice(request, base) {
   return { catalog: realpathSync(path), remote: false, chrome };
 }
 
-/** What the browser read from other hosts: every address, and the SHA-256 of each JSON, for the record of what was drawn. */
+/** What the browser asked other hosts for: every address, with whether it was read, and the SHA-256 of each JSON, for the record of what was drawn. */
 function watchRemote(page, server) {
-  const hashes = new Map(), failed = new Map(), read = new Set();
+  const hashes = new Map(), failed = new Map(), read = new Map();
   const reading = new Set();
+  /** The address asked for, whatever it was redirected to. */
+  const firstOf = request => { while (request.redirectedFrom()) request = request.redirectedFrom(); return request.url(); };
+  const elsewhere = url => /^https?:/.test(url) && !url.startsWith(server.origin);
+  const lost = request => { if (!read.get(firstOf(request))) read.delete(firstOf(request)); };
+  page.on('request', request => { if (elsewhere(request.url()) && !read.has(firstOf(request))) read.set(firstOf(request), false); });
   page.on('response', response => {
     const url = response.url();
-    if (url.startsWith(server.origin) || !/^https?:/.test(url)) return;
-    if (response.status() >= 400) return void failed.set(url, `The server answered ${response.status()}.`);
+    if (!elsewhere(url)) return;
+    if (response.status() >= 400) {
+      lost(response.request());
+      return void failed.set(url, `The server answered ${response.status()}.`);
+    }
     if (response.status() >= 300) return;
-    let first = response.request();
-    while (first.redirectedFrom()) first = first.redirectedFrom();
-    read.add(first.url());
+    const first = firstOf(response.request());
+    read.set(first, true);
     if (response.request().resourceType() === 'fetch' && /json/.test(`${response.headers()['content-type']} ${url}`)) {
-      const job = response.body().then(body => hashes.set(first.url(), sha256(body)), () => {}).finally(() => reading.delete(job));
+      const job = response.body().then(body => hashes.set(first, sha256(body)), () => {}).finally(() => reading.delete(job));
       reading.add(job);
     }
   });
   page.on('requestfailed', request => {
+    lost(request);
     const reason = request.failure()?.errorText;
     if (reason !== 'net::ERR_ABORTED' && !request.url().startsWith(server.origin)) failed.set(request.url(), reason ?? 'The request failed.');
   });
@@ -81,11 +90,15 @@ export class Scene {
   /** Set once the scene must not be used again, with the reason. */
   spent = null;
   #server;
-  #context;
   #page;
   #watch;
   #placedCatalogs;
   #failedAtLoad = 0;
+  #provenance;
+  /** What the page can say of whether a picture used it, as of the last one. */
+  #told = [];
+  /** The context being opened, or open: an interrupted start must not leave it behind. */
+  #opening;
   #log = () => {};
   #turn;
 
@@ -107,8 +120,9 @@ export class Scene {
     this.#server = await startCaptureServer({ pageDir: PAGE_DIR, catalogPath: remote ? undefined : catalog });
     const { widthPx, heightPx } = pictureSize(request);
     this.browser = await turn.until(browser());
-    this.#context = await turn.until(this.browser.newContext({ viewport: { width: widthPx, height: heightPx }, deviceScaleFactor: 1, colorScheme: 'dark', serviceWorkers: 'block' }));
-    const page = this.#page = await turn.until(this.#context.newPage());
+    this.#opening = this.browser.newContext({ viewport: { width: widthPx, height: heightPx }, deviceScaleFactor: 1, colorScheme: 'dark', serviceWorkers: 'block' });
+    const context = await turn.until(this.#opening);
+    const page = this.#page = await turn.until(context.newPage());
     page.on('crash', () => {
       this.spent = 'its page crashed';
       this.#turn?.fail(new CaptureError('draw-failed', 'The browser page crashed.'));
@@ -125,6 +139,8 @@ export class Scene {
     this.loadedAt = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
     this.#placedCatalogs = { entry, catalogs };
     this.#failedAtLoad = this.#watch.failed.size;
+    const named = new Set(catalogs.map(url => this.#server.placeOf(url)));
+    this.#provenance = new Provenance(() => this.#server.sources(this.#watch.read), place => named.has(place));
   }
 
   async #call(name, ...args) {
@@ -137,6 +153,9 @@ export class Scene {
   catalogChanged() {
     return this.#server.changedSince(this.#placedCatalogs.catalogs);
   }
+
+  /** Start a picture. False when it could not be told which of the files read for earlier ones it was made from. */
+  begin() { return this.#provenance.begin(this.#told); }
 
   /** Put the scene back to how it was after loading. Returns the names of what could not be. */
   async reset(request) {
@@ -164,6 +183,7 @@ export class Scene {
     this.#log('drawing');
     const drawing = performance.now();
     const drawn = await this.#call('draw');
+    this.#told = drawn.sources.map(s => ({ ...s, address: server.placeOf(s.address) }));
     const png = drawn.png ? Buffer.from(drawn.png, 'base64') : await turn.until(this.#page.screenshot({ type: 'png', timeout: 0 }));
     const drawMs = performance.now() - drawing;
     const { widthPx, heightPx } = pictureSize(request);
@@ -183,6 +203,7 @@ export class Scene {
     const catalogs = await Promise.all(urls.map(describe));
     const entry = catalogs[urls.indexOf(entryUrl)];
     if (!entry) throw new CaptureError('draw-failed', 'The viewer did not say which catalog it loaded.');
+    const { data, earlierData } = this.#provenance.end(this.#told);
     const sidecar = stripAddresses({
       version: 1,
       status: settled.missing.length ? 'degraded' : 'complete',
@@ -193,14 +214,14 @@ export class Scene {
       epoch: { requested: isScene ? request.time : request.exposure, actual: { et: drawn.et, utc: drawn.utc } },
       ...(isScene ? { camera: drawn.camera } : { pose: { ...placed.pose, axes: '+X image right, +Y image down, +Z out of the lens; scalar-first quaternions' }, camera: plan.camera }),
       catalog: { ...entry, files: catalogs },
-      data: server.dataSources(urls, this.#watch.read),
+      data,
       viewer: this.build,
       display: { exposure: drawn.exposure },
       browser: { name: 'chromium', version: this.browser.version(), graphics: drawn.graphics },
       timingsMs: { load: Math.round(loadMs), settle: Math.round(settled.settleMs), draw: Math.round(drawMs), total: Math.round(turn.elapsedMs()) },
       limitations: [...(isScene ? SCENE : [...SYNTHETIC, CORRECTIONS[placed.pose.correction]]), ...drawn.limitations, ...ANY],
       request,
-      ...(session ? { session } : {}),
+      ...(session ? { session: { ...session, earlierData } } : {}),
     }, server);
     turn.signal.throwIfAborted();
     // Finished pictures are kept, so nothing may interrupt between the two files.
@@ -232,9 +253,12 @@ export class Scene {
     return failure;
   }
 
-  /** Close the page and everything it held. False when the page would not close. */
+  /**
+   * Close the page and everything it held, also when it is still being opened.
+   * False when that did not end: the browser must then be closed with it.
+   */
   async close() {
-    const closing = this.#context?.close().then(() => true, () => false) ?? true;
+    const closing = this.#opening?.then(context => context.close().then(() => true, () => false), () => true) ?? true;
     let timer;
     const closed = await Promise.race([closing, new Promise(done => { timer = setTimeout(done, CLOSE_MS, false); })]);
     clearTimeout(timer);

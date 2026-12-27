@@ -20,6 +20,8 @@ export interface SceneState {
   playing: boolean;
   camera: { position: number[]; target: number[]; up: number[]; fov: number };
   origin: string | null;
+  /** What the panels call tracked: the viewer keeps it beside the camera's own. */
+  trackedName: typeof vs.trackedBodyName;
   tracked: string | null;
   lookAt: string | null;
   mode: CameraModeName;
@@ -40,7 +42,7 @@ export function sceneState(): SceneState {
   return {
     et: tc.et, rate: tc.rate, playing: tc.playing,
     camera: { position: camera.position.toArray(), target: cc.controls.target.toArray(), up: camera.up.toArray(), fov: camera.fov },
-    origin: cc.originBody?.body.name ?? null, tracked: cc.trackedBody?.body.name ?? null, lookAt: cc.lookAtBody?.body.name ?? null, mode: cc.mode,
+    origin: cc.originBody?.body.name ?? null, trackedName: vs.trackedBodyName, tracked: cc.trackedBody?.body.name ?? null, lookAt: cc.lookAtBody?.body.name ?? null, mode: cc.mode,
     selected: vs.selectedBodyName, bodyInfoOpen: vs.bodyInfoOpen,
     layers: Object.fromEntries(DISPLAY_OPTIONS.map(id => [id, vs[LAYER_STATE[id]]])) as Record<DisplayOption, boolean>,
     sensorFrustumMode: vs.sensorFrustumMode,
@@ -66,6 +68,7 @@ export function restoreScene(state: SceneState): void {
   const { position, target, up, fov } = state.camera;
   const vector = (v: number[]) => new THREE.Vector3().fromArray(v);
   cc.establishView({ position: vector(position), target: vector(target), up: vector(up) }, { origin: mesh(state.origin), track: mesh(state.tracked), lookAt: mesh(state.lookAt) });
+  vs.trackedBodyName = state.trackedName;
   if (state.mode !== CameraModeName.FREE_ORBIT) setCameraMode(state.mode);
   setFov(fov, { persist: false });
   Object.assign(vs, state.timeline);
