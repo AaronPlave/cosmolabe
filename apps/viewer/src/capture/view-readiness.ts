@@ -101,6 +101,8 @@ export function viewGaps(renderer: UniverseRenderer, mode: 'scene' | 'instrument
           continue;
         }
         const r = getReadiness({ kind: 'imagery', body, layer: layer.id });
+        // Tiles are drawn, but coarser ones than this view asks for: that is no failure, only not finished.
+        if (r.status === 'ready' && layer.view?.refiningTiles) add('imagery', `${body}/${layer.id}`, `${layer.view.refiningTiles} imagery tiles are still coarser than the view needs.`, false);
         ask('imagery', `${body}/${layer.id}`, r, !undated);
         // The first retry of a failed cube tile comes after 30 s; ordinary tiles have none.
         const view = layer.view;

@@ -1286,10 +1286,20 @@ export class UniverseRenderer {
     this._visualizers.set(vis.geometryType, vis);
   }
 
-  /** Start the render loop */
-  start(): void {
+  private _instantFades = false;
+  /**
+   * For still pictures: labels, place names, position dots and their occlusion
+   * take the state the view alone decides, at once, instead of easing into it.
+   */
+  setInstantFades(on: boolean): void {
+    this._instantFades = this.entityOcclusion.instantFades = this.positionGlyphs.instantFades = this.placeNames.instantFades = on;
+    if (this.labelManager) this.labelManager.instantFades = on;
+  }
+
+  /** Start the render loop, and the clock with it unless `play` is false. */
+  start({ play = true }: { play?: boolean } = {}): void {
     if (this.animFrameId) return;
-    this.timeController.play();
+    if (play) this.timeController.play();
     this.renderLoop();
   }
 
@@ -3157,7 +3167,13 @@ export class UniverseRenderer {
    */
   setInstrumentView(sensorName: string | null, options?: InstrumentViewOptions): void {
     if (sensorName !== this.instrumentComparison?.sensor) this.instrumentComparison = null;
-    if (this.frozenCamera) this.camera.copy(this.frozenCamera.restore, false);
+    if (this.frozenCamera) {
+      this.camera.copy(this.frozenCamera.restore, false);
+      // The canvas may have been resized while the detector had the camera.
+      const size = this.renderer.getSize(new THREE.Vector2());
+      this.camera.aspect = size.x / size.y;
+      this.camera.updateProjectionMatrix();
+    }
     this.frozenCamera = null;
     // An explicit choice replaces whatever the Instrument camera mode activated.
     this.instrumentModeSensor = null;
@@ -4686,6 +4702,16 @@ export class UniverseRenderer {
     return [null, ...(instrument?.active ? [instrument.camera] : [])].flatMap(camera => this.viewShadowStatus(bodyName, camera, 15) ?? []);
   }
 
+  /** For still pictures, when the view is placed: choose streamed imagery's detail and grid spacing anew, not kept from the view before. */
+  restartDetail(): void { for (const bm of this.bodyMeshes.values()) bm.restartDetail(); }
+  /** For still pictures, when the ground is loaded: build terrain shadows anew, not kept where an earlier view put them, in few long frames. */
+  restartTerrainShadows(budgetMs = 200): void { for (const bm of this.bodyMeshes.values()) bm.restartSolarShadows(budgetMs); }
+  /** The terrain shadows drawn in the main view, or with `instrument` in the detector's, will not change while the view and the loaded terrain stay. */
+  terrainShadowsSettled(instrument = false): boolean {
+    const camera = instrument && this.instrumentView?.active ? this.instrumentView.camera : null;
+    return [...this.bodyMeshes.values()].every(bm => !bm.hasSolarShadow || !bm.visible || bm.solarShadowSettled(camera));
+  }
+
   /** `camera` null: the main view. `n` × `n` points across the image. */
   private viewShadowStatus(bodyName: string, camera: THREE.PerspectiveCamera | null, n: number): ViewSolarShadowStatus | null {
     const bm = this.bodyMeshes.get(bodyName);
@@ -5906,6 +5932,7 @@ export class UniverseRenderer {
     // Labels
     if (this.options.showLabels !== false) {
       this.labelManager = new LabelManager(this.labelContainer, this.options.labelOptions);
+      this.labelManager.instantFades = this._instantFades;
       for (const bm of this.bodyMeshes.values()) {
         if (bm.body.labelVisible) this.labelManager.addLabel(bm);
       }
@@ -6579,6 +6606,16 @@ export class UniverseRenderer {
       }
     }
     return n;
+  }
+
+  /**
+   * Sample every trail again around the clock's epoch. Lines otherwise keep
+   * samples from up to a resample interval ago, so what they draw depends a
+   * little on where the clock has been: for still pictures.
+   */
+  resampleTrajectories(): void {
+    this.refreshTrajectoryCaches(true);
+    for (const line of this.trajectoryLines.values()) line.invalidate();
   }
 
   rebuildTrajectoryCaches(useWorker: boolean, spiceOnly = false): void {

@@ -41,7 +41,7 @@
     "test:permalinks": "node scripts/test-view-permalinks.mjs",
     "test:instrument-window": "node scripts/test-instrument-window.mjs",
     "test:embed": "node scripts/test-embed-package.mjs && node scripts/test-embed-host.mjs",
-    "test:capture": "node --test --test-reporter=spec scripts/test-capture.mjs",
+    "test:capture": "node --test --test-reporter=spec scripts/test-capture.mjs scripts/test-capture-session.mjs",
     "test:ask-composition": "node scripts/test-ask-composition.mjs",
     "test:stars:webgl": "node scripts/test-starfield-webgl.mjs",
     "test:illumination:webgl": "node scripts/test-surface-illumination-webgl.mjs",

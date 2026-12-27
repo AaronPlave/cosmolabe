@@ -1,0 +1,161 @@
+/**
+ * Pictures taken one after another in one browser, reusing the loaded scene
+ * where that cannot change the picture (docs/capture.md). The one-shot command
+ * is a session of one picture.
+ */
+import { browserMemory, openBrowser } from './browser.mjs';
+import { asFailure, CaptureError } from './failure.mjs';
+import { checkOutput, outputPaths } from './output.mjs';
+import { headCommit, Scene, sceneChoice, viewerBuild } from './scene.mjs';
+import { startTurn } from './turn.mjs';
+
+/** Pictures and browser memory a scene is reloaded after. */
+export const LIMITS = { pictures: 200, memoryBytes: 4e9 };
+
+const TOO_MUCH_MEMORY = 'the browser holds too much memory';
+
+/** Shared searches, profiles and measurements leave results behind in the viewer. */
+const carriesAnalysis = request => request.mode === 'scene' && ['events', 'profiles', 'measurements'].some(k => request.view[k] !== undefined);
+
+export class CaptureSession {
+  sequence = 0;
+  scene = null;
+  /** The browser's memory after the last picture, in bytes. */
+  memoryBytes = null;
+  #launching = null;
+  #turn = null;
+  #saidBuild = false;
+  /** What is still being done after the last picture; the next one waits for it. */
+  #afterwards = null;
+
+  /** @param {{ mode?: 'batch' | 'service', limits?: typeof LIMITS }} [options] `mode` goes into each picture's JSON; without one, nothing is kept or recorded. */
+  constructor({ mode, limits = LIMITS } = {}) {
+    this.mode = mode;
+    this.limits = limits;
+  }
+
+  /**
+   * @param {object} request a validated request
+   * @param {{ out: string, overwrite: boolean, fresh?: boolean, base?: string, signal: AbortSignal, log: (text: string) => void, onPage?: Function }} options
+   *   `signal` aborts with a `CaptureError` as its reason; `base` is where a relative catalog path starts.
+   */
+  async take(request, { out, overwrite, fresh = false, base = process.cwd(), signal, log, onPage }) {
+    const turn = this.#turn = startTurn(request.timeoutS, signal);
+    const sequence = ++this.sequence;
+    // A request refused before the scene is touched says nothing about the scene.
+    let touched = false;
+    try {
+      const paths = outputPaths(out);
+      checkOutput(paths, overwrite);
+      const choice = sceneChoice(request, base);
+      const build = viewerBuild();
+      if (!this.#saidBuild && build.commit !== headCommit()) log('the built viewer is from another commit; run npm run build:capture to refresh it');
+      this.#saidBuild = true;
+      touched = true;
+      const reused = await this.#reuse(request, choice, build, fresh, turn, log);
+      if (!reused) await this.#load(request, choice, build, turn, log);
+      const { scene } = this;
+      const session = this.mode && { mode: this.mode, sequence, scene: reused ? 'reused' : 'loaded', sceneLoadedAt: scene.loadedAt };
+      const result = await scene.take(request, { paths, overwrite, loadMs: reused ? 0 : scene.loadMs, session, onPage });
+      if (this.mode) this.#afterwards = this.#afterPicture(request, turn);
+      return result;
+    } catch (err) {
+      const cause = turn.signal.aborted ? turn.signal.reason : err;
+      if (!touched || !this.scene) throw asFailure(cause);
+      const failure = await this.scene.explain(cause);
+      await this.#drop();
+      throw failure;
+    } finally {
+      this.#turn = null;
+      turn.end();
+    }
+  }
+
+  /** Whether the loaded scene was made ready for this request. */
+  async #reuse(request, choice, build, fresh, turn, log) {
+    const { scene } = this;
+    if (!scene) return false;
+    await turn.until(this.#afterwards);
+    scene.attach(turn, log);
+    let reason = await this.#reloadReason(choice, build, fresh);
+    if (!reason) {
+      try {
+        const kept = await scene.reset(request);
+        if (!kept.length) return true;
+        reason = `it kept something of the last picture (${kept.join(', ')})`;
+      } catch (err) {
+        turn.signal.throwIfAborted();
+        reason = `it could not be put back: ${err.message}`;
+      }
+    }
+    log(`loading the scene again: ${reason}`);
+    if (reason === TOO_MUCH_MEMORY) await this.close();
+    else await this.#drop();
+    turn.signal.throwIfAborted();
+    return false;
+  }
+
+  async #reloadReason(choice, build, fresh) {
+    const { scene } = this;
+    if (choice.catalog !== scene.choice.catalog) return 'another catalog';
+    if (choice.chrome !== scene.choice.chrome) return 'with or without panels';
+    if (fresh) return 'asked for';
+    if (scene.spent) return scene.spent;
+    if (scene.pictures >= this.limits.pictures) return `${scene.pictures} pictures`;
+    if (this.memoryBytes > this.limits.memoryBytes) return TOO_MUCH_MEMORY;
+    if (JSON.stringify(build) !== JSON.stringify(scene.build)) return 'the viewer was built again';
+    return await scene.catalogChanged() ? 'its catalog has changed' : null;
+  }
+
+  async #load(request, choice, build, turn, log) {
+    this.scene = new Scene(choice, build);
+    this.scene.attach(turn, log);
+    await this.scene.load(() => {
+      if (!this.#launching) log('starting the browser');
+      return this.#browser();
+    }, request);
+  }
+
+  #browser() {
+    if (this.#launching) return this.#launching;
+    const launching = this.#launching = openBrowser().then(browser => {
+      browser.on('disconnected', () => {
+        if (this.#launching !== launching) return;
+        this.#launching = null;
+        if (this.scene) this.scene.spent = 'the browser closed';
+        this.#turn?.fail(new CaptureError('draw-failed', 'The browser closed unexpectedly.'));
+      });
+      return browser;
+    });
+    launching.catch(() => { if (this.#launching === launching) this.#launching = null; });
+    return launching;
+  }
+
+  /** The picture is written; nothing here may lose it. */
+  async #afterPicture(request, turn) {
+    const { scene } = this;
+    if (carriesAnalysis(request)) scene.spent = 'the last request carried searches, profiles or measurements';
+    try {
+      await scene.rest();
+      this.memoryBytes = await turn.until(browserMemory(scene.browser));
+    } catch { scene.spent ??= 'it stopped answering'; }
+  }
+
+  async #drop() {
+    const { scene } = this;
+    this.scene = null;
+    // A page that does not close is stuck in its drawing, which only ends with the browser.
+    if (scene && !await scene.close()) await this.close();
+  }
+
+  /** Close the scene and the browser. The next picture starts new ones. */
+  async close() {
+    const { scene } = this;
+    const launching = this.#launching;
+    this.scene = null;
+    this.#launching = null;
+    this.memoryBytes = null;
+    await launching?.then(b => b.close()).catch(() => {});
+    await scene?.close();
+  }
+}

@@ -145,6 +145,20 @@ describe('SolarShadowClipmap (#205)', () => {
     expect(c.status.levels[0].unknownFraction).toBeGreaterThan(0);
   });
 
+  it('restarts where a new clipmap would, whatever it held, and says when it is settled', () => {
+    const levels = [{ halfKm: 8, size: 64 }, { halfKm: 24, size: 64 }], view = frameAt(-88, 0, 2);
+    const fresh = new SolarShadowClipmap(source(), { levels }), used = new SolarShadowClipmap(source(), { levels });
+    settle(used, frameAt(-89.5, 0, 2), 0, 400);
+    settle(used, view, 10_000, 400);
+    fresh.restart(1e6); used.restart(1e6);
+    expect(used.settled).toBe(false);
+    settle(fresh, view); settle(used, view);
+    expect(used.anchorDirection).toEqual(fresh.anchorDirection);
+    expect(used.status.levels.map(l => l.offsetKm)).toEqual(fresh.status.levels.map(l => l.offsetKm));
+    // Filled, but its shadow maps have not been drawn for this Sun.
+    expect(used.settled).toBe(false);
+  });
+
   it('is off above the maximum altitude and when deactivated', () => {
     const c = new SolarShadowClipmap(source(), { budgetMs: 1e6 });
     settle(c, frameAt(-89.5, 0, 2000));

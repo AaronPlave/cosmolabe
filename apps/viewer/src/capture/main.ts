@@ -1,11 +1,12 @@
 /**
  * The page behind `scripts/capture.mjs` (issue #494, docs/capture.md). It
- * mounts the ordinary embedded workspace and offers three calls, which the
- * command makes in order: `prepare` loads the scene, places the clock and the
+ * mounts the ordinary embedded workspace and offers calls, which the command
+ * makes in order: `load` loads the scene; `place` sets the clock and the
  * camera; `settle` waits until everything the view needs has been drawn;
  * `draw` takes the picture (a detector camera) or reports the frame the
- * browser is about to show (a scene). None of them throws: a refusal says
- * which exit code it is and what was missing.
+ * browser is about to show (a scene). A page that takes several pictures of
+ * one scene calls `rest` after each and `reset` before the next. None of them
+ * throws: a refusal says which exit code it is and what was missing.
  */
 import {
   etFromDate, etToDate, isLineSensor, pinholeCameraProblems, resolveSyntheticPose, type AcquisitionCorrection,
@@ -20,13 +21,16 @@ import { restoreView } from '../lib/view-link';
 import { resolveEpoch } from '../lib/viewer-control';
 import type { ViewerViewState } from '../lib/view-state-url';
 import { etToUtcString, getRenderer, setTime } from '../lib/viewer-state.svelte';
+import { differences, restoreScene, sceneState, type SceneState } from './scene-state';
 import { bodyInView, sceneBodies, viewGaps, type GapKind, type ViewGap } from './view-readiness';
 
 type Time = { utc: string } | { et: number };
 type Pose = SyntheticPose | { source: 'sensor'; sensor: string };
-interface Common { catalogUrl: string; timeoutMs: number }
+/** Which scene: two pictures can share one when these are the same. */
+export interface SceneChoice { catalogUrl: string; chrome: boolean; timeoutMs: number }
+interface Common { timeoutMs: number }
 export interface ScenePlan extends Common {
-  mode: 'scene'; time: Time; chrome: boolean;
+  mode: 'scene'; time: Time;
   view: { viewpoint: string } | ViewerViewState;
 }
 export interface InstrumentPlan extends Common {
@@ -60,6 +64,7 @@ let plan: CapturePlan;
 let et = NaN;
 let surface: HTMLCanvasElement | null = null;
 let accepted: ViewGap[] = [];
+let loaded: SceneState;
 
 function scene(): UniverseRenderer {
   const r = getRenderer();
@@ -184,11 +189,9 @@ function prepareInstrument(p: InstrumentPlan): Record<string, unknown> {
     positionKm: pose.positionKm, cameraToFrame: pose.cameraToTarget, correction, targetEpochEt: pose.targetEpochEt } };
 }
 
-async function prepare(next: CapturePlan) {
-  plan = next;
+async function load({ catalogUrl, chrome, timeoutMs }: SceneChoice) {
   const started = performance.now();
-  const chrome = plan.mode === 'scene' && plan.chrome;
-  setInitialAssetTimeout(plan.timeoutMs);
+  setInitialAssetTimeout(timeoutMs);
   const container = document.getElementById('viewer')!;
   progress('loading the catalog');
   viewer = await mountCosmolabe(container, chrome ? {} : { ui: {
@@ -201,19 +204,29 @@ async function prepare(next: CapturePlan) {
     container.shadowRoot!.append(style);
   }
   try {
-    await viewer.loadCatalog(plan.catalogUrl);
+    await viewer.loadCatalog(catalogUrl);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    throw new CaptureFailure('unavailable', `The catalog could not be loaded: ${message}`, [{ kind: 'catalog', name: plan.catalogUrl, message }]);
+    throw new CaptureFailure('unavailable', `The catalog could not be loaded: ${message}`, [{ kind: 'catalog', name: catalogUrl, message }]);
   }
   viewer.control.setPlaying(false);
+  scene().setInstantFades(true);
   refuseLoadProblems();
   await document.fonts.ready;
-  const loadMs = performance.now() - started;
+  loaded = sceneState();
+  return { loadMs: performance.now() - started, entry: getLoadReport().entry, catalogs: [...getLoadReport().catalogs] };
+}
+
+async function place(next: CapturePlan) {
+  plan = next;
   progress('placing the clock and the camera');
-  await seek(plan.time, started + plan.timeoutMs);
+  await seek(plan.time, performance.now() + plan.timeoutMs);
+  // Trails are sampled around the epoch they were built at, which must be this one and not the clock's last.
+  scene().resampleTrajectories();
   const placed = plan.mode === 'scene' ? await prepareScene(plan) : prepareInstrument(plan);
-  return { et, utc: utcOf(et), loadMs, entry: getLoadReport().entry, catalogs: [...getLoadReport().catalogs], ...placed };
+  scene().restartDetail();
+  scene().restartTerrainShadows();
+  return { et, utc: utcOf(et), ...placed };
 }
 
 /** SPICE's own conversion where a scene has it: the viewer's readout ignores the ±2 ms between TDB and TT. */
@@ -239,6 +252,11 @@ function atEpoch(): boolean {
   return tc.et === et && tc.requestedEt === et;
 }
 
+/** The longest cross-fade between tiles, highlights and grid lines, with a margin: the last tile to arrive must have replaced the coarser one. */
+const FADES_MS = 350;
+/** How long place names may take after everything else. */
+const NAMES_MS = 5000;
+
 /**
  * Wait until nothing in view is still loading. Gaps of an `allow`ed kind are
  * accepted once they have failed for good, or at the deadline.
@@ -247,7 +265,7 @@ async function settle(allow: GapKind[], budgetMs: number) {
   const started = performance.now();
   const deadline = started + budgetMs;
   const since = new Map<string, number>();
-  let quietFrames = 0, said = '';
+  let quietFrames = 0, quietSince = 0, completeSince = 0, restarted = false, said = '';
   for (;;) {
     holdClock();
     await frame();
@@ -264,11 +282,17 @@ async function settle(allow: GapKind[], budgetMs: number) {
     if (refused.length) throw new CaptureFailure('unavailable', `Something the view needs is missing: ${refused[0].message}`, refused.map(plain));
     const waiting = gaps.filter(g => !lasting.includes(g));
     if (!waiting.length) {
-      // Two frames in a row: the first may still be drawing the last tile in.
-      if (++quietFrames >= 2) { accepted = lasting; break; }
+      completeSince ||= now;
+      // Shadows are built on the finished ground, for this view alone: they would otherwise keep where an earlier view put them.
+      if (!restarted) { restarted = true; scene().restartTerrainShadows(); quietFrames = 0; continue; }
+      if (!scene().terrainShadowsSettled(plan.mode === 'instrument') && now < deadline) { quietFrames = 0; continue; }
+      // Place names are put on the finished ground, a few milliseconds of queries per frame.
+      if (plan.mode === 'scene' && !scene().placeNames.settled && now - completeSince < NAMES_MS) { quietFrames = 0; continue; }
+      if (!quietFrames++) quietSince = now;
+      if (quietFrames >= 2 && now - quietSince >= FADES_MS) { accepted = lasting; break; }
       continue;
     }
-    quietFrames = 0;
+    quietFrames = completeSince = 0;
     if (now >= deadline) {
       const blocking = waiting.filter(g => !allow.includes(g.kind));
       if (blocking.length) throw new CaptureFailure('timed-out', `The view was not complete in time: ${blocking[0].message}`, blocking.map(plain));
@@ -282,7 +306,7 @@ async function settle(allow: GapKind[], budgetMs: number) {
 }
 
 /** What is still missing now, for a command that has run out of time. */
-const status = () => ({ missing: getRenderer() ? viewGaps(scene(), plan.mode).map(plain) : [] });
+const status = () => ({ missing: getRenderer() && plan ? viewGaps(scene(), plan.mode).map(plain) : [] });
 
 function graphics() {
   const gl = scene().renderer.getContext();
@@ -336,10 +360,55 @@ async function draw() {
     exposure: r.getSolarExposureMetadata(), graphics: graphics(), limitations: limitations() };
 }
 
+interface PictureSize { widthPx: number; heightPx: number }
+
+/** Stop drawing until the next picture: an idle page would otherwise keep a processor busy. */
+function rest() {
+  scene().stop();
+  return {};
+}
+
+/**
+ * Put back everything a request can change, as it was when the scene had
+ * loaded. `differs` names what could not be put back: such a scene must not be
+ * used again.
+ */
+async function reset(size: PictureSize, timeoutMs: number) {
+  const r = scene();
+  const deadline = performance.now() + timeoutMs;
+  if (surface) {
+    r.setFrozenInstrumentCamera(null);
+    r.setInstrumentViewSurface(null);
+    surface.remove();
+    surface = null;
+  }
+  accepted = [];
+  r.start({ play: false });
+  // The window has just been resized, and the viewer follows it a frame or two later.
+  const { domElement } = r.renderer;
+  while (domElement.width !== size.widthPx || domElement.height !== size.heightPx) {
+    if (performance.now() > deadline) throw new CaptureFailure('timed-out', 'The viewer did not take the size of the picture.');
+    await frame();
+  }
+  // A streamed scene would load the kernels of the loaded epoch only for the
+  // request to leave it again: every request states its time, and `place`
+  // samples the trails there.
+  const streamed = streamedEpochStatus() !== null;
+  if (!streamed) await seek({ et: loaded.et }, deadline);
+  restoreScene(loaded);
+  // Before the next frame, which keeps the camera out of terrain that had not arrived when the scene was read.
+  const now = sceneState();
+  r.renderFrame();
+  return { differs: differences(loaded, streamed ? { ...now, et: loaded.et } : now) };
+}
+
 const api = {
-  prepare: (next: CapturePlan) => attempt(() => prepare(next)),
+  load: (choice: SceneChoice) => attempt(() => load(choice)),
+  place: (next: CapturePlan) => attempt(() => place(next)),
   settle: (allow: GapKind[], budgetMs: number) => attempt(() => settle(allow, budgetMs)),
   draw: () => attempt(draw),
+  rest: () => attempt(rest),
+  reset: (size: PictureSize, timeoutMs: number) => attempt(() => reset(size, timeoutMs)),
   status,
   /** The mounted workspace, for tests that move the clock behind the capture's back. */
   viewer: () => viewer,

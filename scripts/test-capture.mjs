@@ -5,8 +5,7 @@
 // Pictures are kept in CAPTURE_TEST_DIR. Run with `npm run test:capture`.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -17,8 +16,9 @@ import { createHeritageSpice } from '@cosmolabe/frames';
 import { sha256 } from './lib/capture/output.mjs';
 import { validateRequest } from './lib/capture/request.mjs';
 import { capture } from './lib/capture/run.mjs';
+import { difference, executable, pixels, processesOf, run } from './lib/capture/testing.mjs';
 
-const OUT = resolve(process.env.CAPTURE_TEST_DIR ?? 'apps/viewer/test-screenshots/capture');
+const OUT = resolve(process.env.CAPTURE_TEST_DIR ?? 'apps/viewer/test-screenshots/capture', 'one-shot');
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
 const FIXTURES = 'apps/viewer/test-catalogs/fixtures/capture';
@@ -26,42 +26,6 @@ const EPOCH = '2026-03-20T12:00:00.000Z';
 
 // ── Running the command ─────────────────────────────────────────────────────
 
-/** Processes carrying `mark` in their environment: this capture's, whoever their parent is now. */
-function processesOf(mark) {
-  if (process.platform !== 'linux') return [];
-  return readdirSync('/proc').filter(pid => /^\d+$/.test(pid)).filter(pid => {
-    try { return readFileSync(`/proc/${pid}/environ`, 'latin1').includes(mark); } catch { return false; }
-  }).map(Number);
-}
-const executable = pid => { try { return readlinkSync(`/proc/${pid}/exe`); } catch { return ''; } };
-const gone = async mark => {
-  for (let i = 0; i < 40; i++) {
-    if (!processesOf(mark).length) return true;
-    await new Promise(done => setTimeout(done, 50));
-  }
-  return false;
-};
-
-/** Run the command as a host would. `during(child, mark)` runs once stderr matches `when`. */
-function run(args, { input, when, during } = {}) {
-  const mark = `COSMOLABE_CAPTURE_TEST=${randomUUID()}`;
-  return new Promise((done, fail) => {
-    const child = spawn(process.execPath, ['scripts/capture.mjs', ...args], { env: { ...process.env, COSMOLABE_CAPTURE_TEST: mark.split('=')[1] } });
-    let stdout = '', stderr = '', acted = false;
-    child.stdout.on('data', d => { stdout += d; });
-    child.stderr.on('data', d => {
-      stderr += d;
-      if (during && !acted && when.test(stderr)) { acted = true; during(child, mark); }
-    });
-    child.on('error', fail);
-    child.on('close', async code => {
-      let json = null;
-      try { json = JSON.parse(stdout); } catch { /* reported by the caller's assertions */ }
-      done({ code, json, stdout, stderr, clean: await gone(mark) });
-    });
-    child.stdin.end(input ?? '');
-  });
-}
 const outOf = name => join(OUT, `${name}.png`);
 const sidecarOf = name => JSON.parse(readFileSync(join(OUT, `${name}.json`), 'utf8'));
 
@@ -89,10 +53,6 @@ const refuseRequest = (name, code, error, value, options) => refuse(name, code, 
 
 // ── Reading the pictures ────────────────────────────────────────────────────
 
-async function pixels(png) {
-  const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  return { data, width: info.width, height: info.height };
-}
 const COLOURS = { Anchor: [1, 1, 1], Red: [1, 0, 0], Green: [0, 1, 0], Blue: [0, 0, 1], Yellow: [1, 1, 0], Cyan: [0, 1, 1] };
 /** Centre of all pixels of one sphere's colour, with (0, 0) the outer corner of the top-left pixel. */
 function centre({ data, width, height }, colour, atLeast = 20) {
@@ -104,17 +64,6 @@ function centre({ data, width, height }, colour, atLeast = 20) {
     n++; x += i % width + 0.5; y += Math.floor(i / width) + 0.5;
   }
   return n >= atLeast ? [x / n, y / n] : null;
-}
-/** Largest channel difference, and the share of pixels that differ by more than 2. */
-function difference(a, b) {
-  assert.deepEqual([a.width, a.height], [b.width, b.height]);
-  let max = 0, changed = 0;
-  for (let i = 0; i < a.data.length; i += 4) {
-    const d = Math.max(Math.abs(a.data[i] - b.data[i]), Math.abs(a.data[i + 1] - b.data[i + 1]), Math.abs(a.data[i + 2] - b.data[i + 2]));
-    max = Math.max(max, d);
-    if (d > 2) changed++;
-  }
-  return { max, changed: changed / (a.width * a.height) };
 }
 const near = (actual, expected, tolerance, what) => {
   assert.ok(actual, `${what} is not in the picture`);

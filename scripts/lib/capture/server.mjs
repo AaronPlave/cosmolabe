@@ -163,6 +163,14 @@ export async function startCaptureServer({ pageDir, catalogPath, env = process.e
   const filesUrl = `${origin}/${token}/files/`;
   return {
     origin, token, missing, hashes,
+    /** Whether any of these addresses is a file here that is no longer as it was served. */
+    async changedSince(urls) {
+      for (const rel of urls.map(this.pathOf)) {
+        if (rel === null) continue;
+        try { if (sha256(await readFile(resolve(root, rel))) !== hashes.get(rel)?.sha256) return true; } catch { return true; }
+      }
+      return false;
+    },
     /**
      * Which version of what data was read: a published build, a local copy's manifest, or unknown.
      * `catalogs` are the addresses recorded as such; `remote`, those the browser read elsewhere.

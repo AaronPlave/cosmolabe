@@ -89,6 +89,13 @@ describe('command line', () => {
     fails(['instrument', '--request', '-', '--out', 'x.jpg'], /\.png/);
     fails(['instrument', '--requst', '-'], /requst/);
   });
+  it('reads the commands for many pictures, and gives a service no address to listen on', () => {
+    expect(parseCommand(['serve'])).toMatchObject({ command: 'serve', name: 'default' });
+    expect(parseCommand(['send', '--name', 'a', '--request', '-', '--out', 'e.png'], () => JSON.stringify(instrument))).toMatchObject({ command: 'send', name: 'a', out: 'e.png' });
+    for (const option of ['--host', '--port']) expect(() => parseCommand(['serve', option, '1'])).toThrow(/Unknown option/);
+    expect(() => parseCommand(['serve', '--idle-timeout', 'never'])).toThrow(/idle-timeout/);
+    expect(() => parseCommand(['batch'])).toThrow(/--requests/);
+  });
 });
 
 describe('view links', () => {

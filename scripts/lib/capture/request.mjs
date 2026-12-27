@@ -23,7 +23,7 @@ export const isUrl = value => /^https?:\/\//i.test(value);
 
 // ── Field checks ─────────────────────────────────────────────────────────────
 
-function record(value, where, fields) {
+export function record(value, where, fields) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw invalid(`${where} must be an object.`);
   const extra = Object.keys(value).filter(k => !fields.includes(k));
   if (extra.length) throw invalid(`${where} has no field ${extra.map(k => JSON.stringify(k)).join(', ')}. It takes: ${fields.join(', ')}.`);
@@ -46,6 +46,11 @@ function quaternion(value, where) {
 function pixels(value, where, min) {
   if (!Number.isInteger(value) || value < min || value > MAX_IMAGE_PX) throw invalid(`${where} must be a whole number from ${min} to ${MAX_IMAGE_PX}.`);
   return value;
+}
+/** The name of a picture to write. */
+export function checkOut(out, where) {
+  if (typeof out !== 'string' || !out) throw invalid(`${where} is required: the picture's name, ending in .png.`);
+  if (!/\.png$/i.test(out)) throw invalid(`${where} must end in .png.`);
 }
 const optional = (value, read) => (value === undefined ? {} : read(value));
 
@@ -243,7 +248,12 @@ export const USAGE = `Usage:
   node scripts/capture.mjs scene --view-link <link> --out view.png
   node scripts/capture.mjs instrument --request exposure.json --out exposure.png
   node scripts/capture.mjs validate --request exposure.json
-Options:
+Many pictures, with the scene kept between them:
+  node scripts/capture.mjs batch --requests pictures.json [--overwrite] [--stop-on-failure]
+  node scripts/capture.mjs serve [--name default] [--out-dir .] [--idle-timeout 1800]
+  node scripts/capture.mjs send [--name default] --request exposure.json --out exposure.png
+  node scripts/capture.mjs status|stop [--name default]
+Options of scene, instrument and send:
   --request <file|->     the JSON request itself, from a file or stdin
   --size <W>x<H>         scene size in pixels (1600x900)
   --chrome               include the viewer's panels
@@ -258,30 +268,61 @@ const FLAGS = {
   out: { type: 'string' }, overwrite: { type: 'boolean' }, help: { type: 'boolean' },
 };
 
-/** @returns {{ command: string, request?: object, out?: string, overwrite?: boolean }} */
+const NAME = { name: { type: 'string', default: 'default' }, help: { type: 'boolean' } };
+/** The commands that take no request of their own, or several. */
+const SESSION_FLAGS = {
+  batch: { requests: { type: 'string' }, overwrite: { type: 'boolean', default: false }, 'stop-on-failure': { type: 'boolean', default: false }, help: { type: 'boolean' } },
+  serve: { ...NAME, 'out-dir': { type: 'string', default: '.' }, 'idle-timeout': { type: 'string', default: '1800' } },
+  status: NAME,
+  stop: NAME,
+};
+const COMMANDS = ['scene', 'instrument', 'validate', 'send', ...Object.keys(SESSION_FLAGS)];
+
+function readFlags(args, options) {
+  try { return parseArgs({ args, options, strict: true }).values; } catch (err) { throw invalid(err.message); }
+}
+function readJson(path, what, readInput) {
+  let body;
+  try { body = readInput(path); } catch (err) { throw invalid(`The ${what} could not be read: ${err.message}`); }
+  try { return JSON.parse(body); } catch (err) { throw invalid(`The ${what} is not valid JSON: ${err.message}`); }
+}
+
+function parseSessionCommand(command, args, readInput) {
+  const flags = readFlags(args, SESSION_FLAGS[command]);
+  if (flags.help) return { command: 'help' };
+  if (command === 'batch') {
+    if (flags.requests === undefined) throw invalid('batch needs --requests <file>, or --requests - for stdin.');
+    return { command, batch: readJson(flags.requests, 'batch', readInput), overwrite: flags.overwrite, stopOnFailure: flags['stop-on-failure'] };
+  }
+  if (command !== 'serve') return { command, name: flags.name };
+  const idleTimeoutS = Number(flags['idle-timeout']);
+  // A timer of Node.js counts at most 2^31 ms.
+  if (!(idleTimeoutS > 0 && idleTimeoutS <= 2_000_000)) throw invalid('--idle-timeout must be more than 0 and at most 2000000 seconds.');
+  return { command, name: flags.name, outDir: flags['out-dir'], idleTimeoutS };
+}
+
+/** @returns {{ command: string, request?: object, out?: string, overwrite?: boolean, name?: string }} what the other commands take is in `parseSessionCommand` */
 export function parseCommand(argv, readInput = path => readFileSync(path === '-' ? 0 : path, 'utf8')) {
   const [command, ...rest] = argv;
   if (command === undefined || command === '--help' || command === 'help') return { command: 'help' };
-  if (!['scene', 'instrument', 'validate'].includes(command)) throw invalid(`Unknown command ${JSON.stringify(command)}. Use scene, instrument or validate.`);
-  let flags;
-  try { flags = parseArgs({ args: rest, options: FLAGS, strict: true }).values; } catch (err) { throw invalid(err.message); }
+  if (!COMMANDS.includes(command)) throw invalid(`Unknown command ${JSON.stringify(command)}. Use ${COMMANDS.slice(0, -1).join(', ')} or ${COMMANDS.at(-1)}.`);
+  if (Object.hasOwn(SESSION_FLAGS, command)) return parseSessionCommand(command, rest, readInput);
+  const flags = readFlags(rest, command === 'send' ? { ...FLAGS, ...NAME } : FLAGS);
   if (flags.help) return { command: 'help' };
   const shorthand = ['catalog', 'utc', 'viewpoint', 'view-link', 'size', 'chrome'].filter(f => flags[f] !== undefined);
   let value;
   if (flags.request !== undefined) {
     if (shorthand.length) throw invalid(`--${shorthand[0]} cannot be combined with --request; put it in the request.`);
-    let body;
-    try { body = readInput(flags.request); } catch (err) { throw invalid(`The request could not be read: ${err.message}`); }
-    try { value = JSON.parse(body); } catch (err) { throw invalid(`The request is not valid JSON: ${err.message}`); }
+    value = readJson(flags.request, 'request', readInput);
   } else {
-    if (command !== 'scene') throw invalid(`${command} needs --request <file>, or --request - for stdin.`);
+    if (command !== 'scene' && command !== 'send') throw invalid(`${command} needs --request <file>, or --request - for stdin.`);
     value = { version: 1, mode: 'scene' };
     if (flags['view-link'] !== undefined) {
       if (flags.catalog !== undefined || flags.viewpoint !== undefined) throw invalid('--view-link already names a catalog and a view.');
       Object.assign(value, readViewLink(flags['view-link']));
       if (!value.time && flags.utc === undefined) throw invalid('The link does not fix a time. Add --utc.');
     } else {
-      for (const f of ['catalog', 'utc', 'viewpoint']) if (flags[f] === undefined) throw invalid(`scene needs --${f}, or --view-link, or --request.`);
+      for (const f of ['catalog', 'utc', 'viewpoint']) if (flags[f] === undefined) throw invalid(`${command} needs --${f}, or --view-link, or --request.`);
       value.catalog = flags.catalog;
       value.view = { viewpoint: flags.viewpoint };
     }
@@ -300,9 +341,8 @@ export function parseCommand(argv, readInput = path => readFileSync(path === '-'
   }
   const request = validateRequest(value);
   if (command !== 'validate') {
-    if (request.mode !== command) throw invalid(`The request is for ${request.mode}, not ${command}.`);
-    if (!flags.out) throw invalid('--out <picture.png> is required.');
-    if (!/\.png$/i.test(flags.out)) throw invalid('--out must end in .png.');
+    if (command !== 'send' && request.mode !== command) throw invalid(`The request is for ${request.mode}, not ${command}.`);
+    checkOut(flags.out, '--out');
   }
-  return { command, request, out: flags.out, overwrite: flags.overwrite ?? false };
+  return { command, request, out: flags.out, overwrite: flags.overwrite ?? false, ...(command === 'send' ? { name: flags.name } : {}) };
 }

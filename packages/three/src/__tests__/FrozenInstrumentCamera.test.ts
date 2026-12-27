@@ -12,7 +12,7 @@ import { parseSensorMounting } from '../SensorFrustum.js';
 const SCALE = 1e-6;
 const camera: PinholeCamera = { kind: 'pinhole', widthPx: 100, heightPx: 100, focalLengthPx: [100, 100], principalPointPx: [50, 50], calibration: { source: 'test' } };
 
-function harness(attitude: THREE.Quaternion | null) {
+function harness(attitude: THREE.Quaternion | null, canvas = new THREE.Vector2(100, 100)) {
   const target = { present: true, attitudeAvailable: attitude !== null, position: new THREE.Vector3(1, 2, 3), bodyToWorldQuaternion: (q: THREE.Quaternion) => q.copy(attitude!) };
   const view = {
     camera: new THREE.PerspectiveCamera(), pointing: 'none', unavailable: null as string | null,
@@ -23,7 +23,7 @@ function harness(attitude: THREE.Quaternion | null) {
   const clock = { et: 0, pause: vi.fn(), setTime(et: number) { this.et = et; } };
   const renderer = Object.assign(Object.create(UniverseRenderer.prototype), {
     bodyMeshes: new Map([['Moon', target]]), scaleFactor: SCALE, timeController: clock, camera: new THREE.PerspectiveCamera(),
-    instrumentView: view, sensorFrustums: new Map(), renderer: { domElement: {} }, instrumentComparison: null, frozenCamera: null,
+    instrumentView: view, sensorFrustums: new Map(), renderer: { domElement: {}, getSize: (v: THREE.Vector2) => v.copy(canvas) }, instrumentComparison: null, frozenCamera: null,
   }) as UniverseRenderer;
   const prepare = (et: number) => (renderer as unknown as { prepareInstrumentFeed(et: number): InstrumentView | null }).prepareInstrumentFeed(et);
   return { renderer, view, clock, target, prepare };
@@ -73,6 +73,16 @@ describe('setFrozenInstrumentCamera', () => {
     renderer.setInstrumentView(null);
     expect(renderer.camera.position.toArray()).toEqual([7, 8, 9]);
     expect(() => renderer.setFrozenInstrumentCamera(frozen({ target: 'Nibiru' }))).toThrow(/Nibiru/);
+  });
+
+  it('gives the main camera back with the canvas’s shape, which may have changed meanwhile', () => {
+    const canvas = new THREE.Vector2(200, 200), { renderer } = harness(null, canvas);
+    renderer.camera.aspect = 1;
+    renderer.setFrozenInstrumentCamera(frozen());
+    canvas.set(300, 200);
+    renderer.setInstrumentView(null);
+    expect(renderer.camera.aspect).toBe(1.5);
+    expect(renderer.camera.projectionMatrix.elements[5] / renderer.camera.projectionMatrix.elements[0]).toBeCloseTo(1.5, 12);
   });
 });
 

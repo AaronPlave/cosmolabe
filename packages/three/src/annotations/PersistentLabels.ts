@@ -32,6 +32,8 @@ export class PersistentLabels {
   enters = 0;
   exits = 0;
   handoffs = 0;
+  /** Take each fade to its end at once, for still pictures (`UniverseRenderer.setInstantFades`). */
+  instantFades = false;
   private lastAt: number | undefined;
   /** Frames each spacing-only departure has held its opacity. */
   private readonly held = new Map<string, number>();
@@ -83,7 +85,7 @@ export class PersistentLabels {
       if (wanted) { winners.push(state); occupied.push({ box: candidate.box, hard: !!candidate.selected, text: candidate.renderBox ?? candidate.box }); }
       this.states.set(candidate.id, state);
     }
-    const step = dt / this.fadeMs;
+    const step = this.instantFades ? 1 : dt / this.fadeMs;
     // Departures own their pixels until completely transparent. Selected/safety
     // obstacles already evicted conflicting departures above.
     for (const state of this.states.values()) {

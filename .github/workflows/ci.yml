@@ -242,7 +242,7 @@ jobs:
               - 'packages/control/**'
               - 'examples/capture-host/**'
               - 'scripts/capture*.mjs'
-              - 'scripts/test-capture.mjs'
+              - 'scripts/test-capture*.mjs'
               - 'scripts/lib/capture/**'
               - 'scripts/lib/viewer-browser.mjs'
               - 'scripts/data-hosting/**'

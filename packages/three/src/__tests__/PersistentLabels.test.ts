@@ -156,6 +156,13 @@ describe('persistent annotation arbitration', () => {
     settle(l,[candidate('a')],800);
     l.update([],[],1300,new Set(['a']));expect(l.states.size).toBe(0);
   });
+  it('ends each fade at once for a still picture', () => {
+    const labels = new PersistentLabels(); labels.instantFades = true;
+    const label = { id: 'a', box: { x0: 0, x1: 10, y0: 0, y1: 10 }, priority: 1, eligibility: 2 };
+    expect(labels.update([label], [], 0).map(l => l.opacity)).toEqual([1]);
+    expect(labels.update([], [], 1)).toEqual([]);
+  });
+
   it('budget skips work without emitting a false visibility result and always advances one query', () => {
     let now=0;const budget=new AnnotationBudget(2,()=>now);
     expect(budget.run(()=>{now=3;return false;})).toEqual({value:false});

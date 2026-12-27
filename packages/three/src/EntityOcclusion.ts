@@ -71,6 +71,8 @@ interface Visibility {
 
 /** A frame's line of sight to each entity's real scene position. */
 export class EntityOcclusion {
+  /** Take each fade to its end at once, so that a frame does not depend on the ones before it (`UniverseRenderer.setInstantFades`). */
+  instantFades = false;
   private readonly analytic = new AnchorOcclusion();
   private readonly triangles = new ContourOcclusion();
   private readonly radial = new THREE.Vector3();
@@ -149,7 +151,7 @@ export class EntityOcclusion {
 
     // Ignore a single frame of disagreement at a tile boundary. Both
     // annotations then ease toward the same verdict.
-    const continuous = prev?.frame === this.frame - 1;
+    const continuous = !this.instantFades && prev?.frame === this.frame - 1;
     let target = raw;
     if (continuous && raw !== prev.target && (raw === 0 || raw === 1) && raw !== prev.sample) {
       target = prev.target;
