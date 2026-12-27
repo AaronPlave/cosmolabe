@@ -322,6 +322,25 @@ describe('repeated captures', { concurrency: 2 }, () => {
       assert.equal((await run(['status', '--name', service.name])).code, 7);
       t.diagnostic(`${n} good pictures`);
     });
+    it('survives a browser that dies just after a picture, while its memory is read', async () => {
+      const session = new CaptureSession({ mode: 'service' });
+      let pid;
+      const onPage = async () => {
+        const cdp = await session.scene.browser.newBrowserCDPSession();
+        pid = (await cdp.send('SystemInfo.getProcessInfo')).processInfo.find(p => p.type === 'browser').id;
+        await cdp.detach();
+      };
+      const request = validateRequest({ ...front, timeoutS: 30 });
+      try {
+        for (const delay of [5, 10, 15, 20, 25, 40]) {
+          const { session: made } = await session.take(request, { out: join(OUT, 'after.png'), overwrite: true, signal: new AbortController().signal, log: () => {}, onPage });
+          assert.equal(made.scene, 'loaded', `${delay} ms`);
+          await sleep(delay);
+          process.kill(pid, 'SIGKILL');
+          await sleep(300);
+        }
+      } finally { await session.close(); }
+    });
     it('draws in turn, refuses when 32 wait, and forgets who leaves', async () => {
       const service = new Service();
       await service.ready;

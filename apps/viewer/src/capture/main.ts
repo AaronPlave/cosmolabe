@@ -257,6 +257,24 @@ const FADES_MS = 350;
 /** How long place names may take after everything else. */
 const NAMES_MS = 5000;
 
+/** A pause between frames in which several downloads can arrive and be decoded. */
+const LOAD_MS = 150;
+/**
+ * Finish the frames that are queued and stop drawing for a moment. On the CPU
+ * a frame of detailed ground takes most of a second and the browser queues a
+ * few; each step of a download would otherwise wait behind all of them.
+ */
+async function letLoad() {
+  const gl = scene().renderer.getContext();
+  const started = performance.now();
+  // Reading a pixel waits for the drawing; `finish` alone may not.
+  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+  if (performance.now() - started < 50) return;
+  scene().stop();
+  await sleep(LOAD_MS);
+  scene().start({ play: false });
+}
+
 /**
  * Wait until nothing in view is still loading. Gaps of an `allow`ed kind are
  * accepted once they have failed for good, or at the deadline.
@@ -301,6 +319,7 @@ async function settle(allow: GapKind[], budgetMs: number) {
     }
     const text = `waiting for ${[...new Set(waiting.map(g => `${g.kind} (${g.name})`))].slice(0, 4).join(', ')}`;
     if (text !== said) progress(said = text);
+    await letLoad();
   }
   return { settleMs: performance.now() - started, missing: accepted.map(plain) };
 }

@@ -12,7 +12,22 @@ import { startTurn } from './turn.mjs';
 /** Pictures and browser memory a scene is reloaded after. */
 export const LIMITS = { pictures: 200, memoryBytes: 4e9 };
 
+/** How long a scene may take to come to rest after a picture before it is given up. */
+const REST_MS = 20_000;
 const TOO_MUCH_MEMORY = 'the browser holds too much memory';
+
+/** The work, unless the browser closes first: it may then leave a question unanswered for ever. `limitMs` bounds it as well. */
+async function whileOpen(browser, work, limitMs) {
+  let giveUp, timer;
+  const lost = new Promise((_, fail) => { giveUp = () => fail(new Error('the browser does not answer')); });
+  if (limitMs) timer = setTimeout(giveUp, limitMs);
+  browser.once('disconnected', giveUp);
+  if (!browser.isConnected()) giveUp();
+  try { return await Promise.race([lost, work()]); } finally {
+    clearTimeout(timer);
+    browser.off('disconnected', giveUp);
+  }
+}
 
 /** Shared searches, profiles and measurements leave results behind in the viewer. */
 const carriesAnalysis = request => request.mode === 'scene' && ['events', 'profiles', 'measurements'].some(k => request.view[k] !== undefined);
@@ -24,6 +39,8 @@ export class CaptureSession {
   memoryBytes = null;
   #launching = null;
   #turn = null;
+  /** While the loaded scene is made ready: a browser that dies then costs a reload, not the picture. */
+  #reusing = false;
   #saidBuild = false;
   /** What is still being done after the last picture; the next one waits for it. */
   #afterwards = null;
@@ -57,7 +74,7 @@ export class CaptureSession {
       const { scene } = this;
       const session = this.mode && { mode: this.mode, sequence, scene: reused ? 'reused' : 'loaded', sceneLoadedAt: scene.loadedAt };
       const result = await scene.take(request, { paths, overwrite, loadMs: reused ? 0 : scene.loadMs, session, onPage });
-      if (this.mode) this.#afterwards = this.#afterPicture(request, turn);
+      if (this.mode) this.#afterwards = this.#afterPicture(request);
       return result;
     } catch (err) {
       const cause = turn.signal.aborted ? turn.signal.reason : err;
@@ -79,14 +96,15 @@ export class CaptureSession {
     scene.attach(turn, log);
     let reason = await this.#reloadReason(choice, build, fresh);
     if (!reason) {
+      this.#reusing = true;
       try {
-        const kept = await scene.reset(request);
+        const kept = await whileOpen(scene.browser, () => scene.reset(request));
         if (!kept.length) return true;
         reason = `it kept something of the last picture (${kept.join(', ')})`;
       } catch (err) {
         turn.signal.throwIfAborted();
         reason = `it could not be put back: ${err.message}`;
-      }
+      } finally { this.#reusing = false; }
     }
     log(`loading the scene again: ${reason}`);
     if (reason === TOO_MUCH_MEMORY) await this.close();
@@ -123,7 +141,7 @@ export class CaptureSession {
         if (this.#launching !== launching) return;
         this.#launching = null;
         if (this.scene) this.scene.spent = 'the browser closed';
-        this.#turn?.fail(new CaptureError('draw-failed', 'The browser closed unexpectedly.'));
+        if (!this.#reusing) this.#turn?.fail(new CaptureError('draw-failed', 'The browser closed unexpectedly.'));
       });
       return browser;
     });
@@ -132,12 +150,11 @@ export class CaptureSession {
   }
 
   /** The picture is written; nothing here may lose it. */
-  async #afterPicture(request, turn) {
+  async #afterPicture(request) {
     const { scene } = this;
     if (carriesAnalysis(request)) scene.spent = 'the last request carried searches, profiles or measurements';
     try {
-      await scene.rest();
-      this.memoryBytes = await turn.until(browserMemory(scene.browser));
+      this.memoryBytes = await whileOpen(scene.browser, async () => { await scene.rest(); return browserMemory(scene.browser); }, REST_MS);
     } catch { scene.spent ??= 'it stopped answering'; }
   }
 

@@ -2,7 +2,7 @@
 // Repeated captures against one-shot runs (#494 A10 and A11, docs/capture.md):
 // time of a one-shot run, of a session's first picture and of the later ones,
 // with the browser's peak memory. Not part of CI. Needs `npm run build:capture`.
-//   node scripts/benchmark-capture.mjs [--only simple,cassini,moon] [--later 4] [--one-shot 3] [--soak 210] [--out file.json]
+//   node scripts/benchmark-capture.mjs [--only simple,cassini,cassini-jumps,moon] [--later 4] [--one-shot 3] [--soak 210] [--out file.json]
 // --soak draws that many small pictures from one scene, then switches catalogs 20 times.
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -13,7 +13,7 @@ import { browserMemory } from './lib/capture/browser.mjs';
 import { validateRequest } from './lib/capture/request.mjs';
 import { CaptureSession } from './lib/capture/session.mjs';
 
-const { values: flags } = parseArgs({ options: { only: { type: 'string', default: 'simple,cassini,moon' }, later: { type: 'string', default: '4' }, 'one-shot': { type: 'string', default: '3' }, soak: { type: 'string' }, out: { type: 'string' } } });
+const { values: flags } = parseArgs({ options: { only: { type: 'string', default: 'simple,cassini,cassini-jumps,moon' }, later: { type: 'string', default: '4' }, 'one-shot': { type: 'string', default: '3' }, soak: { type: 'string' }, out: { type: 'string' } } });
 const C = 'apps/viewer/test-catalogs';
 const day = (start, i) => new Date(Date.parse(start) + i * 86_400_000).toISOString();
 const scene = (catalog, utc, viewpoint, widthPx = 1600, heightPx = 900) => validateRequest({ version: 1, mode: 'scene', catalog: `${C}/${catalog}.json`, time: { utc }, view: { viewpoint }, image: { widthPx, heightPx }, allowMissing: ['assets'], timeoutS: 600 });
@@ -22,7 +22,7 @@ const SCENES = {
   simple: i => scene('earth-moon', day('2024-07-04T00:00:00Z', i), 'Lunar Orbit'),
   cassini: i => scene('cassini-mission', new Date(Date.parse('2004-10-26T15:00:00Z') + i * 600_000).toISOString(), 'Titan T-A flyby (2004-10-26)'),
   'cassini-jumps': i => scene('cassini-mission', ['2004-10-26T15:30:00Z', '2009-09-20T06:00:00Z', '2005-03-09T11:00:00Z', '2007-09-10T14:00:00Z', '2006-07-22T00:00:00Z'][i % 5], 'Titan T-A flyby (2004-10-26)'),
-  moon: i => scene('fixtures/capture/moon-terrain', day('2026-03-20T12:00:00Z', i / 4), 'Sunlit side'),
+  moon: i => scene('fixtures/capture/moon-imagery', day('2026-03-20T12:00:00Z', i / 4), 'Sunlit side'),
 };
 const dir = mkdtempSync(join(tmpdir(), 'capture-benchmark-'));
 const signal = new AbortController().signal;
