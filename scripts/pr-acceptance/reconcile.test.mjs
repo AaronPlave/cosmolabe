@@ -43,6 +43,13 @@ describe('reconciling a PR', () => {
     assert.equal(hub.comments.get(950).filter(({ user }) => user.type === 'Bot').length, 1);
   });
 
+  test('no approval is offered while the issue is incomplete', async () => {
+    const hub = new FakeGitHub({ issueBody: EXAMPLE.issue.replace('## Assessment', '## Notes') });
+    await run(hub);
+    assert.match(hub.report(), /can wait until the points about the issue are fixed/);
+    assert.doesNotMatch(hub.report(), /\/acceptance approve/);
+  });
+
   test('running again changes nothing', async () => {
     const hub = new FakeGitHub();
     await run(hub);
@@ -533,7 +540,8 @@ describe('the files the gate depends on', () => {
     assert.deepEqual([...workflow.matchAll(/secrets\.(\w+)/g)].map(([, name]) => name), ['PR_ACCEPTANCE_APP_KEY']);
     assert.deepEqual([...workflow.matchAll(/^ +ref: (.+)$/gm)].map(([, ref]) => ref), ['${{ github.event.repository.default_branch }}']);
     assert.equal(workflow.match(/uses: actions\/checkout/g).length, 1);
-    assert.doesNotMatch(workflow, /contents: write|pull-requests: write|checks: write/);
+    // Comments on issues and on PRs need separate permissions. Nothing else may be written.
+    assert.deepEqual([...workflow.matchAll(/^ +([\w-]+): write$/gm)].map(([, name]) => name).sort(), ['issues', 'pull-requests', 'statuses']);
     // Event text reaches the script through the event file, never through a shell line.
     for (const [, command] of workflow.matchAll(/^ +run: (.+)$/gm)) assert.doesNotMatch(command, /\$\{\{/);
   });

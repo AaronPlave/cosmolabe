@@ -321,7 +321,7 @@ node --test scripts/pr-acceptance/*.test.mjs
 | One commit, 2 PRs | Close all but one, or push a commit |
 | Could not check this PR | The configuration is wrong or GitHub returned incomplete data. Read the workflow run, then run **Actions → PR acceptance → Run workflow** with the PR number |
 | An earlier pass may still count | The gate could not take back its own pass. Do not merge the PRs it names; fix what the message says, then run the same workflow |
-| No result at all | Run the same workflow. It also looks at every open PR every six hours |
+| No result at all | Run the same workflow. It also looks at every open PR every six hours. A PR that GitHub last merged with `main` before the workflow existed sends no wake-up when its text changes; its next push fixes that |
 
 The maintainer can allow a `ci:…`, `issue.blocked`, `ux.captures` or `work.size`
 finding on one head. It stays visible in the report. Nothing else can be waived:
