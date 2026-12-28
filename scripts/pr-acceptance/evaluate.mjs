@@ -260,11 +260,13 @@ export function evaluate(facts, policy, { merged = false } = {}) {
       const approval = attestations.findLast(({ verb }) => verb === 'approve');
       const directed = !baseline.directionRequired
         || attestations.some(({ verb, baseline: agreed, direction }) => verb === 'approve' && agreed === baseline.digest && direction);
-      const command = `/acceptance approve ${baseline.digest}${baseline.directionRequired ? ' direction' : ''}`;
+      // An incomplete issue has to change first, which would void an approval given now.
+      const command = baseline.problems.length ? null : `/acceptance approve ${baseline.digest}${baseline.directionRequired ? ' direction' : ''}`;
       if (approval?.baseline !== baseline.digest) {
         add('wait', approval ? 'baseline.changed' : 'baseline.unapproved', approval
           ? `The scope or acceptance of #${work.issue} changed after it was approved (${approval.url}). Its edit history shows what changed.`
-          : `The maintainer has not approved the scope and acceptance of #${work.issue}.`, null, command);
+          : `The maintainer has not approved the scope and acceptance of #${work.issue}.`,
+        command ? null : 'That can wait until the points about the issue are fixed.', command);
       } else if (!directed) add('wait', 'direction', `The direction of #${work.issue} needs the maintainer's approval too.`, null, command);
       checkMatrix({ work, baseline, attestations, add });
       if (baseline.applicable.UX) {

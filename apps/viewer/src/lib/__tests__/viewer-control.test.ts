@@ -1912,6 +1912,23 @@ describe('reviewed modern feature adapters', () => {
   });
 });
 
+it('snapshots a layer waiting for texture units as asked for, and replays it on (#428)', async () => {
+  const host = createViewerControl();
+  // `visible` is the viewer's choice; `limitedBy` says the budget is holding the layer back until there is room.
+  const layers = [{ id: 'base', optional: false, visible: true, opacity: 1 },
+    { id: 'waiting', optional: true, visible: true, opacity: 1, limitedBy: 'texture-units' }];
+  const shown: [string, boolean][] = [];
+  Object.assign(renderer.getBodyMesh('Titan')!, { imageryLayers: layers,
+    setImageryLayerVisible: (id: string, visible: boolean) => { shown.push([id, visible]); layers.find(l => l.id === id)!.visible = visible; return true; },
+    setImageryLayerOpacity: () => true, moveImageryLayer: () => true });
+  const script = host.snapshot();
+  expect(parse(script).statements.filter(st => st.verb === 'showImagery' && st.args[1] === 'waiting').map(st => st.args[2])).toEqual([true]);
+  layers[1].visible = false; // turned off by hand afterwards
+  await execute(parse(script), host);
+  expect(shown).toContainEqual(['waiting', true]);
+  expect(shown).not.toContainEqual(['waiting', false]);
+});
+
 it('merges session bookmarks through snapshot/parse/execute, protects catalog views and emits UI/host changes', async () => {
   const host = createViewerControl();
   const { presentationControl } = await import('../presentation-control');
