@@ -475,6 +475,51 @@ void main() {
 }
 `;
 
+const transmittanceVertexShader = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+varying vec3 vObjPos;
+void main() {
+  vObjPos = position;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  #include <logdepthbuf_vertex>
+}
+`;
+
+/** The Sun disk reads the same table for its own extinction, so a star and the Sun are dimmed alike. */
+const transmittanceFragmentShader = /* glsl */ `
+precision highp float;
+#include <logdepthbuf_pars_fragment>
+uniform float planetCapBias;
+uniform mat4 invModelMat;
+varying vec3 vObjPos;
+${ATMOSPHERE_PROFILES_GLSL}
+void main() {
+  #include <logdepthbuf_fragment>
+  vec3 eye = (invModelMat * vec4(cameraPosition, 1.0)).xyz;
+  vec3 direction = normalize(vObjPos - eye);
+  float b = dot(eye, direction);
+  float shell = b * b - dot(eye, eye) + 1.0;
+  float capR = max(0.0, uAtmPlanetR - planetCapBias);
+  vec3 through = vec3(1.0);
+  if (b < 0.0 && b * b - dot(eye, eye) + capR * capR > 0.0) {
+    through = vec3(0.0); // The planet is in the way, also where its mesh leaves a gap.
+  } else if (shell > 0.0) {
+    // A ray that first descends is read at its lowest point, where the table is finer: both sides of it are alike.
+    if (b < 0.0) {
+      vec3 lowest = atmRayTransmittance(eye - b * direction, direction);
+      through = lowest * lowest;
+      if (dot(eye, eye) < 1.0) through = min(vec3(1.0), through / max(atmRayTransmittance(eye, -direction), vec3(1e-6)));
+      // The same soft outer edge as the scattered light.
+      else through = mix(vec3(1.0), through, smoothstep(0.0, 0.001, shell));
+    } else if (dot(eye, eye) < 1.0) {
+      through = atmRayTransmittance(eye, direction);
+    }
+  }
+  gl_FragColor = vec4(through, 1.0);
+}
+`;
+
 /**
  * Atmosphere shell mesh. Renders a front-face sphere slightly larger than
  * the body, ray-marching Rayleigh + Mie scattering inward from each fragment.
@@ -490,6 +535,8 @@ export class AtmosphereMesh extends THREE.Mesh {
   /** Atmosphere parameters used for cheap CPU brightness estimation and AP uniform setup. */
   readonly params: AtmosphereParams;
   readonly model: AtmosphereModel;
+  /** Multiplies what is behind the shell by the atmosphere's transmittance to space, per channel. */
+  readonly transmittance: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   /** Most recent normalized camera altitude (0 surface, 1 at/above shell). */
   private _camAltitudeNorm = 1;
   /** Most recent local sun direction (object space). */
@@ -533,40 +580,45 @@ export class AtmosphereMesh extends THREE.Mesh {
       },
       vertexShader: renderer ? skyViewVertexShader : atmosphereVertexShader,
       fragmentShader: atmosphereFragmentShader,
-      // Opposite phase to the surfaces' dither; see DisplayResponse.
-      defines: { COSMOLABE_DITHER_SIGN: '-1.0' },
       transparent: true,
       depthWrite: false,
       depthTest: true,
-      // Custom blend: finalColor = src * 1 + dst * srcAlpha
-      // Inscattered light additive, background dimmed by transmittance
+      // Scattered light is added. `transmittance`, drawn just before, has already
+      // dimmed what is behind the shell, per channel.
       blending: THREE.CustomBlending,
       blendSrc: THREE.OneFactor,
-      blendDst: THREE.SrcAlphaFactor,
+      blendDst: THREE.OneFactor,
       blendEquation: THREE.AddEquation,
       // The shell renders sky and limb; body materials composite surface paths.
       side: THREE.BackSide,
     });
 
+    // One blend factor per channel needs its own draw: WebGL 2 has a single source
+    // output to blend with. Made first, so its lower id sorts it before this mesh at
+    // the same depth, and shells behind one another composite far to near.
+    const transmittance = new THREE.Mesh(geometry, new THREE.ShaderMaterial({
+      uniforms: material.uniforms,
+      vertexShader: transmittanceVertexShader,
+      fragmentShader: transmittanceFragmentShader,
+      transparent: true, depthWrite: false, side: THREE.BackSide,
+      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
+      blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor,
+      blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+    }));
+    transmittance.frustumCulled = false;
+    transmittance.renderOrder = -3;
+    transmittance.raycast = () => {};
+
     super(geometry, material);
+    this.transmittance = transmittance;
+    this.add(transmittance);
     this.planetRadius = planetRadius;
     this.shellRadius = shellRadius;
     this.params = params;
     this.model = model;
     this._renderer = renderer;
     this.frustumCulled = false;
-    // Render BEFORE trajectory lines (renderOrder -1) so trajectories paint
-    // on top of the limb glow. The custom blend equation here is
-    // `final = atmColor + dst * srcAlpha`, which multiplies the destination
-    // by srcAlpha — at the bright limb where srcAlpha is small (high
-    // inscatter, low transmittance) it effectively erases anything painted
-    // earlier. Previously this was set to 1000 to prevent faint orbit rings
-    // from darkening the limb glow where they crossed it, but the cost was
-    // wholesale erasure of front-of-limb trajectories. The thin-orbit-ring
-    // darkening is a 1-px artifact; the trajectory disappearance was much
-    // worse. If the ring darkening proves bad, switch trajectory
-    // LineBasicMaterial.blending to AdditiveBlending in TrajectoryLine.ts
-    // (always brightens, never darkens) — deferred until needed.
+    // After the stars and opaque bodies it covers.
     this.renderOrder = -3;
 
     this.setAtmosphereUniforms(planetRadius, shellRadius);
@@ -722,6 +774,7 @@ export class AtmosphereMesh extends THREE.Mesh {
   dispose(): void {
     this.geometry.dispose();
     (this.material as THREE.Material).dispose();
+    this.transmittance.material.dispose();
     this._lutTexture?.dispose();
     this._transmittanceTarget?.dispose();
     this._skyIrradianceTarget?.dispose();
