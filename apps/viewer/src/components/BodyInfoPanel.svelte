@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { vs, closeBodyInfo, getRenderer, flyToBody, comparisonExposure, compareObservationExposure, etToUtcString } from '../lib/viewer-state.svelte';
+  import { panelView, closeBodyInfo, getRenderer, flyToBody, comparisonExposure, compareObservationExposure, etToUtcString } from '../lib/viewer-state.svelte';
   import { stateNotices, provenanceNotes } from '../lib/state-fault';
   import { getUniverse } from '../lib/loader';
   import { ReadoutTerrain, type InfoRow } from '@cosmolabe/three';
@@ -20,6 +20,8 @@
   import { observationProjectionControl } from '../lib/observation-projection-control';
   import { loadedObservations, matchesObservation, observationUtc } from '../lib/observation-control.svelte';
   import { formatObservationResolution } from '../lib/observation-format';
+
+  const vs = panelView('info');
 
   const cameraTerrain = new ReadoutTerrain();
   const parentTerrain = new ReadoutTerrain();

@@ -21,7 +21,7 @@
   import GeographicLayerForm from './GeographicLayerForm.svelte';
   import { edits, startDrawing, drawBody, importNeedsConventions, importLayerText, undoDelete } from '../lib/geographic-editing.svelte';
   import { PenLine } from 'lucide-svelte';
-  import { vs, getRenderer, sceneId } from '../lib/viewer-state.svelte';
+  import { panelView, getRenderer, sceneId } from '../lib/viewer-state.svelte';
   import {
     geo, geographicLoads, layerVisible, setLayerVisible, showAllLayers, hoverFeature,
     surfacePanelView, openLayer, openImagery, showLayerList, searchAllFeatures, selectFeature, featureRef,
@@ -31,6 +31,8 @@
   import { workspaceNode } from '../lib/workspace.svelte';
   import { layerSwatch, layerIssue } from '../lib/geographic-layer-labels';
   import { geoStyles, openStyleEditor } from '../lib/geographic-styles.svelte';
+
+  const vs = panelView('layers');
 
   interface Props { onClose: () => void; }
   let { onClose }: Props = $props();

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AIM_GRACE, HOVER_DELAY, LEAVE_GRACE, createFlyoutIntent, headingInto } from '../flyout-intent';
+import { AIM_GRACE, AIM_LEAVE_GRACE, HOVER_DELAY, LEAVE_GRACE, createFlyoutIntent, headingInto } from '../flyout-intent';
 
 const BOX = { left: 60, top: 100, bottom: 400 };
 let shown: string | null;
@@ -49,16 +49,23 @@ describe('a hover', () => {
     expect(shown).toBe('observe');
   });
 
-  it('survives the gap to the flyout and closes once both are left', () => {
+  it('gives a pointer on its way to the flyout time to get there', () => {
     hover('analyze');
-    intent.leave();
-    vi.advanceTimersByTime(LEAVE_GRACE - 1);
+    intent.leave(at(48, 130));
+    vi.advanceTimersByTime(AIM_LEAVE_GRACE - 1);
     intent.inside();
     vi.advanceTimersByTime(1000);
     expect(shown).toBe('analyze');
-    intent.leave();
-    vi.advanceTimersByTime(LEAVE_GRACE);
-    expect(shown).toBeNull();
+  });
+
+  it('is gone at once when the pointer goes to the scene instead', () => {
+    expect(LEAVE_GRACE).toBeLessThanOrEqual(100);
+    for (const to of [at(48, 20), undefined]) {
+      hover('analyze');
+      intent.leave(to);
+      vi.advanceTimersByTime(LEAVE_GRACE);
+      expect(shown).toBeNull();
+    }
   });
 });
 
@@ -87,6 +94,30 @@ describe('a press', () => {
     intent.leave();
     vi.advanceTimersByTime(5000);
     expect(shown).toBe('analyze');
+  });
+
+  it('keeps what it opened when the mouse crosses another launcher', () => {
+    intent.press('analyze');
+    intent.move(at(25, 110));
+    intent.enter('observe', at(25, 150));
+    vi.advanceTimersByTime(5000);
+    expect(shown).toBe('analyze');
+    intent.leave();
+    vi.advanceTimersByTime(5000);
+    expect(shown).toBe('analyze');
+    // Pressing that one does change it.
+    expect(intent.press('observe')).toBe(true);
+    expect(shown).toBe('observe');
+  });
+
+  it('does not make a hover stay open once something else has closed it', () => {
+    intent.press('analyze');
+    shown = null;
+    hover('observe');
+    expect(shown).toBe('observe');
+    intent.leave();
+    vi.advanceTimersByTime(LEAVE_GRACE);
+    expect(shown).toBeNull();
   });
 
   it('does not make the next hover stay open', () => {

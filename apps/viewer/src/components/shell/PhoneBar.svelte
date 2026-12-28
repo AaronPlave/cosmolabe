@@ -9,7 +9,7 @@
    * Nothing else changes it: Body info has its own button and never takes that one.
    */
   import { FolderOpen, Search, LayoutGrid } from 'lucide-svelte';
-  import { shell, type ToolState } from '../../lib/shell.svelte';
+  import { shell } from '../../lib/shell.svelte';
   import { keepPress, ownKeys } from '../../lib/own-keys';
   import { workspace } from '../../lib/workspace.svelte';
   import { ENTRIES, entry, isFaulted, openEntry, reasonOf, stateOf, toggleEntry, type ToolEntry } from '../../lib/tool-registry.svelte';
@@ -50,19 +50,19 @@
     shell.toolsSheetOpen = false;
   }
 
-  function title(e: ToolEntry, state: ToolState): string {
-    return state === 'closed' ? e.label : `${e.label}: ${state}`;
-  }
+  const uid = $props.id();
+  const toolsNote = $derived(faulted ? 'a fault is active' : openCount ? `${openCount} open` : '');
 </script>
 
 {#snippet slot(e: ToolEntry)}
   {@const Icon = e.icon}
   {@const state = stateOf(e)}
   {@const on = state === 'showing' && !shell.toolsSheetOpen}
-  <button class="bar-btn" class:on aria-label={e.label} aria-pressed={on} aria-disabled={reasonOf(e) ? 'true' : undefined} title={title(e, state)} data-state={state} onclick={() => press(e)}>
+  <button class="bar-btn" class:on aria-label={e.label} aria-pressed={on} aria-disabled={reasonOf(e) ? 'true' : undefined} aria-describedby={state === 'minimized' ? `${uid}-${e.id}` : undefined} data-state={state} onclick={() => press(e)}>
     <Icon size={18} aria-hidden="true" />
     <span class="bar-label"><ToolMark {state} /><span class="bar-text">{e.short}</span></span>
   </button>
+  {#if state === 'minimized'}<span id="{uid}-{e.id}" hidden>minimized</span>{/if}
 {/snippet}
 
 <nav class="phone-bar" aria-label="Tools" data-scene-occluder use:ownKeys={keepPress}>
@@ -83,13 +83,14 @@
     aria-label="Tools"
     aria-haspopup="dialog"
     aria-expanded={shell.toolsSheetOpen}
-    title={faulted ? 'Tools: a fault is active' : openCount ? `Tools: ${openCount} open` : 'Tools'}
+    aria-describedby={toolsNote ? `${uid}-tools` : undefined}
     onclick={() => (shell.toolsSheetOpen = !shell.toolsSheetOpen)}
   >
     <LayoutGrid size={18} aria-hidden="true" /><span class="bar-label" class:fault-label={faulted}>Tools</span>
     {#if faulted}<span class="badge fault" aria-hidden="true">!</span>
     {:else if openCount}<span class="badge" aria-hidden="true">{openCount}</span>{/if}
   </button>
+  {#if toolsNote}<span id="{uid}-tools" hidden>{toolsNote}</span>{/if}
   {#if workspace.ui.analysisPanels}
     {@render slot(info)}
     {@render slot(current)}

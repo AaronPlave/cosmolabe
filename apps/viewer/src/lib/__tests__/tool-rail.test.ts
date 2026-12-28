@@ -3,9 +3,10 @@ import { render } from 'svelte/server';
 import type { Component } from 'svelte';
 import ToolRail from '../../components/shell/ToolRail.svelte';
 import ToolFlyout from '../../components/shell/ToolFlyout.svelte';
+import * as Tooltip from '$lib/components/ui/tooltip';
 import PhoneBar from '../../components/shell/PhoneBar.svelte';
 import ToolsSheet from '../../components/shell/ToolsSheet.svelte';
-import { shell, closeAllTools, disableTool, minimizePanel, openTool, setLayout, PANEL_KEYS } from '../shell.svelte';
+import { shell, closeAllTools, closeTool, disableTool, minimizePanel, openTool, setLayout, PANEL_KEYS } from '../shell.svelte';
 import { rail, DEFAULT_PINS } from '../tool-registry.svelte';
 import { vs } from '../viewer-state.svelte';
 import { viewerLog } from '../viewer-log.svelte';
@@ -38,6 +39,11 @@ const button = (markup: string, label: string) => {
   return found;
 };
 
+/** On its own a flyout has none of the rail around it, and its tooltips need their provider. */
+const flyoutHtml = (category: string) => html(Tooltip.Provider, {
+  children: (renderer: unknown) => (ToolFlyout as unknown as (r: unknown, props: unknown) => void)(renderer, { category, onDone: () => {} }),
+});
+
 const railHtml = () => html(ToolRail, { onOpenSearch: () => {} });
 
 beforeEach(() => {
@@ -64,46 +70,55 @@ beforeEach(() => {
 });
 
 describe('the desktop rail', () => {
-  it('is ten fixed buttons and then the pins', () => {
-    expect(buttons(railHtml()).map((b) => b.label)).toEqual([
-      'Open catalog', 'Search commands', 'Explore', 'Analyze', 'Observe', 'Surface', 'Views', 'Display', 'More', 'Expand the tool rail',
-      'Bodies', 'Events', 'Geometry',
-    ]);
+  const FIXED = ['Expand the tool rail', 'Open catalog', 'Search commands', 'Display', 'Open tools', 'Explore', 'Analyze', 'Observe', 'Surface', 'Views', 'More'];
+
+  it('is eleven fixed buttons and then the pins', () => {
+    expect(buttons(railHtml()).map((b) => b.label)).toEqual([...FIXED, 'Bodies', 'Events', 'Geometry']);
+    expect(railHtml()).toMatch(/role="group" aria-label="Pinned tools"/);
   });
 
-  it('keeps an open tool in reach at the end while it is open, pinned or not', () => {
+  it('has the same buttons whatever is open, and counts and names what is', () => {
+    const before = buttons(railHtml()).map((b) => b.label);
+    expect(button(railHtml(), 'Open tools').inner).not.toContain('rail-count');
     openTool('camera');
     minimizePanel('camera');
     openTool('events');
     const markup = railHtml();
-    expect(buttons(markup).map((b) => b.label).slice(10)).toEqual(['Bodies', 'Events', 'Geometry', 'Camera']);
-    expect(button(markup, 'Camera').attrs).toContain('data-state="minimized"');
-    expect(button(markup, 'Camera').attrs).toContain('has-stowed');
+    expect(buttons(markup).map((b) => b.label)).toEqual(before);
+    expect(button(markup, 'Open tools').inner).toMatch(/rail-count[^>]*>2</);
+    expect(markup).toMatch(/-open" hidden[^>]*>Camera minimized, Events showing</);
   });
 
   it('leaves off pins a short window has no room for, and never a launcher', () => {
     rail.pins = ['catalog', 'camera', 'events', 'measure', 'layers', 'script'];
     workspace.height = 560;
     const labels = buttons(railHtml()).map((b) => b.label);
-    expect(labels.slice(0, 10)).toContain('More');
-    expect(labels.length).toBeGreaterThanOrEqual(10);
-    expect(labels.length).toBeLessThan(16);
+    expect(labels.slice(0, 11)).toEqual(FIXED);
+    expect(labels.length).toBeLessThan(17);
   });
 
-  it('marks open and minimized tools on the pin and on the category', () => {
+  it('fills in a pin that is showing, rings one put away, and gives a category one mark', () => {
     openTool('events');
     openTool('measure');
     minimizePanel('measure');
     const markup = railHtml();
     const marks = (label: string) => [...button(markup, label).inner.matchAll(/data-mark="(\w+)"/g)].map((m) => m[1]);
-    expect(marks('Analyze')).toEqual(['showing', 'minimized']);
-    expect(button(markup, 'Events').attrs).toContain('has-open');
-    expect(button(markup, 'Geometry').attrs).toContain('has-stowed');
-    expect(button(markup, 'Bodies').attrs).not.toMatch(/has-/);
+    expect(marks('Analyze')).toEqual(['showing']);
+    expect(marks('Events')).toEqual([]);
+    expect(marks('Geometry')).toEqual(['minimized']);
+    expect(marks('Explore')).toEqual([]);
     expect(button(markup, 'Events').attrs).toContain('aria-pressed="true"');
     expect(button(markup, 'Geometry').attrs).toContain('aria-pressed="false"');
     expect(markup).toMatch(/<span id="[^"]*-analyze" hidden[^>]*>Events showing, Geometry minimized<\/span>/);
-    expect(button(markup, 'Analyze').attrs).toContain('has-open');
+    closeTool('events');
+    expect([...button(railHtml(), 'Analyze').inner.matchAll(/data-mark="(\w+)"/g)].map((m) => m[1])).toEqual(['minimized']);
+  });
+
+  it('uses no browser tooltip', () => {
+    expect(railHtml()).not.toMatch(/ title="/);
+    rail.expanded = true;
+    expect(railHtml()).not.toMatch(/ title="/);
+    expect(flyoutHtml('more')).not.toMatch(/ title="/);
   });
 
   it('shows a fault on More while Diagnostics is not pinned', () => {
@@ -113,14 +128,20 @@ describe('the desktop rail', () => {
     expect(more.inner).toContain('rail-fault');
   });
 
-  it('expanded, names every tool in its group, with what is open first', () => {
+  it('expanded, is in the same order, with every tool named in its group', () => {
     rail.expanded = true;
+    const before = buttons(railHtml()).map((b) => b.label);
+    expect(before.slice(0, 6)).toEqual(['Collapse the tool rail', 'Open catalog', 'Search commands', 'Display', 'Open tools', 'Explore']);
+    for (const name of ['Bodies', 'Navigate', 'Analyze', 'Events', 'Timeline profile', 'More', 'Diagnostics']) expect(before, name).toContain(name);
+    // Both presentations can reset the pins.
+    expect(before.at(-1)).toMatch(/^Reset pinned tools/);
     openTool('camera');
     minimizePanel('camera');
     const markup = railHtml();
-    const labels = buttons(markup).map((b) => b.label);
-    expect(labels.slice(0, 5)).toEqual(['Collapse the tool rail', 'Open catalog', 'Search commands', 'Camera, Minimized', 'Close Camera']);
-    for (const name of ['Explore', 'Bodies', 'Navigate', 'Analyze', 'Events', 'Timeline profile', 'Display', 'More', 'Diagnostics']) expect(labels, name).toContain(name);
+    // Opening a tool adds its close button, and moves no row.
+    expect(buttons(markup).map((b) => b.label).filter((l) => l !== 'Close Camera')).toEqual(before);
+    expect(button(markup, 'Camera').inner).toContain('data-mark="minimized"');
+    expect(markup).toMatch(/-open"[^>]*>1</);
     expect(button(markup, 'Bodies').inner).toContain('<kbd');
     for (const b of buttons(markup)) expect(b.inner).not.toMatch(/<(button|a|input|select)\b/);
   });
@@ -138,14 +159,14 @@ describe('the desktop rail', () => {
   it('drops the catalog button and the empty categories a host has turned off', () => {
     Object.assign(workspace.ui, { catalogBrowser: false, analysisPanels: false });
     workspace.embedded = true;
-    expect(buttons(railHtml()).map((b) => b.label)).toEqual(['Search commands', 'Analyze', 'More', 'Expand the tool rail']);
+    expect(buttons(railHtml()).map((b) => b.label)).toEqual(['Expand the tool rail', 'Search commands', 'Analyze', 'More']);
   });
 });
 
 describe('a flyout', () => {
   it('names each tool, says what it does or where it is, and offers its pin', () => {
     openTool('events');
-    const markup = html(ToolFlyout, { category: 'analyze', onDone: () => {} });
+    const markup = flyoutHtml('analyze');
     expect(buttons(markup).map((b) => b.label)).toEqual([
       'Events', 'Close Events', 'Pin Events', 'Geometry', 'Pin Geometry', 'Probe point', 'Pin Probe point', 'Timeline profile', 'Pin Timeline profile',
     ]);
@@ -158,12 +179,12 @@ describe('a flyout', () => {
 
   it('puts no control inside another', () => {
     for (const category of ['explore', 'analyze', 'observe', 'surface', 'views', 'more']) {
-      for (const b of buttons(html(ToolFlyout, { category, onDone: () => {} }))) expect(b.inner).not.toMatch(/<(button|a|input|select)\b/);
+      for (const b of buttons(flyoutHtml(category))) expect(b.inner).not.toMatch(/<(button|a|input|select)\b/);
     }
   });
 
   it('keeps an unavailable tool focusable, with its reason as its description', () => {
-    const markup = html(ToolFlyout, { category: 'observe', onDone: () => {} });
+    const markup = flyoutHtml('observe');
     const observations = button(markup, 'Observations');
     expect(observations.attrs).toContain('aria-disabled="true"');
     const described = /aria-describedby="([^"]+)"/.exec(observations.attrs)?.[1];
@@ -171,8 +192,18 @@ describe('a flyout', () => {
     expect(observations.inner).toContain('None in this catalog');
   });
 
+  it('lists what is open, whichever category it is from, and says so when nothing is', () => {
+    const list = () => flyoutHtml('open');
+    expect(list()).toContain('Nothing is open.');
+    openTool('layers');
+    openTool('camera');
+    minimizePanel('camera');
+    expect(buttons(list()).map((b) => b.label)).toEqual(['Camera', 'Close Camera', 'Pin Camera', 'Surface layers', 'Close Surface layers', 'Pin Surface layers']);
+    expect(button(list(), 'Camera').inner).toContain('Minimized');
+  });
+
   it('has the rail’s own options under More', () => {
-    const markup = html(ToolFlyout, { category: 'more', onDone: () => {} });
+    const markup = flyoutHtml('more');
     expect(markup).toContain('Reset pinned tools');
   });
 });
@@ -208,7 +239,7 @@ describe('the phone', () => {
     viewerLog.activeFaultId = 2;
     const markup = html(ToolsSheet);
     expect(buttons(markup)[1].inner).toContain('A fault is active');
-    expect(button(bar(), 'Tools').attrs).toContain('a fault is active');
+    expect(bar()).toMatch(/-tools" hidden[^>]*>a fault is active</);
   });
 
   it('keeps Tools, and not the panel buttons, where a host turned panels off', () => {

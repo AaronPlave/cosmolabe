@@ -565,12 +565,28 @@ export function reclampFloats(viewport: Viewport) {
   }
 }
 
+/** Where `clearFloatsOf` found each panel it moved, and where it left it. */
+const displaced = new Map<PanelKey, { from: number; to: number }>();
+
 /** Moves floating panels out from under a rail that has just grown to `left` px wide. */
 export function clearFloatsOf(left: number, viewport: Viewport) {
+  displaced.clear();
   for (const key of PANEL_KEYS) {
-    const rect = shell.panels[key].float;
-    if (rect && rect.x < left) shell.panels[key].float = clampFloat({ ...rect, x: left + 12 }, viewport);
+    const from = shell.panels[key].float;
+    if (!from || from.x >= left) continue;
+    const to = clampFloat({ ...from, x: left + 12 }, viewport);
+    shell.panels[key].float = to;
+    displaced.set(key, { from: from.x, to: to.x });
   }
+}
+
+/** Puts back what `clearFloatsOf` moved, unless the user has moved it since. */
+export function restoreFloats(viewport: Viewport) {
+  for (const [key, { from, to }] of displaced) {
+    const rect = shell.panels[key].float;
+    if (rect?.x === to) shell.panels[key].float = clampFloat({ ...rect, x: from }, viewport);
+  }
+  displaced.clear();
 }
 
 // ── Layout ──

@@ -6,7 +6,7 @@
   import { Button } from '$lib/components/ui/button';
   import SegmentedControl from '$lib/components/ui/segmented-control.svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
-  import { bodyChoices, vs } from '../lib/viewer-state.svelte';
+  import { bodyChoices, panelView } from '../lib/viewer-state.svelte';
   import {
     duplicateMeasurement, hoverMeasurement, measurementColors, measurementDescription, measurementValue, newMeasurement, pickInstruction, renderedMeasurements,
     measurements, removeMeasurement, cancelMeasurementPick, createMeasurement, startMeasurementPick,
@@ -18,6 +18,8 @@
   import GeometryFramePicker from './GeometryFramePicker.svelte';
   import * as Select from '$lib/components/ui/select';
   import { workspaceNode } from '../lib/workspace.svelte';
+
+  const vs = panelView('measure');
 
   interface Props { onClose: () => void; }
   let { onClose }: Props = $props();

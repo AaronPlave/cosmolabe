@@ -19,7 +19,7 @@ import {
   Compass, ChartSpline, Telescope, Mountain, Bookmark, Ellipsis, ChartLine, Crosshair, Info, Link, Keyboard,
 } from 'lucide-svelte';
 import {
-  shell, clearFloatsOf, toolDef, toolState, openTool, closeTool, toggleTool, isToolOpen, isToolAvailable, setTimelineDepth,
+  shell, clearFloatsOf, restoreFloats, toolDef, toolState, openTool, closeTool, toggleTool, isToolOpen, isToolAvailable, setTimelineDepth,
   type IconComponent, type ToolId, type ToolState,
 } from './shell.svelte';
 import { vs, getRenderer, openBodyInfo, closeBodyInfo, bodyInfoVisible, toggleBodyInfo, setProbeActive } from './viewer-state.svelte';
@@ -40,6 +40,9 @@ export const CATEGORIES = [
 ] as const;
 
 export type CategoryId = (typeof CATEGORIES)[number]['id'];
+
+/** What a flyout can list: a category, or whatever is open now. */
+export type LauncherId = CategoryId | 'open';
 
 /**
  * - `hidden`: this deployment or host does not have it, so it is not mentioned.
@@ -304,7 +307,13 @@ export function resetPins(): void {
 export function setRailExpanded(on: boolean): void {
   rail.expanded = on;
   shell.launcher = null;
-  if (on && workspace.width > 0) clearFloatsOf(railWidth(true, shell.coarsePointer), { width: workspace.width, height: workspace.height });
+  const viewport = { width: workspace.width, height: workspace.height };
+  // Looking at the list is not a reason to rearrange the workspace, so what had to
+  // move out of its way goes back.
+  if (viewport.width > 0) {
+    if (on) clearFloatsOf(railWidth(true, shell.coarsePointer), viewport);
+    else restoreFloats(viewport);
+  }
   savePrefs({ railExpanded: on });
 }
 
@@ -334,16 +343,18 @@ export const RAIL_PADDING = 10;
 /** A rule and the gap after it. */
 export const RAIL_RULE = 11 + RAIL_GAP;
 
-/** The names beside the icons need this much; the rail scrolls rather than narrowing. */
-export const RAIL_EXPANDED_WIDTH = 208;
+/** Room for the longest name in full, with a row's own buttons over its shortcut. */
+export const RAIL_EXPANDED_WIDTH = 220;
+/** A finger cannot hover for a row's buttons, so there they have room of their own. */
+export const RAIL_EXPANDED_TOUCH_WIDTH = 288;
 
 export function railWidth(expanded: boolean, coarse: boolean): number {
-  if (expanded) return RAIL_EXPANDED_WIDTH;
+  if (expanded) return coarse ? RAIL_EXPANDED_TOUCH_WIDTH : RAIL_EXPANDED_WIDTH;
   return coarse ? 58 : 50;
 }
 
-const RAIL_RULES = 2;
-const used = (buttons: number, button: number) => 2 * RAIL_PADDING + buttons * (button + RAIL_GAP) + RAIL_RULES * RAIL_RULE;
+/** One rule, between what acts at once and the categories. */
+const used = (buttons: number, button: number) => 2 * RAIL_PADDING + buttons * (button + RAIL_GAP) + RAIL_RULE;
 
 /**
  * How tall a button is in a rail of `height` that must show `fixed` of them.
@@ -356,9 +367,9 @@ export function railButton(height: number, fixed: number, coarse: boolean): numb
 }
 
 /**
- * How many more buttons a rail of `height` has room for after its fixed ones. The
- * rest are left off rather than clipped: each is still in its category.
+ * How many pins a rail of `height` has room for after its fixed buttons. The rest
+ * are left off rather than clipped: each is still in its category.
  */
-export function extrasThatFit(height: number, button: number, fixed: number): number {
+export function pinsThatFit(height: number, button: number, fixed: number): number {
   return Math.max(0, Math.floor((height - used(fixed, button) - RAIL_RULE) / (button + RAIL_GAP)));
 }

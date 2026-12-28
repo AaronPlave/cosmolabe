@@ -1,24 +1,26 @@
 <script lang="ts">
   /**
-   * One category's tools, by name (#341).
+   * One category's tools by name, or whatever is open now (#341).
    *
    * A dialog of buttons rather than an ARIA menu: a row has its own close and
    * pin controls, and a menu item may not contain another control. Arrow keys
    * move between rows all the same, and Tab reaches each row's controls.
    */
   import { keepPress, ownKeys } from '../../lib/own-keys';
-  import { CATEGORIES, entriesIn, pinsAreDefault, rail, resetPins, type CategoryId, type ToolEntry } from '../../lib/tool-registry.svelte';
+  import { CATEGORIES, entriesIn, openEntries, type LauncherId, type ToolEntry } from '../../lib/tool-registry.svelte';
+  import ResetPins from './ResetPins.svelte';
   import ToolRow from './ToolRow.svelte';
 
   interface Props {
-    category: CategoryId;
+    category: LauncherId;
     /** A tool was opened, so the flyout is finished with. */
     onDone: (entry: ToolEntry) => void;
   }
 
   let { category, onDone }: Props = $props();
 
-  const label = $derived(CATEGORIES.find((c) => c.id === category)?.label ?? '');
+  const label = $derived(CATEGORIES.find((c) => c.id === category)?.label ?? 'Open tools');
+  const entries = $derived(category === 'open' ? openEntries() : entriesIn(category));
 
   function onKeys(e: KeyboardEvent, node: HTMLElement) {
     keepPress(e, node);
@@ -36,12 +38,10 @@
 
 <div class="flyout" use:ownKeys={onKeys}>
   <h2>{label}</h2>
-  {#each entriesIn(category) as e (e.id)}<ToolRow entry={e} onChoose={onDone} />{/each}
+  {#each entries as e (e.id)}<ToolRow entry={e} onChoose={onDone} />{:else}<p>Nothing is open.</p>{/each}
   {#if category === 'more'}
     <div class="rule"></div>
-    <button class="option" aria-disabled={pinsAreDefault() ? 'true' : undefined} onclick={() => { if (!pinsAreDefault()) resetPins(); }}>
-      <span>Reset pinned tools</span><span class="value">{pinsAreDefault() ? 'Default' : `${rail.pins.length} pinned`}</span>
-    </button>
+    <ResetPins />
   {/if}
 </div>
 
@@ -56,29 +56,10 @@
   h2 {
     margin: 0;
     padding: 4px 10px 6px;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    font-size: 12px;
+    font-weight: 500;
     color: var(--color-text-secondary);
   }
+  p { margin: 0; padding: 4px 10px 10px; font-size: 12.5px; color: var(--color-text-secondary); }
   .rule { height: 1px; margin: 6px 8px; background: var(--color-border-default); }
-  .option {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    min-height: 32px;
-    padding: 0 12px 0 10px;
-    border: none;
-    border-radius: 5px;
-    background: none;
-    color: inherit;
-    font-size: 13px;
-    text-align: left;
-    cursor: pointer;
-  }
-  .option:hover:not([aria-disabled='true']) { background: var(--color-control-hover); }
-  .option[aria-disabled='true'] { color: var(--color-text-secondary); opacity: 0.8; cursor: default; }
-  @media (pointer: coarse) { .option { min-height: 44px; } }
-  .value { font-size: 11px; color: var(--color-text-secondary); }
 </style>

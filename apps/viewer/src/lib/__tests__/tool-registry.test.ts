@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CATEGORIES, DEFAULT_PINS, ENTRIES, RAIL_GAP, RAIL_PADDING, RAIL_RULE, entriesIn, entry, isPinned, loadRail, openEntry, pinnedEntries,
-  pinsAreDefault, extrasThatFit, openEntries, rail, railButton, railWidth, resetPins, setRailExpanded, toggleGroup, shortcutOf, stateOf, statusOf, toggleEntry, togglePin,
+  pinsAreDefault, pinsThatFit, openEntries, rail, railButton, railWidth, resetPins, setRailExpanded, toggleGroup, shortcutOf, stateOf, statusOf, toggleEntry, togglePin,
 } from '../tool-registry.svelte';
 import {
-  TOOLS, PANEL_KEYS, shell, closeAllTools, disableTool, enableTool, isMinimized, isToolOpen, minimizePanel, openTool, restorePanel, setLayout,
+  setFloat,  TOOLS, PANEL_KEYS, shell, closeAllTools, disableTool, enableTool, isMinimized, isToolOpen, minimizePanel, openTool, restorePanel, setLayout,
   COMPACT_MAX_TOUCH_HEIGHT, isWide, layoutFor,
 } from '../shell.svelte';
 import { getCommands, getToolCommands, matchesCommand } from '../commands';
@@ -274,15 +274,15 @@ describe('pins', () => {
 });
 
 describe('the rail on a short window', () => {
-  const FIXED = 10;
+  const FIXED = 11;
   const used = (button: number, extras: number) =>
-    2 * RAIL_PADDING + (FIXED + extras) * (button + RAIL_GAP) + (extras ? 3 : 2) * RAIL_RULE;
+    2 * RAIL_PADDING + (FIXED + extras) * (button + RAIL_GAP) + (extras ? 2 : 1) * RAIL_RULE;
 
   it('leaves off exactly what would not fit', () => {
     for (const coarse of [false, true]) {
       for (let height = 200; height < 1000; height += 7) {
         const button = railButton(height, FIXED, coarse);
-        const fit = extrasThatFit(height, button, FIXED);
+        const fit = pinsThatFit(height, button, FIXED);
         if (fit > 0) expect(used(button, fit)).toBeLessThanOrEqual(height);
         expect(used(button, fit + 1)).toBeGreaterThan(height);
       }
@@ -291,12 +291,12 @@ describe('the rail on a short window', () => {
 
   it('shrinks its buttons before it would have to scroll', () => {
     expect(railButton(900, FIXED, false)).toBe(36);
-    for (let height = 332; height < 1000; height += 3) expect(used(railButton(height, FIXED, false), 0), `${height}`).toBeLessThanOrEqual(height);
+    for (let height = 344; height < 1000; height += 3) expect(used(railButton(height, FIXED, false), 0), `${height}`).toBeLessThanOrEqual(height);
   });
 
   it('has room for the defaults on a 1280 by 720 window', () => {
     const height = 720 - 36 - 8;
-    expect(extrasThatFit(height, railButton(height, FIXED, false), FIXED)).toBeGreaterThanOrEqual(DEFAULT_PINS.length);
+    expect(pinsThatFit(height, railButton(height, FIXED, false), FIXED)).toBeGreaterThanOrEqual(DEFAULT_PINS.length);
   });
 
   it('gives a finger 44 px on every screen that shows the rail', () => {
@@ -328,6 +328,23 @@ describe('the layout', () => {
     expect(shell.panels.measure.float?.x).toBe(600);
     shell.panels.events.float = null;
     shell.panels.measure.float = null;
+  });
+
+  it('puts them back when it closes, however often, and leaves one the user has moved', () => {
+    workspace.width = 1440;
+    workspace.height = 900;
+    const before = { events: { x: 60, y: 40, w: 384, h: 300 }, measure: { x: 90, y: 400, w: 344, h: 300 }, camera: { x: 70, y: 200, w: 300, h: 300 } };
+    for (const key of ['events', 'measure', 'camera'] as const) shell.panels[key].float = { ...before[key] };
+    for (let i = 0; i < 3; i++) { setRailExpanded(true); setRailExpanded(false); }
+    for (const key of ['events', 'measure', 'camera'] as const) expect({ ...shell.panels[key].float }, key).toEqual(before[key]);
+    setRailExpanded(true);
+    setFloat('camera', { x: 700, y: 50, w: 300, h: 300 }, { width: 1440, height: 900 });
+    shell.panels.measure.float = { ...shell.panels.measure.float!, h: 420 };
+    setRailExpanded(false);
+    expect(shell.panels.events.float?.x).toBe(60);
+    expect(shell.panels.measure.float).toMatchObject({ x: 90, h: 420 });
+    expect(shell.panels.camera.float?.x).toBe(700);
+    for (const key of ['events', 'measure', 'camera'] as const) shell.panels[key].float = null;
   });
 });
 

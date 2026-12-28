@@ -56,11 +56,18 @@ export async function showTool(page, label) {
 /**
  * Press a tool's own button: it opens the tool, or puts it away when it is
  * showing, which closes it on a desktop and minimizes it on a phone. A tool has
- * one while it is pinned or open (the phone's last button is the tool last used);
- * one that has neither is opened by name, since there is nothing to put away.
+ * one while it is pinned (the phone's last button is the tool last used). Any
+ * other is opened by name, or closed by its row's own button.
  */
 export async function toggleTool(page, label) {
-  const own = toolNav(page).locator('[data-state]').and(toolNav(page).getByRole('button', { name: label, exact: true }));
-  if (await own.count()) await own.first().click();
-  else await showTool(page, label);
+  const own = toolNav(page).locator('[data-state]:not([data-tool-row])').and(toolNav(page).getByRole('button', { name: label, exact: true }));
+  if (await own.count()) { await own.first().click(); return; }
+  const { list, row } = await findTool(page, label);
+  if (await row.getAttribute('data-state') !== 'showing') { await showTool(page, label); return; }
+  // A row's buttons are there while it is pointed at.
+  await row.hover();
+  await list.getByRole('button', { name: `Close ${label}`, exact: true }).click();
+  if (await list.getAttribute('role') !== 'dialog') return;
+  await page.keyboard.press('Escape');
+  await list.waitFor({ state: 'hidden' });
 }

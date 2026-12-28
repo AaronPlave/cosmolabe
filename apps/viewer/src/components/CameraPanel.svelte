@@ -6,7 +6,7 @@
    * its own. Opening it changes nothing about the view.
    */
   import { Save, Download, Upload } from 'lucide-svelte';
-  import { bodyChoices, vs, getRenderer, setFov, setCameraMode, trackBody, lookAtBody, clearLookAt, frameBody, flyToTracked, resetCamera, applyViewpoint } from '../lib/viewer-state.svelte';
+  import { bodyChoices, panelView, getRenderer, setFov, setCameraMode, trackBody, lookAtBody, clearLookAt, frameBody, flyToTracked, resetCamera, applyViewpoint } from '../lib/viewer-state.svelte';
   import { presentationControl } from '../lib/presentation-control';
   import { exportCameraView, importCameraViewFromFile } from '../lib/camera-view-io';
   import { shortcutFor } from '../lib/keymap';
@@ -14,6 +14,8 @@
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
   import CameraControls from './shell/CameraControls.svelte';
   import Separator from '$lib/components/ui/separator/separator.svelte';
+
+  const vs = panelView('camera');
 
   interface Props { onClose: () => void }
   let { onClose }: Props = $props();

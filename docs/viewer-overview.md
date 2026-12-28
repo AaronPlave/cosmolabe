@@ -42,9 +42,9 @@ workflow limits, local assets and embedding options.
   host configuration is required for optional [Ask](agent-tools.md#ask-cosmolabe-in-the-viewer).
 
 The tool rail groups tools by what they are for (Explore, Analyze, Observe,
-Surface, Views, More) and keeps the ones you pin, and any that are open, at the
-end. It can expand to list every tool by name; on a phone, **Tools** lists them
-all. They open as panels that can dock, float, resize or minimize. The
+Surface, Views, More) and keeps the ones you pin at the end. **Open tools** lists
+what is open, wherever you left it. The rail can expand to list every tool by name;
+on a phone, **Tools** lists them all. They open as panels that can dock, float, resize or minimize. The
 timeline combines playback with activities, observations, searches and
 profiles as available. See the [viewer shell](ui-shell.md) and
 [renderer and availability inventory](../CAPABILITIES.md).

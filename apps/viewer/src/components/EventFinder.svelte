@@ -9,7 +9,7 @@
   import * as Select from '$lib/components/ui/select/index.js';
   import * as Popover from '$lib/components/ui/popover';
   import { eventStart, eventDuration, estimateSurveySamples, isIntervalEvent, recommendedSurveyStep, siteSurveyBudgetFault, type GeometryEvent, type EventParamSpec } from '@cosmolabe/core';
-  import { bodyChoices, vs, etToUtcString, getRenderer } from '../lib/viewer-state.svelte';
+  import { bodyChoices, panelView, etToUtcString, getRenderer } from '../lib/viewer-state.svelte';
   import { toolDef } from '../lib/shell.svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
   import EventDetails from './EventDetails.svelte';
@@ -32,6 +32,8 @@
     eventSummary, faultMessage, formatMetric, formatSeconds, metricSeekTitle, headlineMetric, missingRoles,
     eventContainsTime, sortEvents, sortMetricLabel,
   } from '../lib/event-query';
+
+  const vs = panelView('events');
 
   interface Props {
     onClose: () => void;

@@ -38,8 +38,10 @@ The shell lives in `apps/viewer/src/lib/shell.svelte.ts` (state) and
 | `shell.panelOrder` | Focus order, least-recently-touched last-but-one. Drives floating `z-index` and Escape. |
 | `shell.mounted` | Which panels are rendered. Panels register themselves, so the shell need not model why each one is up. |
 | `panel-geometry.ts` | `clampFloat` / `moveFloat` / `resizeFloat` — the constraints on a floating rect, as plain functions so they can be tested without a browser. |
-| `ToolRail` | The persistent rail: nine fixed entries, then the user's pins. Opens surfaces; never contains them. |
-| `ToolFlyout` | One category's tools by name, with state, shortcut, close and pin controls. |
+| `ToolRail` | The persistent rail: a fixed set of buttons, then the user's pins. Opens surfaces; never contains them. |
+| `ToolFlyout` | One category's tools, or the open ones, by name, with state, shortcut, close and pin controls. |
+| `ToolDirectory` | The rail opened out: every tool by name, in the same order. |
+| `Tip` | What a button without words is, in the shared tooltip: name, shortcut, and state or reason. |
 | `PhoneBar`, `ToolsSheet` | The same registry at phone width: five labeled buttons, and every tool in one sheet. |
 | `InstrumentPanel` | The one panel primitive: quiet chrome, a caption, an optional `actions` snippet, and the minimize / float / dock / close controls. Owns the drag and resize gestures. |
 | `PanelDock` | Lays open panels out down one side, or into one bottom sheet when compact. |
@@ -72,10 +74,11 @@ bottom-sheet presentation all follow from those rows. A shortcut is a line in
 
 ## Finding a tool
 
-The rail holds Open catalog, Search, five categories (Explore, Analyze, Observe,
-Surface, Views), Display, More and the button that expands the rail, then the
-tools the user pinned, then any other tool that is open. Bodies, Events and
-Geometry are pinned to begin with.
+The rail starts with what acts at once: the button that expands it, Open catalog,
+Search, Display and Open tools. Then come the categories (Explore, Analyze, Observe,
+Surface, Views, More), and last, on their own ground, the tools the user pinned.
+Bodies, Events and Geometry are pinned to begin with. Nothing else is ever added to
+it: opening a tool changes marks, not buttons.
 
 | Category | Tools |
 | --- | --- |
@@ -102,32 +105,43 @@ or a phone's Tools sheet, and nothing else: a drawing, an edit, a pick and the p
 carry on. Focus returns to the launcher.
 
 **Hovering** is a preview, for a mouse (`flyout-intent.ts`). A flyout opens after a
-220 ms rest on its launcher, changes at once along the rail, and closes 260 ms after
-the pointer leaves both. A launcher crossed on the way to the flyout does not take
-it. A hover moves no focus and opens no tool. Pressing the launcher, or using the
-flyout, keeps it open until it is dismissed. There is one flyout, so changing
-category does not animate it again. Touch and the keyboard open it by pressing.
+220 ms rest on its launcher, changes at once along the rail, and closes 90 ms after
+the pointer leaves for the scene, or 260 ms if it is on its way to the flyout. A
+launcher crossed on the way there does not take it. A hover moves no focus and opens
+no tool. Pressing the launcher, or using the flyout, holds it: the mouse then neither
+closes it nor changes what it shows. Pressing anything else, a pin included, closes
+it. There is one flyout, so changing category does not animate it again. Touch and
+the keyboard open it by pressing.
+
+**Open tools** counts the tools that are open and lists them, whichever category
+each is from: choosing one restores or raises it, and × closes it. That is where a
+panel that was put away is always found. When a row goes, focus moves to its
+neighbor, and to the list when it was the last.
 
 **Expanded**, the rail lists every tool by name with its shortcut, in groups that
-fold, with open tools first (`ToolDirectory`). It is 208 px wide, optional and
-remembered. Docked panels move over through `--size-rail`, and a floating panel it
-would cover is moved clear.
+fold (`ToolDirectory`). It is optional and remembered, in the compact rail's order,
+and can do everything that can. A row's pin and close buttons take the shortcut's
+place while the row is in use, so a name is never cut short; what a flyout says under
+a name is its tooltip there. Docked panels move over through `--size-rail`. A
+floating panel the rail would cover is moved clear, and goes back when the rail
+closes unless the user has moved it since.
 
-**Marks.** An open tool is brighter and has a bar on its edge, solid while it is
-showing and hollow while it is minimized. A category has the same bar, and one mark
-for each of its open tools: a dot is showing and a ring is minimized. A flyout row
-says it in words too. A launcher's pressed ground means only that its flyout is
-open. An active fault puts a badge on More, so it is seen whether or not
-Diagnostics is pinned, and leads the phone's Tools sheet.
+**Marks.** A tool that is showing is filled in, on its pin and on its row. A ring is
+one that was minimized. A category has one small mark for all of its tools, a dot if
+any is showing and otherwise a ring. A launcher is highlighted only while its flyout
+is open. A flyout row says its state in words too. An active fault puts a badge on
+More, so it is seen whether or not Diagnostics is pinned, and leads the phone's Tools
+sheet.
+
+**Tooltips** are the shared component, through `Tip`, on every button without words.
+A category has none, because its flyout is one. Use `Tip` rather than `title`.
 
 **Pins** are stored with the viewer's other preferences, by registry id, and are
 always drawn in registry order. They come after the launchers, so pinning never
-moves one. An open tool that is not pinned follows them until it is closed, so a
-panel that was put away stays in reach. A short window gets smaller buttons
-first; then what does not fit is left off rather than clipped, and is still in its
-flyout. An id this build does
+moves one. A short window gets smaller buttons first; then pins that do not fit are
+left off rather than clipped, and are still in their flyouts. An id this build does
 not know, or a tool the open catalog has nothing for, is kept in storage and not
-drawn. *More* has *Reset pinned tools*.
+drawn. *More* has *Reset pinned tools*, and so does the end of the expanded rail.
 
 **Availability** has three ways of not being ready. A tool the deployment or host
 does not have (Ask without a model, panels with `analysisPanels: false`) is not
@@ -195,6 +209,15 @@ than from what was on screen: the first walked an if/else chain in source order,
 so Escape closed whichever panel happened to be written first; the second took
 the end of `openTools`, which ignores the selection-driven panels entirely and,
 on a phone, could close a tool hidden behind the sheet being read.
+
+## Out of sight
+
+A panel behind another sheet, under the Tools sheet, in zen mode or minimized stays
+mounted, so it keeps its search, its draft and its running script. It should not also
+keep working out readouts nobody can see. A panel that follows the clock or the frame
+reads them through `panelView(key)` instead of `vs`: while the panel is out of sight
+they no longer wake it, and it catches up when it is next on screen. A menu or popover
+it had open is closed, because those are drawn outside the panel.
 
 ## Measurements
 

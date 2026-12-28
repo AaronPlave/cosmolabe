@@ -80,6 +80,18 @@
   });
 
   const minimized = $derived(key != null && isMinimized(key));
+
+  // A menu or a popover opened from here is drawn outside the panel, so it does not
+  // go out of sight with it. Escape is how each of them closes; sent to the document
+  // and no further, it does not reach the workspace's own Escape.
+  $effect(() => {
+    if (shown && !minimized) return;
+    const triggers = '[data-popover-trigger], [data-dropdown-menu-trigger], [data-select-trigger]';
+    for (const trigger of root?.querySelectorAll(triggers) ?? []) {
+      if (trigger.getAttribute('data-state') !== 'open') continue;
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    }
+  });
   // Floating is a desktop gesture: at a phone width a panel is the sheet, and
   // there is no room to put it anywhere else.
   const floating = $derived(key != null && !compact && isFloating(key));

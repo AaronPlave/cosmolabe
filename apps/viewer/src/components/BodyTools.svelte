@@ -1,9 +1,11 @@
 <script lang="ts">
   /** The tools that act on the selected body, one press from its readouts. */
-  import { vs, getRenderer } from '../lib/viewer-state.svelte';
+  import { panelView, getRenderer } from '../lib/viewer-state.svelte';
   import { entry, openEntry, type ToolEntry } from '../lib/tool-registry.svelte';
   import { hasSurfaceLayers, observationsOf, requestObservations, sensorsOn, showBodyLayers } from '../lib/body-tools';
   import { presentationControl } from '../lib/presentation-control';
+
+  const vs = panelView('info');
 
   let { bodyName }: { bodyName: string } = $props();
 

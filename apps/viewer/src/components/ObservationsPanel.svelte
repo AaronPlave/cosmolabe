@@ -12,7 +12,7 @@
     loadedObservations, matchesObservation, observationControl as control, observationLocationLabel, observationReplayLabel, observationUtc, type LoadedObservation,
   } from '../lib/observation-control.svelte';
   import {
-    compareObservationExposure, comparisonExposure, getRenderer, inspectObservationPhoto, previewObservationSelection, vs,
+    compareObservationExposure, comparisonExposure, getRenderer, inspectObservationPhoto, previewObservationSelection, panelView,
     isPanelInUse,
   } from '../lib/viewer-state.svelte';
   import { observationProjectionControl as projections } from '../lib/observation-projection-control';
@@ -21,6 +21,8 @@
   import { shell, toolDef } from '../lib/shell.svelte';
   import { observationsOf } from '../lib/body-tools';
   import { untrack } from 'svelte';
+
+  const vs = panelView('observations');
 
   let { onClose }: { onClose: () => void } = $props();
   const renderer = $derived.by(() => { void vs.observationRevision; return getRenderer(); });

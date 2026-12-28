@@ -8,6 +8,7 @@ import { normalizeGridSettings, type GridSettings } from '@cosmolabe/control';
  * that exported $state is either never reassigned, or wrapped in an object
  * whose properties are mutated. We use the latter.
  */
+import { untrack as withoutTracking } from 'svelte';
 import {
   etToDate, geodeticToBodyFixed, navigationReference, resolveGeographicTarget, surfacePointTarget, surfaceViewPlacement, pointFrameRangeKm,
   withTerrainElevation, withoutTerrainCoverage, onShapeModel, describeNavigationTarget, compactTargetLabel, GeographicNavigationError, ViewpointError,
@@ -403,6 +404,28 @@ export function effectiveCompactSheet() {
  */
 export function isPanelInUse(key: PanelKey): boolean {
   return !isMinimized(key) && (shell.layout !== 'compact' || effectiveCompactSheet() === key);
+}
+
+/** Whether a panel's contents can be seen: in use, and not covered or in zen mode. */
+export function isPanelOnScreen(key: PanelKey): boolean {
+  return isPanelInUse(key) && !shell.zen && !(shell.layout === 'compact' && shell.toolsSheetOpen);
+}
+
+/**
+ * `vs` for one panel's readouts. A panel that is out of sight stays mounted, to
+ * keep what the user put in it, but the clock and the frame no longer wake it: it
+ * works its readouts out again when it is next on screen. What it reads is always
+ * the current value.
+ */
+export function panelView(key: PanelKey): typeof vs {
+  // Not a proxy of `vs` itself: the engine reads a proxied target's own property
+  // again after the trap, and that read would subscribe to it after all.
+  return new Proxy({} as typeof vs, {
+    get: (_, name: keyof typeof vs) => ((name === 'et' || name === 'frameTick') && !isPanelOnScreen(key)
+      ? withoutTracking(() => vs[name])
+      : vs[name]),
+    set: (_, name, value) => Reflect.set(vs, name, value),
+  });
 }
 
 export function bodyInfoVisible() {

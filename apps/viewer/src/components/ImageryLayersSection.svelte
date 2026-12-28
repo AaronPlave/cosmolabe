@@ -16,13 +16,14 @@
    * the surface it sits on. The Surface layers panel passes `bodyName` to show
    * one body's stack under the same controls.
    */
+  import { untrack } from 'svelte';
   import { Button } from '$lib/components/ui/button/index.js';
   import { classifyImageryCoverage } from '@cosmolabe/three';
   import ImagerySourceDetails, { formatBounds } from './ImagerySourceDetails.svelte';
   import { openImagery } from '../lib/geographic-layers.svelte';
   import * as Select from '$lib/components/ui/select/index.js';
   import * as Dialog from '$lib/components/ui/dialog/index.js';
-  import { vs, getRenderer, flyToRegion, sceneId } from '../lib/viewer-state.svelte';
+  import { panelView, getRenderer, flyToRegion, sceneId } from '../lib/viewer-state.svelte';
   import type { BodyMesh, ImageryLayerInfo, ImageryLayerTime, ImageryTimePolicy, SurfaceTransitionState } from '@cosmolabe/three';
   import { ArrowDown, ArrowUp, Crosshair, Lock, Plus } from 'lucide-svelte';
 
@@ -33,6 +34,8 @@
     startOpen?: boolean;
   }
   let { bodyName, startOpen = false }: Props = $props();
+  // Given a body it is in Surface layers, otherwise in the inspector; it never moves between them.
+  const vs = panelView(untrack(() => bodyName) ? 'layers' : 'info');
 
   // svelte-ignore state_referenced_locally
   let open = $state(startOpen || rememberedOpen);
