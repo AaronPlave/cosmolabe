@@ -339,8 +339,28 @@ describe('unknown SPK coverage with a known catalog lifetime (#338 re-review)', 
     const known = await findTrajectoryExtrema(query(window), lifetime(false));
     expect(known.results[0].completeness?.temporal).toBe('partial');
   });
-  it('still reports unknown coverage where the catalog covers the whole window', async () => {
-    const r = await findTrajectoryExtrema(query({ scope: { kind: 'windows', windows: [{ start: 30, end: 70 }] } }), lifetime(true));
-    expect(r.results[0].completeness?.temporal).toBe('unknown');
+  it('never reports unknown coverage as complete, in any find mode, while keeping the sampled answers', async () => {
+    // Catalog lifetime covers the whole window, SPK coverage unknown, every sample finite.
+    const covered = heights(t => 2 + Math.sin(t / 10), { coverage: () => [{ start: 0, end: 100 }], coverageUnknown: () => true });
+    const win = { scope: { kind: 'windows' as const, windows: [{ start: 0, end: 100 }] } };
+    const unknown = { temporal: 'unknown', numerical: 'complete', unavailableSamples: 0 };
+    const best = await findTrajectoryExtrema(query(win), covered);
+    expect(best).toMatchObject({ status: 'partial', faults: [{ code: 'unavailable', message: expect.stringContaining('cannot say which times it covers') }] });
+    expect(best.results).toHaveLength(1);
+    expect(best.results[0]).toMatchObject({ coverage: 'partial', completeness: unknown, value: expect.closeTo(3, 6) });
+    expect(best.searches).toMatchObject([{ coverage: 'partial', completeness: unknown, matches: 1 }]);
+    const local = await findTrajectoryExtrema(query({ ...win, find: 'local' }), covered);
+    expect(local.status).toBe('partial');
+    expect(local.results.map(r => Math.round(r.et))).toEqual([16, 79]);
+    expect(local.results.every(r => r.coverage === 'partial' && r.completeness?.temporal === 'unknown')).toBe(true);
+    const above = await findTrajectoryExtrema(query({ ...win, find: 'above', thresholdKm: 2.5 }), covered);
+    expect(above.status).toBe('partial');
+    expect(above.intervals).toHaveLength(2);
+    expect(above.intervals!.every(s => s.coverage === 'partial' && s.partialReasons?.includes('unknown-coverage') && s.completeness?.temporal === 'unknown' && s.completeness.numerical === 'complete')).toBe(true);
+    expect(above.searches).toMatchObject([{ coverage: 'partial', matches: 2 }]);
+    // Known coverage of the same window stays complete.
+    const known = await findTrajectoryExtrema(query({ ...win, find: 'above', thresholdKm: 2.5 }), heights(t => 2 + Math.sin(t / 10), { coverage: () => [{ start: 0, end: 100 }] }));
+    expect(known).toMatchObject({ status: 'complete', faults: [] });
+    expect(known.intervals!.every(s => s.coverage === 'sampled-complete' && !s.partialReasons)).toBe(true);
   });
 });

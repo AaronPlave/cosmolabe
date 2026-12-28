@@ -75,7 +75,8 @@
   }
   function spanPartial(span: NonNullable<GeometryEvent['trajectoryInterval']>): string {
     const at = (b: typeof span.startBoundary, edge: string) => b.kind === 'data-gap' ? `${edge} at a data gap` : b.kind === 'budget' ? `${edge} at the work limit` : null;
-    const reasons = [at(span.startBoundary, 'starts'), at(span.endBoundary, 'ends'), span.partialReasons?.includes('undersampled') ? 'sampled more coarsely than requested' : null].filter(Boolean);
+    const reasons = [at(span.startBoundary, 'starts'), at(span.endBoundary, 'ends'), span.partialReasons?.includes('undersampled') ? 'sampled more coarsely than requested' : null,
+      span.partialReasons?.includes('unknown-coverage') ? 'the source does not say which times it covers' : null].filter(Boolean);
     return `Partial — ${reasons.join(', ') || 'incomplete coverage'}`;
   }
   function heightReference(result: { metric: string; body: string }): string {
@@ -836,7 +837,7 @@
     <div class="ui-label mt-2 pt-2 border-t border-border">
       {#if kind.engine === 'trajectory-analysis' && multiEvent}
         <p>{heightFind === 'above' || heightFind === 'below' ? `Never ${heightFind} ${form?.params.thresholdKm} km` : `No local ${heightFind === 'local-minimum' ? 'valleys' : 'peaks'}`} in the searched time.</p>
-        {#if heightSearchFaults.length}<p class="height-caution mt-1" role="status">{heightSearchFaults.length} searched interval{heightSearchFaults.length === 1 ? '' : 's'} had data gaps or reached the work limit, so events there could be missing.</p>{/if}
+        {#if heightSearchFaults.length}<p class="height-caution mt-1" role="status">{heightSearchFaults.length} searched interval{heightSearchFaults.length === 1 ? '' : 's'} had data gaps, unknown source coverage or reached the work limit, so events there could be missing.</p>{/if}
       {:else if kind.engine !== 'trajectory-analysis' && searchedGaps && !searchedGaps.complete}
         <!-- Nothing matched where the window could be searched; the rest could not be. -->
         <p>No matching events where the window could be searched.</p>
@@ -1002,7 +1003,7 @@
         {/each}
       </div>
       {#if kind.engine === 'trajectory-analysis'}
-        {#if multiEvent && heightSearchFaults.length}<p class="height-caution ui-helper mt-2" role="status">{heightSearchFaults.length} searched interval{heightSearchFaults.length === 1 ? '' : 's'} had data gaps or reached the work limit, so more events could be missing there.</p>{/if}
+        {#if multiEvent && heightSearchFaults.length}<p class="height-caution ui-helper mt-2" role="status">{heightSearchFaults.length} searched interval{heightSearchFaults.length === 1 ? '' : 's'} had data gaps, unknown source coverage or reached the work limit, so more events could be missing there.</p>{/if}
         {#if incomplete && spanResults}<p class="height-caution ui-helper mt-2" role="status">Partial spans were last verified where they stop; no span is bridged across a gap.</p>
         {:else if incomplete && multiEvent}<p class="height-caution ui-helper mt-2" role="status">Some peaks or valleys come from intervals with gaps or limits; they are sampled candidates there.</p>
         {:else if incomplete}<p class="height-caution ui-helper mt-2" role="status">Numerically or temporally limited search — {ef.events[0]?.trajectoryAnalysis?.extremum === 'minimum' ? 'lowest' : 'highest'} measured candidate, not a confirmed {ef.events[0]?.trajectoryAnalysis?.extremum === 'minimum' ? 'minimum' : 'maximum'}.</p>{/if}

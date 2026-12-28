@@ -397,6 +397,19 @@ describe('streamed discovery, preflight and coverage never read the playback poo
     expect(items.map(item=>(item as {query:{params?:Record<string,unknown>}}).query.params?.thresholdKm)).toEqual([2.6]);
     expect(analysis.eventResults[items[0].id]?.length).toBeGreaterThan(0);
   });
+  it('never counts unknown SPK coverage as completely searched or awards a full-scope winner',async()=>{
+    await streamedScene();
+    const search=(runtime.streamed as {search:{search:(a:unknown)=>Record<string,unknown>}}).search.search;
+    (runtime.streamed as {search:{search:unknown}}).search.search=(a:unknown)=>({...search(a),spkCoverage:async()=>null});
+    const best=await analyzeTrajectoryExtrema({objects:['probe'],metric:'reference-sphere-height',extremum:'maximum',scope:{kind:'activities',activityKind:'flight'}});
+    // The sampled candidate stays available; it is not a winner and the interval is not complete.
+    expect(best).toMatchObject({started:true,status:'partial',reason:'data-unavailable',winnerId:null,scope:{requested:1,completed:0},message:expect.stringContaining('unknown source coverage')});
+    expect(best.candidateId).toBe(best.response!.results[0].id);
+    expect(best.response!.results[0]).toMatchObject({coverage:'partial',completeness:{temporal:'unknown',numerical:'complete'}});
+    const peaks=await analyzeTrajectoryExtrema({objects:['probe'],metric:'reference-sphere-height',extremum:'maximum',find:'above',thresholdKm:2.2,scope:{kind:'activities',activityKind:'flight'}});
+    expect(peaks).toMatchObject({status:'partial',reason:'data-unavailable',winnerId:null,scope:{evaluated:1,completed:0},message:expect.stringContaining('unknown source coverage')});
+    expect(peaks.response!.intervals!.every(s=>s.partialReasons?.includes('unknown-coverage'))).toBe(true);
+  });
   it('keeps a known catalog lifetime gap partial when the SPK coverage is unknown',async()=>{
     const {DAY}=await streamedScene({lifetime:{existsFrom:10*86400,existsUntil:30*86400}});
     const search=(runtime.streamed as {search:{search:(a:unknown)=>Record<string,unknown>}}).search.search;

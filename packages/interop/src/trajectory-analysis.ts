@@ -171,12 +171,14 @@ export interface TrajectoryHeightInterval {
   window: { start: number; end: number };
   source: TrajectoryAnalysisSource;
   terrain: { id: string; revision: string; sourceUncertaintyKm: number | null } | null;
-  /** `partial` when either boundary is a data gap or a budget stop, or the
+  /** `partial` when either boundary is a data gap or a budget stop, the
    * budget forced coarser-than-requested sampling or stopped a refinement
-   * inside the span. */
+   * inside the span, or the source cannot say which times it covers. */
   coverage: 'sampled-complete' | 'partial';
-  /** Why a span is partial; absent when it is sampled-complete. */
-  partialReasons?: ('data-gap' | 'budget' | 'undersampled')[];
+  /** Why a span is partial; absent when it is sampled-complete.
+   * `unknown-coverage`: every sample was read, but the source declares no
+   * coverage, so a gap it does not report could split or hide spans. */
+  partialReasons?: ('data-gap' | 'budget' | 'undersampled' | 'unknown-coverage')[];
   completeness?: TrajectoryExtremum['completeness'];
   method: {
     guarantee: 'sampled-and-locally-refined';

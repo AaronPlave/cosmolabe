@@ -183,7 +183,7 @@ export async function analyzeTrajectoryExtrema(request: ScriptExtremaRequest, op
     const found = request.find === 'local' ? `${matches} local ${request.extremum === 'maximum' ? 'peak' : 'valley'}${matches === 1 ? '' : 's'}`
       : `${spans.filter(s => s.kind === 'interval').length} spans ${request.find} ${request.thresholdKm} km (${spans.filter(s => s.coverage === 'partial').length} partial) and ${spans.filter(s => s.kind === 'touch').length} exact touches`;
     result.message = `${found} in ${result.scope.evaluated}/${result.scope.requested} searched intervals; ${result.scope.completed} searched completely.`
-      + (result.scope.completed < result.scope.requested ? ` ${result.scope.requested - result.scope.completed} intervals had data gaps or numerical limits; their results are partial, never bridged across gaps, and more events could be unsearched there.` : '')
+      + (result.scope.completed < result.scope.requested ? ` ${result.scope.requested - result.scope.completed} intervals had data gaps, unknown source coverage or numerical limits; their results are partial, never bridged across gaps, and more events could be unsearched there.` : '')
       + ' Sampled and locally refined, not certified; global height error unknown.';
     return result;
   }
@@ -193,12 +193,13 @@ export async function analyzeTrajectoryExtrema(request: ScriptExtremaRequest, op
   result.coverage.unavailableSampleIntervals=response.results.filter(r=>(r.completeness?.unavailableSamples??0)>0).length;
   result.numerical={completeIntervals:response.results.filter(r=>r.completeness?.numerical==='complete').length,budgetLimitedIntervals:response.faults.filter(f=>f.code==='budget').length};
   if (response.results.length) result.candidateId = response.results.reduce((a,b)=>(request.extremum==='maximum'?b.value>a.value:b.value<a.value)?b:a).id;
+  const unknownCoverage = response.results.filter(r => r.completeness?.temporal === 'unknown' && r.coverage === 'partial').length;
   const complete = response.status === 'complete' && !response.faults.length && response.results.length === result.scope.requested && result.scope.completed === result.scope.requested;
   if (complete) result.winnerId = response.results.reduce((a, b) => (request.extremum === 'maximum' ? b.value > a.value : b.value < a.value) ? b : a).id;
   else if (response.status === 'complete') result.status = 'partial';
   result.reason = response.faults.some(f => f.code === 'budget') ? 'work-budget' : complete ? null : 'data-unavailable';
   result.message = complete ? 'Compared every requested interval using sampled and locally refined results. This is not a certified global extremum or telemetry accuracy bound.'
-    : `${response.results.length}/${result.scope.requested} intervals produced candidates; ${result.coverage.completeIntervals} have complete temporal coverage at source epoch encoding precision; ${result.numerical.budgetLimitedIntervals} reached numerical limits. Report these separately from unavailable samples and source accuracy. A limited interval could contain a higher value; no full-scope winner is established. Do not rerun equivalent analysis.`;
+    : `${response.results.length}/${result.scope.requested} intervals produced candidates; ${result.coverage.completeIntervals} have complete temporal coverage at source epoch encoding precision${unknownCoverage ? ` and ${unknownCoverage} have unknown source coverage (sampled, but an undeclared gap could hide a higher value)` : ''}; ${result.numerical.budgetLimitedIntervals} reached numerical limits. Report these separately from unavailable samples and source accuracy. A limited interval could contain a higher value; no full-scope winner is established. Do not rerun equivalent analysis.`;
   return result;
 }
 let active: AbortController | null = null;

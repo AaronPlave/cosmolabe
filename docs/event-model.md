@@ -483,6 +483,12 @@ sampled more coarsely than requested, or whose refinement it stopped, is
 partial too (`partialReasons: ['undersampled']`); other spans in the same
 search keep their own verified status, and the response's `searches` list
 says which searched intervals were complete, however many events each found.
+A source that cannot say which times it covers (a SPICE target whose coverage
+the working sets do not report) is never complete: its peaks, spans and best
+candidate are kept, marked partial with temporal coverage `unknown` (spans add
+`partialReasons: ['unknown-coverage']`), its search is partial, and no
+full-scope winner is awarded. A gap that the catalog establishes, such as a
+lifetime ending inside the window, stays `partial` either way.
 Typed callers set `find` (`best`, `local`, `above`, `below`) and `thresholdKm`
 on `TrajectoryExtremaQuery`; spans come back in the response's `intervals`.
 In a streamed catalog the same solver reads vehicle states and body-fixed

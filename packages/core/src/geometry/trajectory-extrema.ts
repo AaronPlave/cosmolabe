@@ -449,8 +449,14 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
         }
       }
     }
+    // The source says it cannot tell where it has data: sampling can be numerically
+    // complete while an undeclared gap still hides events, so this is never complete.
+    const unknownCoverage = temporal.temporal === 'unknown' && !!provider.coverageUnknown?.(object);
+    const incomplete = missing || budget || unknownCoverage;
     if (missing || budget)
       faults.push({ code: budget ? 'budget' : 'unavailable', object, activityId: activity?.id, window, message: budget ? 'Evaluation budget exhausted; no global ranking is established.' : 'Some requested state, frame or finest physical terrain samples are unavailable.' });
+    else if (unknownCoverage)
+      faults.push({ code: 'unavailable', object, activityId: activity?.id, window, message: 'The source cannot say which times it covers here. Every sample was read, but a gap it does not declare could hide events, so no complete or full-scope result is established.' });
     const completeness = (): NonNullable<TrajectoryExtremum['completeness']> => ({ temporal: temporal.temporal, maximumGapSeconds: temporal.maximumGapSeconds, endpointReconciliations: temporal.endpointReconciliations, unavailableSamples, numerical: budget ? 'budget-limited' : 'complete' });
     const heightConvention = q.reference.kind === 'sphere' ? 'radial' as const : 'geodetic-normal' as const;
     const terrainOf = (sample: Sample | undefined) => q.metric === 'heightAbovePhysicalTerrain' ? { ...q.terrain!, sourceUncertaintyKm: sample?.uncertainty ?? null } : null;
@@ -461,7 +467,7 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
         location: { positionKm: [...p], latitudeDeg: Math.atan2(p[2], Math.hypot(p[0], p[1])) * 180 / Math.PI, longitudeDeg: Math.atan2(p[1], p[0]) * 180 / Math.PI, convention: 'planetocentric' },
         datum: q.reference, heightConvention, window, source: provider.source(object, sample.et), terrain: terrainOf(sample),
         completeness: completeness(),
-        coverage: missing || budget ? 'partial' : 'sampled-complete', method: { guarantee: 'sampled-and-locally-refined', stepSeconds: actualStep, timeToleranceSeconds: q.timeToleranceSeconds, evaluations: evaluations - before, heightErrorBoundKm: null,
+        coverage: incomplete ? 'partial' : 'sampled-complete', method: { guarantee: 'sampled-and-locally-refined', stepSeconds: actualStep, timeToleranceSeconds: q.timeToleranceSeconds, evaluations: evaluations - before, heightErrorBoundKm: null,
           limits: candidate
             ? 'Every bracketed local extremum between sampled epochs, numerically refined. Window and coverage endpoints, and flat stretches without a turning point above arithmetic noise, are not local extrema. Two extrema inside one sampling step, or narrow unsampled extrema, may be missed. Time tolerance controls bracket width, not source accuracy or global height error.'
             : 'Endpoints and interpolation-segment subdivisions sampled; local brackets numerically refined. Narrow unsampled extrema or gaps may be missed. Time tolerance controls bracket width, not source accuracy or global height error.' } };
@@ -473,7 +479,7 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
     }
     else if (find === 'best' && best)
       results.push(record(best, `extremum:${index}`));
-    searches.push({ object, activityId: activity?.id ?? null, window, coverage: missing || budget ? 'partial' : 'sampled-complete', completeness: completeness(),
+    searches.push({ object, activityId: activity?.id ?? null, window, coverage: incomplete ? 'partial' : 'sampled-complete', completeness: completeness(),
       matches: find === 'above' || find === 'below' ? jobSpans.length : find === 'local' ? results.filter(r => r.id.startsWith(`extremum:${index}.`)).length : best ? 1 : 0 });
     // Budget-limited time as sorted, disjoint ranges: each span asks one binary search.
     const limitedRanges = limited.sort((a, b) => a.start - b.start).reduce<Window[]>((merged, w) => {
@@ -492,7 +498,8 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
       // Only the time this span covers decides its own completeness: a budget
       // stop elsewhere limits the collection, not an independent verified span.
       const undersampled = overlapsLimited(span.start.et, span.end.et);
-      const partialReasons = [...new Set([span.start.kind, span.end.kind].filter(k => k === 'data-gap' || k === 'budget')), ...(undersampled ? ['undersampled' as const] : [])] as NonNullable<TrajectoryHeightInterval['partialReasons']>;
+      const partialReasons = [...new Set([span.start.kind, span.end.kind].filter(k => k === 'data-gap' || k === 'budget')), ...(undersampled ? ['undersampled' as const] : []),
+        ...(unknownCoverage ? ['unknown-coverage' as const] : [])] as NonNullable<TrajectoryHeightInterval['partialReasons']>;
       intervals.push({ id: `interval:${index}.${n}`, kind: span.kind, object, activityId: activity?.id ?? null, activityName: activity?.name ?? null, body: q.body, frame: q.frame,
         metric: q.metric, condition: find as 'above' | 'below', thresholdKm: q.thresholdKm!, units: 'km',
         start: span.start.et, end: span.end.et, startUtc: span.start.utc, endUtc: span.end.utc, durationSeconds: span.end.et - span.start.et,
