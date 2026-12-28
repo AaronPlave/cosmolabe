@@ -44,6 +44,7 @@
       "Targeted terrain fixtures",
       "Surface build executor",
       "Embeddable workspace and reference host",
+      "Command-line capture",
       "Targeted StarField WebGL and viewer",
       "Targeted geographic viewer smoke",
       "Streamed site analysis on the hosted Cassini mission"
