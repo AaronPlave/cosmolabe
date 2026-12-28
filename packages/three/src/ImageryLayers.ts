@@ -84,6 +84,11 @@ export interface ImageryLayerInfo {
   setupError?: string | null;
   /** Source-time state of a time-indexed layer (#214); absent or null for time-independent imagery. */
   temporal?: ImageryLayerTime | null;
+  /**
+   * Why the layer is off although it was shown (#428): `texture-units` when the terrain's shader had no texture unit
+   * left for it on this device. Absent or null otherwise; cleared when the layer is shown again.
+   */
+  limitedBy?: 'texture-units' | null;
 }
 
 /**
