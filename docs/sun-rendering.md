@@ -29,15 +29,17 @@ and does not affect the HDR source used for glare.
 `SOLAR_LAYER` draws the disk after atmosphere shells while retaining the opaque
 body depth buffer. The nearest intersected atmosphere supplies its existing RGB
 transmittance LUT and density profiles; transmission is applied before both the
-disk response and optical glare. This avoids attenuating the disk twice. The
+disk response and optical glare. The shell draws first, so its own RGB transmittance
+dims the stars and bodies behind it but not the disk: each is attenuated once. The
 numerical profile integration remains available when no LUT exists.
 Direct transmission is extinction only (`atmRayTransmittance`), with no
 reference-sphere shadow. The rendered body/depth buffer defines the resolved
 horizon. Rays below the transmittance LUT's reference horizon integrate density
 numerically rather than querying a binary analytic shadow. Scattering samples
 retain their physical planet shadow through `atmSunTransmittance`.
-The main scene draws bodies/atmosphere, then the solar disk, then layer-2
-trajectory and sensor overlays without clearing depth between those passes.
+The main scene draws bodies/atmosphere, then the solar disk, into the
+[scene buffer](exposure-policy.md#scene-buffer). Layer-2 trajectory and sensor
+overlays follow on the canvas, against the same depth.
 Foreground overlays retain their final presentation; overlays behind the Sun
 fail the solar depth test. Each dedicated pass restores the camera layer mask
 before the existing surface-tile and model passes.
