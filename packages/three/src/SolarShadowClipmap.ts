@@ -307,7 +307,7 @@ const _v = new THREE.Vector3();
 export class SolarShadowClipmap {
   readonly uniforms: SolarShadowUniforms;
   private readonly levels: Level[];
-  private readonly budgetMs: number;
+  private budgetMs: number;
   readonly maxAltitudeKm: number;
   private readonly unknownReliefKm: number;
   private anchor: { frame: TangentFrame; rcKm: number } | null = null;
@@ -410,6 +410,24 @@ export class SolarShadowClipmap {
   get buildingCoverage(): boolean { const l = this.levels[this.levels.length - 1]; return !!l.building && l.building.retryAtMs <= this.nowMs; }
   /** The outermost level, so every receiver near the focus, holds terrain. */
   get usable(): boolean { return this.levels[this.levels.length - 1].offset !== null; }
+
+  /** Forget where it was centred: the next frame starts over, as a new clipmap would, spending up to `budgetMs` per frame. For still pictures, which have no frame rate to keep. */
+  restart(budgetMs: number): void {
+    this.budgetMs = budgetMs;
+    this.resetAnchor([0, 0, 1]);
+    this.anchor = null;
+    this.uniforms.enabled.value = 0;
+  }
+  /** Nothing in it will change while the view, the Sun and the loaded terrain stay as they are. */
+  get settled(): boolean {
+    if (!this.active || this.state === 'off' || this.state === 'out-of-range') return true;
+    if (!this.anchor || this.transition) return false;
+    const h = this.horizon, u = this.uniforms;
+    return this.levels.every((l, i) => l.offset !== null && !l.building && !(l.unknownFraction > 0 && l.builtRevision !== this.source.revision)
+      && (u.enabled.value < 0.5 || (!!h && h.at[i].own === this.ownKey(i) && h.at[i].version === this.dataVersion
+        && h.at[i].sun.angleTo(u.sun.value) < u.sunRad.value / 16)));
+  }
+  private ownKey(i: number): string { return `${this.anchorResets}:${this.levels[i].builds}`; }
 
   /** Start over around a body-fixed direction. */
   anchorAt(direction: readonly [number, number, number]): void { this.resetAnchor([direction[0], direction[1], direction[2]]); }
@@ -759,7 +777,7 @@ export class SolarShadowClipmap {
     const sun = this.uniforms.sun.value;
     if (this.transition && !this.transition.copied) { this.copyToAtlas(renderer, h.targets); this.transition.copied = true; this.transition.sun = sun.clone(); }
     const minAngle = this.uniforms.sunRad.value / 16;
-    const own = (i: number) => `${this.anchorResets}:${this.levels[i].builds}`;
+    const own = (i: number) => this.ownKey(i);
     const has = (i: number) => this.levels[i].offset !== null;
     const lag = (i: number) => h.at[i].sun.angleTo(sun);
     // A level whose own data or placement changed: this frame, whatever else is due.
