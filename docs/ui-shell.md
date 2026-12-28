@@ -124,9 +124,12 @@ height and which track has focus; the components only draw what it returns.
   is left as the scrub set it. The readiness strip is chrome with its own
   handling and never previews an event. Collapsed, the ruler leads with its
   dates and a quiet row of marks: no minimap (the expanded overview and the
-  range menu give the mission context) and no mission-phase fills; a
-  cluster shows its count only where the capsule fits, and stays inside the
-  ruler.
+  range menu give the mission context) and no mission-phase fills. It is a
+  compact time navigator, not a small expanded timeline: a lone event is a
+  thin tick that hovers and clicks to its exact time; overlapping events are
+  a quiet density mark with no count badge and no target of its own, so a
+  press there scrubs, and a hover says how many and over what range.
+  Numbered, interactive clusters belong to the expanded lanes.
 - **Snapping.** A hover snaps to the marks its own row draws, with their
   identity and geometry (each row publishes them): a point to its exact
   epoch, an interval to its start or end (the callout says which) and,
@@ -184,9 +187,13 @@ height and which track has focus; the components only draw what it returns.
   the Cassini to Jupiter distance plot), an interval only as its two dashed
   edges, never a fill; hovering the trace reads a value at any time, not the
   card of a phase it sits in. Phase emphasis stays in the phase lane.
-- **Rows.** The whole left cell of a row selects its track (a second click
-  clears it); its menus, chevrons and legend stay their own targets, above
-  the selection target, on wide and stacked layouts alike. One disclosure
+- **Rows.** A row's left cell holds real, full-height buttons side by side
+  and nothing overlaid: a disclosure chevron where the row has children,
+  the name's button filling the rest (it selects the track; a second click
+  clears it), then the row's menus and legend. A chevron press shows or
+  hides the children without selecting or moving the clock; selecting never
+  collapses. Space and Enter on a focused control press it and never also
+  play or pause. One disclosure
   chevron serves groups and coverage tracks. Every track label reserves the
   chevron column, so names align; grouped tracks sit one step inside their
   group heading and a coverage track's Position and Attitude one more,
@@ -196,6 +203,11 @@ height and which track has focus; the components only draw what it returns.
   profile's value stays beside its line. One callout at a time. A bare time
   (the ruler's ghost label, the overview's date tip, a drag's requested
   time) uses one timestamp text and monospace style (`timelineTimestamp`).
+- **Instants and intervals.** An instantaneous activity is a diamond in
+  every state: hover, focus, current time and selection change the diamond
+  itself (brighter, outlined, larger), never add a rectangle around its
+  invisible hit target. An interval is a band, and selection emphasises the
+  band.
 - **Overview events.** An event's tick and label on the mission overview
   have hover and focus, and a click or Enter seeks to the record's exact
   time, inside the visible window or outside it; dragging its playhead

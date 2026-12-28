@@ -143,13 +143,8 @@
    * mission context, so the ruler keeps its full height for dates and marks.
    */
   const MINIMAP_PX = 0;
-  /**
-   * A cluster's count shows only where its capsule fits, across and down:
-   * in a band too short for the count, a density mark stands for it (its
-   * count in its name and chooser), and no capsule is cut by an edge.
-   */
-  const CAPSULE_MIN_H = 12, CAPSULE_MIN_W = 14;
-  const bandPx = $derived((trackHeight - 2 - MINIMAP_PX) / Math.max(1, bands));
+  /** A density mark is at least this wide, and never cut by an edge. */
+  const CAPSULE_MIN_W = 4;
   function box(m: { fraction: number; endFraction?: number; boxFraction?: number; boxEndFraction?: number; count?: number }) {
     let l = m.boxFraction ?? m.fraction, r = m.boxEndFraction ?? m.endFraction ?? m.fraction;
     if ((m.count ?? 0) > 1 && trackWidth > 0) {
@@ -240,7 +235,15 @@
             {@const lifted = marker.selected || marker.preview || marker.previewed}
             {@const banded = bands > 1 && marker.band != null && !lifted}
             {@const b = box(marker)}
-            {@const capsule = (marker.count ?? 0) > 1 && marker.display === 'capsule' && (banded ? bandPx : trackHeight - 2 - MINIMAP_PX) >= CAPSULE_MIN_H}
+            {@const bandStyle = banded ? ` top: ${(marker.band! / bands) * 100}%; height: ${100 / bands}%; bottom: auto;` : ''}
+            {#if (marker.count ?? 0) > 1}
+              <!-- Overlapping events: a quiet density mark, no count badge and
+                   no target of its own (#344 Dec 28), so a press here scrubs
+                   like the rest of the ruler. Hover names the count and range
+                   (the row's published spans); zooming is the range control's. -->
+              <div class="event-marker density-mark" class:active={marker.active} data-ev-kind={marker.kind ?? ''} aria-hidden="true"
+                style="left: {b.l * 100}%; width: {b.w * 100}%;{bandStyle}"></div>
+            {:else}
             <!-- No native title: the timeline's own callout names the event. -->
             <button
               type="button"
@@ -252,17 +255,14 @@
               class:previewed={marker.previewed}
               data-ev-kind={marker.kind ?? ''}
               data-ev-state={marker.state}
-              style="left: {b.l * 100}%; width: {b.w * 100}%;{banded
-                ? ` top: ${(marker.band! / bands) * 100}%; height: ${100 / bands}%; bottom: auto;`
-                : ''}"
+              style="left: {b.l * 100}%; width: {b.w * 100}%;{bandStyle}"
               aria-label={marker.title ?? 'Select timeline event'}
               data-tl-event-mark
               onfocus={marker.onPreview}
               onblur={marker.onPreviewEnd}
-              class:tl-cluster={(marker.count ?? 0) > 1}
-              class:density={(marker.count ?? 0) > 1 && !capsule}
               onclick={(event) => { event.stopPropagation(); marker.onSelect?.(event); }}
-            >{#if capsule}<span>{marker.count}</span>{/if}</button>
+            ></button>
+            {/if}
           {/each}
           {#if ghostLine && hoverFraction != null && !dragMode && hoverFraction >= 0 && hoverFraction <= 1}
             <div class="ghost-playhead" style="left: {hoverFraction * 100}%"></div>
@@ -509,6 +509,16 @@
   .event-marker.previewed {
     z-index: 1;
   }
+  /* Overlapping events on the collapsed ruler: a restrained density mark in
+     the family's colour, never a badge or a target. */
+  .event-marker.density-mark {
+    pointer-events: none;
+    cursor: inherit;
+    opacity: 0.35;
+    border-radius: 1px;
+    transform: none;
+  }
+  .event-marker.density-mark.active { opacity: 0.6; box-shadow: none; }
   .track.dense .event-marker {
     opacity: 0.3;
   }

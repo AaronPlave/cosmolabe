@@ -59,7 +59,7 @@
 
 <Popover.Root bind:open>
   <Popover.Trigger
-    class="tl-control range-btn justify-center {variant === 'inline' ? 'range-inline' : 'range-caption'}"
+    class="tl-control range-btn {variant === 'inline' ? 'range-inline' : 'range-caption'}"
     aria-label={`Time range: ${name}${extent ? `, ${extent}` : ''}. Pinch or Ctrl/⌘+scroll over the timeline to zoom.`}
   >
     <span class="range-icon" aria-hidden="true"><CalendarRange size={13} /></span>
@@ -141,8 +141,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  /* Like the speed control: the label and its chevron together, left in
+     the reserved slot (#344 Dec 28). The clock beside it aligns on its own. */
+  :global(.range-btn.range-inline),
   :global(.range-btn.range-caption) {
-    justify-content: flex-end;
+    justify-content: flex-start;
   }
   /* Beside the collapsed scrubber the axis comes first: no inset padding or
      border, and a narrower slot on a phone (the full name is in the title

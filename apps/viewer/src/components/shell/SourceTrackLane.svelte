@@ -287,8 +287,9 @@
   /* One line at any width: the name truncates, the chevron and legend stay. */
   .source-lane :global(.tl-label) { flex-wrap: nowrap; min-width: 0; }
   .source-lane :global(.tl-label-main) { min-width: 0; overflow: hidden; }
-  .src-head { display: flex; align-items: center; flex: 1; min-width: 0; }
-  .tl-row.stacked .src-head { grid-area: label; align-self: center; padding-left: var(--tl-indent, 0px); }
+  .src-head { display: flex; align-items: stretch; align-self: stretch; flex: 1; min-width: 0; }
+  .src-head > :global(.tl-disclosure) { align-self: center; }
+  .tl-row.stacked .src-head { grid-area: label; align-self: stretch; padding-left: var(--tl-indent, 0px); }
   .tl-row.stacked .src-head :global(.tl-label-main) { padding-left: 0; }
   /* Stacked, the readout shares the label line: quieter and capped, so the
      name always shows. */

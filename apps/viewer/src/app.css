@@ -536,14 +536,30 @@
     align-items: center;
     gap: 2px;
     min-width: 0;
-    padding: 0 10px 0 calc(var(--tl-label-inset) + var(--tl-indent, 0px) + var(--tl-chevron-col) - var(--tl-label-pad));
+    /* The cell holds real, full-height targets side by side and nothing
+       overlaid (#344 Dec 28): the inset and indent, an optional disclosure
+       chevron, the selection button filling the rest (its own padding keeps
+       the chevron column, so names align), then the row's controls. */
+    align-items: stretch;
+    padding: 0 0 0 calc(var(--tl-label-inset) + var(--tl-indent, 0px) - var(--tl-label-pad));
+  }
+  .tl-label > button.tl-label-main,
+  .tl-label > .src-head > button.tl-label-main {
+    align-self: stretch;
+    align-items: center;
+    padding-left: calc(var(--tl-chevron-col) + var(--tl-label-pad));
+    padding-right: 10px;
   }
   /* A row that discloses children puts its chevron in the reserved column. */
-  .tl-label.has-disclosure {
-    padding-left: calc(var(--tl-label-inset) + var(--tl-indent, 0px) - var(--tl-label-pad));
+  .tl-label.has-disclosure > .src-head > button.tl-label-main,
+  .tl-label.has-disclosure > button.tl-label-main {
+    padding-left: var(--tl-label-pad);
   }
+  .tl-label > .tl-disclosure, .tl-label > .src-head > .tl-disclosure,
+  .tl-label > .tl-label-controls { align-self: center; }
   /* A channel inside a track: one more step in, and quieter. */
   .tl-label.level-3 {
+    align-items: center;
     padding-left: calc(var(--tl-label-inset) + var(--tl-indent, 0px) + var(--tl-chevron-col) + var(--tl-indent-step));
   }
   .tl-label.level-3 .tl-secondary { color: var(--color-text-muted); }
@@ -574,6 +590,7 @@
     align-items: flex-start;
     padding-top: 4px;
   }
+  .tl-label.top > button.tl-label-main { align-items: flex-start; }
   .tl-label-main {
     display: flex;
     flex: 1;
@@ -592,16 +609,11 @@
   button.tl-label-main {
     cursor: pointer;
   }
-  /* The whole left cell selects its track (#344 re-review), whitespace and
-     row height included: the name's button covers the cell, and the row's
-     own controls (menus, chevrons, legend) sit above it as their own
-     targets. Selection stays apart from collapse. */
-  button.tl-label-main::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-  }
-  .tl-label-controls { position: relative; z-index: 1; }
+  /* The left cell selects its track through a real button that fills the
+     cell beside the chevron and the controls (#344 Dec 28: an invisible
+     full-cell overlay competed with the chevron for presses). Selection
+     stays apart from collapse. */
+  .tl-label-controls { position: relative; }
   .tl-label:hover button.tl-label-main .tl-primary,
   button.tl-label-main:hover .tl-primary {
     color: var(--color-text-primary) !important;
@@ -684,7 +696,8 @@
   }
   .tl-row.stacked .tl-label-main {
     grid-area: label;
-    align-self: center;
+    align-self: stretch;
+    align-items: center;
     padding-left: calc(var(--tl-indent, 0px) + var(--tl-chevron-col) - var(--tl-label-pad));
   }
   .tl-row.stacked .tl-label-controls {

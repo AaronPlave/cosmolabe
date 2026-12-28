@@ -267,6 +267,11 @@
       return;
     }
 
+    // Space and Enter on a focused control press that control (a timeline
+    // chevron, a menu item): they never also play or pause (#344 Dec 28).
+    if ((e.key === ' ' || e.key === 'Enter') && e.target instanceof Element
+      && e.target.closest('button, a[href], summary, [role="button"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="radio"], [role="checkbox"], [role="switch"], [role="tab"]')) return;
+
     const renderer = getRenderer();
     if (!renderer) return;
 

@@ -26,7 +26,7 @@
   } from '../../lib/viewer-state.svelte';
   import { navigatorPosition, nearestAcrossTracks } from '../../lib/timeline-navigator';
   import {
-    timeline, rowHover, isClusterId, timelineSurface, ghostEt, timelineFraction, clockLines, timelineTimestamp,
+    timeline, rowHover, isClusterId, publishRowHover, timelineSurface, ghostEt, timelineFraction, clockLines, timelineTimestamp,
     eventKey, eventHoverTargets, focusTrack, registerTimelineNavigator, registerRecordChooser, chooseTimelineRecord, profileRowHeight, selectTimelineInterval,
     type ProfileEventTick, type TimelineGestureOptions,
   } from '../../lib/timeline.svelte';
@@ -631,6 +631,31 @@
       };
     });
   });
+  // The transport ruler publishes what it draws too (#344 Dec 28): a lone
+  // event snaps and previews, overlapping ones preview as a count and range.
+  $effect(() => {
+    const singles = [
+      ...eventMarkers.map(m => ({ id: m.id, fraction: m.fraction, endFraction: m.endFraction })),
+      ...observationMarks.filter(m => m.members.length === 1).map(m => ({ id: m.id, fraction: m.fraction, endFraction: m.endFraction })),
+    ];
+    const clusters = [
+      ...eventGeometry.marks.flatMap(mark => {
+        if (mark.kind !== 'cluster') return [];
+        const first = mark.items[0]!.event;
+        const start = Math.min(...mark.items.map(d => eventStart(d.event))), end = Math.max(...mark.items.map(d => eventEnd(d.event)));
+        return [{ id: `cluster:transport:${eventKey(first)}:${mark.items.length}`, fraction: mark.boxStart, endFraction: mark.boxEnd,
+          count: mark.items.length, noun: first.kind === 'mission-activity' ? 'activities' : 'events', start, end,
+          members: mark.items.slice(0, 4).map(d => d.event.label), hint: 'Zoom in to tell them apart' }];
+      }),
+      ...observationMarks.filter(m => m.members.length > 1).map(m => {
+        const start = Math.min(...m.members.map(x => x.record.startEt)), end = Math.max(...m.members.map(x => x.record.endEt));
+        return { id: `cluster:transport:${m.id}`, fraction: m.boxFraction ?? m.fraction, endFraction: m.boxEndFraction ?? m.endFraction,
+          count: m.members.length, noun: 'observations', start, end, members: m.members.slice(0, 4).map(x => x.record.label),
+          hint: 'Zoom in to tell them apart' };
+      }),
+    ];
+    return untrack(() => publishRowHover('transport', singles, clusters));
+  });
   const familyCount = $derived(eventGeometry.families.length + (observationMarks.length ? 1 : 0));
   const overviewMarkers = $derived([...eventMarkers, ...clusterMarkers, ...observationMarks.map(mark => ({
     id: mark.id, fraction: mark.fraction, endFraction: mark.endFraction,
@@ -846,9 +871,6 @@
       return { title: `${c.count} ${c.noun}`, lines, x, y, below, kind: null, state: undefined, timestamp: false };
     }
     if ((!hoveredEvent && !hoveredObservation) || !timeline.anchor) return null;
-    // Only the activity already shown in the inspector is redundant. Other
-    // activities still preview independently of selection (ID + query ID).
-    if (hoveredEvent?.kind === 'mission-activity' && isSelectedEvent(hoveredEvent)) return null;
     const record = hoveredObservation;
     const [title, ...rest] = record
       ? [record.title, record.selection.target, observationUtc(record.et)]
@@ -1410,7 +1432,7 @@
           <button class="tl-btn" onclick={stepBackward} title="Step back (Left)" aria-label="Step back"><ChevronLeft size={14} /></button>
         {/if}
         <button class="tl-btn play-btn mx-0.5 border px-2" onclick={togglePlay} title="Play/Pause (Space)" aria-label={vs.playing ? 'Pause' : 'Play'} aria-pressed={vs.playing}>
-          {#if vs.playing}<Pause fill="currentColor" size={14} />{:else}<Play fill="currentColor" size={14} class={vs.rate < 0 ? 'play-reverse' : ''} />{/if}
+          {#if vs.playing}<Pause fill="currentColor" size={14} />{:else}<Play fill="currentColor" size={14} />{/if}
         </button>
         {#if !secondaryHidden}
           <button class="tl-btn" onclick={stepForward} title="Step forward (Right)" aria-label="Step forward"><ChevronRight size={14} /></button>
@@ -2005,7 +2027,6 @@
     padding: 0 6px;
   }
   :global(.speed-btn .speed-text) { flex: none; white-space: nowrap; }
-  :global(.play-reverse) { transform: scaleX(-1); }
   :global(.speed-menu) { width: max-content; min-width: 11rem; max-width: calc(100vw - 16px); max-height: min(28rem, var(--bits-popover-content-available-height, 28rem)); overflow-y: auto; }
   :global(.speed-menu .speed-heading) { margin: 2px 6px 6px; color: var(--color-text-primary); font-size: var(--text-label); font-weight: 600; }
   :global(.speed-menu .speed-label) { margin: 6px 6px 3px; color: var(--color-text-muted); font-size: var(--text-metadata); }
