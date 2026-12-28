@@ -59,18 +59,8 @@ export function displayDitherPattern(x: number, y: number): number {
  */
 export type DisplayStorage = 'light' | 'display';
 
-const STORAGE_CHUNK = 'cosmolabe_display_storage', STORE_DISPLAY = '#define COSMOLABE_STORE_DISPLAY\n';
-const chunks = THREE.ShaderChunk as unknown as Record<string, string>;
-chunks[STORAGE_CHUNK] ??= '';
-
-/** Set what programs compiled from now on store. Constant for the life of a renderer that has drawn. */
-export function setDisplayStorage(storage: DisplayStorage): void {
-  const define = storage === 'display' ? STORE_DISPLAY : '';
-  if (chunks[STORAGE_CHUNK] === define) return;
-  chunks[STORAGE_CHUNK] = define;
-  // Three puts this chunk before the shader without resolving includes in it.
-  chunks.tonemapping_pars_fragment = define + chunks.tonemapping_pars_fragment.replace(STORE_DISPLAY, '');
-}
+/** Defined ahead of every fragment shader of a context whose buffer stores `display`; see `SceneBuffer`. */
+export const STORE_DISPLAY_DEFINE = '#define COSMOLABE_STORE_DISPLAY';
 
 /**
  * `cosmolabeDisplayResponse(rgb)` and its inverse alone: for glare and bloom,
@@ -79,7 +69,6 @@ export function setDisplayStorage(storage: DisplayStorage): void {
 export const DISPLAY_RESPONSE_GLSL = /* glsl */ `
 #ifndef COSMOLABE_DISPLAY_RESPONSE
 #define COSMOLABE_DISPLAY_RESPONSE
-#include <${STORAGE_CHUNK}>
 vec3 cosmolabeDisplayResponse(vec3 color) {
   float peak = max(color.r, max(color.g, color.b));
   if (peak <= ${DISPLAY_KNEE}) return max(color, vec3(0.0));
@@ -242,7 +231,7 @@ export function installSceneExposure(): void {
     throw new Error('Scene exposure: Three.js CustomToneMapping hook changed or is already in use.');
   }
   THREE.ShaderChunk.tonemapping_pars_fragment = chunk.replace(CUSTOM_HOOK,
-    `${DISPLAY_OVER_GLSL.replace(`#include <${STORAGE_CHUNK}>`, '')}\nvec3 CustomToneMapping( vec3 color ) { return cosmolabeStoreLight( color * toneMappingExposure ); }`);
+    `${DISPLAY_OVER_GLSL}\nvec3 CustomToneMapping( vec3 color ) { return cosmolabeStoreLight( color * toneMappingExposure ); }`);
 }
 
 /** Make this renderer's materials write light × `multiplier` (1 = normalized) into the scene buffer. */

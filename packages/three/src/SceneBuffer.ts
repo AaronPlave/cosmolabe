@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DISPLAY_FINAL_GLSL, setDisplayStorage, type DisplayStorage } from './DisplayResponse.js';
+import { DISPLAY_FINAL_GLSL, STORE_DISPLAY_DEFINE, type DisplayStorage } from './DisplayResponse.js';
 
 export type SceneBufferLimit = 'samples' | 'resolution' | 'format' | 'effects';
 
@@ -99,6 +99,7 @@ export class SceneBuffer {
   private readonly final: THREE.ShaderMaterial;
   private readonly cover: THREE.ShaderMaterial;
   private readonly mask: THREE.ShaderMaterial;
+  private undefineStorage: (() => void) | null = null;
   private readonly onRestored = () => { this.forget(); this.stored = null; };
 
   constructor(private readonly renderer: THREE.WebGLRenderer, private readonly options: SceneBufferOptions) {
@@ -168,7 +169,6 @@ export class SceneBuffer {
     if (!this.fit(canvas.width, canvas.height)) this.fit(canvas.width, canvas.height, true);
     const target = this.drawing;
     if (!target) return; // The context is lost; nothing draws until it is restored.
-    setDisplayStorage(this.half ? 'light' : 'display');
     const ratio = this.renderer.getPixelRatio();
     // Nested passes restore this target, and with it these. Rounded as `setViewport` does for the canvas.
     this.renderer.getViewport(target.viewport).multiplyScalar(ratio).round();
@@ -288,6 +288,7 @@ export class SceneBuffer {
   dispose(): void {
     this.renderer.domElement.removeEventListener?.('webglcontextrestored', this.onRestored);
     this.release();
+    this.undefineStorage?.();
     this.quad.geometry.dispose();
     this.final.dispose();
     this.cover.dispose();
@@ -353,6 +354,7 @@ export class SceneBuffer {
       while (gl.getError() !== gl.NO_ERROR && !gl.isContextLost()); // Only this attempt's errors count.
       if (this.create(width, height, samples) && gl.getError() === gl.NO_ERROR) {
         this.stored ??= this.half ? 'light' : 'display';
+        if (this.stored === 'display') this.defineStorage();
         return true;
       }
       this.release();
@@ -365,6 +367,21 @@ export class SceneBuffer {
   get canDrawHalfFloat(): boolean {
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
     return !!(gl.getExtension('EXT_color_buffer_float') ?? gl.getExtension('EXT_color_buffer_half_float'));
+  }
+
+  /**
+   * Compile this context's shaders for `display` storage from now on. Done at the
+   * context because materials come from many places, plugins included, and a
+   * page may hold other renderers, or another copy of Three.js, that store light.
+   */
+  private defineStorage(): void {
+    if (this.undefineStorage) return;
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    const original = gl.shaderSource;
+    gl.shaderSource = (shader, source) => original.call(gl, shader, this.stored === 'display'
+      && gl.getShaderParameter(shader, gl.SHADER_TYPE) === gl.FRAGMENT_SHADER
+      ? source.replace(/^(#version[^\n]*\n)?/, `$1${STORE_DISPLAY_DEFINE}\n`) : source);
+    this.undefineStorage = () => { gl.shaderSource = original; this.undefineStorage = null; };
   }
 
   /** Allocate an optional copy now, so that running out of memory is noticed; null then, until the next size. */
