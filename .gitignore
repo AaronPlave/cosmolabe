@@ -118,6 +118,10 @@ apps/viewer/test-catalogs/data/curiosity-cube/
 # The embeddable workspace build (npm run build:embed)
 dist-embed/
 
+# Command-line capture: its page (npm run build:capture) and its checks' pictures
+dist-capture/
+/apps/viewer/test-screenshots/capture/
+
 # Generated graticule browser captures and detailed diagnostics (PR #163).
 /work/graticule/
 

@@ -6,7 +6,7 @@
  */
 import type { ScriptObservationImageRequest, ScriptObservationProjection, ScriptSceneOptions, ViewerControl } from '@cosmolabe/control';
 import type { ObservationProjectionStatus, UniverseRenderer } from '@cosmolabe/three';
-import { observationProjectionId, observationRecordWindow } from '@cosmolabe/core';
+import { observationProjectionId, observationRecordWindow, type Observation } from '@cosmolabe/core';
 import { getRenderer, sceneId } from './viewer-state.svelte';
 
 const guard = (opts?: ScriptSceneOptions): UniverseRenderer => {
@@ -23,13 +23,18 @@ function recordWindow(r: UniverseRenderer, id: string): { startEt: number; endEt
   return observation && p?.recordId ? observationRecordWindow(observation, p.recordId) : null;
 }
 
-function declaredWindow(r: UniverseRenderer, id: string): { startEt: number; endEt: number } | null {
-  const p = r.observationProjections.residency.get(id)?.projection;
-  const observation = p?.observation ? r.getObservation(p.observation) : null;
-  if (!observation?.groups.some(g => g.recordId === p?.recordId && g.image?.show === 'campaign')) return recordWindow(r, id);
+/** The window a record's `image.show` asks for: its own exposure, or with `campaign` all of its observation's. */
+export function declaredImageWindow(observation: Observation, recordId: string): { startEt: number; endEt: number } {
+  if (!observation.groups.some(g => g.recordId === recordId && g.image?.show === 'campaign')) return observationRecordWindow(observation, recordId);
   return observation.groups.reduce((bounds, group) => ({
     startEt: Math.min(bounds.startEt, group.startEt), endEt: Math.max(bounds.endEt, group.endEt),
   }), { startEt: Infinity, endEt: -Infinity });
+}
+
+function declaredWindow(r: UniverseRenderer, id: string): { startEt: number; endEt: number } | null {
+  const p = r.observationProjections.residency.get(id)?.projection;
+  const observation = p?.observation ? r.getObservation(p.observation) : null;
+  return observation && p?.recordId ? declaredImageWindow(observation, p.recordId) : null;
 }
 
 function view(r: UniverseRenderer, s: ObservationProjectionStatus): ScriptObservationProjection {

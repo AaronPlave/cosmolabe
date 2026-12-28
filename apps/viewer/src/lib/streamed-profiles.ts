@@ -23,7 +23,8 @@
  *   from them (`StreamedSiteProfile`).
  */
 import type { GeometrySearchWorker } from '@cosmolabe/three';
-import type { AttitudeScope, StreamedAnalysisPlan, StreamedScope } from './streamed-analysis';
+import { AnalysisBudgetError, type AttitudeScope, type AttitudeSelection, type StreamedAnalysisPlan, type StreamedScope } from './streamed-analysis';
+import { mergeDependencies, type SearchDependencies } from './search-frame-closure';
 import type { ProfileBodies, ProfileQuantityId, ProfileSeries } from './profile-sampling';
 import { plotBounds } from './profile-sampling';
 
@@ -127,9 +128,11 @@ export interface StreamedSeries extends ProfileSeries {
  * Why a chunk's working set cannot be furnished within the budget (a single
  * kernel larger than it), or undefined. Shared by every streamed reader.
  */
-export function overBudget(plan: StreamedAnalysisPlan, chunk: { start: number; end: number }, attitude: AttitudeScope = false): string | undefined {
+export function overBudget(plan: StreamedAnalysisPlan, chunk: { start: number; end: number }, attitude: AttitudeSelection = false): string | undefined {
   const bytes = plan.temporalBytes(chunk, attitude);
   if (bytes <= plan.budgetBytes) return undefined;
+  // Unknown sizes count as unbounded: refused, never taken for zero bytes.
+  if (!Number.isFinite(bytes)) return 'The mission kernels for this stretch include kernels of unknown size, so it cannot be sampled here within the analysis budget.';
   const mb = (b: number) => `${Math.round(b / 2 ** 20)} MB`;
   return `The mission kernels for this stretch need ${mb(bytes)} at once, more than the ${mb(plan.budgetBytes)} analysis budget, so it cannot be sampled here.`;
 }
@@ -151,9 +154,15 @@ export class StreamedProfileSampler {
   revision = 0;
   onChange: (() => void) | null = null;
 
+  /**
+   * `depsFor` names what a target-from-observer state reads (#361), so each
+   * chunk's working set carries the attitude kernels that state's chains
+   * need. Without it the working sets are position-only.
+   */
   constructor(
     private readonly plan: StreamedAnalysisPlan,
     private readonly worker: GeometrySearchWorker,
+    private readonly depsFor: (target: string, observer: string) => SearchDependencies | null = () => null,
   ) {}
 
   private store(key: string): Store {
@@ -289,7 +298,7 @@ export class StreamedProfileSampler {
       else attitude = known;
     } else if (pendingAttitude) attitude = pendingAttitude;
     const enq = (key: string, target: string, observer: string, ets: number[], rotationFrame?: string, scoped: AttitudeScope = false) => {
-      const over = this.enqueue(owner, view, key, target, observer, ets, this.plan.chunks(window, scoped), scoped, rotationFrame, refused);
+      const over = this.enqueue(owner, view, key, target, observer, ets, window, this.selection(target, observer, scoped, rotationFrame), rotationFrame, refused);
       if (over && !unavailable) { unavailable = over; unavailableKind = 'budget'; }
     };
     const missingRel = grid.filter((t) => !rel.states.has(t) && !rel.hasFailed(t));
@@ -333,25 +342,45 @@ export class StreamedProfileSampler {
   }
 
   /**
+   * The attitude kernels a vector's working sets hold: those its own frame
+   * closure needs (#361) together with the site frame's, or, with no
+   * dependencies known, the site frame's alone (position-only otherwise).
+   */
+  private selection(target: string, observer: string, scoped: AttitudeScope, rotationFrame?: string): AttitudeSelection {
+    const deps = this.depsFor(target, observer);
+    if (!deps || scoped === true) return scoped || deps || false;
+    if (!scoped) return deps;
+    // The site frame's rotation joins the closure as a frame the search reads.
+    return rotationFrame ? mergeDependencies([deps, { bodies: [], frames: [rotationFrame] }]) || scoped : scoped;
+  }
+
+  /**
    * Queue `ets` by working-set chunk, each with exactly the scope it is
    * budgeted for. A chunk whose own working set exceeds the budget (one kernel
    * larger than it) is not furnished: its epochs go in `refused` for this view
    * only, never into a store's failures, and the reason is returned.
    */
-  private enqueue(owner: string, view: number, key: string, target: string, observer: string, ets: number[], chunks: { start: number; end: number }[], attitude: AttitudeScope = false, rotationFrame?: string, refused?: Set<number>): string | undefined {
+  private enqueue(owner: string, view: number, key: string, target: string, observer: string, ets: number[], window: { start: number; end: number }, selection: AttitudeSelection = false, rotationFrame?: string, refused?: Set<number>): string | undefined {
     if (ets.length === 0) return undefined;
+    // A stretch no split brings under budget stays one chunk, refused below
+    // alone; the rest of the view is still sampled.
+    const chunks = this.plan.chunks(window, selection, undefined, 0, false);
     let over: string | undefined;
     for (const [index, chunk] of chunks.entries()) {
       const inChunk = ets.filter((t) => t >= chunk.start &&
         (index === chunks.length - 1 ? t <= chunk.end : t < chunk.end));
       if (!inChunk.length) continue;
-      const why = overBudget(this.plan, chunk, attitude);
-      if (why) {
+      let scope: StreamedScope;
+      try {
+        // Exactly the working set the chunk was planned for: one that cannot
+        // fit (unknown sizes, or one kernel larger than the budget) is refused.
+        scope = this.plan.boundedScope(chunk, selection);
+      } catch (err) {
+        if (!(err instanceof AnalysisBudgetError)) throw err;
         for (const t of inChunk) refused?.add(t);
-        over ??= why;
+        over ??= err.message;
         continue;
       }
-      const scope = this.plan.scope(chunk, attitude);
       for (let i = 0; i < inChunk.length; i += BATCH) {
         this.queue.push({ owner, key, target, observer, ets: inChunk.slice(i, i + BATCH), view, scope, ...(rotationFrame ? { rotationFrame } : {}) });
       }

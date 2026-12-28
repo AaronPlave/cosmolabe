@@ -698,6 +698,12 @@ export class ObservationProjectionLayer {
     };
   }
 
+  /** Where a projection's image is loaded from; null when the host supplied the image itself. */
+  imageUrl(id: string): string | null {
+    const image = this.items.get(id)?.entry.source;
+    return image?.kind === 'url' ? image.url : null;
+  }
+
   statuses(): ObservationProjectionStatus[] { return this.ids().map(id => this.status(id)!); }
 
   get metrics(): ObservationProjectionMetrics {

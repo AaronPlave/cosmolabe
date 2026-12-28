@@ -1,0 +1,22 @@
+name: PR acceptance wake
+run-name: PR acceptance wake ${{ github.event.pull_request.number }} ${{ github.event.before }}
+
+# GitHub runs these events from the PR's own copy of the workflow, so this one
+# gets no permissions and does nothing. Its completion wakes `PR acceptance`,
+# which runs from main and reads the run's name only as a hint of where to look.
+
+on:
+  pull_request:
+    types: [opened, reopened, closed, edited, synchronize, ready_for_review, converted_to_draft, labeled, unlabeled]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+permissions: {}
+
+jobs:
+  wake:
+    name: Wake PR acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: 'true'

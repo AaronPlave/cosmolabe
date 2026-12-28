@@ -4,7 +4,7 @@ Thanks for your interest. This project is in early development and contributions
 
 ## Ground rules
 
-- Open an issue before starting non-trivial work, so we can discuss approach.
+- Open an issue before starting non-trivial work, so we can discuss approach. [docs/development-workflow.md](docs/development-workflow.md) says what it should record and what counts as done.
 - Keep PRs focused. Feature + refactor in one PR is harder to review and revert.
 - New rendering features need a screenshot or short clip in the PR description.
 - Match the existing TypeScript style. No prettier config yet — follow the surrounding code.
@@ -92,8 +92,9 @@ textures and maps; use `git lfs pull` for those assets.
 
 1. Fork, branch from `main`
 2. `npm run build && npm run lint && npm test` should pass
-3. Describe what changed and why; screenshots for visual changes
-4. By submitting, you agree your contribution is licensed under Apache-2.0
+3. Fill in the template: what changed and why, and whether the work is lightweight or significant. Significant work maps every acceptance criterion of its issue to evidence; screenshots for visual changes. See [the workflow](docs/development-workflow.md).
+4. The `PR acceptance` check says what is still missing. A maintainer tests and merges.
+5. By submitting, you agree your contribution is licensed under Apache-2.0
 
 ## License
 

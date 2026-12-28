@@ -131,6 +131,8 @@ function priorityFor(body: Body): number {
 }
 
 export class LabelManager {
+  /** Take each fade to its end at once, so that a frame does not depend on the ones before it (`UniverseRenderer.setInstantFades`). */
+  instantFades = false;
   private readonly labels = new Map<string, LabelEntry>();
   private readonly fontSize: number;
   private readonly labelScale: number;
@@ -463,7 +465,8 @@ export class LabelManager {
     const emphasisDt = this._emphasisClock.tick();
     const emphasisSpan = 1 - LabelManager._baseLabelOpacity;
     for (const entry of this.labels.values()) {
-      entry.emphasisOpacity = stepEmphasis(entry.emphasisOpacity, entry.emphasisTarget, emphasisDt, emphasisSpan);
+      entry.emphasisOpacity = this.instantFades ? entry.emphasisTarget
+        : stepEmphasis(entry.emphasisOpacity, entry.emphasisTarget, emphasisDt, emphasisSpan);
     }
 
     this.right.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
@@ -670,8 +673,13 @@ export class LabelManager {
       || entry.widthPx <= 0 || !bm.present;
     // A body behind the camera has no box; keep the previous decision rather
     // than flipping on a transient.
-    if (hidden && bm.present && entry.sprite.visible && entry.widthPx <= 0) return;
+    if (!this.instantFades && hidden && bm.present && entry.sprite.visible && entry.widthPx <= 0) return;
     const intent = hidden ? 0 : entry.collisionFade * entry.selfSizeFade * entry.opacityMultiplier;
+    if (this.instantFades) {
+      entry.legible = intent > LabelManager._legibleOn;
+      entry.legibleOnFrames = entry.legibleOffFrames = 0;
+      return;
+    }
     if (entry.legible) {
       entry.legibleOnFrames = 0;
       if (intent < LabelManager._legibleOff) {
@@ -745,6 +753,7 @@ export class LabelManager {
   private static readonly _fadeRate = 0.18;
 
   private runCollisionPass(camPos: THREE.Vector3): void {
+    const rate = this.instantFades ? 1 : LabelManager._fadeRate;
     const entries: Array<LabelEntry & { _camDist: number; _pinned: boolean }> = [];
     for (const entry of this.labels.values()) {
       if (!entry.sprite.visible) continue;
@@ -754,7 +763,7 @@ export class LabelManager {
         // Decay collisionFade toward 1 while invisible so reappearing from
         // behind a body doesn't pop bright before re-running the collision
         // logic against current bbox neighbors.
-        entry.collisionFade += (1 - entry.collisionFade) * LabelManager._fadeRate;
+        entry.collisionFade += (1 - entry.collisionFade) * rate;
         continue;
       }
       const dist = entry.bodyMesh.position.distanceTo(camPos);
@@ -770,7 +779,6 @@ export class LabelManager {
     });
 
     const pad = LabelManager._collisionPaddingPx;
-    const rate = LabelManager._fadeRate;
     // Reserved annotation areas outrank every label, pinned or not.
     const placed: LabelScreenRect[] = this._reserved.map((r) => ({ ...r }));
     const overlaps = (r: LabelScreenRect) => placed.some((p) => labelOverlaps(r, p));
@@ -782,7 +790,7 @@ export class LabelManager {
       let slot: LabelSlot = 'right';
       let collides = overlaps(this.slotRect(entry, 'right', pad));
       if (collides && entry._pinned) {
-        const candidates = entry.slot !== 'right'
+        const candidates = entry.slot !== 'right' && !this.instantFades
           ? [entry.slot, ...ALTERNATE_SLOTS.filter((s) => s !== entry.slot)]
           : ALTERNATE_SLOTS;
         // Alternate slots are tested without padding: they exist to sit
@@ -863,7 +871,7 @@ export class LabelManager {
     // Temporal smoothing to prevent pop/flicker at the occlusion boundary
     const mat = sprite.material as THREE.SpriteMaterial;
     const prev = sprite.userData._labelOpacity as number | undefined;
-    const smoothed = prev != null ? prev + (fade - prev) * 0.25 : fade;
+    const smoothed = prev != null && !this.instantFades ? prev + (fade - prev) * 0.25 : fade;
     mat.opacity = smoothed;
     sprite.userData._labelOpacity = smoothed;
   }
