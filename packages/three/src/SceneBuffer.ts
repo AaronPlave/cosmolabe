@@ -63,7 +63,6 @@ export class SceneBuffer {
         void main() {
           ivec2 pixel = ivec2(gl_FragCoord.xy);
           gl_FragColor = vec4(cosmolabeDisplay(texelFetch(sceneLight, pixel, 0).rgb), 1.0);
-          #include <colorspace_fragment>
           gl_FragDepth = texelFetch(sceneDepth, pixel, 0).r;
         }
       `,
@@ -114,9 +113,9 @@ export class SceneBuffer {
     this.allocate(canvas.width, canvas.height);
     const target = this.drawing!;
     const ratio = this.renderer.getPixelRatio();
-    // Nested passes restore this target, and with it these.
-    this.renderer.getViewport(target.viewport).multiplyScalar(ratio).floor();
-    this.renderer.getScissor(target.scissor).multiplyScalar(ratio).floor();
+    // Nested passes restore this target, and with it these. Rounded as `setViewport` does for the canvas.
+    this.renderer.getViewport(target.viewport).multiplyScalar(ratio).round();
+    this.renderer.getScissor(target.scissor).multiplyScalar(ratio).round();
     target.scissorTest = this.renderer.getScissorTest();
     this.renderer.setRenderTarget(target);
     this.depthKept = false;
@@ -182,7 +181,7 @@ export class SceneBuffer {
       final.uniforms.sceneDepth.value = this.depthKept && !this.multisampled ? this.depthCopy!.depthTexture : this.resolved!.depthTexture;
       final.depthWrite = depth;
       quad.material = final;
-      renderer.setRenderTarget(null);
+      this.bindCanvas();
       renderer.render(this.scene, this.camera);
       if (this.foreground && depth) {
         renderer.clearStencil();
@@ -193,9 +192,17 @@ export class SceneBuffer {
       // The next frame must not sample the texture it draws into.
       mask.uniforms.sceneLight.value = final.uniforms.sceneLight.value = final.uniforms.sceneDepth.value = null;
     } finally {
-      renderer.setRenderTarget(null);
+      if (renderer.getRenderTarget()) this.bindCanvas();
       renderer.autoClear = autoClear;
     }
+  }
+
+  /** Three rounds a viewport it is given but floors it on a change of target: a view with a fractional edge would shift by a pixel. */
+  private bindCanvas(): void {
+    const { renderer } = this;
+    renderer.setRenderTarget(null);
+    renderer.setViewport(renderer.getViewport(new THREE.Vector4()));
+    renderer.setScissor(renderer.getScissor(new THREE.Vector4()));
   }
 
   dispose(): void {

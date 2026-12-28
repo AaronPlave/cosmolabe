@@ -79,9 +79,15 @@ function helpers() {
     const universe = new T.Universe();
     universe.loadCatalog({ name: 'display path', items });
     const v = new T.UniverseRenderer(canvas, universe, { scaleFactor: 1e-3, minBodyPixels: 0, showStars: false,
-      showLabels: false, showTrajectories: false, antialias: false, ...options });
+      showLabels: false, showTrajectories: false, antialias: false, modelResolver: url => url, ...options });
     v.timeController.pause(); v.cameraController.controls.enableDamping = false;
     return v;
+  };
+  window.mapLoaded = async (v, name) => {
+    for (let i = 0; !v.getBodyMesh(name).mesh.material.map?.image; i++) {
+      if (i === 200) throw new Error(`the map of ${name} did not load`);
+      await new Promise(r => setTimeout(r, 25));
+    }
   };
   /** Camera at `eye` km looking at `target` km; returns bottom-up RGBA bytes. */
   window.shoot = (v, eye, target, fov, up = [0, 1, 0]) => {
@@ -102,18 +108,17 @@ function helpers() {
   /** Scenes whose pixels must match between builds. Each returns RGBA bytes per exposure. */
   window.parityScenes = async T => {
     const result = {};
-    const loaded = async v => { for (let i = 0; i < 200 && !v.getBodyMesh('Moon').mesh.material.map?.image; i++) await new Promise(r => setTimeout(r, 25)); };
     const stops = v => T.DISPLAY_KNEE ? [0, 2].map(s => () => v.setSolarExposurePolicy({ mode: s ? 'fixed-reference' : 'normalized', stops: s || undefined })) : [() => {}];
     // Airless textured Moon, half lit, Sun 60 degrees off the view axis.
     const texture = { baseMap: 'http://display.test/ramp.png' };
     let v = window.makeViewer(T, window.globe('Moon', 1737.4, texture));
-    await loaded(v);
+    await window.mapLoaded(v, 'Moon');
     result.moon = [window.shoot(v, [5000, 0, 2900], [0, 0, 0], 40)];
     // The same photograph as-is.
     v.setLightingMode('flood');
     result.photo = stops(v).map(set => { set(); return window.shoot(v, [5000, 0, 2900], [0, 0, 0], 40); });
     v.dispose();
-    // Annotations on a black body: grid, axes, trajectory, labels, sensor frustum.
+    // Annotations around a black body: axes, trajectory, labels, sensor frustum. Then a grid drawn on it.
     const items = window.globe('Moon', 1737.4);
     items[0].items = [{ name: 'Orbiter', class: 'spacecraft', center: 'Moon',
       trajectory: { type: 'Keplerian', semiMajorAxis: 2600, eccentricity: 0.1, inclination: 70, ascendingNode: 20, argOfPeriapsis: 0, meanAnomaly: 40, epoch: '2000-01-01T12:00:00Z' },
@@ -122,11 +127,14 @@ function helpers() {
     v = window.makeViewer(T, items, { showTrajectories: true, showLabels: true });
     v.getBodyMesh('Moon').mesh.material.color.set(0);
     v.getBodyMesh('Orbiter').mesh.visible = false;
-    v.showBodyGrid?.(true, 'Moon'); v.showBodyAxes?.(true, 'Moon');
+    v.showBodyAxes?.(true, 'Moon');
     v.timeController.setTime(0);
     window.shoot(v, [5000, 3000, 7000], [0, 0, 0], 50);
     for (let i = 0; i < 80; i++) { v.renderFrame(); await new Promise(r => setTimeout(r, 5)); } // labels fade in
     result.annotations = stops(v).map(set => { set(); return window.shoot(v, [5000, 3000, 7000], [0, 0, 0], 50); });
+    v.showBodyAxes?.(false, 'Moon'); v.setTrajectoriesVisible?.(false); v.showBodyGrid?.(true, 'Moon');
+    for (let i = 0; i < 40; i++) { v.renderFrame(); await new Promise(r => setTimeout(r, 5)); }
+    result.grid = stops(v).map(set => { set(); return window.shoot(v, [5000, 3000, 7000], [0, 0, 0], 50); });
     v.dispose();
     return result;
   };
@@ -201,6 +209,20 @@ try {
       scene.add(quad(`${RAMP}\nvoid main(){ gl_FragColor = vec4(0.25 * ramp().bgr, 1.0); ${OUTPUT} }`, { transparent: true, premultipliedAlpha: true, blending: THREE.AdditiveBlending }));
       const summed = measure(pixels(buffers.msaa), (x, y) => { const c = ramp(x, y); return displayResponse([c[0] + c[2] / 4, 1.25 * c[1], c[2] + c[0] / 4]); });
       scene.clear();
+      // A view with fractional edges covers the pixels it covers when drawn straight to the canvas.
+      scene.add(quad('void main(){ gl_FragColor = vec4(1.0); }', { toneMapped: false }));
+      const edges = {};
+      for (const by of ['canvas', 'buffer']) {
+        renderer.setRenderTarget(null); renderer.setClearColor(0, 1); renderer.clear(true, true, true);
+        renderer.setViewport(20.6, 30.5, 100.7, 60.6); renderer.setScissor(20.6, 30.5, 100.7, 60.6); renderer.setScissorTest(true);
+        if (by === 'buffer') pixels(buffers.msaa); else renderer.render(scene, camera);
+        renderer.setScissorTest(false); renderer.setViewport(0, 0, S, S); renderer.setScissor(0, 0, S, S);
+        const p = new Uint8Array(S * S * 4); gl.readPixels(0, 0, S, S, gl.RGBA, gl.UNSIGNED_BYTE, p);
+        let x0 = S, x1 = 0, y0 = S, y1 = 0;
+        for (let i = 0; i < S * S; i++) if (p[4 * i]) { x0 = Math.min(x0, i % S); x1 = Math.max(x1, i % S); y0 = Math.min(y0, i / S | 0); y1 = Math.max(y1, i / S | 0); }
+        edges[by] = [x0, x1, y0, y1];
+      }
+      scene.clear();
 
       // Photographs shown as-is: greys, then strongly coloured pixels, at two exposures.
       const photo = new Uint8Array(S * S * 4), hash = (x, y, k) => (Math.imul(x * 73856093 ^ y * 19349663 ^ k * 83492791, 0x5bd1e995) >>> 13) & 255;
@@ -251,7 +273,7 @@ try {
       }
       const pattern = Array.from({ length: 4096 }, (_, i) => displayDitherPattern(i & 63, i >> 6));
       const debug = gl.getExtension('WEBGL_debug_renderer_info');
-      return { gpu: gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER), twinError, inverseError, shown, summed, asIs, shell,
+      return { gpu: gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER), twinError, inverseError, edges, shown, summed, asIs, shell,
         pattern: [Math.min(...pattern), Math.max(...pattern), pattern.reduce((a, b) => a + b) / 4096] };
     }),
     inPage('/current.js', async ({ script, AU }) => {
@@ -307,6 +329,7 @@ try {
         { name: 'Craft', class: 'spacecraft', trajectory: { type: 'FixedPoint', position: [15000, 4000, 9000] }, geometry: { type: 'Sensor', target: 'Earth', shape: 'rectangular', horizontalFov: 50, verticalFov: 50 } });
       v = window.makeViewer(T, mixed, { showStars: true, starFieldOptions: { catalogUrl: 'http://display.test/stars.bin' }, showLabels: true, showTrajectories: true, bloom: { enabled: true } });
       v.showBodyGrid(true, 'Earth'); v.showBodyAxes(true, 'Earth');
+      await window.mapLoaded(v, 'Earth');
       for (let i = 0; i < 400 && v.starField.getCatalogStatus().state !== 'ready'; i++) await new Promise(r => setTimeout(r, 25));
       const litDraws = window.watchLitDraws(v.renderer);
       window.shoot(v, [15000, 9000, 12000], [0, 0, 0], 60);
@@ -331,7 +354,7 @@ try {
         geometry: { type: 'Sensor', target: 'Earth', shape: 'rectangular', horizontalFov: 50, verticalFov: 50 } });
       const v = window.makeViewer(T, items);
       v.setSensorsVisible(false); v.getBodyMesh('Craft').mesh.visible = false;
-      for (let i = 0; i < 200 && !v.getBodyMesh('Earth').mesh.material.map?.image; i++) await new Promise(r => setTimeout(r, 25));
+      await window.mapLoaded(v, 'Earth');
       const surface = document.createElement('canvas');
       surface.style.cssText = `position:absolute;left:0;top:0;width:${S}px;height:${S}px`;
       v.renderer.domElement.parentElement.append(surface);
@@ -366,9 +389,9 @@ try {
   ]);
 
   console.log(JSON.stringify({ response, views, instrument }, null, 1));
-  const report = { response, views, instrument, annotations: compare(current.annotations[0], current.annotations[1]), photo: compare(current.photo[0], current.photo[1]) };
+  const report = { response, views, instrument, annotations: compare(current.annotations[0], current.annotations[1]), grid: compare(current.grid[0], current.grid[1]), photo: compare(current.photo[0], current.photo[1]) };
   if (baseline) {
-    report.baseline = { annotations: compare(baseline.annotations[0], current.annotations[0]), photo: compare(baseline.photo[0], current.photo[0]) };
+    report.baseline = { annotations: compare(baseline.annotations[0], current.annotations[0]), grid: compare(baseline.grid[0], current.grid[0]), photo: compare(baseline.photo[0], current.photo[0]) };
     const knee = 231; // sRGB level of the 0.8 knee
     let below = 0, above = 0, aboveCount = 0; const histogram = {};
     const a = baseline.moon[0], b = current.moon[0];
@@ -378,7 +401,7 @@ try {
     }
     report.baseline.moon = { below, histogram, above, aboveCount };
   }
-  console.log(JSON.stringify({ annotations: report.annotations, photo: report.photo, baseline: report.baseline }, null, 1));
+  console.log(JSON.stringify({ annotations: report.annotations, grid: report.grid, photo: report.photo, baseline: report.baseline }, null, 1));
   if (out) {
     await mkdir(out, { recursive: true });
     await writeFile(`${out}/display-path.json`, JSON.stringify(report, null, 2));
@@ -391,6 +414,7 @@ try {
   }
   assert.deepEqual(errors, []);
   assert.ok(response.twinError < 1e-6, `GLSL response departs from its CPU twin by ${response.twinError}`);
+  assert.deepEqual(response.edges.buffer, response.edges.canvas, 'the buffer must not move a view with fractional edges');
   // Near white the inverse divides by 1 - level, which float32 holds to about 1e-5.
   assert.ok(response.inverseError < 1e-4, `GLSL inverse departs from its CPU twin by ${response.inverseError}`);
   for (const [name, row] of Object.entries({ ...response.shown, summed: response.summed })) {
@@ -426,9 +450,12 @@ try {
   assert.equal(views.seek.back, 0, 'seeking back must restore every pixel');
   assert.equal(views.umbra.max, 0, 'umbra must be black');
   assert.ok(report.annotations.lit > 1000 && report.annotations.max === 0, 'annotations must ignore exposure');
+  assert.ok(report.grid.lit > 1000 && report.grid.max === 0, 'a grid drawn on a body must ignore exposure');
   assert.ok(report.photo.lit > 10000 && report.photo.max === 0, 'photographs shown as-is must ignore exposure');
   if (baseline) {
     assert.equal(report.baseline.annotations.max, 0, 'annotations must match the baseline');
+    // Drawn into the surface, so it is shown and dithered with it.
+    assert.ok(report.baseline.grid.max <= 1, 'a grid drawn on a body must match the baseline within one level');
     assert.ok(report.baseline.photo.max <= 1, 'photograph must match the baseline within one level');
     assert.ok(report.baseline.moon.below <= 1, `Moon below the knee moved ${report.baseline.moon.below} levels`);
   }

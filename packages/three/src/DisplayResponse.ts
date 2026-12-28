@@ -103,10 +103,9 @@ vec3 cosmolabeSolarDiskResponse(vec3 color) {
 `;
 
 /**
- * `cosmolabeDisplay(rgb)`: response, then dither. The dither is specified in
- * sRGB levels and applied here through the slope of the sRGB encoding that
- * follows. Its amplitude never exceeds the light it is applied to, so black
- * stays black and nothing goes negative.
+ * `cosmolabeDisplay(rgb)`: response, sRGB encoding, dither: what the canvas
+ * stores. The dither never exceeds the value it is added to, so black stays
+ * black and nothing goes negative.
  */
 export const DISPLAY_FINAL_GLSL = /* glsl */ `
 ${DISPLAY_RESPONSE_GLSL}
@@ -114,9 +113,8 @@ float cosmolabeDitherPattern() {
   return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
 }
 vec3 cosmolabeDisplay(vec3 color) {
-  vec3 shown = cosmolabeDisplayResponse(color);
-  vec3 slope = mix(2.2749 * pow(max(shown, vec3(1e-6)), vec3(0.583333)), vec3(0.0773994), vec3(lessThanEqual(shown, vec3(0.0031308))));
-  return shown + cosmolabeDitherPattern() * min(slope * ${(2 * DISPLAY_DITHER_LEVELS / 255).toFixed(8)}, 2.0 * shown);
+  vec3 code = sRGBTransferOETF(vec4(cosmolabeDisplayResponse(color), 1.0)).rgb;
+  return code + cosmolabeDitherPattern() * min(vec3(${(2 * DISPLAY_DITHER_LEVELS / 255).toFixed(8)}), 2.0 * code);
 }
 `;
 

@@ -596,7 +596,8 @@ export class AtmosphereMesh extends THREE.Mesh {
     // One blend factor per channel needs its own draw: WebGL 2 has a single source
     // output to blend with. Made first, so its lower id sorts it before this mesh at
     // the same depth, and shells behind one another composite far to near.
-    const transmittance = new THREE.Mesh(geometry, new THREE.ShaderMaterial({
+    // Its rays are exact on any mesh that encloses the shell, so a coarse one does.
+    const transmittance = new THREE.Mesh(new THREE.SphereGeometry(1.15, 64, 32), new THREE.ShaderMaterial({
       uniforms: material.uniforms,
       vertexShader: transmittanceVertexShader,
       fragmentShader: transmittanceFragmentShader,
@@ -774,6 +775,7 @@ export class AtmosphereMesh extends THREE.Mesh {
   dispose(): void {
     this.geometry.dispose();
     (this.material as THREE.Material).dispose();
+    this.transmittance.geometry.dispose();
     this.transmittance.material.dispose();
     this._lutTexture?.dispose();
     this._transmittanceTarget?.dispose();
