@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DISPLAY_BLEND_GLSL } from '../DisplayResponse.js';
 import { rectilinearPaddingPx, type ImageProjection } from '@cosmolabe/core';
 import { SURFACE_DRAPE_VERTEX, SURFACE_DRAPE_FADE } from '../geographic/SurfaceDrapeShader.js';
 import { tileFade } from '../geographic/TileFade.js';
@@ -319,6 +320,7 @@ const DEPTH_FRAGMENT = /* glsl */`
 const DRAPE_FRAGMENT = /* glsl */`
   #include <common>
   #include <packing>
+  ${DISPLAY_BLEND_GLSL}
   #include <logdepthbuf_pars_fragment>
   uniform sampler2D projImage;
   uniform sampler2D projDepth;
@@ -399,6 +401,7 @@ const DRAPE_FRAGMENT = /* glsl */`
       gl_FragDepth = max(0.0, gl_FragDepth - 1.0 / 16777216.0);
     #endif
     gl_FragColor = vec4(color.rgb, alpha);
+    gl_FragColor = cosmolabeBlendAsShown(gl_FragColor.rgb, gl_FragColor.a);
     #include <colorspace_fragment>
   }
 `;
@@ -592,7 +595,7 @@ export class ObservationProjectionLayer {
       drape: new THREE.ShaderMaterial({
         toneMapped: false,
         uniforms: drapeUniforms(), vertexShader: SURFACE_DRAPE_VERTEX, fragmentShader: DRAPE_FRAGMENT,
-        transparent: true, depthTest: true, depthWrite: false, depthFunc: THREE.LessEqualDepth, side: THREE.FrontSide,
+        transparent: true, premultipliedAlpha: true, depthTest: true, depthWrite: false, depthFunc: THREE.LessEqualDepth, side: THREE.FrontSide,
       }),
       drapeModel: null,
       depthMaterial: new THREE.ShaderMaterial({
@@ -1070,7 +1073,7 @@ export class ObservationProjectionLayer {
       toneMapped: false,
       uniforms: gpu.drape.uniforms, vertexShader: strip(SURFACE_DRAPE_VERTEX), fragmentShader: strip(DRAPE_FRAGMENT),
       defines: { PROJ_MODEL_PASS: '' },
-      transparent: true, depthTest: true, depthWrite: false, depthFunc: THREE.LessEqualDepth, side: THREE.FrontSide,
+      transparent: true, premultipliedAlpha: true, depthTest: true, depthWrite: false, depthFunc: THREE.LessEqualDepth, side: THREE.FrontSide,
       // Same triangles as the model, through a different program: pull the drape onto the drawn surface.
       polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4,
     });

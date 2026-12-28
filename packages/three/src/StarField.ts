@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { DISPLAY_RESPONSE_GLSL } from './DisplayResponse.js';
 import { stellarIrradiance } from './SolarRadiometry.js';
 import { decodeStarCatalog, type DecodedStarCatalog } from './StarCatalog.js';
 
@@ -195,7 +194,6 @@ export class StarField extends THREE.Object3D {
         }
       `,
       fragmentShader: /* glsl */ `
-        ${DISPLAY_RESPONSE_GLSL}
         varying vec3 vColor;
         varying float vSignal;
         varying float vSigmaPx;
@@ -208,8 +206,8 @@ export class StarField extends THREE.Object3D {
           // carries the DPR or solid-angle factor that conserves integrated flux.
           float kernel = exp(-0.5 * r2 / (vSigmaPx * vSigmaPx))
                        / (6.28318530718 * vSigmaPx * vSigmaPx);
-          // The shared response without dither: stars blend additively.
-          gl_FragColor = vec4(cosmolabeDisplayResponse(vColor * (vSignal * kernel)), 1.0);
+          // Scene light, exposure included: the shell behind which it is seen dims and reddens it.
+          gl_FragColor = vec4(vColor * (vSignal * kernel), 1.0);
           #include <colorspace_fragment>
         }
       `,
@@ -218,7 +216,6 @@ export class StarField extends THREE.Object3D {
       depthTest: true,
       vertexColors: true,
       blending: THREE.AdditiveBlending,
-      toneMapped: false,
     });
 
     const points = new THREE.Points(geometry, material);

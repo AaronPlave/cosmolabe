@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { DISPLAY_BLEND_GLSL } from '../DisplayResponse.js';
+import { drawsView } from '../SceneBuffer.js';
 import type { SurfaceRasterDefinition, Universe } from '@cosmolabe/core';
 import type { BodyMesh } from '../BodyMesh.js';
 import { SURFACE_DRAPE_VERTEX, SURFACE_DRAPE_FADE } from '../geographic/SurfaceDrapeShader.js';
@@ -50,9 +52,10 @@ function materialFor(product: SouthPolarRaster) {
     toneMapped: false,
     uniforms,
     defines: m.features ? { PSR_COVERAGE: 1 } : m.overviewEncoding === 'mean-with-coverage' ? { VALID_FRACTION: 1 } : {},
-    transparent: true, depthTest: true, depthWrite: false, depthFunc: THREE.LessEqualDepth,
+    transparent: true, premultipliedAlpha: true, depthTest: true, depthWrite: false, depthFunc: THREE.LessEqualDepth,
     vertexShader: SURFACE_DRAPE_VERTEX,
     fragmentShader: `
+      ${DISPLAY_BLEND_GLSL}
       #include <common>
       #include <logdepthbuf_pars_fragment>
       uniform highp sampler2D grid;
@@ -94,6 +97,7 @@ function materialFor(product: SouthPolarRaster) {
           gl_FragDepth = max(0.0, gl_FragDepth - 1.0 / 16777216.0);
         #endif
         gl_FragColor = vec4(color, layerOpacity * coverage);
+        gl_FragColor = cosmolabeBlendAsShown(gl_FragColor.rgb, gl_FragColor.a);
         #include <colorspace_fragment>
       }
     `,
@@ -232,7 +236,7 @@ export class SouthPolarRasterLayer {
             high = Math.max(high, radial.high - m.radiusKm);
           }
           if (!visible) continue;
-          if (datum && bounded && !renderer.getRenderTarget()) {
+          if (datum && bounded && drawsView(renderer)) {
             const footprint: GeographicFootprint = { kind: 'polar-cap', pole: -1, colatitude: 90 + m.polarLimitDeg };
             rect = footprintScreenRect(footprint, low, high, datum, bodyMatrix, camera, renderer.getViewport(new THREE.Vector4()), 1);
           }

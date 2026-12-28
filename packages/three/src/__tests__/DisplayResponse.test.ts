@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
-  DISPLAY_DITHER_LEVELS, DISPLAY_KNEE, DISPLAY_RESPONSE_GLSL, displayDitherPattern, displayResponse, installDisplayResponse, solarDiskResponse,
+  DISPLAY_DITHER_LEVELS, DISPLAY_KNEE, DISPLAY_RESPONSE_GLSL, displayDitherPattern, displayInverse, displayResponse, installSceneExposure, solarDiskResponse,
 } from '../DisplayResponse.js';
 
 const grey = (p: number) => displayResponse([p, p, p])[0];
@@ -38,6 +38,19 @@ describe('shared display response', () => {
     expect(displayResponse([1000, 100, 10])[2]).toBeGreaterThan(0.95);
   });
 
+  it('has an inverse that shows any photograph colour within half an sRGB level, white included', () => {
+    const level = (v: number) => 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055);
+    const linear = (b: number) => b / 255 <= 0.04045 ? b / 255 / 12.92 : ((b / 255 + 0.055) / 1.055) ** 2.4;
+    const steps = [0, 1, 17, 64, 128, 200, 231, 240, 250, 254, 255];
+    let worst = 0;
+    for (const r of steps) for (const g of steps) for (const b of steps) {
+      displayResponse(displayInverse([r, g, b].map(linear))).forEach((v, i) => { worst = Math.max(worst, Math.abs(level(v) - [r, g, b][i])); });
+    }
+    expect(worst).toBeLessThan(0.25);
+    expect(Math.max(...displayInverse([1, 1, 1]))).toBeCloseTo(24, 6);
+    expect(displayInverse([0.8, 0.3, 0])).toEqual([0.8, 0.3, 0]);
+  });
+
   it('has a static dither pattern that stays within half a level and averages out', () => {
     let sum = 0, min = 1, max = -1;
     for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
@@ -51,11 +64,11 @@ describe('shared display response', () => {
   });
 
   it('installs once behind CustomToneMapping, leaving the other curves alone', () => {
-    installDisplayResponse();
+    installSceneExposure();
     const chunk = THREE.ShaderChunk.tonemapping_pars_fragment;
-    installDisplayResponse();
+    installSceneExposure();
     expect(THREE.ShaderChunk.tonemapping_pars_fragment).toBe(chunk);
-    expect(chunk).toContain('return cosmolabeDisplay( color * toneMappingExposure );');
+    expect(chunk).toContain('return color * toneMappingExposure;');
     expect(chunk).toContain('ACESFilmicToneMapping');
     expect(chunk.split('vec3 cosmolabeDisplayResponse(')).toHaveLength(2);
     // The dither is not part of what additive passes include.

@@ -28,11 +28,13 @@ try {
     const { SunVisual, SOLAR_LAYER } = await import('/SunVisual.js');
     const { SunGlareEffect } = await import('/SunGlareEffect.js');
     const { AtmosphereMesh, getAtmospherePreset } = await import('/AtmosphereMesh.js');
-    const { solarDiskResponse, displayResponse, applyDisplayResponse } = await import('/DisplayResponse.js');
+    const { solarDiskResponse, displayResponse, applySceneExposure } = await import('/DisplayResponse.js');
+    const { SceneBuffer } = await import('/SceneBuffer.js');
     const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true, preserveDrawingBuffer: true });
     renderer.setSize(768, 512);
     renderer.autoClear = false;
-    applyDisplayResponse(renderer);
+    applySceneExposure(renderer);
+    const sceneBuffer = new SceneBuffer(renderer, { samples: 4 });
     document.body.appendChild(renderer.domElement);
     const camera = new THREE.PerspectiveCamera(40, 1.5, 0.01, 1e9);
     camera.position.z = 10;
@@ -57,13 +59,14 @@ try {
     function draw(useGlare = true, haloStrength = 1) {
       sun.updateMatrixWorld(true);
       solar.update(camera, sun.getWorldPosition(new THREE.Vector3()), 1, renderer.domElement.height, undefined, exposure);
-      renderer.setRenderTarget(null);
+      sceneBuffer.bind();
       renderer.clear();
       camera.layers.set(0);
       renderer.render(scene, camera);
       camera.layers.set(SOLAR_LAYER);
       renderer.render(scene, camera);
       camera.layers.enableAll();
+      sceneBuffer.present();
       if (useGlare) glare.render(scene, camera, sources, haloStrength);
     }
     function pixel(x, y) {
@@ -163,7 +166,7 @@ try {
     camera.position.z = 10;
     camera.updateMatrixWorld();
     draw();
-    window.solarTest = { camera, solar, sun, glare, scene, renderer, draw, blocker, atm, overlay };
+    window.solarTest = { sceneBuffer, camera, solar, sun, glare, scene, renderer, draw, blocker, atm, overlay };
     return { center, limb, halo, tail, occulted, occultedDisk, partialHalo, partialVisibleHalo, closeProfile, unresolvedOcculted, hdr, horizonHDR, horizonLUT, horizonDisk, plainDisk, plainExpected, dimmedDisk, dimmedExpected, lowSun, horizonHalo, horizonHiddenHalo, horizonVisibleHalo, transition, noSun, stateRestored, physicalScale: sun.scale.toArray() };
   });
   console.log(JSON.stringify(result, null, 2));
@@ -405,9 +408,10 @@ try {
     gl.readPixels(592,464,96,96,gl.RGBA,gl.UNSIGNED_BYTE,before);
     const strength = t.solar.uniforms.granulationWeight.value;
     t.solar.uniforms.granulationWeight.value = 0;
-    t.renderer.clear();
+    t.sceneBuffer.bind(); t.renderer.clear();
     t.camera.layers.set(0); t.renderer.render(t.scene,t.camera);
     t.camera.layers.set(4); t.renderer.render(t.scene,t.camera);
+    t.sceneBuffer.present();
     t.camera.layers.enableAll(); t.glare.render(t.scene,t.camera,new Map([[t.sun,t.solar]]));
     gl.readPixels(592,464,96,96,gl.RGBA,gl.UNSIGNED_BYTE,after);
     let difference = 0, maxDifference = 0;

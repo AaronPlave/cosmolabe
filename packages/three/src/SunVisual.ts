@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { AtmosphereMesh } from './AtmosphereMesh.js';
 import { ATMOSPHERE_PROFILES_GLSL, makeAtmosphereProfileUniforms } from './AtmosphereProfiles.js';
 import { normalizeAtmosphere } from './AtmosphereModel.js';
-import { SOLAR_DISK_RESPONSE_GLSL } from './DisplayResponse.js';
+import { DISPLAY_RESPONSE_GLSL, SOLAR_DISK_RESPONSE_GLSL } from './DisplayResponse.js';
 import { SOLAR_CENTER_RADIANCE, SOLAR_RADIUS_KM, SOLAR_REFERENCE_DISTANCE_KM, solarRadianceToScene, type ResolvedSolarExposure } from './SolarRadiometry.js';
 
 /** Dedicated disk layer, drawn after atmosphere shells to apply extinction once. */
@@ -81,6 +81,7 @@ export class SunVisual {
         #include <logdepthbuf_pars_fragment>
         ${ATMOSPHERE_PROFILES_GLSL}
         uniform vec3 uSolarExposure;
+        ${DISPLAY_RESPONSE_GLSL}
         ${SOLAR_DISK_RESPONSE_GLSL}
         float cellHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
         float cells(vec3 p) {
@@ -132,13 +133,16 @@ export class SunVisual {
               float filterWeight = 1.0 - smoothstep(0.7, 1.5, length(fwidth(p)));
               display *= 1.0 + granulationWeight * filterWeight * (2.0 * cells(p) - 1.0);
             }
-            gl_FragColor = vec4(display, resolvedWeight);
-            #include <colorspace_fragment>
+            // While the disk fades in, the unresolved core that fades out is added on the canvas in
+            // sRGB values. Weight the disk in the same space, then store the light that shows as that.
+            display = sRGBTransferEOTF(vec4(sRGBTransferOETF(vec4(display, 1.0)).rgb * resolvedWeight, 1.0)).rgb;
+            gl_FragColor = vec4(cosmolabeDisplayInverse(display), resolvedWeight);
           }
         }
       `,
       toneMapped: false,
       transparent: true,
+      premultipliedAlpha: true,
     });
   }
 

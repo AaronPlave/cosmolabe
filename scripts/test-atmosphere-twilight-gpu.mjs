@@ -16,7 +16,8 @@ const bundle = await build({
       export { AtmosphereMesh, getAtmospherePreset } from './packages/three/dist/AtmosphereMesh.js';
       export { SkyViewLUT } from './packages/three/dist/SkyViewLUT.js';
       export { SOLAR_REFERENCE_DISTANCE_KM } from './packages/three/dist/SolarRadiometry.js';
-      export { applyDisplayResponse, displayResponse } from './packages/three/dist/DisplayResponse.js';
+      export { applySceneExposure, displayResponse } from './packages/three/dist/DisplayResponse.js';
+      export { SceneBuffer } from './packages/three/dist/SceneBuffer.js';
     `,
     resolveDir: process.cwd(),
   },
@@ -35,13 +36,16 @@ try {
     : route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Atmosphere twilight test</title>' }));
   await page.goto('http://twilight.test/');
   const { gpu, samples, references, gradients, panels } = await page.evaluate(async capture => {
-    const { THREE, AtmosphereMesh, getAtmospherePreset, SkyViewLUT, SOLAR_REFERENCE_DISTANCE_KM, applyDisplayResponse, displayResponse } =
+    const { THREE, AtmosphereMesh, getAtmospherePreset, SkyViewLUT, SOLAR_REFERENCE_DISTANCE_KM, applySceneExposure, displayResponse, SceneBuffer } =
       await import('/bundle.js');
     const width = 360;
     const height = 201;
     const renderer = new THREE.WebGLRenderer({ preserveDrawingBuffer: capture });
     renderer.setSize(width, height);
-    applyDisplayResponse(renderer); // on the canvas only: float targets below stay scene-linear
+    applySceneExposure(renderer);
+    // As the viewer shows it: through the scene buffer and its one display step.
+    const sceneBuffer = new SceneBuffer(renderer, { samples: 0 });
+    const show = view => { sceneBuffer.bind(); renderer.render(scene, view); sceneBuffer.present(); };
     const gl = renderer.getContext();
     const debug = gl.getExtension('WEBGL_debug_renderer_info');
     const gpu = gl.getParameter(debug?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER);
@@ -109,8 +113,7 @@ try {
               lookAt(solarAzimuth + i * 90, 1);
               const rgb = sample();
               if (capture) {
-                renderer.setRenderTarget(null);
-                renderer.render(scene, camera);
+                show(camera);
                 panels.push({ name: `${body}-${path}-${event}-${direction}`, png: renderer.domElement.toDataURL() });
               }
               return rgb;
@@ -164,8 +167,7 @@ try {
               update([]);
               for (const viewAzimuth of [0, 45, 90, 180]) {
                 lookAt(viewAzimuth, 4);
-                renderer.setRenderTarget(null);
-                renderer.render(scene, camera);
+                show(camera);
                 panels.push({ name: `sweep/${body}-${path}-sun${solarElevation}-az${viewAzimuth}`, png: renderer.domElement.toDataURL() });
               }
             }
@@ -177,8 +179,7 @@ try {
             camera.fov = 80;
             camera.updateProjectionMatrix();
             camera.lookAt(origin);
-            renderer.setRenderTarget(null);
-            renderer.render(scene, camera);
+            show(camera);
             panels.push({ name: `sweep/${body}-${path}-orbit-terminator`, png: renderer.domElement.toDataURL() });
             camera.fov = fov;
             camera.updateProjectionMatrix();
@@ -248,8 +249,7 @@ try {
         };
         const eye = new THREE.Vector3(0, radius + 0.002, 0);
         render(eye, linear);
-        renderer.setRenderTarget(null);
-        renderer.render(scene, view);
+        show(view);
         gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
         if (capture) {
           panels.push({ name: `gradient/${body}-sun${solarElevation}-az${viewAzimuth}`, png: renderer.domElement.toDataURL() });

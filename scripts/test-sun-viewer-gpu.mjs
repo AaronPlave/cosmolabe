@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { build } from 'esbuild';
+import { watchLitDraws } from './lib/lit-draws.mjs';
 import { chromium } from 'playwright';
 
 const bundle = await build({ stdin: { contents: `
@@ -55,6 +56,7 @@ try {
     return route.fulfill({ contentType: 'text/html', body: '<!doctype html><style>body{margin:0;background:black}canvas{width:768px;height:512px}</style><canvas></canvas>' });
   });
   await page.goto('http://solar-viewer.test/');
+  await page.addScriptTag({ content: `window.watchLitDraws = ${watchLitDraws}` });
   const result = await page.evaluate(async () => {
     const { THREE, Universe, UniverseRenderer } = await import('/bundle.js');
     console.log('[solar-test] viewer modules loaded');
@@ -101,9 +103,11 @@ try {
     const render = viewer.renderer.render.bind(viewer.renderer);
     viewer.renderer.render = (scene, camera) => {
       if (scene === viewer.scene || scene === viewer.tileScene) passes.push({
-        scene: scene === viewer.tileScene ? 'tiles' : 'main', mask: camera.layers.mask });
+        scene: scene === viewer.tileScene ? 'tiles' : 'main', mask: camera.layers.mask,
+        to: viewer.renderer.getRenderTarget()?.isCosmolabeSceneBuffer ? 'buffer' : 'canvas' });
       return render(scene, camera);
     };
+    const litDraws = window.watchLitDraws(viewer.renderer);
     pose(); viewer.renderFrame();
     const gl = viewer.renderer.getContext();
     const pixels = new Uint8Array(768*512*4);
@@ -129,7 +133,7 @@ try {
     const frameTimes = [];
     for (let i = 0; i < 8; i++) { pose(); const start = performance.now(); viewer.renderFrame(); gl.finish(); frameTimes.push(performance.now()-start); }
     const average = values => values.reduce((a,b)=>a+b,0)/values.length;
-    const info = { passes: passes.slice(0,4), tileMeshes, modelMeshes, greenPixels: green, atmospherePixels: blue,
+    const info = { litDraws: litDraws(), passes: passes.slice(0,5), tileMeshes, modelMeshes, greenPixels: green, atmospherePixels: blue,
       sourceMeshes, sourceScissor, sourceAreaFraction: sourceArea/(768*512),
       softwareFrameMs: average(frameTimes.slice(2)), softwareSolarMs: average(sourceTimes.slice(2)),
       solarDiameter: viewer.getBodyMesh('Sun').sunVisual.diameterPixels };
@@ -142,7 +146,10 @@ try {
   assert.ok(result.greenPixels > 100, 'surface tile must contribute green pixels with the Sun present');
   assert.ok(result.atmospherePixels > 100, 'real atmosphere shell must contribute sky pixels');
   assert.ok(result.passes.some(p => p.scene === 'main' && p.mask === 16), 'solar display pass must run');
-  assert.deepEqual(result.passes.map(p => p.mask), [1,16,4,1], 'bodies, Sun, overlays, then tiles must preserve depth and restore layers');
+  assert.deepEqual(result.passes.map(p => `${p.mask} ${p.to}`), ['1 buffer', '16 buffer', '1 buffer', '2 buffer', '4 canvas'],
+    'bodies, Sun, tiles and models must draw light into the buffer; overlays follow on the canvas');
+  assert.ok(result.litDraws.buffer.length >= 4, `lit draws seen: ${JSON.stringify(result.litDraws)}`);
+  assert.deepEqual(result.litDraws.canvas, [], 'no lit material may skip the scene buffer');
   assert.ok(result.passes.find(p => p.scene === 'tiles').mask & 1, 'solar pass must restore layer 0 before surface tiles');
   assert.ok(result.sourceMeshes <= 3, 'model-heavy scene must use a small explicit solar occluder set');
   assert.ok(result.sourceAreaFraction < 0.1, 'small solar source pass must be scissored');

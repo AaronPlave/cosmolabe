@@ -7,10 +7,11 @@ import * as THREE from 'three';
  * incidence, lit by the Sun DirectionalLight of intensity 2, reads 2/π. Solar,
  * sky and star radiances are converted into that unit before they get here.
  *
- * It is installed as Three's `CustomToneMapping`, so it runs once per fragment,
- * after a material has summed all its light, and only when drawing to the canvas:
- * bloom sources, LUTs and other render targets stay linear. Materials that are
- * annotations or photographs set `toneMapped: false` and skip it.
+ * Every lit pass draws `light × exposure` into the scene buffer, linear. The
+ * response, the sRGB encoding and the dither run once per pixel when the buffer
+ * is shown (`SceneBuffer.present`). A material that must show a given colour
+ * whatever the exposure, a photograph for example, writes the inverse of the
+ * response instead. Annotations drawn after that step need neither.
  */
 export const DISPLAY_RESPONSE_NAME = 'peak-shoulder-0.8';
 /** Peak channel up to which the response is the identity. */
@@ -20,15 +21,28 @@ export const DISPLAY_DESATURATION = 0.15;
 /** Dither amplitude in 8-bit sRGB levels: below half a level, so a constant colour spans at most two levels. */
 export const DISPLAY_DITHER_LEVELS = 0.49;
 
+/** Brightest light the inverse asks for: enough for white, small enough not to flood a blended or antialiased edge. */
+export const DISPLAY_INVERSE_PEAK = 24;
+const INVERSE_TOP = 1 - (1 - DISPLAY_KNEE) ** 2 / (DISPLAY_INVERSE_PEAK + 1 - 2 * DISPLAY_KNEE);
+
 /** CPU twin of `cosmolabeDisplayResponse`. Input is exposed scene-linear RGB. */
 export function displayResponse(rgb: readonly number[]): [number, number, number] {
-  const c = [0, 1, 2].map(i => Math.max(0, rgb[i])) as [number, number, number];
-  const peak = Math.max(...c);
-  if (peak <= DISPLAY_KNEE) return c;
+  const peak = Math.max(rgb[0], rgb[1], rgb[2]);
+  if (peak <= DISPLAY_KNEE) return [0, 1, 2].map(i => Math.max(0, rgb[i])) as [number, number, number];
   const shoulder = 1 - DISPLAY_KNEE;
   const shown = 1 - shoulder * shoulder / (peak + 1 - 2 * DISPLAY_KNEE);
   const white = 1 - 1 / (DISPLAY_DESATURATION * (peak - shown) + 1);
-  return c.map(v => { const s = v * shown / peak; return s + (shown - s) * white; }) as [number, number, number];
+  return [0, 1, 2].map(i => { const s = rgb[i] * shown / peak; return Math.max(0, s + (shown - s) * white); }) as [number, number, number];
+}
+
+/** CPU twin of `cosmolabeDisplayInverse`. */
+export function displayInverse(shown: readonly number[]): [number, number, number] {
+  const level = Math.max(shown[0], shown[1], shown[2]);
+  if (level <= DISPLAY_KNEE) return [shown[0], shown[1], shown[2]];
+  const top = Math.min(level, INVERSE_TOP);
+  const peak = 2 * DISPLAY_KNEE - 1 + (1 - DISPLAY_KNEE) ** 2 / (1 - top);
+  const white = 1 - 1 / (DISPLAY_DESATURATION * (peak - top) + 1);
+  return [0, 1, 2].map(i => (shown[i] * top / level - top * white) * peak / (top * (1 - white))) as [number, number, number];
 }
 
 /** CPU twin of `cosmolabeDitherPattern`: static, in [-0.5, 0.5), for the pixel with these integer coordinates. */
@@ -38,19 +52,28 @@ export function displayDitherPattern(x: number, y: number): number {
 }
 
 /**
- * `cosmolabeDisplayResponse(rgb)` alone, for passes that blend additively in
- * display space (glare, bloom, stars) and therefore do not dither.
+ * `cosmolabeDisplayResponse(rgb)` and its inverse alone: for glare and bloom,
+ * which add light in display space, and for materials that show a given colour.
  */
 export const DISPLAY_RESPONSE_GLSL = /* glsl */ `
 #ifndef COSMOLABE_DISPLAY_RESPONSE
 #define COSMOLABE_DISPLAY_RESPONSE
 vec3 cosmolabeDisplayResponse(vec3 color) {
-  color = max(color, vec3(0.0));
   float peak = max(color.r, max(color.g, color.b));
-  if (peak <= ${DISPLAY_KNEE}) return color;
+  if (peak <= ${DISPLAY_KNEE}) return max(color, vec3(0.0));
   float shown = 1.0 - ${(1 - DISPLAY_KNEE).toFixed(1)} * ${(1 - DISPLAY_KNEE).toFixed(1)} / (peak + 1.0 - 2.0 * ${DISPLAY_KNEE});
   float white = 1.0 - 1.0 / (${DISPLAY_DESATURATION} * (peak - shown) + 1.0);
-  return mix(color * (shown / peak), vec3(shown), white);
+  return max(mix(color * (shown / peak), vec3(shown), white), vec3(0.0));
+}
+// The light that is shown as \`shown\`. Channels far below a bright peak come out negative; the
+// response takes them back. The peak stops at ${DISPLAY_INVERSE_PEAK}, which is shown a fifth of a level below white.
+vec3 cosmolabeDisplayInverse(vec3 shown) {
+  float level = max(shown.r, max(shown.g, shown.b));
+  if (level <= ${DISPLAY_KNEE}) return shown;
+  float top = min(level, ${INVERSE_TOP.toFixed(8)});
+  float peak = 2.0 * ${DISPLAY_KNEE} - 1.0 + ${((1 - DISPLAY_KNEE) ** 2).toFixed(4)} / (1.0 - top);
+  float white = 1.0 - 1.0 / (${DISPLAY_DESATURATION} * (peak - top) + 1.0);
+  return (shown * (top / level) - top * white) * (peak / (top * (1.0 - white)));
 }
 #endif
 `;
@@ -80,64 +103,97 @@ vec3 cosmolabeSolarDiskResponse(vec3 color) {
 `;
 
 /**
- * The full material output: response, then dither. The dither is specified in
- * sRGB levels and applied here through the slope of the sRGB encoding, because
- * Three owns the encoding step that follows. Its amplitude never exceeds the
- * light it is applied to, so black stays black and nothing goes negative.
- *
- * `COSMOLABE_DITHER_SIGN` is -1 in the atmosphere shell, whose blend is
- * `src + dst * T`. Over a dithered background the total is d·T - d, so it
- * never exceeds one pass's amplitude; over undithered black it is one pass's.
+ * `cosmolabeDisplay(rgb)`: response, then dither. The dither is specified in
+ * sRGB levels and applied here through the slope of the sRGB encoding that
+ * follows. Its amplitude never exceeds the light it is applied to, so black
+ * stays black and nothing goes negative.
  */
-const DISPLAY_OUTPUT_GLSL = /* glsl */ `
+export const DISPLAY_FINAL_GLSL = /* glsl */ `
 ${DISPLAY_RESPONSE_GLSL}
-#ifndef COSMOLABE_DITHER_SIGN
-#define COSMOLABE_DITHER_SIGN 1.0
-#endif
 float cosmolabeDitherPattern() {
   return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
 }
-// Add at most half an sRGB level to \`shown\`, limited by \`light\`, the part of it that may be dithered.
-vec3 cosmolabeDither(vec3 shown, vec3 light) {
-  vec3 slope = mix(2.2749 * pow(max(shown, vec3(1e-6)), vec3(0.583333)), vec3(0.0773994), vec3(lessThanEqual(shown, vec3(0.0031308))));
-  vec3 amplitude = min(slope * ${(2 * DISPLAY_DITHER_LEVELS / 255).toFixed(8)}, 2.0 * max(light, vec3(0.0)));
-  return shown + COSMOLABE_DITHER_SIGN * cosmolabeDitherPattern() * amplitude;
-}
 vec3 cosmolabeDisplay(vec3 color) {
   vec3 shown = cosmolabeDisplayResponse(color);
-  return cosmolabeDither(shown, shown);
+  vec3 slope = mix(2.2749 * pow(max(shown, vec3(1e-6)), vec3(0.583333)), vec3(0.0773994), vec3(lessThanEqual(shown, vec3(0.0031308))));
+  return shown + cosmolabeDitherPattern() * min(slope * ${(2 * DISPLAY_DITHER_LEVELS / 255).toFixed(8)}, 2.0 * shown);
 }
-// Photographs shown as-is (display-linear, no exposure) with scene light on top. The photograph alone is
-// returned untouched; light added to it goes through the same shoulder, starting from the photograph's level.
-vec3 cosmolabeDisplayOver(vec3 asIs, vec3 light) {
-  if (max(asIs.r, max(asIs.g, asIs.b)) <= 0.0) return cosmolabeDisplay(light);
-  if (max(light.r, max(light.g, light.b)) <= 0.0) return asIs;
-  vec3 added = cosmolabeDisplayResponse(asIs + max(light, vec3(0.0))) - cosmolabeDisplayResponse(asIs);
-  return cosmolabeDither(asIs + added, added);
+`;
+
+/**
+ * `cosmolabeBlendAsShown(shown, alpha)`: a translucent layer that looks as if it
+ * were blended in the sRGB values on screen, as ring opacities and drape
+ * opacities were authored, although the scene buffer blends light. Returns light
+ * premultiplied for (ONE, ONE_MINUS_SRC_ALPHA). Exact over black and over
+ * mid-grey, close between them.
+ */
+export const DISPLAY_BLEND_GLSL = /* glsl */ `
+${DISPLAY_RESPONSE_GLSL}
+vec4 cosmolabeBlendAsShown(vec3 shown, float alpha) {
+  vec3 code = sRGBTransferOETF(vec4(max(shown, vec3(0.0)), 1.0)).rgb * alpha;
+  vec3 overBlack = sRGBTransferEOTF(vec4(code, 1.0)).rgb;
+  vec3 overGrey = sRGBTransferEOTF(vec4(code + (1.0 - alpha) * 0.5, 1.0)).rgb;
+  float through = dot(overGrey - overBlack, vec3(1.0 / 3.0 / 0.21404114));
+  return vec4(cosmolabeDisplayInverse(overBlack), 1.0 - clamp(through, 0.0, 1.0));
+}
+`;
+
+/**
+ * Photographs shown as-is (display-linear, no exposure) with scene light on top.
+ * The photograph alone is shown untouched; light added to it goes through the
+ * same shoulder, starting from the photograph's level.
+ */
+const DISPLAY_OVER_GLSL = /* glsl */ `
+${DISPLAY_RESPONSE_GLSL}
+vec3 cosmolabeSceneOver(vec3 asIs, vec3 light) {
+  if (max(asIs.r, max(asIs.g, asIs.b)) <= 0.0) return light;
+  light = max(light, vec3(0.0));
+  return cosmolabeDisplayInverse(asIs + cosmolabeDisplayResponse(asIs + light) - cosmolabeDisplayResponse(asIs));
 }
 `;
 
 const CUSTOM_HOOK = 'vec3 CustomToneMapping( vec3 color ) { return color; }';
 
 /**
- * Put the shared response behind `THREE.CustomToneMapping` for this Three.js
- * module. Idempotent; `UniverseRenderer` calls it before anything compiles.
- * The chunk is module-global, so a host that shares this Three.js copy and uses
- * `CustomToneMapping` itself gets this response too.
+ * Put the scene exposure behind `THREE.CustomToneMapping` for this Three.js
+ * module: a factor on a material's summed light, and no curve. Three applies it
+ * when drawing to the scene buffer or the canvas, never to other targets, and
+ * skips materials with `toneMapped: false`. Idempotent. The chunk is
+ * module-global, so a host that shares this Three.js copy and uses
+ * `CustomToneMapping` itself gets the factor too.
  */
-export function installDisplayResponse(): void {
+export function installSceneExposure(): void {
   const chunk = THREE.ShaderChunk.tonemapping_pars_fragment;
-  if (chunk.includes('cosmolabeDisplay(')) return;
+  if (chunk.includes('cosmolabeSceneOver(')) return;
   if (!chunk.includes(CUSTOM_HOOK)) {
-    throw new Error('Display response: Three.js CustomToneMapping hook changed or is already in use.');
+    throw new Error('Scene exposure: Three.js CustomToneMapping hook changed or is already in use.');
   }
   THREE.ShaderChunk.tonemapping_pars_fragment = chunk.replace(CUSTOM_HOOK,
-    `${DISPLAY_OUTPUT_GLSL}\nvec3 CustomToneMapping( vec3 color ) { return cosmolabeDisplay( color * toneMappingExposure ); }`);
+    `${DISPLAY_OVER_GLSL}\nvec3 CustomToneMapping( vec3 color ) { return color * toneMappingExposure; }`);
 }
 
-/** Make this renderer draw to the canvas through the shared response at `multiplier` (1 = normalized). */
-export function applyDisplayResponse(renderer: THREE.WebGLRenderer, multiplier = 1): void {
-  installDisplayResponse();
+/** Make this renderer's materials write light × `multiplier` (1 = normalized) into the scene buffer. */
+export function applySceneExposure(renderer: THREE.WebGLRenderer, multiplier = 1): void {
+  installSceneExposure();
   renderer.toneMapping = THREE.CustomToneMapping;
   renderer.toneMappingExposure = multiplier;
+}
+
+/**
+ * Make a material that shows a photograph as-is keep its colours: skip the
+ * exposure, and write the inverse of the response into the scene buffer.
+ */
+export function showAsIs(material: THREE.Material): void {
+  if (material.userData.cosmolabeAsIs) return;
+  material.userData.cosmolabeAsIs = true;
+  material.toneMapped = false;
+  const compile = material.onBeforeCompile.bind(material);
+  const key = material.customProgramCacheKey.bind(material);
+  material.onBeforeCompile = (shader, renderer) => {
+    compile(shader, renderer);
+    if (!shader.fragmentShader.includes('#include <colorspace_fragment>')) throw new Error('As-is display: Three.js colorspace_fragment hook changed.');
+    shader.fragmentShader = DISPLAY_RESPONSE_GLSL + shader.fragmentShader.replace('#include <colorspace_fragment>',
+      'gl_FragColor.rgb = cosmolabeDisplayInverse(gl_FragColor.rgb);\n#include <colorspace_fragment>');
+  };
+  material.customProgramCacheKey = () => `${key()}:as-is`;
 }

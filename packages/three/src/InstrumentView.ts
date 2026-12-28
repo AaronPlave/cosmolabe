@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { SceneBuffer } from './SceneBuffer.js';
 import type { SensorFrustum } from './SensorFrustum.js';
 import type { Body, PinholeCamera } from '@cosmolabe/core';
 
@@ -550,7 +551,7 @@ export class InstrumentView {
    *
    * Composition (#192): the main canvas is a background element under the
    * shell's DOM panels, so a scissored inset there cannot take part in panel
-   * z-order. Instead the feed is drawn into the main drawing buffer at exactly
+   * z-order. Instead the feed is drawn into the scene buffer and shown on the main canvas at exactly
    * the pixels its surface covers — a region the opaque surface hides anyway —
    * and copied into the surface's 2D canvas in the same task, before the
    * buffer is presented. One renderer and one set of GPU resources; the copy
@@ -559,7 +560,7 @@ export class InstrumentView {
    *
    * Saves and restores ALL renderer state to prevent side effects on the main render.
    */
-  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, drawSurfaceLayers?: () => void): void {
+  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, buffer: SceneBuffer, drawSurfaceLayers?: () => void, annotationLayer: number | null = null): void {
     const layout = this.layout;
     if (!layout) return;
     const canvas = renderer.domElement;
@@ -595,6 +596,7 @@ export class InstrumentView {
       // and multiply by pixelRatio internally.
       renderer.setViewport(image.x, cssH - image.y - image.h, image.w, image.h);
       renderer.setScissor(x0 / pr, (canvas.height - y1) / pr, (x1 - x0) / pr, (y1 - y0) / pr);
+      buffer.bind();
       renderer.clear(true, true, true);
 
       // Render only bodies + models (layers 0, 1). Layer 2 = overlays
@@ -603,7 +605,15 @@ export class InstrumentView {
       this.camera.layers.enable(1);
       renderer.render(scene, this.camera);
       drawSurfaceLayers?.();
+      buffer.present(annotationLayer !== null);
+      if (annotationLayer !== null) {
+        this.camera.layers.set(annotationLayer);
+        buffer.drawBehindForeground(() => renderer.render(scene, this.camera));
+        this.camera.layers.set(0);
+        this.camera.layers.enable(1);
+      }
     } finally {
+      renderer.setRenderTarget(null);
       // Restore ALL renderer state
       renderer.setViewport(_savedViewport);
       renderer.setScissor(_savedScissor);

@@ -1,5 +1,6 @@
 import { SURFACE_DRAPE_VERTEX, SURFACE_DRAPE_FADE } from './SurfaceDrapeShader.js';
 import * as THREE from 'three';
+import { DISPLAY_BLEND_GLSL } from '../DisplayResponse.js';
 import { GeographicIndex, VECTOR_CELL_LIMIT, VECTOR_RENDER_PAGE_LIMIT, VECTOR_GRID, VECTOR_DETAIL_GRIDS, VECTOR_PADDING_DEG, VECTOR_SHAPE_STEP, VECTOR_HALO_PX } from './GeographicIndex.js';
 
 const DETAIL_LEVELS = VECTOR_DETAIL_GRIDS.length + 1;
@@ -29,7 +30,7 @@ export class GeographicMaterial extends THREE.ShaderMaterial {
     const detailCells = packed.detail ? texture(packed.detail.cells) : cells;
     super({
       toneMapped: false,
-      transparent: true, depthTest: true, depthWrite: false, depthFunc: THREE.LessEqualDepth,
+      transparent: true, premultipliedAlpha: true, depthTest: true, depthWrite: false, depthFunc: THREE.LessEqualDepth,
       side: THREE.FrontSide,
       defines: equatorialKm === polarKm ? { VECTOR_SPHERE: 1 } : {},
       uniforms: {
@@ -66,6 +67,7 @@ export class GeographicMaterial extends THREE.ShaderMaterial {
       },
       vertexShader: SURFACE_DRAPE_VERTEX,
       fragmentShader: `
+        ${DISPLAY_BLEND_GLSL}
         #include <common>
         #include <logdepthbuf_pars_fragment>
         uniform sampler2D vectorRecords;
@@ -326,6 +328,7 @@ export class GeographicMaterial extends THREE.ShaderMaterial {
           if (total.a == 0.0) discard;
           gl_FragColor = vec4(total.rgb / total.a, total.a);
           #include <logdepthbuf_fragment>
+          gl_FragColor = cosmolabeBlendAsShown(gl_FragColor.rgb, gl_FragColor.a);
           #include <colorspace_fragment>
         }
       `,

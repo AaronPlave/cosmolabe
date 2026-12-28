@@ -3,12 +3,16 @@
  *   npm run build && CHROMIUM_PATH=/usr/bin/chromium node scripts/test-display-path-webgl.mjs [OUTPUT]
  *
  * Real UniverseRenderer frames read back from the canvas:
- *   1. The GLSL response equals its CPU twin; dither stays within half a level,
- *      averages out, leaves black at zero and does not stack across the shell.
+ *   1. The GLSL response and its inverse equal their CPU twins. The scene buffer,
+ *      with and without multisampling and with eight bits, shows summed light
+ *      within half a level of dither, and black as zero. Photographs shown as-is
+ *      return within one level, white included. What is behind an atmosphere is
+ *      dimmed per channel as AtmosphereModel integrates it, within 2%.
  *   2. A body's pixels do not depend on the camera's distance from the Sun, and
  *      seeking away and back returns the identical frame.
  *   3. `fixed-reference` dims ground and sky together by (1 AU/d)^2, and one
  *      exposure sweep moves both together.
+ *      Every lit draw goes through the scene buffer.
  *   4. Umbra and empty sky are exactly zero.
  *   5. Annotations and photographs shown as-is keep their colours at any exposure.
  *   6. The main and instrument cameras at one pose draw the same pixels.
@@ -18,11 +22,13 @@
  * Software WebGL is repeatable acceptance evidence, not a GPU benchmark.
  */
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { build } from 'esbuild';
 import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
+import { watchLitDraws } from './lib/lit-draws.mjs';
 
 const out = process.argv[2];
 const baselineRoot = process.env.CL_DISPLAY_BASELINE;
@@ -33,7 +39,7 @@ const bundle = async (root, extra = '') => (await build({ stdin: { resolveDir: r
   export { UniverseRenderer } from './packages/three/dist/UniverseRenderer.js';
   ${extra}` }, bundle: true, write: false, format: 'esm', platform: 'browser',
   external: ['@mapbox/vector-tile', 'pbf', 'pmtiles'] })).outputFiles[0].text;
-const bundles = { '/current.js': await bundle('.', "export * from './packages/three/dist/DisplayResponse.js';") };
+const bundles = { '/current.js': await bundle('.', ['DisplayResponse', 'SceneBuffer', 'AtmosphereMesh', 'AtmosphereModel'].map(m => `export * from './packages/three/dist/${m}.js';`).join('')) };
 if (baselineRoot) bundles['/baseline.js'] = await bundle(baselineRoot);
 
 // A neutral-to-coloured ramp: every brightness, some hue.
@@ -52,11 +58,12 @@ async function inPage(script, run, argument) {
   await page.route('http://display.test/**', route => {
     const path = new URL(route.request().url()).pathname;
     if (bundles[path]) return route.fulfill({ contentType: 'text/javascript', body: bundles[path] });
+    if (path === '/stars.bin') return route.fulfill({ contentType: 'application/octet-stream', body: readFileSync('apps/viewer/public/stars.bin') });
     if (path === '/ramp.png') return route.fulfill({ contentType: 'image/png', body: rampPng });
     return route.fulfill({ contentType: 'text/html', body: '<!doctype html><link rel="icon" href="data:,"><style>body{margin:0;background:black}</style>' });
   });
   await page.goto('http://display.test/');
-  await page.addScriptTag({ content: `window.S = 256; (${helpers})();` });
+  await page.addScriptTag({ content: `window.S = 256; window.watchLitDraws = ${watchLitDraws}; (${helpers})();` });
   try { return await page.evaluate(run, { script, AU, ...argument }); } finally { await page.close(); }
 }
 
@@ -142,24 +149,38 @@ const compare = (a, b) => {
 try {
   const [response, views, instrument, current, baseline] = await Promise.all([
     inPage('/current.js', async ({ script }) => {
-      const { THREE, applyDisplayResponse, displayResponse, displayDitherPattern, DISPLAY_RESPONSE_GLSL } = await import(script);
-      const S = window.S, renderer = new THREE.WebGLRenderer();
-      renderer.setSize(S, S); applyDisplayResponse(renderer);
+      const { THREE, SceneBuffer, applySceneExposure, showAsIs, displayInverse, displayResponse, displayDitherPattern, DISPLAY_RESPONSE_GLSL,
+        AtmosphereMesh, getAtmospherePreset, normalizeAtmosphere, transmittanceToSpace } = await import(script);
+      const S = window.S, renderer = new THREE.WebGLRenderer({ antialias: false, logarithmicDepthBuffer: true });
+      renderer.setSize(S, S); renderer.autoClear = false; applySceneExposure(renderer);
       const gl = renderer.getContext(), scene = new THREE.Scene(), camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -1, 1);
-      const quad = (fragment, options) => new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+      const quad = (fragment, options) => new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ depthTest: false,
         vertexShader: 'varying vec2 p; void main(){ p = uv; gl_Position = vec4(position, 1.0); }', fragmentShader: `varying vec2 p;\n${fragment}`, ...options }));
       // A smooth ramp in brightness (exponential, black at the left edge) and hue.
       const RAMP = 'vec3 ramp() { float v = p.x < 0.05 ? 0.0 : exp2(p.x * 16.0 - 10.0); return v * vec3(1.0, 1.0 - 0.8 * p.y, 0.2 + 0.8 * p.y); }';
       const ramp = (x, y) => { const u = (x + 0.5) / S, w = (y + 0.5) / S, v = u < 0.05 ? 0 : 2 ** (u * 16 - 10); return [v, v * (1 - 0.8 * w), v * (0.2 + 0.8 * w)]; };
       const target = new THREE.WebGLRenderTarget(S, S, { type: THREE.FloatType });
-      const twin = quad(`${DISPLAY_RESPONSE_GLSL}\n${RAMP}\nvoid main(){ gl_FragColor = vec4(cosmolabeDisplayResponse(ramp()), 1.0); }`, { toneMapped: false });
-      scene.add(twin); renderer.setRenderTarget(target); renderer.render(scene, camera);
+      const twin = quad(`${DISPLAY_RESPONSE_GLSL}\n${RAMP}\nvoid main(){ vec3 c = ramp(); gl_FragColor = vec4(p.y < 0.5 ? cosmolabeDisplayResponse(c) : cosmolabeDisplayInverse(min(c, 1.0)), 1.0); }`, { toneMapped: false });
+      scene.add(twin); renderer.setRenderTarget(target); renderer.clear(); renderer.render(scene, camera);
       const float = new Float32Array(S * S * 4); renderer.readRenderTargetPixels(target, 0, 0, S, S, float); renderer.setRenderTarget(null);
-      let twinError = 0;
-      for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) displayResponse(ramp(x, y)).forEach((v, c) => { twinError = Math.max(twinError, Math.abs(v - float[4 * (y * S + x) + c])); });
+      let twinError = 0, inverseError = 0;
+      for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+        const c = ramp(x, y);
+        const forward = y < S / 2;
+        (forward ? displayResponse(c) : displayInverse(c.map(v => Math.min(v, 1)))).forEach((v, k) => {
+          const error = Math.abs(v - float[4 * (y * S + x) + k]);
+          if (forward) twinError = Math.max(twinError, error); else inverseError = Math.max(inverseError, error / Math.max(1, Math.abs(v)));
+        });
+      }
       scene.remove(twin);
       const level = v => 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055);
-      const pixels = () => { renderer.render(scene, camera); const p = new Uint8Array(S * S * 4); gl.readPixels(0, 0, S, S, gl.RGBA, gl.UNSIGNED_BYTE, p); return p; };
+      const linear = b => b / 255 <= 0.04045 ? b / 255 / 12.92 : ((b / 255 + 0.055) / 1.055) ** 2.4;
+      const buffers = { msaa: new SceneBuffer(renderer, { samples: 4 }), single: new SceneBuffer(renderer, { samples: 0 }), eightBit: new SceneBuffer(renderer, { samples: 4, forceEightBit: true }) };
+      const pixels = (buffer, view = camera) => {
+        buffer.bind(); renderer.setClearColor(0, 1); renderer.clear(true, true, true); renderer.render(scene, view); buffer.present();
+        if (renderer.getRenderTarget() !== null) throw new Error('present must leave the canvas bound');
+        const p = new Uint8Array(S * S * 4); gl.readPixels(0, 0, S, S, gl.RGBA, gl.UNSIGNED_BYTE, p); return p;
+      };
       const measure = (bytes, expected) => {
         let worst = 0, black = 0, bias = 0, n = 0;
         for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) expected(x, y).forEach((v, c) => {
@@ -171,19 +192,66 @@ try {
       };
       const OUTPUT = '\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n';
       scene.add(quad(`${RAMP}\nvoid main(){ gl_FragColor = vec4(ramp(), 1.0); ${OUTPUT} }`));
-      const single = measure(pixels(), (x, y) => displayResponse(ramp(x, y)));
-      // The shell's own blend over that background: two dithered passes in one pixel.
-      scene.add(quad(`${RAMP}\nvoid main(){ gl_FragColor = vec4(0.25 * ramp().bgr, 0.5); ${OUTPUT} }`, { transparent: true, depthTest: false,
-        defines: { COSMOLABE_DITHER_SIGN: '-1.0' }, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.SrcAlphaFactor, blendEquation: THREE.AddEquation }));
-      const encode = v => level(v) / 255, stack = pixels();
-      let shellWorst = 0;
-      for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-        const c = ramp(x, y), below = displayResponse(c), above = displayResponse([c[2] / 4, c[1] / 4, c[0] / 4]);
-        for (let k = 0; k < 3; k++) shellWorst = Math.max(shellWorst, Math.abs(stack[4 * (y * S + x) + k] - Math.min(255, 255 * (encode(above[k]) + 0.5 * encode(below[k])))));
+      const shown = {};
+      for (const [name, buffer] of Object.entries(buffers)) {
+        // Eight bits clip light at 1 before the response.
+        shown[name] = { ...measure(pixels(buffer), (x, y) => displayResponse(name === 'eightBit' ? ramp(x, y).map(v => Math.min(1, v)) : ramp(x, y))), info: buffer.info };
+      }
+      // Two lit passes in one pixel are summed as light, then shown and dithered once.
+      scene.add(quad(`${RAMP}\nvoid main(){ gl_FragColor = vec4(0.25 * ramp().bgr, 1.0); ${OUTPUT} }`, { transparent: true, premultipliedAlpha: true, blending: THREE.AdditiveBlending }));
+      const summed = measure(pixels(buffers.msaa), (x, y) => { const c = ramp(x, y); return displayResponse([c[0] + c[2] / 4, 1.25 * c[1], c[2] + c[0] / 4]); });
+      scene.clear();
+
+      // Photographs shown as-is: greys, then strongly coloured pixels, at two exposures.
+      const photo = new Uint8Array(S * S * 4), hash = (x, y, k) => (Math.imul(x * 73856093 ^ y * 19349663 ^ k * 83492791, 0x5bd1e995) >>> 13) & 255;
+      for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) for (let k = 0; k < 4; k++) {
+        photo[4 * (y * S + x) + k] = k === 3 ? 255 : y < 64 ? x : y < 128 ? (x >> (5 + k) & 1 ? 255 - y % 4 : y % 4) : hash(x, y, k);
+      }
+      const texture = new THREE.DataTexture(photo, S, S); texture.colorSpace = THREE.SRGBColorSpace; texture.needsUpdate = true;
+      const material = new THREE.MeshBasicMaterial({ map: texture, depthTest: false }); showAsIs(material);
+      scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material));
+      const asIs = {};
+      for (const [name, buffer] of Object.entries(buffers)) for (const exposure of [1, 4]) {
+        renderer.toneMappingExposure = exposure;
+        const p = pixels(buffer), histogram = {};
+        for (let i = 0; i < p.length; i++) if (i % 4 !== 3) { const d = Math.abs(p[i] - photo[i]); histogram[d] = (histogram[d] ?? 0) + 1; }
+        asIs[`${name} x${exposure}`] = histogram;
+      }
+      renderer.toneMappingExposure = 1; scene.clear();
+
+      // The shell's transmittance, per channel, over a white patch behind it: the exact factor in the
+      // buffer against AtmosphereModel's integral, and the ratio left in the shown colour.
+      const shell = {};
+      for (const [name, radius] of [['Earth', 6378.1], ['Mars', 3389.5], ['Titan', 2574.7]]) {
+        const params = getAtmospherePreset(name), model = normalizeAtmosphere(params), atm = new AtmosphereMesh(radius, params, renderer);
+        const k = 1 / radius, view = new THREE.PerspectiveCamera(0.01, 1, 1e-4, 1e4), top = radius + model.heightKm;
+        atm.scale.setScalar(top * k); atm.updateMatrixWorld(true);
+        const patch = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }));
+        const rows = [];
+        // From the ground at several elevations, and through the limb from orbit at several tangent heights.
+        const rays = [[90, 2], [30, 2], [10, 2], [3, 2], [1, 2]].map(([e, alt]) => ({ label: `ground ${e} deg`, eye: [radius + alt, 0, 0], dir: [Math.sin(e * Math.PI / 180), 0, Math.cos(e * Math.PI / 180)] }))
+          .concat([5, 15, 30, 60].filter(h => h < model.heightKm).map(h => { const r = radius + model.heightKm + 400, a = Math.asin((radius + h) / r); return { label: `limb ${h} km`, eye: [r, 0, 0], dir: [-Math.cos(a), 0, Math.sin(a)] }; }))
+          .concat([[0.6, 0.1], [0.2, 0.15]].map(([from, low]) => { const r = radius + from * model.heightKm, a = Math.asin((radius + low * model.heightKm) / r); return { label: `down from ${from} of the shell`, eye: [r, 0, 0], dir: [-Math.cos(a), 0, Math.sin(a)] }; }));
+        for (const { label, eye, dir } of rays) {
+          const at = new THREE.Vector3(...eye).multiplyScalar(k), along = new THREE.Vector3(...dir);
+          view.position.copy(at); view.up.set(0, 1, 0); view.lookAt(at.clone().add(along)); view.updateMatrixWorld(true);
+          patch.position.copy(at).addScaledVector(along, 50); patch.quaternion.copy(view.quaternion); patch.updateMatrixWorld(true);
+          // Sun behind the planet: nothing is scattered, so the patch alone is seen.
+          atm.update(at, new THREE.Vector3(-23455 * k * 6378 * Math.sign(eye[0]), 0, 0), [{ pos: new THREE.Vector3(-3, 0, 0), radius: 100 }], new THREE.Vector3(), 1e-6, top * k);
+          scene.add(patch, atm);
+          buffers.single.bind(); renderer.clear(true, true, true); renderer.render(scene, view);
+          const half = new Float32Array(4); gl.readPixels(S / 2, S / 2, 1, 1, gl.RGBA, gl.FLOAT, half);
+          buffers.single.present();
+          const byte = new Uint8Array(4); gl.readPixels(S / 2, S / 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, byte);
+          scene.clear();
+          const expected = transmittanceToSpace(model, radius, eye, dir, 4096);
+          rows.push({ label, expected, buffer: [...half].slice(0, 3), shown: [...byte].slice(0, 3), wanted: displayResponse(expected).map(level) });
+        }
+        atm.dispose(); shell[name] = rows;
       }
       const pattern = Array.from({ length: 4096 }, (_, i) => displayDitherPattern(i & 63, i >> 6));
       const debug = gl.getExtension('WEBGL_debug_renderer_info');
-      return { gpu: gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER), twinError, single, shellWorst,
+      return { gpu: gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER), twinError, inverseError, shown, summed, asIs, shell,
         pattern: [Math.min(...pattern), Math.max(...pattern), pattern.reduce((a, b) => a + b) / 4096] };
     }),
     inPage('/current.js', async ({ script, AU }) => {
@@ -232,6 +300,20 @@ try {
       v.timeController.setTime(1.2e7); const away = window.shoot(v, [0, -20000, 8000], [0, 0, 0], 60);
       v.timeController.setTime(0); const back = window.shoot(v, [0, -20000, 8000], [0, 0, 0], 60);
       result.seek = { away: same(first, away), back: same(first, back) };
+      v.dispose();
+      // Every lit draw of a scene with a sky, stars, rings, Sun and annotations goes through the buffer, in both views.
+      const mixed = window.globe('Earth', 6378.1, { atmosphere: 'Earth', baseMap: 'http://display.test/ramp.png' });
+      mixed.push({ name: 'Rings', class: 'planet', center: 'Earth', trajectory: { type: 'FixedPoint', position: [0, 0, 0] }, geometry: { type: 'Rings', innerRadius: 8000, outerRadius: 12000 } },
+        { name: 'Craft', class: 'spacecraft', trajectory: { type: 'FixedPoint', position: [15000, 4000, 9000] }, geometry: { type: 'Sensor', target: 'Earth', shape: 'rectangular', horizontalFov: 50, verticalFov: 50 } });
+      v = window.makeViewer(T, mixed, { showStars: true, starFieldOptions: { catalogUrl: 'http://display.test/stars.bin' }, showLabels: true, showTrajectories: true, bloom: { enabled: true } });
+      v.showBodyGrid(true, 'Earth'); v.showBodyAxes(true, 'Earth');
+      for (let i = 0; i < 400 && v.starField.getCatalogStatus().state !== 'ready'; i++) await new Promise(r => setTimeout(r, 25));
+      const litDraws = window.watchLitDraws(v.renderer);
+      window.shoot(v, [15000, 9000, 12000], [0, 0, 0], 60);
+      const feed = document.createElement('canvas'); feed.style.cssText = 'position:absolute;width:128px;height:128px';
+      v.renderer.domElement.parentElement.append(feed); v.setInstrumentView('Craft', { surface: feed });
+      window.shoot(v, [15000, 9000, 12000], [0, 0, 0], 60);
+      result.litDraws = litDraws();
       v.dispose();
       // Umbra: Earth wholly inside the shadow of a larger body.
       const dark = window.globe('Earth', 6378.1, { atmosphere: 'Earth' });
@@ -309,8 +391,21 @@ try {
   }
   assert.deepEqual(errors, []);
   assert.ok(response.twinError < 1e-6, `GLSL response departs from its CPU twin by ${response.twinError}`);
-  assert.ok(response.single.worst <= 1 && Math.abs(response.single.bias) < 0.02 && response.single.black === 0, `dither: ${JSON.stringify(response.single)}`);
-  assert.ok(response.shellWorst <= 1.01, `dither stacks across the shell: ${response.shellWorst}`);
+  // Near white the inverse divides by 1 - level, which float32 holds to about 1e-5.
+  assert.ok(response.inverseError < 1e-4, `GLSL inverse departs from its CPU twin by ${response.inverseError}`);
+  for (const [name, row] of Object.entries({ ...response.shown, summed: response.summed })) {
+    // Eight bits store the light rounded to a level of their own, so the two roundings can add up.
+    const eight = name === 'eightBit';
+    assert.ok(row.worst <= (eight ? 1.6 : 1.05) && Math.abs(row.bias) < (eight ? 0.1 : 0.02) && row.black === 0, `${name}: ${JSON.stringify(row)}`);
+  }
+  assert.deepEqual([response.shown.msaa.info.samples, response.shown.single.info.samples, response.shown.eightBit.info.format], [4, 0, 'srgb8']);
+  for (const [name, histogram] of Object.entries(response.asIs)) if (!name.startsWith('eightBit')) {
+    assert.ok(Math.max(...Object.keys(histogram).map(Number)) <= 1, `as-is photograph, ${name}: ${JSON.stringify(histogram)}`);
+  }
+  for (const [name, rows] of Object.entries(response.shell)) for (const { label, expected, buffer, shown, wanted } of rows) for (let c = 0; c < 3; c++) {
+    assert.ok(Math.abs(buffer[c] - expected[c]) <= Math.max(0.02 * expected[c], 5e-4), `${name} ${label}: channel ${c} transmits ${buffer[c]}, model ${expected[c]}`);
+    assert.ok(Math.abs(shown[c] - wanted[c]) <= 2.5, `${name} ${label}: channel ${c} shows ${shown[c]}, wanted ${wanted[c]}`);
+  }
   for (const [name, row] of Object.entries(views.bodies)) {
     assert.ok(row.nearMean > 0.01 && row.cameraDistance <= 1 && row.sameLight, `${name}: camera distance from the Sun moved a pixel by ${row.cameraDistance}`);
     const [normal, matched, down] = row.sweep;
@@ -319,6 +414,8 @@ try {
       assert.ok(Math.abs(down[key] / matched[key] - 0.5) < 0.02, `${name} ${key}: one stop down must halve it`);
     }
   }
+  assert.ok(views.litDraws.buffer.length >= 4, `lit draws seen: ${JSON.stringify(views.litDraws)}`);
+  assert.deepEqual(views.litDraws.canvas, [], 'no lit material may skip the scene buffer');
   const { Earth, Mars, Titan } = views.bodies;
   for (const [row, au] of [[Mars, 1.52], [Titan, 9.58]]) for (const key of ['sky', 'ground']) {
     assert.ok(Math.abs(row.fixed[key] / row.sweep[1][key] * au ** 2 - 1) < 0.1, `fixed ${key} must fall as 1/d^2 (${au} AU)`);
@@ -332,7 +429,7 @@ try {
   assert.ok(report.photo.lit > 10000 && report.photo.max === 0, 'photographs shown as-is must ignore exposure');
   if (baseline) {
     assert.equal(report.baseline.annotations.max, 0, 'annotations must match the baseline');
-    assert.equal(report.baseline.photo.max, 0, 'photograph must match the baseline');
+    assert.ok(report.baseline.photo.max <= 1, 'photograph must match the baseline within one level');
     assert.ok(report.baseline.moon.below <= 1, `Moon below the knee moved ${report.baseline.moon.below} levels`);
   }
   for (const row of instrument) assert.ok(Math.max(...Object.keys(row.histogram).map(Number)) <= 1, `instrument and main views differ: ${JSON.stringify(row.histogram)}`);

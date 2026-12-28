@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { drawsView } from '../SceneBuffer.js';
 import { bodyFixedToGeodetic, geodeticToBodyFixed, isSupportedGeodeticDatum, resolveGeographicStyle, wrapLon, GEOGRAPHIC_STYLE_LIMITS,
   type GeographicLayer, type GeographicLayerStyle, type BodyFixedPosition, type Universe } from '@cosmolabe/core';
 import type { BodyMesh } from '../BodyMesh.js';
@@ -417,14 +418,14 @@ export class GeographicVectorLayer {
    * The screen rectangle each of a batch's passes can draw in (the batch, then
    * each highlight): 'empty' when off screen, null when unbounded (full
    * viewport). Marks meshes that cannot draw the batch's footprint so they are
-   * skipped. Only on the default framebuffer, where the viewport is known.
+   * skipped. Only in the view itself, where the viewport is known.
    */
   private screenRects(renderer: THREE.WebGLRenderer, camera: THREE.Camera, batch: Batch, bodyMatrix: THREE.Matrix4,
     sources: Set<THREE.Mesh<THREE.BufferGeometry>>): (THREE.Vector4 | 'empty' | null)[] {
     const passes = this.drawMaterials(batch).length;
     const footprint = batch.footprint;
     for (const proxy of batch.proxies.values()) proxy.touches = true;
-    if (!footprint || footprint.kind === 'global' || renderer.getRenderTarget() !== null) return Array(passes).fill(null);
+    if (!footprint || footprint.kind === 'global' || !drawsView(renderer)) return Array(passes).fill(null);
     // The lowest and highest heights the meshes that can draw the footprint are drawn at.
     let low = Infinity, high = -Infinity, bounded = true;
     const shape = batch.datum.referenceShape;

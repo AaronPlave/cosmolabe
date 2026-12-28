@@ -46,7 +46,8 @@ server.middlewares.use(async (req, res, next) => {
     import * as THREE from 'three';
     import { normalizeAtmosphere, transmittanceToSpace } from '/packages/three/src/AtmosphereModel.ts';
     import { AtmosphereMesh, getAtmospherePreset } from '/packages/three/src/AtmosphereMesh.ts';
-    import { applyDisplayResponse } from '/packages/three/src/DisplayResponse.ts';
+    import { applySceneExposure } from '/packages/three/src/DisplayResponse.ts';
+    import { SceneBuffer } from '/packages/three/src/SceneBuffer.ts';
     import { buildTransmittanceLUT } from '/packages/three/src/TransmittanceLUT.ts';
     import { buildMultiScatterLUT } from '/packages/three/src/MultiScatterLUT.ts';
     import * as SKY from '/packages/three/src/SkyIrradianceLUT.ts';
@@ -54,7 +55,7 @@ server.middlewares.use(async (req, res, next) => {
     import { makeAerialPerspectiveUniforms, injectAerialPerspectiveIntoShader, injectAtmosphericLightingIntoShader, setAtmosphereLightingTerms } from '/packages/three/src/AerialPerspective.ts';
     import { injectShadowIntoShader, makeShadowUniforms } from '/packages/three/src/EclipseShadow.ts';
     import { injectAsIsDisplayIntoShader, createSurfaceAsIsUniforms } from '/packages/three/src/SurfaceIllumination.ts';
-    window.skyTest = { THREE, AtmosphereMesh, applyDisplayResponse, normalizeAtmosphere, transmittanceToSpace, getAtmospherePreset, buildTransmittanceLUT, buildMultiScatterLUT,
+    window.skyTest = { THREE, AtmosphereMesh, applySceneExposure, SceneBuffer, normalizeAtmosphere, transmittanceToSpace, getAtmospherePreset, buildTransmittanceLUT, buildMultiScatterLUT,
       SKY, ATMOSPHERE_PROFILES_GLSL, makeAtmosphereProfileUniforms, makeAerialPerspectiveUniforms, injectAerialPerspectiveIntoShader,
       injectAtmosphericLightingIntoShader, setAtmosphereLightingTerms, injectShadowIntoShader, makeShadowUniforms,
       injectAsIsDisplayIntoShader, createSurfaceAsIsUniforms };
@@ -340,7 +341,8 @@ try {
 
     // ---- Displayed sky against displayed ground, through the canvas (Sun 30 deg) ----
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    T.applyDisplayResponse(renderer);
+    T.applySceneExposure(renderer);
+    const sceneBuffer = new T.SceneBuffer(renderer, { samples: 0 });
     out.displayed = {};
     for (const [name, au] of [['Earth', 1], ['Mars', 1.52], ['Titan', 9.58]]) {
       const { model, radius, trans, ms, sky } = luts[name];
@@ -351,8 +353,9 @@ try {
       const sunAt = new THREE.Vector3(Math.cos(e), Math.sin(e), 0).multiplyScalar(au * 149597870);
       const eye = new THREE.Vector3(0, radius + 0.002, 0);
       const patch = (scene, camera) => {
-        renderer.setRenderTarget(null);
+        sceneBuffer.bind();
         renderer.render(scene, camera);
+        sceneBuffer.present();
         const n = 64, px = new Uint8Array(n * n * 4), sum = [0, 0, 0];
         gl.readPixels(96, 96, n, n, gl.RGBA, gl.UNSIGNED_BYTE, px);
         for (let i = 0; i < px.length; i++) if (i % 4 < 3) sum[i % 4] += THREE.MathUtils.clamp(new THREE.Color().setRGB(px[i] / 255, 0, 0, THREE.SRGBColorSpace).r, 0, 1);
@@ -386,6 +389,7 @@ try {
     }
     renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     renderer.toneMapping = THREE.NoToneMapping;
+    sceneBuffer.dispose();
 
     // ---- Cost: a 1920x1080 ground-like quad with and without the sky lookup ----
     const big = new THREE.WebGLRenderTarget(1920, 1080, { type: THREE.HalfFloatType });

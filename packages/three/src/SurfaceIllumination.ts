@@ -509,7 +509,7 @@ surfaceShownAsIs = diffuseColor.rgb * surfaceBakedShare * surfaceBakedGate;
 ` + hook,
   ).replace('#include <tonemapping_fragment>', `#ifdef TONE_MAPPING
 // Exposure and the response apply to scene light only; an as-is photograph keeps its colours.
-gl_FragColor.rgb = cosmolabeDisplayOver(surfaceShownAsIs, (gl_FragColor.rgb - surfaceShownAsIs) * toneMappingExposure);
+gl_FragColor.rgb = cosmolabeSceneOver(surfaceShownAsIs, (gl_FragColor.rgb - surfaceShownAsIs) * toneMappingExposure);
 #endif`);
 }
 

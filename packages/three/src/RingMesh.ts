@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { DDSLoader } from 'three/examples/jsm/loaders/DDSLoader.js';
+import { DISPLAY_BLEND_GLSL } from './DisplayResponse.js';
 import {
   injectShadowIntoShader,
   makeShadowUniforms,
@@ -68,6 +69,7 @@ export class RingMesh extends THREE.Object3D {
       color: 0xccbb99,
       side: THREE.DoubleSide,
       transparent: true,
+      premultipliedAlpha: true, // See the blend at the end of the shader.
       opacity: 0.6,
       // Write depth where alphaTest passes (opaque ring material). This lets
       // the atmosphere shell — which keeps depthWrite=false — correctly draw
@@ -118,9 +120,14 @@ export class RingMesh extends THREE.Object3D {
         .replace(
           'float surfaceSunVisibility = computeEclipseShadow();',
           'float surfaceSunVisibility = computeEclipseShadow() * computeRingLighting();',
-        );
+        )
+        // Ring textures were authored for opacity in sRGB values; blended as light, the C and A rings
+        // are up to 40 levels brighter.
+        .replace('#include <premultiplied_alpha_fragment>',
+          'gl_FragColor = cosmolabeBlendAsShown(cosmolabeDisplayResponse(gl_FragColor.rgb), gl_FragColor.a);');
+      shader.fragmentShader = DISPLAY_BLEND_GLSL + shader.fragmentShader;
     };
-    matExt.customProgramCacheKey = () => 'ring_shading_v2';
+    matExt.customProgramCacheKey = () => 'ring_shading_v3';
     mat.needsUpdate = true;
   }
 

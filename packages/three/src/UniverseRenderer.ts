@@ -58,7 +58,8 @@ import { siteSelfToleranceKm, surfaceHitHides } from './site-occlusion.js';
 import { BodyMesh, type SurfaceBasemapOptions } from './BodyMesh.js';
 import type { DskBaseMapDetails } from './DskBaseMap.js';
 import { patchLogDepthCoverage, patchLogDepthPrecision } from './LogDepth.js';
-import { applyDisplayResponse } from './DisplayResponse.js';
+import { applySceneExposure } from './DisplayResponse.js';
+import { SceneBuffer, type SceneBufferInfo } from './SceneBuffer.js';
 import { SunGlareEffect } from './SunGlareEffect.js';
 import { SOLAR_LAYER, type SunVisual } from './SunVisual.js';
 import {
@@ -283,6 +284,8 @@ const EXCLUDED_TRAJECTORY_CLASSES = new Set(['star', 'barycenter']);
 
 /** Layer 2: overlay objects excluded from instrument PiP (trajectories, frustums, markers) */
 const OVERLAY_LAYER = 2;
+/** Annotations that plugins and bodies add to the main scene; unlike OVERLAY_LAYER, instruments see them too. */
+const SCENE_ANNOTATION_LAYER = 6;
 
 const EVENT_TRAJECTORY_PRIORITY: Record<string, number> = {
   spacecraft: 6,
@@ -452,6 +455,8 @@ export class UniverseRenderer {
   private readonly universe: Universe;
   private readonly spatialRelationships: SpatialRelationshipLayer;
   private readonly spatialScene = new THREE.Scene();
+  private readonly sceneBuffer: SceneBuffer;
+  private sceneAnnotations = false;
   /** Batched geographic rendering, placement, selection and accuracy status. */
   readonly geographicVectors: GeographicVectorLayer;
   readonly surfaceRasters: SouthPolarRasterLayer;
@@ -764,19 +769,22 @@ export class UniverseRenderer {
     // The viewer's backdrop or a previous scene may have used this canvas's
     // context. Three creates default 3D textures before resetting unpack state;
     // flags left by a 2D upload make that initialization invalid in WebGL2.
-    const context = canvas.getContext('webgl2', { alpha: false, antialias });
+    const context = canvas.getContext('webgl2', { alpha: false, antialias, stencil: true });
     context?.pixelStorei(context.UNPACK_FLIP_Y_WEBGL, 0);
     context?.pixelStorei(context.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       context: context ?? undefined,
       antialias,
+      stencil: true, // Marks where models and tiles cover annotations; see SceneBuffer.
       logarithmicDepthBuffer: true,
     });
-    // One response for every lit or emitting material, once per fragment (#212).
-    // It applies only to the canvas; render targets stay scene-linear.
+    // Lit passes write light × exposure into one buffer; the response, the sRGB
+    // encoding and the dither run once, when the buffer is shown (#212).
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    applyDisplayResponse(this.renderer, this.solarExposure.multiplier);
+    applySceneExposure(this.renderer, this.solarExposure.multiplier);
+    const canvasSamples = this.renderer.getContext().getParameter(this.renderer.getContext().SAMPLES) as number;
+    this.sceneBuffer = new SceneBuffer(this.renderer, { samples: antialias ? canvasSamples : 0 });
     this.renderer.setPixelRatio(this.budgetedPixelRatio());
     this.renderer.setSize(canvas.clientWidth, canvas.clientHeight);
     // The backing store follows the canvas's device-pixel box (see
@@ -2024,8 +2032,9 @@ export class UniverseRenderer {
     }
 
     // Pass 1: Bodies and atmosphere (layer 0) — log depth for cosmic scale.
-    // Overlays draw after the Sun because their transparent materials do not
-    // write depth and would otherwise be painted over by the solar disk.
+    // Everything up to `present` is scene light. Annotations draw after it, on the canvas.
+    this.routeAnnotations();
+    this.sceneBuffer.bind();
     this.camera.layers.set(0);
     this.renderer.clear(true, true, true);
     this.renderer.render(this.scene, this.camera);
@@ -2061,16 +2070,6 @@ export class UniverseRenderer {
     }
     this.overlaySurfaceDepth.update(cubeDepthMeshes, this.camera.position);
     if (cubeDepthMeshes.length) this.renderer.render(this.overlaySurfaceDepth.scene, this.camera);
-
-    // Preserve body/solar depth: analysis overlays in front remain visible,
-    // while trajectories and sensor frustums behind the Sun remain occluded.
-    const overlayMask = this.camera.layers.mask;
-    try {
-      this.camera.layers.set(OVERLAY_LAYER);
-      this.renderer.render(this.scene, this.camera);
-    } finally {
-      this.camera.layers.mask = overlayMask;
-    }
 
     // Pass 1.5: Surface tiles — camera-relative rendering in separate scene.
     // Surface tiles live in tileScene (not the main scene) to avoid layer/z-fighting
@@ -2115,6 +2114,7 @@ export class UniverseRenderer {
     }
 
     if (hasVisibleModels) {
+      this.sceneBuffer.keepDepth();
       const savedNear = this.camera.near;
       const savedFar = this.camera.far;
 
@@ -2139,7 +2139,7 @@ export class UniverseRenderer {
       this.camera.layers.set(1);
       this.renderer.clearDepth();
       this.renderer.render(this.modelSurfaceDepth.scene, this.camera);
-      this.renderer.render(this.scene, this.camera);
+      this.sceneBuffer.drawForeground(() => this.renderer.render(this.scene, this.camera));
       // Observation drapes on art models share this pass's depth convention and near/far.
       if (!instrumentOnly) this.observationProjections.renderModels(this.renderer, this.camera);
 
@@ -2147,6 +2147,25 @@ export class UniverseRenderer {
       this.camera.near = savedNear;
       this.camera.far = savedFar;
       this.camera.updateProjectionMatrix();
+    }
+
+    // The one display step: response, sRGB encoding, dither. It leaves the canvas bound, with
+    // the depth of bodies and the Sun, and the nearest depth where tiles or models are drawn.
+    this.sceneBuffer.present();
+
+    // Analysis overlays in front of bodies remain visible, while trajectories
+    // and sensor frustums behind them or the Sun remain occluded.
+    const overlayMask = this.camera.layers.mask;
+    try {
+      this.sceneBuffer.drawBehindForeground(() => {
+        for (const layer of [SCENE_ANNOTATION_LAYER, OVERLAY_LAYER]) {
+          if (layer === SCENE_ANNOTATION_LAYER && !this.sceneAnnotations) continue;
+          this.camera.layers.set(layer);
+          this.renderer.render(this.scene, this.camera);
+        }
+      });
+    } finally {
+      this.camera.layers.mask = overlayMask;
     }
 
     this.camera.layers.enableAll();
@@ -2360,6 +2379,31 @@ export class UniverseRenderer {
       : shadows === 'source-limited' ? 'Terrain too coarse for shadows here' : null;
   }
 
+  /**
+   * Annotations are drawn after the display step. A plugin's line or a body's axes
+   * in the main scene say they are one with `toneMapped: false`; move them to the
+   * layer drawn then. Photographs shown as-is stay in the scene.
+   */
+  private routeAnnotations(): void {
+    this.sceneAnnotations = false;
+    this.scene.traverseVisible(object => {
+      if (object.layers.isEnabled(SCENE_ANNOTATION_LAYER) && !(object as THREE.Light).isLight) this.sceneAnnotations = true;
+      if ((object.layers.mask & 1) === 0) return;
+      const { material } = object as THREE.Mesh;
+      if (!material) return;
+      const materials = Array.isArray(material) ? material : [material];
+      if (!materials.length || !materials.every(m => !m.toneMapped && !m.userData.cosmolabeAsIs)) return;
+      object.layers.disable(0);
+      object.layers.enable(SCENE_ANNOTATION_LAYER);
+      this.sceneAnnotations = true;
+    });
+  }
+
+  /** Size, samples, format and memory of the scene-linear buffer; null before the first frame. */
+  getSceneBufferInfo(): SceneBufferInfo | null {
+    return this.sceneBuffer.info;
+  }
+
   private renderInstrumentScene(): void {
     const view = this.instrumentView;
     if (!view) return;
@@ -2368,13 +2412,13 @@ export class UniverseRenderer {
       this.starField?.setSkyBrightness(brightness);
       for (const bm of this.bodyMeshes.values()) bm.beginSurfaceView(view.camera);
       // Archive comparison must show the independent surface and basemap.
-      view.render(this.renderer, this.scene, () => {
+      view.render(this.renderer, this.scene, this.sceneBuffer, () => {
         // The main view's order: projections onto the surface share its depth, before the
         // site tile pass clears depth and redraws it in its own camera-relative range.
         const projections = view.pointing !== 'acquisition';
         if (projections) this.observationProjections.renderInstrument(this.renderer, view.camera, this.bodyMeshes.values());
         this.renderSurfaceTiles(view.camera, null, projections);
-      });
+      }, this.sceneAnnotations ? SCENE_ANNOTATION_LAYER : null);
     } finally {
       // A failed feed must also restore the main camera's surface state.
       for (const bm of this.bodyMeshes.values()) bm.endSurfaceView(this.camera);
@@ -5408,6 +5452,7 @@ export class UniverseRenderer {
     this.bloomEffect = null;
     this.modelSurfaceDepth.dispose();
     this.overlaySurfaceDepth.dispose();
+    this.sceneBuffer.dispose();
     this.siteForegroundDepth.dispose();
     this.surfaceTileHoldoutMaterial.dispose();
     this.renderer.dispose();
@@ -5493,6 +5538,7 @@ export class UniverseRenderer {
       // depth space. Only terrain beyond the nearest site envelope is cleared;
       // close ridges must still hide distant reconstructed pixels. Anything drawn
       // after this pass with the restored camera must not depth-test against it.
+      this.sceneBuffer.keepDepth();
       this.renderer.clearDepth();
       const foreground: THREE.Mesh[] = [];
       for (const bm of this.bodyMeshes.values()) {
@@ -5512,7 +5558,8 @@ export class UniverseRenderer {
         gridRelative = true;
         for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(savedPos);
       }
-      this.renderer.render(this.tileScene, camera);
+      const drawTiles = () => this.renderer.render(this.tileScene, camera);
+      this.sceneBuffer.drawForeground(drawTiles);
       if (main) {
         gridRelative = false;
         for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(null);
