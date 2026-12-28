@@ -44,8 +44,8 @@ const minutes = Number(process.env.CL_MINUTES ?? chosen.minutes);
 const rate = Number(process.env.CL_RATE ?? chosen.rate);
 const expected = process.env.CL_START ? [] : chosen.expect;
 const leastTargets = Number(process.env.CL_TARGETS ?? (process.env.CL_START ? 1 : chosen.targets));
-/** AUTO_LIMITS, and the layer's own limit on what is drawn. One record more while the next is being placed. */
-const limits = { records: 13, images: 6, drawn: 3 };
+/** AUTO_LIMITS, and the layer's own limit on what is drawn. */
+const limits = { records: 12, images: 6, drawn: 3 };
 await mkdir(out, { recursive: true });
 
 const browser = await chromium.launch(viewerBrowserOptions());

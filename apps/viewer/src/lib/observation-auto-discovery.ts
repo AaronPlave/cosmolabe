@@ -382,7 +382,11 @@ export class AutoDiscovery {
     const inside = ranked.filter(r => r.tier === 0);
     const surplus = inside.slice(AUTO_LIMITS.drawn);
     const wanted = [...inside.slice(0, AUTO_LIMITS.drawn), ...ranked.filter(r => r.tier === 1), ...surplus, ...ranked.filter(r => r.tier === 2)];
-    return { reachable, wanted: wanted.slice(0, AUTO_LIMITS.geometry).map(r => r.exposure) };
+    // A record the user has selected stays placed wherever the clock goes, and takes one of the places.
+    const next = wanted.slice(0, AUTO_LIMITS.geometry).map(r => r.exposure);
+    const near = new Set(next.map(e => e.id));
+    const retained = [...this.placed].filter(([id, { name }]) => !near.has(id) && this.host.inUse(name)).length;
+    return { reachable, wanted: next.slice(0, AUTO_LIMITS.geometry - retained) };
   }
 
   /** False for what the user owns or refused, and what the archive or scene cannot place. */

@@ -445,6 +445,28 @@ describe('automatic archive discovery', () => {
     expect(t.placed.size).toBe(0);
   });
 
+  it('counts the selected record against its geometry budget through a seek into a crowded window', async () => {
+    const crowd = Array.from({ length: 15 }, (_, i) => shot(`c${i}`, 10_000 + i));
+    const t = setup([shot('a', 0), ...crowd], { playing: false });
+    const most = { placed: 0 };
+    const run = (seconds: number) => t.run(seconds, () => { most.placed = Math.max(most.placed, t.placed.size); });
+    await run(3);
+    t.use('auto:a');
+    t.clock.et = 10_005;
+    let snapshot = await run(30);
+    // The selection stays, in one of the twelve places, and discovery is done rather than waiting for a thirteenth.
+    expect(t.placed.has('auto:a')).toBe(true);
+    expect(t.placed.size).toBe(AUTO_LIMITS.geometry);
+    expect(snapshot.metrics.placed).toBe(AUTO_LIMITS.geometry);
+    expect(snapshot.status).toBe('ready');
+    t.use('');
+    snapshot = await run(5);
+    expect(t.placed.has('auto:a')).toBe(false);
+    expect(t.placed.size).toBe(AUTO_LIMITS.geometry);
+    expect(snapshot.status).toBe('ready');
+    expect(most.placed).toBe(AUTO_LIMITS.geometry);
+  });
+
   it('holds no pixels while surface images are off for the scene', async () => {
     const t = setup([shot('a', 10)], { playing: false });
     t.images(false);
