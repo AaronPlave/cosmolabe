@@ -15,7 +15,21 @@ uniform float uAtmAbsorptionInvH;
 uniform float uAtmAbsorptionType;
 uniform float uAtmAbsorptionPeak;
 uniform float uAtmAbsorptionHalfWidth;
+#ifdef COSMOLABE_ATM_ATLAS
+// The three static tables in one texture (#428, AtmosphereLUTAtlas.ts), for
+// programs where texture units are scarce. Each rect is (x, y, width, height)
+// in atlas UV; reads clamp half a texel inside the table, which matches its own
+// texture's clamp-to-edge and keeps filtering off the neighbouring table.
+uniform sampler2D uAtmAtlas;
+uniform vec2 uAtmAtlasSize;
+uniform vec4 uAtmAtlasTransmittance, uAtmAtlasMultiScatter, uAtmAtlasSkyIrradiance;
+vec2 atmAtlasUv(vec4 rect, vec2 uv) {
+  vec2 n = rect.zw * uAtmAtlasSize;
+  return rect.xy + clamp(uv, 0.5 / n, 1.0 - 0.5 / n) * rect.zw;
+}
+#else
 uniform sampler2D uAtmTransmittanceLUT;
+#endif
 uniform bool uAtmHasTransmittanceLUT;
 
 vec3 atmDensities(float altitude) {
@@ -103,8 +117,13 @@ vec3 atmRayTransmittance(vec3 point, vec3 sunDir) {
   float altitude = clamp((radius - uAtmPlanetR) /
     max(1e-6, uAtmShellR - uAtmPlanetR), 0.0, 1.0);
   float mu = dot(normalize(point), sunDir);
+#ifdef COSMOLABE_ATM_ATLAS
+  return texture2D(uAtmAtlas, atmAtlasUv(uAtmAtlasTransmittance, vec2(
+    atmSunUFromMu(mu, radius), sqrt(altitude)))).rgb;
+#else
   return texture2D(uAtmTransmittanceLUT, vec2(
     atmSunUFromMu(mu, radius), sqrt(altitude))).rgb;
+#endif
 }
 
 // Scattering samples still need the physical planet's solar shadow.

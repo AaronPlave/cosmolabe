@@ -89,6 +89,7 @@ export type {
   WorkerGeometrySearch,
 } from './SpiceCacheWorker.js';
 export { SensorFrustum } from './SensorFrustum.js';
+export { sensorCameraPose } from './SensorCameraPose.js';
 export type { SensorFrustumOptions, SensorFovClipper, SensorClipSummary } from './SensorFrustum.js';
 export { InstrumentView } from './InstrumentView.js';
 export { fitImageRect } from './InstrumentView.js';
@@ -278,7 +279,7 @@ export type { ObservationSelection, ObservationExposure } from './plugins/Observ
 
 export { observationExposure } from './plugins/ObservationsVisualizer.js';
 
-export type { SensorFrustumMode, SensorFrustumOverride } from './UniverseRenderer.js';
+export type { FrozenInstrumentCamera, SensorFrustumMode, SensorFrustumOverride } from './UniverseRenderer.js';
 // Acquisition-time observation image projection (#150)
 export { ObservationProjectionLayer } from './surface/ObservationProjectionLayer.js';
 export type {

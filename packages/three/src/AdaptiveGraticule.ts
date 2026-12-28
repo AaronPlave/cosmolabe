@@ -125,6 +125,16 @@ export class AdaptiveGraticule {
     this.cachedHits.clear();
     this.clearLabels(); this.frame?.hide(); this.frameFacets.clear(); this.frameDeferred.clear();
   }
+  /** Choose spacing and captions from this view alone, as a new grid would. For still pictures. */
+  restart(): void {
+    const { uniforms } = this, initial = makeGraticuleUniforms(this.coordinates);
+    for (const key of ['uGridStep', 'uGridPreviousStep', 'uGridDetailStep', 'uGridPreviousDetailStep'] as const) uniforms[key].value.copy(initial[key].value);
+    uniforms.uGridPreviousHierarchy.value = initial.uGridPreviousHierarchy.value;
+    uniforms.uGridHierarchy.value = initial.uGridHierarchy.value;
+    this.globeScale = true; this.transition = 1; this.carrierTier = '';
+    this.lastPlan = -Infinity;
+    this.clearLabels(); this.frame?.dispose(); this.frame = null;
+  }
   setAnnotationScene(scene: THREE.Scene): void {
     if (this.group.parent !== scene) scene.add(this.group);
   }

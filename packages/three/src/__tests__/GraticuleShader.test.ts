@@ -53,6 +53,15 @@ describe('graticule surface materials', () => {
     });
   }
 
+  it('reaches loaded tiles that are out of view when the grid is first shown', () => {
+    const tm = new TerrainManager({ type: 'quantized-mesh', url: 'https://example.invalid/moon/' }, [1737.4, 1737.4, 1737.4], renderer);
+    const material = new THREE.MeshStandardMaterial(), scene = new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(), material));
+    vi.spyOn(tm.tiles, 'forEachLoadedModel').mockImplementation(visit => visit(scene, {} as Tile));
+    tm.enableGraticule(makeGraticuleUniforms(coordinates), new THREE.Matrix4());
+    expect(material.userData.graticule).toBe(true);
+    tm.dispose();
+  });
+
   it('uses per-object model-view transforms without cloning a shared surface material', () => {
     const material = new THREE.MeshStandardMaterial();
     const priorCompile = vi.fn(); material.onBeforeCompile = priorCompile;
