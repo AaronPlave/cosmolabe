@@ -364,3 +364,57 @@ describe('unknown SPK coverage with a known catalog lifetime (#338 re-review)', 
     expect(known.intervals!.every(s => s.coverage === 'sampled-complete' && !s.partialReasons)).toBe(true);
   });
 });
+
+describe('source coverage that cannot be read is never known (#338 seventh review)', () => {
+  it('keeps unknown source coverage on interior spans when a known lifetime gap also applies', async () => {
+    // Requested 0–100 s, catalog lifetime 20–80 s, SPK coverage unknown.
+    const p = heights(t => 2 + Math.sin((t - 20) / 5), { coverage: () => [{ start: 20, end: 80 }], coverageUnknown: () => true });
+    const r = await findTrajectoryExtrema(query({ scope: { kind: 'windows', windows: [{ start: 0, end: 100 }] }, find: 'above', thresholdKm: 2.5 }), p);
+    expect(r.status).toBe('partial');
+    const interior = r.intervals!.filter(s => s.startBoundary.kind === 'crossing' && s.endBoundary.kind === 'crossing');
+    expect(interior.map(s => [s.start, s.end])).toEqual([[expect.closeTo(22.618, 2), expect.closeTo(33.090, 2)], [expect.closeTo(54.034, 2), expect.closeTo(64.506, 2)]]);
+    // Known missing time and unknown source coverage are separate facts.
+    expect(interior.every(s => s.coverage === 'partial' && s.partialReasons?.includes('unknown-coverage')
+      && s.completeness?.temporal === 'partial' && s.completeness.sourceCoverageUnknown === true && s.completeness.numerical === 'complete')).toBe(true);
+    expect(r.faults.map(f => f.message)).toEqual([expect.stringContaining('samples are unavailable'), expect.stringContaining('cannot say which times it covers')]);
+    expect(r.searches?.[0].completeness).toMatchObject({ temporal: 'partial', sourceCoverageUnknown: true });
+  });
+
+  it('treats a failing or unresolved resident SPICE lookup as unknown, and empty coverage as known', async () => {
+    const { Universe } = await import('../Universe.js');
+    const { Body } = await import('../Body.js');
+    const { SpiceTrajectory } = await import('../trajectories/SpiceTrajectory.js');
+    const { FixedPointTrajectory } = await import('../trajectories/FixedPoint.js');
+    const { universeTrajectoryAnalysisProvider } = await import('../geometry/trajectory-extrema.js');
+    type Spice = import('../spice-injection.js').SpiceInstance;
+    const scene = (spice: Partial<Spice>, target = '-999', withInstance = true) => {
+      const universe = withInstance ? new Universe(spice as Spice) : new Universe();
+      universe.addBody(new Body({ name: 'Moon', radii: [10, 10, 10], trajectory: new FixedPointTrajectory([0, 0, 0]) }));
+      universe.addBody(new Body({ name: 'drone', parentName: 'Moon', trajectory: new SpiceTrajectory(spice as Spice, target, 'Moon', 'J2000') }));
+      universe.addBody(new Body({ name: 'rock', parentName: 'Moon', trajectory: new FixedPointTrajectory([12, 0, 0]) }));
+      const provider = universeTrajectoryAnalysisProvider(universe, () => 1);
+      // The actual provider's coverage and coverage status, with finite sampled states.
+      return { provider, sampled: { ...provider, position: (_o: string, et: number) => [10 + 2 + Math.sin(et / 10), 0, 0] as const } as TrajectoryAnalysisProvider };
+    };
+    const win = { scope: { kind: 'windows' as const, windows: [{ start: 0, end: 100 }] } };
+    const throwing = scene({ bodn2c: () => -999, spkcov: () => { throw new Error('SPKCOV failed'); } });
+    expect(throwing.provider.coverageUnknown!('drone')).toBe(true);
+    for (const patch of [{}, { find: 'local' as const }, { find: 'above' as const, thresholdKm: 2.5 }]) {
+      const r = await findTrajectoryExtrema(query({ ...win, ...patch }), throwing.sampled);
+      expect(r.status).toBe('partial');
+      expect(r.faults).toEqual([expect.objectContaining({ message: expect.stringContaining('cannot say which times it covers') })]);
+      expect([...r.results, ...r.intervals ?? []].every(x => x.coverage === 'partial' && x.completeness?.sourceCoverageUnknown)).toBe(true);
+    }
+    // An unresolved name is unknown too; an analytic body keeps its declared bounds.
+    expect(scene({ bodn2c: () => null, spkcov: () => [] }, 'NOT_A_BODY').provider.coverageUnknown!('drone')).toBe(true);
+    expect(scene({ bodn2c: () => -999, spkcov: () => [{ start: 0, end: 100 }] }, '-999', false).provider.coverageUnknown!('drone')).toBe(true);
+    expect(throwing.provider.coverageUnknown!('rock')).toBe(false);
+    // Genuinely empty coverage is known: no time is covered, which is a gap, not unknown.
+    const empty = scene({ bodn2c: () => -999, spkcov: () => [] });
+    expect(empty.provider.coverageUnknown!('drone')).toBe(false);
+    expect(empty.provider.coverage!('drone')).toEqual([]);
+    const known = scene({ bodn2c: () => -999, spkcov: () => [{ start: 0, end: 100 }] });
+    expect(known.provider.coverageUnknown!('drone')).toBe(false);
+    expect(await findTrajectoryExtrema(query({ ...win, find: 'above', thresholdKm: 2.5 }), known.sampled)).toMatchObject({ status: 'complete', faults: [] });
+  });
+});

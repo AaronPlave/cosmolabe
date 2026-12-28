@@ -110,6 +110,10 @@ export interface TrajectoryExtremum {
    * Optional for older hosts. No scientific/source accuracy is implied. */
   completeness?: {
     temporal: 'complete' | 'partial' | 'unknown';
+    /** True when the source cannot say which times it covers, tracked apart from
+     * `temporal`: a known gap (a lifetime ending inside the window) makes
+     * `temporal` partial, but the covered stretch can still hide undeclared gaps. */
+    sourceCoverageUnknown?: boolean;
     maximumGapSeconds: number;
     endpointReconciliations: { requestedEt: number; sourceEt: number; encoding: 'julian-date-f64' }[];
     unavailableSamples: number;

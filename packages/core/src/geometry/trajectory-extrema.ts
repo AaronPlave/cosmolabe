@@ -451,13 +451,15 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
     }
     // The source says it cannot tell where it has data: sampling can be numerically
     // complete while an undeclared gap still hides events, so this is never complete.
-    const unknownCoverage = temporal.temporal === 'unknown' && !!provider.coverageUnknown?.(object);
+    // Tracked apart from known missing time: a catalog gap leaves the rest of the
+    // window covered only as far as the source can say, which here is not at all.
+    const unknownCoverage = !!provider.coverageUnknown?.(object);
     const incomplete = missing || budget || unknownCoverage;
     if (missing || budget)
       faults.push({ code: budget ? 'budget' : 'unavailable', object, activityId: activity?.id, window, message: budget ? 'Evaluation budget exhausted; no global ranking is established.' : 'Some requested state, frame or finest physical terrain samples are unavailable.' });
-    else if (unknownCoverage)
+    if (unknownCoverage)
       faults.push({ code: 'unavailable', object, activityId: activity?.id, window, message: 'The source cannot say which times it covers here. Every sample was read, but a gap it does not declare could hide events, so no complete or full-scope result is established.' });
-    const completeness = (): NonNullable<TrajectoryExtremum['completeness']> => ({ temporal: temporal.temporal, maximumGapSeconds: temporal.maximumGapSeconds, endpointReconciliations: temporal.endpointReconciliations, unavailableSamples, numerical: budget ? 'budget-limited' : 'complete' });
+    const completeness = (): NonNullable<TrajectoryExtremum['completeness']> => ({ temporal: temporal.temporal, ...(unknownCoverage ? { sourceCoverageUnknown: true } : {}), maximumGapSeconds: temporal.maximumGapSeconds, endpointReconciliations: temporal.endpointReconciliations, unavailableSamples, numerical: budget ? 'budget-limited' : 'complete' });
     const heightConvention = q.reference.kind === 'sphere' ? 'radial' as const : 'geodetic-normal' as const;
     const terrainOf = (sample: Sample | undefined) => q.metric === 'heightAbovePhysicalTerrain' ? { ...q.terrain!, sourceUncertaintyKm: sample?.uncertainty ?? null } : null;
     const record = (sample: Sample, id: string, candidate?: 'local'): TrajectoryExtremum => {
@@ -558,9 +560,29 @@ export interface UniverseTrajectoryAnalysisOptions {
   spiceCoverage?(spiceTarget: string): readonly Window[] | undefined;
 }
 export function universeTrajectoryAnalysisProvider(universe: Universe, revision: () => unknown, options: UniverseTrajectoryAnalysisOptions = {}): ResidentTrajectoryAnalysisProvider {
+  // A SPICE target's coverage, or undefined when it cannot be read: an external
+  // source with no answer, no SPICE instance, an unresolved name or a failing
+  // lookup. Genuinely empty coverage is known ([]), not unknown.
+  const resident = new Map<string, readonly Window[] | undefined>();
+  const spiceCoverage = (target: string): readonly Window[] | undefined => {
+    if (options.spiceCoverage) return options.spiceCoverage(target);
+    if (resident.has(target)) return resident.get(target);
+    let known: readonly Window[] | undefined;
+    const spice = universe.spiceInstance;
+    if (spice) {
+      try {
+        const id = Number.isInteger(Number(target)) ? Number(target) : spice.bodn2c(target);
+        if (id != null) known = spice.spkcov(id).map(w => ({ start: w.start, end: w.end }));
+      }
+      catch { known = undefined; }
+    }
+    resident.set(target, known);
+    return known;
+  };
+  // Analytic and catalog arcs keep their declared bounds; only SPICE lookups can be unknown.
   const coverageUnknown = (object: string) => {
     const b = universe.getBody(object);
-    return !!b && !!options.spiceCoverage && arcs(b.trajectory).some(arc => arc.trajectory instanceof SpiceTrajectory && !options.spiceCoverage!(arc.trajectory.spiceTarget));
+    return !!b && arcs(b.trajectory).some(arc => arc.trajectory instanceof SpiceTrajectory && !spiceCoverage(arc.trajectory.spiceTarget));
   };
   return {
     coverageUnknown,
@@ -578,19 +600,11 @@ export function universeTrajectoryAnalysisProvider(universe: Universe, revision:
         return [];
       return arcs(b.trajectory).flatMap(arc => {
         let windows = [{ start: arc.start, end: arc.end }];
-        if (arc.trajectory instanceof SpiceTrajectory && options.spiceCoverage) {
-          // Arc and lifetime bounds stay; only the SPICE windows come from elsewhere.
-          const known = options.spiceCoverage(arc.trajectory.spiceTarget);
+        if (arc.trajectory instanceof SpiceTrajectory) {
+          // Arc and lifetime bounds stay; an unreadable lookup leaves them and is
+          // reported through coverageUnknown, never taken as known coverage.
+          const known = spiceCoverage(arc.trajectory.spiceTarget);
           if (known) windows = known.map(w => ({ start: Math.max(arc.start, w.start), end: Math.min(arc.end, w.end) }));
-        }
-        else if (arc.trajectory instanceof SpiceTrajectory && universe.spiceInstance) {
-          try {
-            const target = arc.trajectory.spiceTarget;
-            const id = Number.isInteger(Number(target)) ? Number(target) : universe.spiceInstance.bodn2c(target);
-            if (id != null)
-              windows = universe.spiceInstance.spkcov(id).map(w => ({ start: Math.max(arc.start, w.start), end: Math.min(arc.end, w.end) }));
-          }
-          catch { /* Unknown coverage is still checked by each state probe. */ }
         }
         return windows.map(({ start, end }) => {
           const from=Math.max(start,b.existsFrom??-Infinity), until=Math.min(end,b.existsUntil??Infinity);

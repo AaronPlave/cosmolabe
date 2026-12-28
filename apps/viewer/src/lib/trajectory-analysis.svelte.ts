@@ -61,7 +61,7 @@ export async function streamedAnalysisProvider(universe: import('@cosmolabe/core
   if (!viaWorker.size || !states) return provider;
   const position = resident.position, source = resident.source, coverage = provider.coverage, unknown = provider.coverageUnknown;
   provider.coverage = object => viaWorker.has(object) ? coverage?.(object) : resident.coverage?.(object);
-  provider.coverageUnknown = object => viaWorker.has(object) ? !!unknown?.(object) : false;
+  provider.coverageUnknown = object => viaWorker.has(object) ? !!unknown?.(object) : !!resident.coverageUnknown?.(object);
   provider.positions = (object, ets, b, frame) => viaWorker.has(object) ? states.positions(object, ets, b, frame) : Promise.resolve(ets.map(et => position(object, et, b, frame)));
   provider.position = (object, et, b, frame) => viaWorker.has(object) ? states.positions(object, [et], b, frame).then(r => r[0]) : position(object, et, b, frame);
   // Provenance names the manifest source, never the playback pool's residency.
@@ -193,7 +193,7 @@ export async function analyzeTrajectoryExtrema(request: ScriptExtremaRequest, op
   result.coverage.unavailableSampleIntervals=response.results.filter(r=>(r.completeness?.unavailableSamples??0)>0).length;
   result.numerical={completeIntervals:response.results.filter(r=>r.completeness?.numerical==='complete').length,budgetLimitedIntervals:response.faults.filter(f=>f.code==='budget').length};
   if (response.results.length) result.candidateId = response.results.reduce((a,b)=>(request.extremum==='maximum'?b.value>a.value:b.value<a.value)?b:a).id;
-  const unknownCoverage = response.results.filter(r => r.completeness?.temporal === 'unknown' && r.coverage === 'partial').length;
+  const unknownCoverage = response.results.filter(r => r.completeness?.sourceCoverageUnknown).length;
   const complete = response.status === 'complete' && !response.faults.length && response.results.length === result.scope.requested && result.scope.completed === result.scope.requested;
   if (complete) result.winnerId = response.results.reduce((a, b) => (request.extremum === 'maximum' ? b.value > a.value : b.value < a.value) ? b : a).id;
   else if (response.status === 'complete') result.status = 'partial';

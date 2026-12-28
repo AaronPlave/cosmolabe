@@ -4,7 +4,7 @@ import type { ScriptExtremaRequest } from '@cosmolabe/control';
 const runtime = vi.hoisted(() => ({ universe: null as Universe | null, renderer: null as unknown, streamed: null as unknown }));
 vi.mock('../viewer-state.svelte', async original => ({ ...await original<typeof import('../viewer-state.svelte')>(), getSceneUniverse:()=>runtime.universe, getRenderer:()=>runtime.renderer }));
 vi.mock('../loader', async original => ({ ...await original<typeof import('../loader')>(), getUniverse:()=>runtime.universe, getStreamedAnalysis:()=>runtime.streamed as ReturnType<typeof import('../loader')['getStreamedAnalysis']> }));
-import { analyzeTrajectoryExtrema, findViewerTrajectoryExtrema, getTrajectoryAnalysisOptions, runTrajectoryEventQuery, trajectoryCandidates, trajectorySourceWindow } from '../trajectory-analysis.svelte';
+import { analyzeTrajectoryExtrema, findViewerTrajectoryExtrema, streamedAnalysisProvider, getTrajectoryAnalysisOptions, runTrajectoryEventQuery, trajectoryCandidates, trajectorySourceWindow } from '../trajectory-analysis.svelte';
 import { resolveExtremaTask } from '../trajectory-task';
 import { ef, openConfiguredQuery, resetForScene, runSearch } from '../event-finder.svelte';
 import { analysis, eventResultCompleteness } from '../analysis.svelte';
@@ -409,6 +409,21 @@ describe('streamed discovery, preflight and coverage never read the playback poo
     const peaks=await analyzeTrajectoryExtrema({objects:['probe'],metric:'reference-sphere-height',extremum:'maximum',find:'above',thresholdKm:2.2,scope:{kind:'activities',activityKind:'flight'}});
     expect(peaks).toMatchObject({status:'partial',reason:'data-unavailable',winnerId:null,scope:{evaluated:1,completed:0},message:expect.stringContaining('unknown source coverage')});
     expect(peaks.response!.intervals!.every(s=>s.partialReasons?.includes('unknown-coverage'))).toBe(true);
+  });
+  it('delegates a non-worker object\'s coverage status to the resident provider in a mixed streamed scene',async()=>{
+    const {u,DAY}=await streamedScene();
+    const { SpiceTrajectory, CompositeTrajectory } = await import('@cosmolabe/core');
+    // A catalog arc after a SPICE arc: not one SPICE name, so it stays off the worker. The
+    // resident scene has no SPICE instance, so its SPICE arc's coverage cannot be read.
+    const resident=new Proxy({},{get:()=>()=>{throw new Error('playback pool must not be read');}}) as never;
+    u.addBody(new Body({name:'hopper',naifId:-998,parentName:'Moon',classification:'spacecraft',trajectory:new CompositeTrajectory([
+      {trajectory:new SpiceTrajectory(resident,'-998','MOON','J2000'),startTime:0,endTime:20*DAY},
+      {trajectory:new FixedPointTrajectory([12,0,0]),startTime:20*DAY,endTime:40*DAY}])}));
+    u.addBody(new Body({name:'rock',parentName:'Moon',trajectory:new FixedPointTrajectory([12,0,0])}));
+    const provider=(await streamedAnalysisProvider(u,()=>u,{start:5*DAY,end:35*DAY},['probe','hopper','rock'],'Moon'))!;
+    expect(provider.coverageUnknown!('hopper')).toBe(true);
+    expect(provider.coverageUnknown!('rock')).toBe(false);
+    expect(provider.coverageUnknown!('probe')).toBe(false);
   });
   it('keeps a known catalog lifetime gap partial when the SPK coverage is unknown',async()=>{
     const {DAY}=await streamedScene({lifetime:{existsFrom:10*86400,existsUntil:30*86400}});
