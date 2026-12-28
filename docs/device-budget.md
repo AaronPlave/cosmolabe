@@ -12,13 +12,14 @@ the `constrained` tier for:
 - an iPhone, iPod or iPad, including an iPad that requests desktop sites;
 - a browser that reports 4 GiB of memory or less.
 
-Other devices use `standard`, which has no limits and matches earlier
-behavior.
+Other devices use `standard`, which limits only the scene's light buffer.
 
 | Resource | `standard` | `constrained` |
 | --- | --- | --- |
 | Drawing-buffer pixel ratio | Native | At most 2, and at most 2.5 megapixels |
-| Hardware MSAA | As requested | Off |
+| Canvas MSAA (lines and labels) | As requested | Off |
+| [Scene buffer](exposure-policy.md#scene-buffer) samples (bodies and models) | 4 | None |
+| Scene buffer with every copy | At most 512 MiB: 4K at 4 samples | At most 60 MiB |
 | Bloom targets | Full buffer | Half the buffer in each dimension |
 | Largest globe map | Unlimited | 16 Mtexel (a 5120 × 2560 Earth fits; a 16K map does not) |
 | Globe maps (base, normal, displacement, bump) | Loaded at scene open | Loaded when a view draws the body large enough, freed when none does |

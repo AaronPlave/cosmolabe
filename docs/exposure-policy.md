@@ -20,28 +20,88 @@ per view then applies the response, the encoding and the dither, once per pixel.
 
 ### Scene buffer
 
-`SceneBuffer` is a half-float RGBA target of the canvas's drawing-buffer size. It is
-multisampled where the canvas is, so the constrained tier, which has no
-antialiasing, has none here either. Passes keep their order, near and far planes and logarithmic
-depth. The final pass also hands the canvas the depth of the bodies, and annotations
-then draw on the canvas against it. Tiles and models have their own depth ranges, so
-a stencil mask keeps annotations behind them.
+`SceneBuffer` is a half-float RGBA target of the canvas's drawing-buffer size, with 4
+samples per pixel on the standard tier and one on the constrained tier. Passes keep
+their order, near and far planes and logarithmic depth. The final pass also hands the
+canvas the depth of the bodies, and annotations then draw on the canvas against it.
+Tiles and models have their own depth ranges, so a stencil mask keeps annotations
+behind them.
 
-| | Bytes per pixel | 1920 × 1080 |
-| --- | ---: | ---: |
-| 4 samples | 60 | 124 MB |
-| No multisampling | 12 | 25 MB |
-| Extra without multisampling, with tiles or models in view | 5 | 10 MB |
-| Extra without multisampling, with a drape or rings in view | 8 | 17 MB |
+| | Bytes per pixel | 1920 × 1080 | 3024 × 1964 |
+| --- | ---: | ---: | ---: |
+| 4 samples | 60 | 124 MB | 356 MB |
+| 2 samples | 36 | 75 MB | 214 MB |
+| No multisampling | 12 | 25 MB | 71 MB |
+| Extra without multisampling, with tiles or models in view | 5 | 10 MB | 30 MB |
+| Extra without multisampling, with a drape or rings in view | 8 | 17 MB | 48 MB |
 
-`UniverseRenderer.getSceneBufferInfo()` reports the current size, samples, format and
-bytes. The smaller `R11F_G11F_B10F` is not used: it has no alpha for the mask, no
-negative values, which as-is colours need, and too few bits to return a photograph
-within one level.
+The smaller `R11F_G11F_B10F` is not used: it has no alpha for the mask, no negative
+values, which as-is colours need, and too few bits to return a photograph within one
+level.
 
-A device that cannot draw to a half-float target gets an 8-bit sRGB buffer through
-the same passes. Light above 1 clips there, and bright photographs lose up to
-several levels.
+**Memory limit.** The [device budget](device-budget.md) sets `sceneBufferSamples` and
+`sceneBufferBytes`: 4 samples and 512 MiB on `standard`, enough for 4K at 4 samples (5K
+gets 2), and one sample and 60 MiB on `constrained`, enough for its largest canvas with
+every copy.
+
+**When it does not fit.** Over the limit, or when WebGL refuses the allocation, the
+renderer tries in this order:
+
+1. Fewer samples, among the counts the device supports for colour *and* depth.
+2. No multisampling.
+3. A lower resolution, 30% fewer pixels at a time. The canvas shrinks with the buffer,
+   and the size that fits is kept for the session.
+4. After five such steps, 8-bit storage.
+
+An optional copy that does not fit is left out: a drape then blends without reading
+what is under it, and annotations are tested against the depth of the last pass only.
+
+**8-bit storage.** Eight bits have no room for light above 1 or for the negative values
+as-is colours need. Each pass then stores the colour it will show, after the response.
+Photographs, drapes, black and an opaque body match half-float storage within one level.
+Light that overlaps, such as haze over ground or stars in a sky, is added after the
+response instead of before, so it is approximate, and there is no dither. If the device
+has no half-float targets at all, atmospheres, glare and bloom are turned off, because
+their own tables need them too, and 8-bit storage is used at full resolution.
+
+`UniverseRenderer.getSceneBufferInfo()` reports size, samples, format, storage, the
+bytes in use with every copy, the most they can become, and in `limited` what was given
+up: `samples`, `resolution`, `format` or `effects`. The viewer says so under display
+settings, except for samples.
+
+**The canvas keeps its own 4 samples** on the standard tier. Both are needed: with only
+the buffer's, axes, trajectories and other lines are jagged; with only the canvas's,
+bodies and thin model parts are. By format, the canvas's cost about 32 bytes per pixel
+(66 MB at 1080p, 190 MB at 3024 × 1964), managed by the browser and not counted above.
+The host option `antialias: false` turns both off.
+
+### What combines with what
+
+Every material is one of four kinds. They combine in this order:
+
+| | Kind | How it is marked | What acts on it |
+| --- | --- | --- | --- |
+| 1 | **Physical light**: lit surfaces, sky, haze, stars, Sun | Default (`toneMapped: true`) | Exposure, haze, then the response once on the sum |
+| 2 | **Photographs shown as-is** | `showAsIs(material)`, or the as-is share of an imagery layer | Not the exposure. Haze and light over it |
+| 3 | **Map drapes**: vectors, rasters, projected images, rings | The material blends with `cosmolabeBlendOverScene` | Nothing. It reads what is shown beneath and blends in sRGB, in drawing order |
+| 4 | **Annotations** | `setRenderPass(object, 'annotation')`, or the default for `toneMapped: false` | Nothing. Drawn after the response |
+
+Kinds 1 to 3 share the buffer, so kinds 2 and 3 store the light that the response turns
+into their colour. That is exact, within one level at 0, +2 and +6 stops, when nothing
+acts on it afterwards, when only drapes do, and for any colour whose brightest channel is
+at most 231 of 255 (the knee). **It is wrong for a brighter one under haze or on an
+antialiased edge**, because the stored value, up to 24, is not a light level:
+
+| At 0 stops | Shown | With colour kept apart from light |
+| --- | --- | --- |
+| White under haze that passes 50, 60, 70% | 245, 250, 255 | 203, 215, 226 |
+| 255, 40, 0 under the same haze | 255, 0, 0 | 203, 86, 69 |
+| White over dark ground, a quarter of the pixel covered | 254 | 141 |
+
+The remedy is a second colour target of the same size and samples for kinds 2 and 3,
+combined in the final pass. In eight bits it adds 20 bytes per pixel with 4 samples and
+4 to 8 without: 41 MB at 1080p, 119 MB at 3024 × 1964. It is not built: that cost needs
+a decision first. `scripts/test-scene-buffer-webgl.mjs` prints the full comparison.
 
 Three.js `CustomToneMapping` still runs in each material, but only multiplies by the
 exposure. It applies when drawing to the scene buffer or the canvas. Other render
@@ -187,12 +247,16 @@ appear about 10 stops up. Sky brightness still fades stars by one scalar
 - **Glare and bloom** are display effects. They follow the exposure and the
   response, then add to the finished image. Bloom's result is not sRGB-encoded.
 - **As-is colours** go through the inverse of the response and come back within one
-  8-bit level, white included, at any exposure.
+  8-bit level, white included, at any exposure. Above level 231, haze and antialiased
+  edges are wrong: see [What combines with what](#what-combines-with-what).
 - **Antialiased edges** are averaged as light, not as sRGB values. A thin bright
   part against black, such as a solar array, looks slightly brighter and wider.
 - **Translucent model materials** blend as light, so they look lighter than before.
-- **Haze over an as-is photograph** goes through the shoulder. The photograph's own
-  colours change only where the haze attenuates it.
+- **The instrument view** draws models in the bodies' pass, without a depth range of
+  their own, so an annotation can show through a model there.
+- **A lost WebGL context** that is restored gets a new buffer, but the lookup tables of
+  atmospheres are not redrawn, so a body with an atmosphere stays dark until the scene
+  is reloaded.
 - **Instrument window.** The dither follows canvas pixels, so a window whose origin
   is offset from the main view can differ by one level. Differences in what the two
   views draw belong to [#194](https://github.com/AaronPlave/cosmolabe/issues/194).
@@ -215,8 +279,11 @@ appear about 10 stops up. Sky brightness still fades stars by one scalar
   `toneMapped: true`, so it is scene light and follows the exposure.
 - A plugin object whose materials all have `toneMapped: false` is an annotation. It
   draws on the canvas after the final pass, with its exact colours and the scene's
-  depth. Call `showAsIs(material)` instead for an image that belongs to the scene and
-  must be covered by haze or models.
+  depth. `setRenderPass(object, 'scene' | 'annotation' | null)` says so explicitly.
+  Call `showAsIs(material)` instead for an image that belongs to the scene and must be
+  covered by haze or models.
+- The renderer no longer changes an object's layers between frames. During a frame it
+  moves annotations to layer 6 and back.
 - `THREE.CustomToneMapping` here is the exposure only. A host that shares this copy of
   Three.js and uses the same hook also gets that factor.
 - A plugin that draws to the canvas itself must do so after the renderer's frame. During
@@ -228,6 +295,7 @@ appear about 10 stops up. Sky brightness still fades stars by one scalar
 npm run build
 export CHROMIUM_PATH=/usr/bin/chromium CL_CHROMIUM=/usr/bin/chromium
 node scripts/test-display-path-webgl.mjs         # response, dither, invariance, umbra, overlays, instrument
+node scripts/test-scene-buffer-webgl.mjs         # memory steps, 8-bit storage, authored colour, annotation routing
 node scripts/test-sky-irradiance-webgl.mjs       # displayed sky/ground equals the physical ratio
 node scripts/test-atmosphere-twilight-gpu.mjs    # gradients, contours, umbra
 node scripts/test-starfield-webgl.mjs            # flux integral and exposure sweep
@@ -241,6 +309,13 @@ captures the reference scenes in both policies, with the metadata beside each im
 
 [`docs/validation/212/stage-poses.json`](validation/212/stage-poses.json) holds the
 before-and-after views: `node scripts/capture.mjs batch --requests docs/validation/212/stage-poses.json`.
+
+**Real GPU measurements are required before #497 merges**, and none exist yet. On a
+desktop machine, build this branch and a checkout of its merge base, then run
+`node scripts/benchmark-scene-buffer.mjs --headed --baseline /path/to/base/checkout` with
+nothing else drawing, at least three times. Record the renderer it prints, the median
+and p90 per scene, and GPU memory from the system's own tool. Repeat once on a phone
+with `?diagnostics=startup`, watching for a page reload.
 
 `node scripts/benchmark-scene-buffer.mjs --headed` (after `npm run build`) measures frame time and buffer
 memory on this machine. Add `--baseline /path/to/built/checkout` to compare with
