@@ -80,7 +80,9 @@ vec3 atmSkyRadiance(vec3 p, vec3 dir, vec3 sunDir) {
 
 /**
  * Evaluate the LUT for a unit normal (x, y, z) in the local frame, with
- * uv = (cos Sun zenith * 0.5 + 0.5, sqrt(normalized altitude)). The
+ * uv = (cos Sun zenith * 0.5 + 0.5, sqrt(normalized altitude)). Under
+ * COSMOLABE_ATM_ATLAS (ATMOSPHERE_PROFILES_GLSL first) lut is the atmosphere
+ * atlas and the table is read from its rect there. The
  * COSMOLABE_SKY_ISOTROPIC define instead scales horizontal irradiance by
  * (1 + cos tilt)/2, for A/B validation only.
  */
@@ -95,8 +97,16 @@ vec2 skyIrradianceTexel(vec2 uv) {
 vec3 skyIrradianceSH(sampler2D lut, vec2 uv, vec3 n) {
   // One atlas coordinate, six tiles side by side.
   vec2 t = skyIrradianceTexel(uv), tileStep = vec2(1.0 / ${SKY_IRRADIANCE_LUT_TILES}.0, 0.0);
+#ifdef COSMOLABE_ATM_ATLAS
+  // lut is the atmosphere atlas (#428): each tile coordinate maps into the table's rect there.
+  vec4 rect = uAtmAtlasSkyIrradiance;
+  vec3 k0 = texture2D(lut, atmAtlasUv(rect, t)).rgb, ky = texture2D(lut, atmAtlasUv(rect, t + tileStep)).rgb;
+  vec3 kx = texture2D(lut, atmAtlasUv(rect, t + 2.0 * tileStep)).rgb, k20 = texture2D(lut, atmAtlasUv(rect, t + 3.0 * tileStep)).rgb;
+  vec3 kxy = texture2D(lut, atmAtlasUv(rect, t + 4.0 * tileStep)).rgb, k22 = texture2D(lut, atmAtlasUv(rect, t + 5.0 * tileStep)).rgb;
+#else
   vec3 k0 = texture2D(lut, t).rgb, ky = texture2D(lut, t + tileStep).rgb, kx = texture2D(lut, t + 2.0 * tileStep).rgb;
   vec3 k20 = texture2D(lut, t + 3.0 * tileStep).rgb, kxy = texture2D(lut, t + 4.0 * tileStep).rgb, k22 = texture2D(lut, t + 5.0 * tileStep).rgb;
+#endif
 #ifdef COSMOLABE_SKY_ISOTROPIC
   return (k0 + ky + 2.0 * k20) * (0.5 + 0.5 * n.y);
 #else
