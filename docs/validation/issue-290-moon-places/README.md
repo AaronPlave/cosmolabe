@@ -46,7 +46,7 @@ Each label's drawn position was rebuilt from the body's own rotation, separately
 - **Fallback.** Rhea's names carry "≈" until its shape model has loaded, then sit on it.
 - **Mission sites.** "MoonFall base (synthetic)" and "Wright Brothers Field" are found in Places as "Mission / user site" and Jump lands on them. Suva is listed as "Capital city".
 - **Bad data.** A Rhea file that is not JSON is reported as failed; the scene and Titan's names still load. A Rhea file whose only point has longitude 999 loads no names and breaks nothing, but showed no failure in this run. Such files have since been made to report as failed; that is covered by unit tests and was not run again in a browser.
-- **Not covered:** hardware rendering, label speed on a real GPU, and detail tiles closer than 0.1 radii. Dione's points were not compared with the USGS pages.
+- **Not covered:** hardware rendering, label speed on a real GPU, and detail tiles closer than 0.1 radii. Dione's points were compared with the USGS pages by a reviewer on 2026-12-28, not in this run.
 
 ![Dunyazad, Tore, Palinurus, Loki Patera, Valhalla and Dorothy on the drawn surface](labels-on-surface.jpg)
 ![Uncertainty shown for an Enceladus name](enceladus-uncertainty.jpg)
@@ -66,13 +66,20 @@ The names load with the scene, through `require`. Loading them after the scene a
 | Transfer, MB | 150.2 | 150.8 | 150.8 |
 | JavaScript heap after garbage collection, MB | 19.2 | 31.2–31.5 | 30.8 |
 
-The checks below ran with the names loading after the scene. The names, labels and search code are the same either way.
+The first list ran with the names loading after the scene; the second repeats the main checks on the shipped version.
 
 - **Frame cost.** Every body with names on was scanned each frame, 14 ms in the whole-system view. A body too far away for any of its names is now skipped: 0.1 ms there, and 1–7 ms near a body. The names drawn are the same.
 - **Views.** No names in the whole-system and inner-system views, 0–2 on a whole body and 0–5 in regional views, for 11 bodies.
 - **Search, Jump, Fly** reach Debussy, Cleopatra, Gale, Pwyll, Tros, Kraken Mare, Dunyazad, Ruach Planitia, Elliot and Occator. Each name showed after both, and with the view turned 35°, 50° and 60° either way.
 - **Switches.** Hiding Mars, or its source's labels, keeps Gale searchable; excluding the source does not.
 - **Missing files.** A missing names file (`europa-001.geojson`) is reported and the other bodies' names load. A missing catalog in `require` (`mercury.json`) stops the scene from loading, as in every scene.
+
+As shipped, 2026-12-28 (software WebGL):
+
+- **Search at once.** All 6,569 names and 23 bodies are there when the scene is ready; the first search finds Occator.
+- **Far to near.** Mars, Europa, Titan, Enceladus, Ceres, Pluto and Titania show no names from 60 and 8 radii, 0–2 from 3 radii and 0–4 from 0.5. From 0.2, 0.1 and 0.05 radii above eight features, the feature's own name or its neighbors show, one to three at a time. Every name is on the drawn surface and none overlaps another.
+- **Search, Jump, Fly and turned views** pass again for the ten places above. No errors.
+- **Captures.** Pictures of a turning body with names, taken one after another from one loaded scene, equal those made alone, pixel for pixel. Names behind the body are not drawn.
 
 Enceladus craters, drawn map minus Gazetteer point:
 

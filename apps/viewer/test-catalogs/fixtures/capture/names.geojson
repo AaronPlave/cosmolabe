@@ -1,0 +1,53 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "eastmark",
+      "properties": {
+        "name": "Eastmark",
+        "diameterKm": 400,
+        "labelMinPixels": 5
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          20,
+          10
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "edgemark",
+      "properties": {
+        "name": "Edgemark",
+        "diameterKm": 400,
+        "labelMinPixels": 5
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          68,
+          -20
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "southmark",
+      "properties": {
+        "name": "Southmark",
+        "diameterKm": 400,
+        "labelMinPixels": 5
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -25,
+          -30
+        ]
+      }
+    }
+  ]
+}

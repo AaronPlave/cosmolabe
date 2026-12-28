@@ -52,7 +52,7 @@ export class PlaceNames {
    */
   set instantFades(on: boolean) { this.layout.instantFades = on; }
   get instantFades(): boolean { return this.layout.instantFades; }
-  /** Whether every name the last frame considered had a surface query's answer for that very view. */
+  /** Whether every name the last frame considered had a surface query's answer for that very view and position. */
   settled = true;
   metrics = { scanned: 0, candidates: 0, drawn: 0, terrain: 0, rendered: 0, reference: 0, cpuMs: 0, enters: 0, exits: 0, losChecks: 0, losDeferred: 0, handoffs: 0, raycasts: 0, revalidations: 0 };
   indexBuildMs = 0;
@@ -98,6 +98,12 @@ export class PlaceNames {
       if (this.selectedRef && !this.index.byRef.has(this.selectedRef)) this.selectedRef = null;
     };
     rebuild(); this.unsubscribe = universe.events.on('geographic:changed', rebuild);
+  }
+  /** For still pictures, when the ground is loaded: ask anew where each name sits and whether it is hidden. */
+  restart(): void {
+    for (const { steps } of this.pending.values()) steps.return(null);
+    this.pending.clear(); this.visibility.clear(); this.advancedAt.clear(); this.waitingSince.clear(); this.layout.clear();
+    this.settled = false;
   }
   setBodyVisible(body: string, visible: boolean): void { if (visible) this.bodies.add(body); else this.bodies.delete(body); }
   /** What a name's position rests on now, or null before its first surface query. */
@@ -309,13 +315,17 @@ export class PlaceNames {
     // name: a cold one waits for a query from the new view. A name already on
     // screen holds its place until that query answers (incumbents are queried
     // first), so a jump that still sees it does not make it flash out and back.
-    this.settled = projected.every(p => {
+    const current = (p: Projection) => {
       const los = this.visibility.get(p.id);
       const body = meshes.get(p.place.layer.body)!;
-      return los ? !obsolete.has(p.id) && los.body === body && los.revision === body.terrainRevision
-        && los.eye.distanceTo(camera.position) <= Math.max(1e-10, camera.position.distanceTo(p.world) * .002) : invalidated.has(p.id);
-    });
-    const unproven = (id: string) => obsolete.has(id) && !this.layout.states.has(id);
+      if (!los || obsolete.has(p.id) || los.body !== body || los.revision !== body.terrainRevision) return false;
+      const tolerance = Math.max(1e-10, camera.position.distanceTo(p.world) * .002);
+      return los.eye.distanceTo(camera.position) <= tolerance && los.point.distanceTo(p.world) <= tolerance * .1;
+    };
+    const answered = new Set(projected.filter(current).map(p => p.id));
+    this.settled = projected.every(p => answered.has(p.id) || (!this.visibility.has(p.id) && invalidated.has(p.id)));
+    // A still picture shows no name on an answer for another view or place.
+    const unproven = (id: string) => this.instantFades ? !answered.has(id) : obsolete.has(id) && !this.layout.states.has(id);
     for (const p of projected) {
       if (this.visibility.get(p.id)?.hidden) invalidated.add(p.id);
     }

@@ -219,6 +219,50 @@ describe('optional geographic name annotations', () => {
     expect(f.elements[0]).toBe(element);expect(element.style.left).not.toBe(originalLeft);
     expect(f.names.metrics.drawn).toBe(1);
   });
+  it.each([
+    ['moves', (body: BodyMesh) => { body.position.x = .02; }],
+    ['turns', (body: BodyMesh) => { body.mesh.quaternion.setFromAxisAngle(new Vector3(0, 1, 0), .02); }],
+  ])('for a still picture, neither draws nor calls settled a name whose body %s until it is checked there', (_how, change) => {
+    const f = fixture(), front = f.names.index.places[0].ref;
+    f.names.instantFades = true; f.names.selectedRef = front;
+    let now = 0, stalled = false, hidden = false, answers = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const work = function* () {
+      while (stalled) { now += 101; yield; } // one step uses up the frame's budget
+      answers++;
+      return { anchor: { offsetKm: new Vector3(0, 0, 1), source: 'rendered-surface' as const }, hidden };
+    };
+    const frame = () => { f.names.update(f.camera, new Map([['Moon', f.body]]), 1, 800, 800, [], () => false, undefined, work); now += 1; };
+    frame();
+    expect([f.names.settled, f.names.metrics.drawn]).toEqual([true, 1]);
+    change(f.body); stalled = true; hidden = true;
+    for (let i = 0; i < 6; i++) {
+      frame();
+      expect([f.names.settled, f.names.metrics.drawn, f.names.metrics.losDeferred]).toEqual([false, 0, 1]);
+    }
+    stalled = false; frame();
+    expect([f.names.settled, f.names.metrics.drawn]).toEqual([true, 0]);
+    // A new picture asks again, even where nothing it knows of has changed.
+    const before = answers;
+    hidden = false; f.names.restart();
+    expect(f.names.settled).toBe(false);
+    frame();
+    expect(answers).toBe(before + 1);
+    expect([f.names.settled, f.names.metrics.drawn]).toEqual([true, 1]);
+  });
+  it('keeps an interactive name on screen while it is checked again after a small move', () => {
+    const f = fixture(); f.names.selectedRef = f.names.index.places[0].ref;
+    let now = 0, stalled = false;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const work = function* () {
+      while (stalled) yield;
+      return { anchor: { offsetKm: new Vector3(0, 0, 1), source: 'rendered-surface' as const }, hidden: false };
+    };
+    const frame = () => { f.names.update(f.camera, new Map([['Moon', f.body]]), 1, 800, 800, [], () => false, undefined, work); now += 100; };
+    for (let i = 0; i < 4; i++) frame();
+    f.body.position.x = .02; stalled = true;
+    for (let i = 0; i < 4; i++) { frame(); expect([f.names.metrics.drawn, f.names.settled]).toEqual([1, false]); }
+  });
   it('resumes cooperative work across frames instead of restarting or blocking on a full raycast', () => {
     const f = fixture();
     f.names.selectedRef = f.names.index.places[0].ref;
