@@ -132,6 +132,23 @@ const _clampTmpQuat = /* @__PURE__ */ new THREE.Quaternion();
 const _tmpRingNormal = /* @__PURE__ */ new THREE.Vector3();
 const _NAN3: [number, number, number] = [NaN, NaN, NaN];
 
+/** A detector camera held at one epoch, placed relative to a rendered body. */
+export interface FrozenInstrumentCamera {
+  readonly camera: PinholeCamera;
+  /** Epoch the pose was resolved at; the view is drawn at no other. */
+  readonly et: number;
+  readonly target: string;
+  /**
+   * What `positionKm` and `cameraToTarget` are expressed in: the target's
+   * body-fixed frame, as an `ImageProjection` pose, or world (ECLIPJ2000) axes
+   * centred on it, which needs no target attitude.
+   */
+  readonly axes: 'target' | 'world';
+  readonly positionKm: readonly [number, number, number];
+  /** Scalar-first detector (right, down, forward) → `axes` rotation. */
+  readonly cameraToTarget: readonly [number, number, number, number];
+}
+
 /** @deprecated Prefer `pickScene(x, y, 'probe')` and its `SurfacePoint`. */
 export interface SurfacePickResult {
   /** Name of the body that was clicked */
@@ -544,6 +561,8 @@ export class UniverseRenderer {
   private instrumentObservedEt: number | null = null;
   private instrumentObservedPointing: import('./InstrumentView.js').InstrumentPointing = 'none';
   private instrumentComparison: { sensor: string; projection: ImageProjection } | null = null;
+  /** A frozen detector camera, and the main camera as it was before being held at the same pose. */
+  private frozenCamera: (FrozenInstrumentCamera & { readonly restore: THREE.PerspectiveCamera }) | null = null;
   private instrumentObservedUnavailable: string | null = null;
   private instrumentRenderError: string | null = null;
   /** Separate scene for camera-relative rendering of surface tile overlays. */
@@ -1211,6 +1230,23 @@ export class UniverseRenderer {
     if (this.instrumentView?.sensorName === comparison.sensor) this.activateInstrument(comparison.sensor);
   }
 
+  /**
+   * Draw the instrument view from a detector camera frozen at one epoch, with
+   * no scene sensor or archived photo (`scripts/capture.mjs`), or null to stop.
+   * The clock is paused at the epoch, and the main camera is held at the same
+   * pose, because streamed terrain detail follows it. The view is drawn only
+   * at that epoch: moved elsewhere, it reports itself unavailable.
+   */
+  setFrozenInstrumentCamera(frozen: FrozenInstrumentCamera | null): void {
+    this.setInstrumentView(null);
+    if (!frozen) return;
+    if (!this.bodyMeshes.has(frozen.target)) throw new Error(`No rendered body ${frozen.target}`);
+    this.timeController.pause();
+    this.timeController.setTime(frozen.et);
+    this.frozenCamera = { ...structuredClone(frozen), restore: new THREE.PerspectiveCamera().copy(this.camera, false) };
+    this.ensureInstrumentView().setAcquisitionCamera(frozen.camera);
+  }
+
   /** Every exposure in the scene whose record declares an image product, and its projection id. */
   listObservationImages(): { observation: string; recordId: string; target: string; productId: string | null;
     provenance: 'observed' | 'planned' | 'simulated' | null; acquisition: 'spice' | 'mission-state' | 'explicit'; exposureEt: number; projectionId: string }[] {
@@ -1250,10 +1286,20 @@ export class UniverseRenderer {
     this._visualizers.set(vis.geometryType, vis);
   }
 
-  /** Start the render loop */
-  start(): void {
+  private _instantFades = false;
+  /**
+   * For still pictures: labels, place names, position dots and their occlusion
+   * take the state the view alone decides, at once, instead of easing into it.
+   */
+  setInstantFades(on: boolean): void {
+    this._instantFades = this.entityOcclusion.instantFades = this.positionGlyphs.instantFades = this.placeNames.instantFades = on;
+    if (this.labelManager) this.labelManager.instantFades = on;
+  }
+
+  /** Start the render loop, and the clock with it unless `play` is false. */
+  start({ play = true }: { play?: boolean } = {}): void {
     if (this.animFrameId) return;
-    this.timeController.play();
+    if (play) this.timeController.play();
     this.renderLoop();
   }
 
@@ -1726,7 +1772,7 @@ export class UniverseRenderer {
     this.cameraController.update();
 
     // Prevent camera from going inside any body's surface
-    this.clampCameraAboveSurfaces();
+    if (!this.frozenCamera) this.clampCameraAboveSurfaces();
 
     // Plugins — before render
     for (const plugin of this.plugins) {
@@ -1755,6 +1801,7 @@ export class UniverseRenderer {
     // we must explicitly update its world matrix).
     this.camera.updateMatrixWorld();
     const instrument = this.prepareInstrumentFeed(et, spiceInst, originRelResolver);
+    if (this.frozenCamera && instrument?.pointing === 'acquisition') this.camera.copy(instrument.camera, false);
     const instrumentOnly = instrument?.fullScreen && instrument.pointing !== 'unavailable' && instrument.pointing !== 'none';
     const dskViews: import('./DskVisualTiles.js').DskView[] = [];
     if (!instrumentOnly) {
@@ -1797,7 +1844,7 @@ export class UniverseRenderer {
           bm.updateDeferredDsk(visibleViews.length > 0, dskScreenPx);
           bm.updateDskRefinement(visibleViews, this.camera, this.renderer, dskScreenPx,
             this.bodyMeshes.get('Sun')?.position, this.universe, this.bodyMeshes.values());
-          if (this.cameraController.guardRefinedDsk(bm)) dskCameraMoved = true;
+          if (!this.frozenCamera && this.cameraController.guardRefinedDsk(bm)) dskCameraMoved = true;
           // Keep one bounded dormant visual working set across orbit changes.
           // Physical DSKs have their own lifetime and do not pin the page pool.
           const since = bm.suspendedDskRefinementAt;
@@ -1834,7 +1881,7 @@ export class UniverseRenderer {
       const parent = bm.body.parentName ? this.bodyMeshes.get(bm.body.parentName) : undefined;
       bm.setTerrainSunVisibility(parent?.hasSolarShadow ? parent.solarSunFractionAt(bm.position) : 1);
     }
-    if (this.clampCameraAboveSurfaces({ cubeOnly: true, resetCorrection: false }) || dskCameraMoved) {
+    if (!this.frozenCamera && (this.clampCameraAboveSurfaces({ cubeOnly: true, resetCorrection: false }) || dskCameraMoved)) {
       const distance = this.camera.position.distanceTo(this.cameraController.controls.target);
       this.camera.near = Math.max(1e-12, distance * 1e-8);
       this.camera.far = Math.max(1e6, distance * 1e6);
@@ -2205,14 +2252,21 @@ export class UniverseRenderer {
     const iv = this.instrumentView;
     if (!iv?.measure(this.renderer.domElement)) return null;
     try {
-      if (this.instrumentComparison) {
-        const { pose } = this.instrumentComparison.projection;
+      const frozen = this.frozenCamera;
+      if (frozen && et !== frozen.et) {
+        iv.markUnavailable('The clock has left the exposure this camera is frozen at.');
+        return iv;
+      }
+      const pose = frozen ?? this.instrumentComparison?.projection.pose;
+      if (pose) {
+        const inWorldAxes = frozen?.axes === 'world';
         const target = this.bodyMeshes.get(pose.target);
-        if (!target?.present || !target.attitudeAvailable) {
+        if (!target?.present || (!inWorldAxes && !target.attitudeAvailable)) {
           iv.markUnavailable('The target frame is unavailable at this exposure.');
           return iv;
         }
-        const rotation = target.bodyToWorldQuaternion(new THREE.Quaternion());
+        const rotation = new THREE.Quaternion();
+        if (!inWorldAxes) target.bodyToWorldQuaternion(rotation);
         const position = new THREE.Vector3().fromArray(pose.positionKm)
           .applyQuaternion(rotation).multiplyScalar(this.scaleFactor).add(target.position);
         const [w, x, y, z] = pose.cameraToTarget;
@@ -2257,7 +2311,7 @@ export class UniverseRenderer {
           (iv.pointing === 'acquisition'
             ? new THREE.Vector3(0, 0, 0.5).unproject(iv.camera).sub(iv.camera.position).normalize()
             : iv.camera.getWorldDirection(new THREE.Vector3())).toArray(),
-          iv.sensorName!,
+          iv.sensorName ?? '',
           iv.camera.far / this.scaleFactor,
         ) ?? null
         : null;
@@ -3097,6 +3151,11 @@ export class UniverseRenderer {
     return opacity;
   }
 
+  /** One catalog sensor by name. */
+  getSensorFrustum(name: string): SensorFrustum | undefined {
+    return this.sensorFrustums.get(name);
+  }
+
   /** Get all sensor frustum names (for UI instrument selection). */
   getSensorNames(): string[] {
     return [...this.sensorFrustums.keys()];
@@ -3110,6 +3169,14 @@ export class UniverseRenderer {
    */
   setInstrumentView(sensorName: string | null, options?: InstrumentViewOptions): void {
     if (sensorName !== this.instrumentComparison?.sensor) this.instrumentComparison = null;
+    if (this.frozenCamera) {
+      this.camera.copy(this.frozenCamera.restore, false);
+      // The canvas may have been resized while the detector had the camera.
+      const size = this.renderer.getSize(new THREE.Vector2());
+      this.camera.aspect = size.x / size.y;
+      this.camera.updateProjectionMatrix();
+    }
+    this.frozenCamera = null;
     // An explicit choice replaces whatever the Instrument camera mode activated.
     this.instrumentModeSensor = null;
     this.instrumentObservedEt = null;
@@ -3145,6 +3212,14 @@ export class UniverseRenderer {
     this.instrumentView?.setSurface(surface);
   }
 
+  /** The instrument view, created on first use. */
+  private ensureInstrumentView(options?: InstrumentViewOptions): InstrumentView {
+    return this.instrumentView ??= new InstrumentView(
+      this.renderer.domElement.parentElement!,
+      { ...options, surface: this.instrumentSurface },
+    );
+  }
+
   private activateInstrument(sensorName: string, options?: InstrumentViewOptions): boolean {
     const sf = this.sensorFrustums.get(sensorName);
     if (!sf) {
@@ -3152,13 +3227,7 @@ export class UniverseRenderer {
       return false;
     }
 
-    // Create InstrumentView on first use
-    if (!this.instrumentView) {
-      this.instrumentView = new InstrumentView(
-        this.renderer.domElement.parentElement!,
-        { ...options, surface: this.instrumentSurface },
-      );
-    }
+    const instrumentView = this.ensureInstrumentView(options);
 
     // Try to get FOV boundary from SPICE for drawing the actual sensor footprint
     let fovBoundary: import('./InstrumentView.js').FovBoundary | undefined;
@@ -3176,9 +3245,9 @@ export class UniverseRenderer {
       } catch { /* IK not loaded */ }
     }
 
-    this.instrumentView.setSensor(sf, fovBoundary);
+    instrumentView.setSensor(sf, fovBoundary);
     if (this.instrumentComparison?.sensor === sensorName) {
-      this.instrumentView.setAcquisitionCamera(this.instrumentComparison.projection.camera);
+      instrumentView.setAcquisitionCamera(this.instrumentComparison.projection.camera);
     } else this.instrumentComparison = null;
     return true;
   }
@@ -3232,9 +3301,9 @@ export class UniverseRenderer {
   } | null {
     const iv = this.instrumentView;
     if (!iv?.active) return null;
-    const sf = this.sensorFrustums.get(iv.sensorName!);
+    const sf = this.sensorFrustums.get(iv.sensorName ?? '');
     return {
-      sensor: iv.sensorName!,
+      sensor: iv.sensorName ?? '',
       spacecraft: sf
         ? (catalogObjectRole(sf.body) === 'instrument' ? sf.body.parentName ?? null : sf.body.name)
         : null,
@@ -4644,6 +4713,16 @@ export class UniverseRenderer {
     return [null, ...(instrument?.active ? [instrument.camera] : [])].flatMap(camera => this.viewShadowStatus(bodyName, camera, 15) ?? []);
   }
 
+  /** For still pictures, when the view is placed: choose streamed imagery's detail and grid spacing anew, not kept from the view before. */
+  restartDetail(): void { for (const bm of this.bodyMeshes.values()) bm.restartDetail(); }
+  /** For still pictures, when the ground is loaded: build terrain shadows anew, not kept where an earlier view put them, in few long frames. */
+  restartTerrainShadows(budgetMs = 200): void { for (const bm of this.bodyMeshes.values()) bm.restartSolarShadows(budgetMs); }
+  /** The terrain shadows drawn in the main view, or with `instrument` in the detector's, will not change while the view and the loaded terrain stay. */
+  terrainShadowsSettled(instrument = false): boolean {
+    const camera = instrument && this.instrumentView?.active ? this.instrumentView.camera : null;
+    return [...this.bodyMeshes.values()].every(bm => !bm.hasSolarShadow || !bm.visible || bm.solarShadowSettled(camera));
+  }
+
   /** `camera` null: the main view. `n` × `n` points across the image. */
   private viewShadowStatus(bodyName: string, camera: THREE.PerspectiveCamera | null, n: number): ViewSolarShadowStatus | null {
     const bm = this.bodyMeshes.get(bodyName);
@@ -5864,6 +5943,7 @@ export class UniverseRenderer {
     // Labels
     if (this.options.showLabels !== false) {
       this.labelManager = new LabelManager(this.labelContainer, this.options.labelOptions);
+      this.labelManager.instantFades = this._instantFades;
       for (const bm of this.bodyMeshes.values()) {
         if (bm.body.labelVisible) this.labelManager.addLabel(bm);
       }
@@ -6537,6 +6617,16 @@ export class UniverseRenderer {
       }
     }
     return n;
+  }
+
+  /**
+   * Sample every trail again around the clock's epoch. Lines otherwise keep
+   * samples from up to a resample interval ago, so what they draw depends a
+   * little on where the clock has been: for still pictures.
+   */
+  resampleTrajectories(): void {
+    this.refreshTrajectoryCaches(true);
+    for (const line of this.trajectoryLines.values()) line.invalidate();
   }
 
   rebuildTrajectoryCaches(useWorker: boolean, spiceOnly = false): void {

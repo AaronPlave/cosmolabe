@@ -1118,6 +1118,21 @@ export class TerrainManager {
     }
     this.bindShadow(main);
   }
+  /** Choose imagery detail anew from the next frame, so that it depends on the view alone and not on the views before it. */
+  restartImageryDetail(): void { this.cubeImagery?.restartRefinement(); }
+  /** The same for every view's shadow, whose place depends on the ground loaded when it starts. See `SolarShadowClipmap.restart`. */
+  restartSolarShadows(budgetMs: number): void {
+    for (const shadow of this.solarShadows()) shadow.restart(budgetMs);
+  }
+  /** The shadow `camera` draws with (the main view's without one) is final: built, and no terrain it asked for is on its way. */
+  solarShadowSettled(camera: THREE.Camera | null): boolean {
+    const shadow = camera ? this.viewShadows.get(camera)?.shadow : this.mainShadow;
+    if (!this.mainShadow || !this.solarShadowActive) return true;
+    if (!shadow) return false;
+    const { status } = shadow;
+    if (status.state === 'off' || status.state === 'out-of-range') return true;
+    return shadow.settled && !(status.levels.some(l => l.unknownFraction > 0) && (this.cube?.source?.stats.inFlight ?? 0) > 0);
+  }
   private solarShadows(): ViewSolarShadow[] {
     return [...(this.mainShadow ? [this.mainShadow] : []), ...[...this.viewShadows.values()].map(entry => entry.shadow)];
   }
@@ -3417,14 +3432,19 @@ export class TerrainManager {
     const pending = (stats.queued ?? 0) + (stats.downloading ?? 0) + (stats.parsing ?? 0);
     // Visible parents can fill coverage while children refine. This is reported
     // separately from coverage and never inferred from an empty request queue.
-    let targetLod = true;
+    let targetLod = true, refinable = false;
     for (const tile of this.tiles.visibleTiles) {
-      const t = tile as unknown as { traversal?: { error?: number }; engineData?: { scene?: THREE.Object3D | null } };
+      const t = tile as unknown as { children?: unknown[]; traversal?: { error?: number }; engineData?: { scene?: THREE.Object3D | null } };
       if (t.engineData?.scene && this.culledScenes.includes(t.engineData.scene)) continue;
-      if (!Number.isFinite(t.traversal?.error) || (t.traversal?.error ?? Infinity) > this.tiles.errorTarget) targetLod = false;
+      if (!Number.isFinite(t.traversal?.error) || (t.traversal?.error ?? Infinity) > this.tiles.errorTarget) {
+        targetLod = false;
+        if (t.children?.length) refinable = true;
+      }
     }
     return { observed: this.viewUpdateSucceeded, coverageTiles: coverage.length, missing, failed,
       pending, drawn: this.surfaceStatus.tiles.drawn, targetLod,
+      // The view asks for more detail than the source's finest tiles have.
+      sourceLimited: !targetLod && !refinable,
       physical: !this.imageryOnly, frameAvailable: this.frameAvailability.kind !== 'unavailable' };
   }
 
@@ -3642,6 +3662,8 @@ export class TerrainManager {
     this.graticuleUniforms = uniforms;
     this.gridBodyFromWorld = bodyFromWorld;
     this.applyGraticule(this.group);
+    // Loaded tiles out of the current view are not in the group; they return without loading again.
+    this.tiles.forEachLoadedModel((scene: THREE.Object3D) => this.applyGraticule(scene));
   }
 
   private applyGraticule(scene: THREE.Object3D): void {

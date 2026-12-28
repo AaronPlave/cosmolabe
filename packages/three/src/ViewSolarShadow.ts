@@ -55,6 +55,8 @@ export class ViewSolarShadow {
   private drawing: SolarShadowClipmap;
   private next: SolarShadowClipmap | null = null;
   private allowed = true;
+  /** Set by `restart`, for the clipmaps made after it too. */
+  private budgetMs: number | null = null;
   private readonly baseLevels: readonly ClipmapLevelConfig[];
 
   constructor(private _near: SolarShadowClipmap, readonly orbital: SolarShadowClipmap | null,
@@ -70,6 +72,17 @@ export class ViewSolarShadow {
   get status(): SolarShadowStatus { return this.drawing.status; }
   /** It can use build time now. */
   get building(): boolean { return this.allowed && (this.drawing.building || this.next?.building === true); }
+
+  /** See `SolarShadowClipmap.restart`. */
+  restart(budgetMs: number): void {
+    this.budgetMs = budgetMs;
+    this.drop();
+    // Levels fitted to the last footprint would bias the next fit.
+    if (this.makeNear) { const made = this.make(this.baseLevels); this._near.dispose(); this._near = made; if (this.drawing !== this.orbital) this.drawing = made; } else this._near.restart(budgetMs);
+    this.orbital?.restart(budgetMs);
+  }
+  /** What it draws is final for this view, Sun and loaded terrain. */
+  get settled(): boolean { return !this.allowed || (this.drawing.settled && !this.next); }
 
   /** `budgetShare`: this view's part of the frame's build budget (see `SolarShadowClipmap.update`). */
   update(frame: SolarShadowFrame, bodyRadiusKm: number, renderer: THREE.WebGLRenderer | null, budgetShare = 1): void {
@@ -132,6 +145,7 @@ export class ViewSolarShadow {
 
   private make(levels: readonly ClipmapLevelConfig[]): SolarShadowClipmap {
     const made = this.makeNear!(levels);
+    if (this.budgetMs !== null) made.restart(this.budgetMs);
     made.setQuality(this._near.quality);
     made.setDebug(this._near.uniforms.debug.value as SolarShadowDebugMode);
     return made;

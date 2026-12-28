@@ -847,6 +847,21 @@ export class BodyMesh extends THREE.Object3D {
     return this.dskTiles?.suspendedAt ?? null;
   }
 
+  /**
+   * How far the irregular shape this view asks for has got: its on-demand DSK
+   * and the refinement tiles over it. Null for a body with neither.
+   */
+  get dskViewStatus(): { shape: 'idle' | 'loading' | 'ready' | 'failed'; pending: number; failed: number } | null {
+    if (!this.hasViewDependentDsk) return null;
+    const tiles = this.dskTiles?.tiles as { stats?: Record<string, number> } | undefined;
+    const stats = tiles?.stats ?? {};
+    return {
+      shape: !this.deferredDsk || this.dskPhysical ? 'ready' : this.dskRetry?.failedAt != null ? 'failed' : this.dskRequest ? 'loading' : 'idle',
+      pending: (stats.queued ?? 0) + (stats.downloading ?? 0) + (stats.parsing ?? 0),
+      failed: stats.failed ?? 0,
+    };
+  }
+
   releaseDskRefinement(): void {
     this.dskTiles?.dispose();
     this.dskTiles = null;
@@ -1602,7 +1617,7 @@ export class BodyMesh extends THREE.Object3D {
       this.graticule = new AdaptiveGraticule(this, coordinates);
       this.terrainManager?.enableGraticule(this.graticule.uniforms, this.graticule.bodyFromWorld);
       for (const overlay of this.surfaceOverlays) {
-        this.graticule.attachSurfaceOverlay(overlay.group);
+        overlay.tiles.forEachLoadedModel((scene: THREE.Object3D) => this.graticule!.attachSurfaceOverlay(scene));
         overlay.tiles.addEventListener('load-model', event => {
           const scene = (event as unknown as { scene?: THREE.Object3D }).scene;
           if (scene) this.graticule?.attachSurfaceOverlay(scene);
@@ -1869,6 +1884,12 @@ export class BodyMesh extends THREE.Object3D {
   setTerrainSunVisibility(fraction: number): void { this.shadowUniforms.uTerrainSunVisibility.value = fraction; }
   get hasSolarShadow(): boolean { return this.terrainManager?.hasSolarShadow ?? false; }
   get solarShadowStatus(): SolarShadowStatus | null { return this.terrainManager?.solarShadowStatus ?? null; }
+  /** See `UniverseRenderer.restartDetail`. */
+  restartDetail(): void { this.terrainManager?.restartImageryDetail(); this.graticule?.restart(); }
+  /** See `TerrainManager.restartSolarShadows`. */
+  restartSolarShadows(budgetMs: number): void { this.terrainManager?.restartSolarShadows(budgetMs); }
+  /** See `TerrainManager.solarShadowSettled`. */
+  solarShadowSettled(camera: THREE.Camera | null): boolean { return this.terrainManager?.solarShadowSettled(camera) ?? true; }
   // Kept here as well, so a choice made before the terrain exists (it is created lazily) applies when it does.
   private solarShadowMode: 'off' | SolarShadowQuality | null = null;
   /** The viewer's terrain-shadow choice: `null` follows the catalog; `off`, or a quality that also turns it on. */

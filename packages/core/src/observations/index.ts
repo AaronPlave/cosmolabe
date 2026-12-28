@@ -79,3 +79,7 @@ export {
   type ControlPointResidual,
   type ObservationImageRequest,
 } from './ImageProjection.js';
+export {
+  resolveSyntheticPose, exposureBodyPosition, pinholeFromFov, isLineSensor, LINE_SENSOR_ASPECT,
+  type SyntheticPose, type CameraMounting, type ResolvedExposurePose, type ExposurePoseResolution, type ExposureScene,
+} from './SyntheticExposure.js';

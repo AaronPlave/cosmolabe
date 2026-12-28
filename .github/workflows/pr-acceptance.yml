@@ -65,9 +65,10 @@ jobs:
       deployment: false
     permissions:
       contents: read
-      pull-requests: read
+      # The report comment on a PR. `issues: write` alone is refused there.
+      pull-requests: write
       actions: read
-      # The report comment and an assessed issue's baseline comment.
+      # An assessed issue's baseline comment.
       issues: write
       # The status, until the publisher App is set up.
       statuses: write
