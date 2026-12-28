@@ -36,7 +36,10 @@ import VirtualImageryRelayWorker from '../workers/virtual-imagery-relay.ts?worke
 // Virtual cube imagery (#136) resamples XYZ/WMTS sources off the render thread.
 setVirtualImageryWorkerFactory(() => new VirtualImageryRelayWorker());
 import { parseMetaKernel } from './metakernel';
-import { kernelSetKey, kernelsForWindow, type KernelWindow } from './geometry-kernels';
+import { kernelSetKey, type KernelWindow } from './geometry-kernels';
+import type { FrameClosure, SearchDependencies } from './search-frame-closure';
+import { eagerSearchKernels, kernelKindOf, measureKernelFacts, searchDependenciesOf, spiceEnvironment } from './search-kernels';
+import { textKernelFrames } from './search-frame-closure';
 import {
   furnishOrder,
   kernelName,
@@ -101,9 +104,25 @@ export interface SceneHooks {
   bindUniverse?(universe: Universe | null): void;
 }
 let hooks: SceneHooks = {};
+let initialAssetTimeoutMs: number | undefined;
+/** How long a scene waits for its models and textures before it is shown without them; the renderer's default unless set. */
+export function setInitialAssetTimeout(ms: number | undefined): void {
+  initialAssetTimeoutMs = ms;
+}
 export function setSceneHooks(next: SceneHooks): void {
   hooks = next;
 }
+
+/** A file the last catalog load needed and went on without. The viewer only warns; a capture must know. */
+export interface LoadProblem { kind: 'kernel' | 'trajectory'; url: string; message: string }
+let loadReport: { entry: string | null; catalogs: string[]; problems: LoadProblem[] } = { entry: null, catalogs: [], problems: [] };
+/** The catalog the last URL load asked for (`entry`), all it read, requirements first, and what it could not load for them. */
+export function getLoadReport(): { readonly entry: string | null; readonly catalogs: readonly string[]; readonly problems: readonly LoadProblem[] } {
+  return loadReport;
+}
+const noteLoadProblem = (kind: LoadProblem['kind'], url: string, err: unknown) => {
+  loadReport.problems.push({ kind, url, message: err instanceof Error ? err.message : String(err) });
+};
 
 let geographicImport: AbortController | null = null;
 function beginGeographicImport(): AbortController {
@@ -129,6 +148,12 @@ let cacheWorker: TrajectoryCacheWorker | null = null;
 reportPreviousStartup();
 /** The scene's kernel streaming, when its catalog opts in (#440). */
 let streaming: KernelStreaming | null = null;
+/** Why the epoch the clock was asked for cannot be drawn in a streamed scene: kernels that failed, or are still on their way. */
+export function streamedEpochStatus(): { failed: string[]; pending: string[] } | null {
+  if (!streaming || !renderer) return null;
+  const r = streaming.residency.readiness(renderer.timeController.requestedEt);
+  return { failed: r.status === 'failed' ? [...r.failed] : [], pending: r.status === 'pending' ? [...r.missing] : renderer.timeController.holding ? ['kernel commit'] : [] };
+}
 /** A streamed scene's analysis plan: working sets from the full manifest, not the playback pool. */
 let streamPlan: StreamedAnalysisPlan | null = null;
 /** The shared worker for profiles and acquisition geometry. Event Finder owns its search worker. */
@@ -254,8 +279,8 @@ const userKernelSources: KernelSourceRef[] = [];
  * SPICE would not answer for. Both must be kept, so both are reported the same
  * way -- a file we cannot judge is never one we drop.
  */
-function measureCoverage(s: HeritageSpice, name: string): readonly KernelWindow[] | null {
-  if (!/\.(bsp|spk)$/i.test(name)) return null;
+function measureCoverage(s: HeritageSpice, name: string, measuredSpk = false): readonly KernelWindow[] | null {
+  if (!measuredSpk && !/\.(bsp|spk)$/i.test(name)) return null;
   try {
     return s.spkFileCoverage(name);
   } catch {
@@ -265,32 +290,57 @@ function measureCoverage(s: HeritageSpice, name: string): readonly KernelWindow[
   }
 }
 
-/** The scope a viewer search carries: its key, plus the window that produced it. */
-interface ViewerGeometryScope extends GeometrySearchScope {
-  readonly window: KernelWindow;
-}
-
-function scopeWindow(scope?: GeometrySearchScope): KernelWindow | null {
-  return scope && 'window' in scope ? (scope as ViewerGeometryScope).window : null;
-}
-
-/** The kernels a search over `window` could reach, or all of them for no window. */
-function scopedKernelEntries(window: KernelWindow | null): readonly FurnishedKernel[] {
-  const entries = workerKernels(furnished);
-  if (!window) return entries;
-  return kernelsForWindow(entries, (e) => e.coverage, window);
+/**
+ * Everything measured about a kernel when it is furnished: its coverage, and
+ * what it is and what a search's frames could need from it (#361). Kept on
+ * its entry, like coverage, so deciding a search's kernels never asks the
+ * instance about a name. Never throws past a furnished kernel: a fact that
+ * cannot be read is kept as unknown.
+ */
+function measureKernel(s: HeritageSpice, source: KernelSourceRef, name: string, bytes: ArrayBuffer): FurnishedKernel {
+  const facts = measureKernelFacts(s, name, bytes);
+  // An SPK is measured as one whatever its name says (#361).
+  return { source, name, coverage: measureCoverage(s, name, facts.kind === 'SPK'), ...facts };
 }
 
 /**
- * The scope for a search over `window`, or undefined when nothing can be
- * narrowed and the full set is what the worker should hold.
+ * The scope a viewer search carries: its key, the window that produced it,
+ * and the kernels it was decided to need, by name.
  */
-export function geometryScopeForWindow(window: KernelWindow): GeometrySearchScope | undefined {
-  if (!getSpice()) return undefined;
-  if (streamPlan) return streamPlan.scope(window);
-  const names = scopedKernelEntries(window).map((e) => e.name);
-  const scope: ViewerGeometryScope = { key: kernelSetKey(names), window };
-  return scope;
+interface ViewerGeometryScope extends GeometrySearchScope {
+  readonly window: KernelWindow;
+  readonly names: readonly string[];
+}
+
+function scopeNames(scope?: GeometrySearchScope): ReadonlySet<string> | null {
+  return scope && 'names' in scope ? new Set((scope as ViewerGeometryScope).names) : null;
+}
+
+/** A search's worker scope, and what its frame dependencies came to. */
+export interface SearchScopePlan {
+  readonly scope: GeometrySearchScope | undefined;
+  /** Null when the search gave no dependencies, or for a streamed scene (its plan decides per chunk). */
+  readonly closure: FrameClosure | null;
+}
+
+/**
+ * The worker scope for a search over `window` reading `deps` (#361): the
+ * position kernels that reach the window plus the frame, clock and attitude
+ * kernels its chains depend on. Without `deps` the scope is position-only.
+ * A streamed scene answers from its manifest plan instead.
+ */
+export function searchScopeForWindow(window: KernelWindow, deps: SearchDependencies | null = null): SearchScopePlan {
+  const s = getSpice();
+  if (!s) return { scope: undefined, closure: null };
+  if (streamPlan) return { scope: streamPlan.scope(window, deps ?? false), closure: null };
+  const plan = eagerSearchKernels(furnished, s, window, deps);
+  const scope: ViewerGeometryScope = { key: kernelSetKey(plan.names), window, names: plan.names };
+  return { scope, closure: plan.closure };
+}
+
+/** {@link searchScopeForWindow}'s scope alone. */
+export function geometryScopeForWindow(window: KernelWindow, deps: SearchDependencies | null = null): GeometrySearchScope | undefined {
+  return searchScopeForWindow(window, deps).scope;
 }
 
 /**
@@ -307,8 +357,10 @@ export function geometryScopeForWindow(window: KernelWindow): GeometrySearchScop
  * worker, which serves the whole timeline) it is everything.
  */
 async function currentWorkerKernels(scope?: GeometrySearchScope): Promise<KernelSource[]> {
+  const names = scopeNames(scope);
+  const entries = names ? furnished.filter((k) => names.has(k.name)) : workerKernels(furnished);
   return Promise.all(
-    scopedKernelEntries(scopeWindow(scope)).map(async ({ source }) =>
+    entries.map(async ({ source }) =>
       'url' in source
         ? source.url
         : { name: source.file.name, data: await source.file.arrayBuffer() },
@@ -438,6 +490,7 @@ async function plannedFromGraph(graph: ResolvedCatalogGraph): Promise<PlannedKer
         for (const exp of expanded) flat.push({ source: { url: absoluteKernelUrl(exp) } });
       } catch (err) {
         console.warn(`[Cosmolabe] Failed to expand meta-kernel ${k.url}:`, err);
+        noteLoadProblem('kernel', k.url, err);
       }
     } else {
       flat.push({ source: { url: absoluteKernelUrl(k.url) }, size: k.size, label: k.label });
@@ -505,15 +558,16 @@ async function buildSceneSpice(catalogKernels: readonly PlannedKernel[], signal?
       figures: figuresFor(0),
     });
     try {
-      await furnishPlanned(s, k, signal, (loaded) => {
+      const bytes = await furnishPlanned(s, k, signal, (loaded) => {
         if (signal?.aborted) return;
         setPhaseProgress('kernels', (doneBytes + loaded) / totalBytes, { figures: figuresFor(loaded) });
       });
       signal?.throwIfAborted();
-      furnished.push({ source: k.source, name, coverage: measureCoverage(s, name) });
+      furnished.push(measureKernel(s, k.source, name, bytes));
     } catch (err) {
       signal?.throwIfAborted();
       console.warn(`[Cosmolabe] Failed to load ${name}:`, err);
+      noteLoadProblem('kernel', 'url' in k.source ? k.source.url : name, err);
       dropUserKernel(k.source);
     }
     doneBytes += sizeOf(k);
@@ -538,10 +592,18 @@ async function buildStreamedSceneSpice(
   signal.throwIfAborted();
   const s = spice!;
   const et = typeof json.defaultTime === 'string' ? etFromCalendarString(json.defaultTime) : 0;
-  const stream = new KernelStreaming(s, manifest, config, (_name, bytes) => rememberKernelFrames(bytes.buffer as ArrayBuffer));
+  const plan = new StreamedAnalysisPlan(manifest, config.manifestUrl);
+  // Text kernels are baseline, so every one passes through here before a
+  // search: their frame and clock definitions are what the analysis plan's
+  // frame closure reads (#361), with the kind its id word shows.
+  plan.setEnvironment(spiceEnvironment(s));
+  const stream = new KernelStreaming(s, manifest, config, (name, bytes) => {
+    rememberKernelFrames(bytes.buffer as ArrayBuffer);
+    plan.noteKernel(name, { kind: kernelKindOf(bytes), frames: textKernelFrames(bytes) });
+  });
   streaming = stream;
   guardStreamedAttitude(s, config.attitude, (at, frames) => stream.attitudeReadiness(at, frames));
-  streamPlan = new StreamedAnalysisPlan(manifest, config.manifestUrl);
+  streamPlan = plan;
   await stream.prime(et, ({ loadedBytes, totalBytes, pending }) => {
     if (signal.aborted) return;
     setPhaseProgress('kernels', totalBytes > 0 ? loadedBytes / totalBytes : 0, {
@@ -677,14 +739,14 @@ async function furnishPlanned(
   k: PlannedKernel,
   signal: AbortSignal | undefined,
   onProgress: (loaded: number) => void,
-): Promise<void> {
+): Promise<ArrayBuffer> {
   const { source } = k;
   if ('file' in source) {
     const buffer = await source.file.arrayBuffer();
     await s.furnish({ type: 'buffer', data: buffer, filename: source.file.name });
     signal?.throwIfAborted();
     rememberKernelFrames(buffer);
-    return;
+    return buffer;
   }
   // Fetched here rather than inside `furnish` to undo `.gz` transport
   // compression, and to report byte progress for the files big enough to be
@@ -695,6 +757,7 @@ async function furnishPlanned(
   recordLoadDuration('kernel furnish', furnishStart);
   signal?.throwIfAborted();
   rememberKernelFrames(buffer);
+  return buffer;
 }
 
 /**
@@ -798,7 +861,10 @@ function startSceneWorkers(): void {
       idleTimeoutMs: GEOMETRY_WORKER_IDLE_MS,
     });
     if (!TEST_MODE) {
-      profileSampler = new StreamedProfileSampler(plan, analysisWorker);
+      profileSampler = new StreamedProfileSampler(plan, analysisWorker, (target, observer) => {
+        const live = getSpice();
+        return live ? searchDependenciesOf({ vectors: [{ target, observer }] }, live) : null;
+      });
       profileSampler.onChange = streamedProfilesChanged;
     }
     return;
@@ -983,6 +1049,7 @@ function initScene(
     minBodyPixels: 0,
     antialias: !TEST_MODE,
     deviceBudget: DEVICE_BUDGET_OPTION,
+    initialAssetTimeoutMs,
     cacheWorker: cacheWorker ?? undefined,
     // A streamed scene rebuilds trails whenever kernels change: bake only
     // around the clock so a rebuild stays short (#440).
@@ -1201,8 +1268,11 @@ export async function loadCatalogUrl(canvas: HTMLCanvasElement, entryUrl: string
   beginSceneRecord(name);
   const recordId = startupRecordId;
 
+  loadReport = { entry: null, catalogs: [], problems: [] };
   try {
     const graph = await loadCatalogFromUrl(entryUrl, fetcher);
+    loadReport.catalogs = graph.catalogs.map(c => c.url);
+    loadReport.entry = loadReport.catalogs.at(-1) ?? null;
     geographicController.signal.throwIfAborted();
     beginLoad('Preparing mission data', {
       kernelBytes: graph.kernels.reduce((sum, k) => sum + (k.size ?? 0), 0),
@@ -1301,6 +1371,7 @@ async function fetchCatalogDataFiles(graph: ResolvedCatalogGraph): Promise<Map<s
     const res = await fetch(absUrl);
     if (!res.ok) {
       console.warn(`[Cosmolabe] Failed to fetch trajectory data ${absUrl}: ${res.status}`);
+      noteLoadProblem('trajectory', absUrl, `HTTP ${res.status}`);
       return;
     }
     files.set(sourcePath, await res.text());
@@ -1400,17 +1471,18 @@ async function applyUserKernels(files: File[], signal: AbortSignal): Promise<voi
       userKernelSources.push(source);
       continue;
     }
+    let entry: FurnishedKernel;
     try {
       const buffer = await file.arrayBuffer();
       if (!current()) return;
       await s.furnish({ type: 'buffer', data: buffer, filename: file.name });
       if (!current()) return;
       rememberKernelFrames(buffer);
+      entry = measureKernel(s, source, file.name, buffer);
     } catch (err) {
       console.warn(`[Cosmolabe] Failed to furnish ${file.name}:`, err);
       continue;
     }
-    const entry: FurnishedKernel = { source, name: file.name, coverage: measureCoverage(s, file.name) };
     furnished.push(entry);
     added.push(entry);
     userKernelSources.push(source);

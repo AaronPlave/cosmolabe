@@ -309,6 +309,9 @@ vec3 cubeImageryLevelColor(float level) {
   return 0.5 + 0.5 * cos(6.2831853 * (level * 0.137 + vec3(0.0, 2.0, 4.0) / 3.0));
 }
 `;
+/** Fragment samplers the cube imagery wrap adds to a tile program (#428): the page array and the page table. */
+export const CUBE_IMAGERY_SAMPLERS = (FRAGMENT_PARS.match(/^uniform\s+(?:(?:high|medium|low)p\s+)?[iu]?sampler\w*\s/gm) ?? []).length;
+
 // Generate the fragment chart from the same bases as the page producer. A
 // triangle can cross a face edge: interpolate Cartesian position, not face UVs.
 const RADIAL_CHART = `
@@ -1814,6 +1817,11 @@ export class CubeImageryLayer {
         : { crsId: `cosmolabe:cube-gnomonic-1/${frame ?? 'BODY_FIXED'}`, pixelConvention: 'corner', registrationErrorKm: null, resampling: this.virtualResampling(source), footprint: 'source coverage' },
       tileSize, gutter, encoding: 'png', colorSpace: 'srgb', minLevel: range.minLevel, maxLevel: range.maxLevel, uri: '', tiles: [],
     };
+  }
+  /** Choose the detail from this view alone from the next frame, not kept finer from an earlier one. Loaded tiles stay. For still pictures. */
+  restartRefinement(): void {
+    for (const source of this.sources) if (source.refinement && source.manifest) { source.refinement = this.refinementFor(source); source.cover = []; }
+    this.coverKeys.clear(); this.coverageCache.clear(); this.selectionCache.clear(); this.detailBias.clear();
   }
   private refinementFor(source: Source): ImageryRefinement {
     const inventory = source.virtual?.inventory;

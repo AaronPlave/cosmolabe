@@ -20,5 +20,9 @@ describe('streamer view coverage observations', () => {
     required[0].internal.loadingState = -1; expect(tm.viewCoverage.failed).toBe(1);
     tiles.stats.parsing = 3; expect(tm.viewCoverage.pending).toBe(3);
     selected.traversal.error = NaN; expect(tm.viewCoverage.targetLod).toBe(false);
+    // Too coarse with nothing finer to load is the source's limit; with children it is still refining.
+    selected.traversal.error = 4; expect(tm.viewCoverage.sourceLimited).toBe(true);
+    (selected.children as unknown[]).push({}); expect(tm.viewCoverage.sourceLimited).toBe(false);
+    selected.traversal.error = 1; expect(tm.viewCoverage).toMatchObject({ targetLod: true, sourceLimited: false });
   });
 });

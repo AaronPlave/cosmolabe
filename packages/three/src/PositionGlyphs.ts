@@ -283,6 +283,8 @@ const _corner = new THREE.Vector3();
 const _toCam = new THREE.Vector3();
 
 export class PositionGlyphs {
+  /** Take each fade to its end at once, so that a frame does not depend on the ones before it (`UniverseRenderer.setInstantFades`). */
+  instantFades = false;
   /** Add to the scene; sprites live on the overlay layer and are never depth-tested (see makeSprite). */
   readonly group = new THREE.Group();
   private readonly entries = new Map<string, GlyphEntry>();
@@ -444,7 +446,7 @@ export class PositionGlyphs {
       let entry = existing;
       if (!entry && wantVis === 0) continue;
       entry = entry ?? this.entryFor(name, textures);
-      entry.vis = ease(entry.vis, wantVis, VIS_RATE);
+      entry.vis = this.instantFades ? wantVis : ease(entry.vis, wantVis, VIS_RATE);
       if (wantVis === 0 && entry.vis === 0) { this.hide(entry); continue; }
 
       const occlusion = ctx.anchorVisibility?.(bm) ?? label?.occlusion ?? 1;
