@@ -76,6 +76,16 @@
     if (names('base-over-budget')) lines.push(`${names('base-over-budget')} terrain needs more texture units than this device has, so the body keeps its static map.`);
     return lines.join(' ');
   });
+  // What the light buffer had to give up on this device (#212): kept visible, because the picture is then not the usual one.
+  const sceneBufferText = $derived.by(() => {
+    void vs.frameTick;
+    const limited = getRenderer()?.getSceneBufferInfo()?.limited ?? [];
+    const lines = [];
+    if (limited.includes('effects')) lines.push('Atmospheres, glare and bloom are off: this device cannot draw high dynamic range light.');
+    else if (limited.includes('format')) lines.push('This device has no memory for high dynamic range light: overlapping light is approximate, and dark gradients may show steps.');
+    if (limited.includes('resolution')) lines.push('The picture is drawn at a lower resolution to fit this device’s graphics memory.');
+    return lines.join(' ');
+  });
   const shadowStatusText = $derived.by(() => {
     if (!shadow) return '';
     if (vs.lightingMode === 'flood') return 'Flood shows the imagery without simulated sunlight or terrain shadows.';
@@ -317,6 +327,8 @@
       {#if shadowStatusText}<p class="ui-meta text-text-secondary px-3 pb-1" id="terrain-shadow-status" data-testid="terrain-shadow-status">{shadowStatusText}</p>{/if}
       {#if shadowLimitText}<p class="ui-meta text-text-secondary px-3 pb-1" id="terrain-shadow-limit" role="status" data-testid="terrain-shadow-limit">{shadowLimitText}</p>{/if}
     {/if}
+
+    {#if sceneBufferText}<p class="ui-meta text-text-secondary px-3 pb-1" role="status" data-testid="scene-buffer-limit">{sceneBufferText}</p>{/if}
 
     <!-- Capture -->
     <Separator class="my-1" />

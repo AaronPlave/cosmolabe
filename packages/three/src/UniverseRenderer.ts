@@ -59,7 +59,8 @@ import { BodyMesh, type SurfaceBasemapOptions } from './BodyMesh.js';
 import type { DskBaseMapDetails } from './DskBaseMap.js';
 import { patchLogDepthCoverage, patchLogDepthPrecision } from './LogDepth.js';
 import { applySceneExposure } from './DisplayResponse.js';
-import { SceneBuffer, type SceneBufferInfo } from './SceneBuffer.js';
+import { SceneBuffer, sceneBufferPixelBytes, type SceneBufferInfo } from './SceneBuffer.js';
+import { AnnotationPass } from './RenderPass.js';
 import { SunGlareEffect } from './SunGlareEffect.js';
 import { SOLAR_LAYER, type SunVisual } from './SunVisual.js';
 import {
@@ -286,6 +287,8 @@ const EXCLUDED_TRAJECTORY_CLASSES = new Set(['star', 'barycenter']);
 const OVERLAY_LAYER = 2;
 /** Annotations that plugins and bodies add to the main scene; unlike OVERLAY_LAYER, instruments see them too. */
 const SCENE_ANNOTATION_LAYER = 6;
+/** Resolution steps of 0.7 the light buffer may take before eight bits are tried: down to a sixth of the pixels. */
+const SCENE_BUFFER_STEPS = 5;
 
 const EVENT_TRAJECTORY_PRIORITY: Record<string, number> = {
   spacecraft: 6,
@@ -456,7 +459,9 @@ export class UniverseRenderer {
   private readonly spatialRelationships: SpatialRelationshipLayer;
   private readonly spatialScene = new THREE.Scene();
   private readonly sceneBuffer: SceneBuffer;
-  private sceneAnnotations = false;
+  /** Most pixels the light buffer was found to fit in; learned from a failed allocation and kept. */
+  private sceneBufferPixels = Infinity;
+  private readonly annotationPass = new AnnotationPass(SCENE_ANNOTATION_LAYER);
   /** Batched geographic rendering, placement, selection and accuracy status. */
   readonly geographicVectors: GeographicVectorLayer;
   readonly surfaceRasters: SouthPolarRasterLayer;
@@ -783,8 +788,9 @@ export class UniverseRenderer {
     // encoding and the dither run once, when the buffer is shown (#212).
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     applySceneExposure(this.renderer, this.solarExposure.multiplier);
-    const canvasSamples = this.renderer.getContext().getParameter(this.renderer.getContext().SAMPLES) as number;
-    this.sceneBuffer = new SceneBuffer(this.renderer, { samples: antialias ? canvasSamples : 0 });
+    this.sceneBuffer = new SceneBuffer(this.renderer, {
+      samples: options.antialias ?? true ? this.deviceBudget.sceneBufferSamples : 0, maxBytes: this.deviceBudget.sceneBufferBytes,
+    });
     this.renderer.setPixelRatio(this.budgetedPixelRatio());
     this.renderer.setSize(canvas.clientWidth, canvas.clientHeight);
     // The backing store follows the canvas's device-pixel box (see
@@ -1410,6 +1416,14 @@ export class UniverseRenderer {
   getBodyPoseContext() { return { et: this.bodyPoseEpoch, origin: this.bodyPoseOrigin }; }
 
   renderFrame(): void {
+    try {
+      this.drawFrame();
+    } finally {
+      this.annotationPass.end();
+    }
+  }
+
+  private drawFrame(): void {
     this._syncBackingStore();
     const et = this.timeController.et;
     const canvasHeight = this.renderer.domElement.clientHeight;
@@ -2015,6 +2029,9 @@ export class UniverseRenderer {
     this.observationProjections.setTime(et);
     this.observationProjections.begin();
 
+    // Before the first view, so an object added since the last frame is right in every one.
+    this.annotationPass.begin(this.scene);
+
     // A windowed instrument feed renders before the main passes: Pass 1 clears
     // the whole buffer, so the pixels it borrowed under its window never reach
     // a screenshot, a video frame or the screen (#192).
@@ -2033,7 +2050,6 @@ export class UniverseRenderer {
 
     // Pass 1: Bodies and atmosphere (layer 0) — log depth for cosmic scale.
     // Everything up to `present` is scene light. Annotations draw after it, on the canvas.
-    this.routeAnnotations();
     this.sceneBuffer.bind();
     this.camera.layers.set(0);
     this.renderer.clear(true, true, true);
@@ -2158,11 +2174,9 @@ export class UniverseRenderer {
     const overlayMask = this.camera.layers.mask;
     try {
       this.sceneBuffer.drawBehindForeground(() => {
-        for (const layer of [SCENE_ANNOTATION_LAYER, OVERLAY_LAYER]) {
-          if (layer === SCENE_ANNOTATION_LAYER && !this.sceneAnnotations) continue;
-          this.camera.layers.set(layer);
-          this.renderer.render(this.scene, this.camera);
-        }
+        this.annotationPass.draw(this.renderer, this.scene, this.camera);
+        this.camera.layers.set(OVERLAY_LAYER);
+        this.renderer.render(this.scene, this.camera);
       });
     } finally {
       this.camera.layers.mask = overlayMask;
@@ -2216,6 +2230,9 @@ export class UniverseRenderer {
     if (drawSolarOptics) {
       this.sunGlareEffect?.render(this.scene, this.camera, this.solarSources, solarHaloStrength, this.bodyMeshes.values());
     }
+
+    // Plugins see the scene as they left it.
+    this.annotationPass.end();
 
     // Plugins — after render
     for (const plugin of this.plugins) {
@@ -2379,29 +2396,10 @@ export class UniverseRenderer {
       : shadows === 'source-limited' ? 'Terrain too coarse for shadows here' : null;
   }
 
-  /**
-   * Annotations are drawn after the display step. A plugin's line or a body's axes
-   * in the main scene say they are one with `toneMapped: false`; move them to the
-   * layer drawn then. Photographs shown as-is stay in the scene.
-   */
-  private routeAnnotations(): void {
-    this.sceneAnnotations = false;
-    this.scene.traverseVisible(object => {
-      if (object.layers.isEnabled(SCENE_ANNOTATION_LAYER) && !(object as THREE.Light).isLight) this.sceneAnnotations = true;
-      if ((object.layers.mask & 1) === 0) return;
-      const { material } = object as THREE.Mesh;
-      if (!material) return;
-      const materials = Array.isArray(material) ? material : [material];
-      if (!materials.length || !materials.every(m => !m.toneMapped && !m.userData.cosmolabeAsIs)) return;
-      object.layers.disable(0);
-      object.layers.enable(SCENE_ANNOTATION_LAYER);
-      this.sceneAnnotations = true;
-    });
-  }
-
   /** Size, samples, format and memory of the scene-linear buffer; null before the first frame. */
   getSceneBufferInfo(): SceneBufferInfo | null {
-    return this.sceneBuffer.info;
+    const { info } = this.sceneBuffer;
+    return info && this.sceneBufferPixels < Infinity ? { ...info, limited: [...info.limited, 'resolution'] } : info;
   }
 
   private renderInstrumentScene(): void {
@@ -2418,7 +2416,7 @@ export class UniverseRenderer {
         const projections = view.pointing !== 'acquisition';
         if (projections) this.observationProjections.renderInstrument(this.renderer, view.camera, this.bodyMeshes.values());
         this.renderSurfaceTiles(view.camera, null, projections);
-      }, this.sceneAnnotations ? SCENE_ANNOTATION_LAYER : null);
+      }, this.annotationPass);
     } finally {
       // A failed feed must also restore the main camera's surface state.
       for (const bm of this.bodyMeshes.values()) bm.endSurfaceView(this.camera);
@@ -2499,7 +2497,10 @@ export class UniverseRenderer {
   private budgetedPixelRatio(): number {
     const canvas = this.renderer?.domElement;
     const dpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio;
-    return budgetedPixelRatio(dpr, canvas?.clientWidth ?? 0, canvas?.clientHeight ?? 0, this.deviceBudget);
+    const width = canvas?.clientWidth ?? 0, height = canvas?.clientHeight ?? 0;
+    const ratio = budgetedPixelRatio(dpr, width, height, this.deviceBudget);
+    // Below one buffer pixel per CSS pixel if need be: the alternative is no picture.
+    return width * height * ratio * ratio > this.sceneBufferPixels ? Math.sqrt(this.sceneBufferPixels / (width * height)) : ratio;
   }
 
   /**
@@ -2530,6 +2531,18 @@ export class UniverseRenderer {
    */
   private _syncBackingStore(): void {
     if (typeof window === 'undefined') return;
+    const { domElement: canvas } = this.renderer;
+    for (let step = 0; ; step++) {
+      this.sizeBackingStore();
+      // The light buffer has the canvas's size, so when it does not fit, both shrink.
+      const last = step === SCENE_BUFFER_STEPS;
+      if (this.sceneBuffer.fit(canvas.width, canvas.height, last)) return;
+      const { sceneBufferBytes } = this.deviceBudget;
+      this.sceneBufferPixels = Math.min(canvas.width * canvas.height * 0.7, sceneBufferBytes / sceneBufferPixelBytes(0));
+    }
+  }
+
+  private sizeBackingStore(): void {
     const dpr = this.budgetedPixelRatio();
     if (dpr !== this.renderer.getPixelRatio()) this.renderer.setPixelRatio(dpr);
     const pr = this.renderer.getPixelRatio();
@@ -5932,7 +5945,7 @@ export class UniverseRenderer {
       if (body.geometryType === 'Globe' && body.geometryData) {
         const atmValue = body.geometryData.atmosphere;
         const atmParams = resolveAtmosphereParams(atmValue, body.name);
-        if (atmParams) {
+        if (atmParams && this.sceneBuffer.canDrawHalfFloat) {
           const radius = bm.displayRadius;
           // Pass renderer so AtmosphereMesh can build its multi-scattering LUT
           // (one-time render-to-texture; ~150 KB GPU memory per atmosphere).

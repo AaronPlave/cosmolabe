@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import { DISPLAY_FINAL_GLSL } from './DisplayResponse.js';
+import { DISPLAY_FINAL_GLSL, setDisplayStorage, type DisplayStorage } from './DisplayResponse.js';
+
+export type SceneBufferLimit = 'samples' | 'resolution' | 'format' | 'effects';
 
 export interface SceneBufferInfo {
   /** Drawing-buffer pixels. */
@@ -7,10 +9,37 @@ export interface SceneBufferInfo {
   readonly height: number;
   /** Samples per pixel; 0 without multisampling. */
   readonly samples: number;
-  /** `srgb8` only where the device cannot draw to a half-float target; light above 1 then clips. */
+  /** `srgb8` only where the device cannot draw to a half-float target. */
   readonly format: 'rgba16f' | 'srgb8';
-  /** Colour and depth storage of the buffer itself, in bytes. The canvas is not counted. */
+  /**
+   * What a pixel holds. `light`: light × exposure, summed before the response.
+   * `display` (with `srgb8`): each pass applies the response itself, so colours
+   * stay exact but overlapping lights add up after the response, not before.
+   */
+  readonly storage: DisplayStorage;
+  /**
+   * What the device or its budget took away: antialiasing samples, pixels, the
+   * half-float format, or `effects`: atmospheres, glare and bloom, whose own
+   * tables and targets need half floats too and are not drawn without them.
+   */
+  readonly limited: readonly SceneBufferLimit[];
+  /** Colour and depth storage in bytes, with every copy made so far. The canvas is not counted. */
   readonly bytes: number;
+  /** The most `bytes` can become at this size, when a scene needs every copy. */
+  readonly peakBytes: number;
+}
+
+export interface SceneBufferOptions {
+  /** Most samples per pixel wanted. The device and `maxBytes` may allow fewer. */
+  readonly samples: number;
+  /** Ceiling on `peakBytes`. */
+  readonly maxBytes?: number;
+}
+
+/** Bytes per pixel at `samples`; without multisampling with the copies a scene may need. */
+export function sceneBufferPixelBytes(samples: number, half = true, copies = true): number {
+  const color = half ? 8 : 4, depth = 4;
+  return (color + depth) * (1 + samples) + (copies && samples === 0 ? 1 + depth + color : 0);
 }
 
 type Marked = THREE.WebGLRenderTarget & { isCosmolabeSceneBuffer?: true; owner?: SceneBuffer };
@@ -57,6 +86,10 @@ export class SceneBuffer {
   private multisampled: { framebuffer: WebGLFramebuffer; color: WebGLRenderbuffer; depth: WebGLRenderbuffer } | null = null;
   private samples = 0;
   private half = true;
+  /** Fixed by the first buffer made: programs are compiled for one kind of storage and cannot change to the other. */
+  private stored: DisplayStorage | null = null;
+  /** A copy could not be made at this size; do without. */
+  private copyFailed = false;
   private depthKept = false;
   private foreground = false;
 
@@ -66,9 +99,9 @@ export class SceneBuffer {
   private readonly final: THREE.ShaderMaterial;
   private readonly cover: THREE.ShaderMaterial;
   private readonly mask: THREE.ShaderMaterial;
-  private readonly onRestored = () => { this.forget(); };
+  private readonly onRestored = () => { this.forget(); this.stored = null; };
 
-  constructor(private readonly renderer: THREE.WebGLRenderer, private readonly options: { samples: number; forceEightBit?: boolean }) {
+  constructor(private readonly renderer: THREE.WebGLRenderer, private readonly options: SceneBufferOptions) {
     const vertexShader = 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }';
     this.final = new THREE.ShaderMaterial({
       uniforms: { sceneLight: { value: null }, sceneDepth: { value: null } },
@@ -115,9 +148,14 @@ export class SceneBuffer {
   get info(): SceneBufferInfo | null {
     if (!this.resolved) return null;
     const { width, height } = this.resolved;
-    const color = this.half ? 8 : 4, depth = 4;
-    const perPixel = (color + depth) * (1 + this.samples) + (this.depthCopy ? 1 + depth : 0) + (this.lightCopy ? color : 0);
-    return { width, height, samples: this.samples, format: this.half ? 'rgba16f' : 'srgb8', bytes: width * height * perPixel };
+    const pixels = width * height;
+    const perPixel = sceneBufferPixelBytes(this.samples, this.half, false) + (this.depthCopy ? 5 : 0) + (this.lightCopy ? (this.half ? 8 : 4) : 0);
+    const limited: SceneBufferLimit[] = [];
+    if (this.samples < this.options.samples) limited.push('samples');
+    if (!this.half) limited.push('format');
+    if (!this.canDrawHalfFloat) limited.push('effects');
+    return { width, height, samples: this.samples, format: this.half ? 'rgba16f' : 'srgb8', storage: this.half ? 'light' : 'display',
+      limited, bytes: pixels * perPixel, peakBytes: pixels * sceneBufferPixelBytes(this.samples, this.half) };
   }
 
   /**
@@ -127,8 +165,10 @@ export class SceneBuffer {
    */
   bind(): void {
     const canvas = this.renderer.domElement;
-    this.allocate(canvas.width, canvas.height);
-    const target = this.drawing!;
+    if (!this.fit(canvas.width, canvas.height)) this.fit(canvas.width, canvas.height, true);
+    const target = this.drawing;
+    if (!target) return; // The context is lost; nothing draws until it is restored.
+    setDisplayStorage(this.half ? 'light' : 'display');
     const ratio = this.renderer.getPixelRatio();
     // Nested passes restore this target, and with it these. Rounded as `setViewport` does for the canvas.
     this.renderer.getViewport(target.viewport).multiplyScalar(ratio).round();
@@ -142,20 +182,23 @@ export class SceneBuffer {
 
   /** Keep the depth drawn so far for the annotations. Later passes may clear it and use their own range. */
   keepDepth(): void {
-    if (this.depthKept) return;
+    if (this.depthKept || !this.drawing) return;
+    if (!this.multisampled) this.depthCopy ??= this.copy(depthTarget(this.resolved!.width, this.resolved!.height));
+    if (!this.multisampled && !this.depthCopy) return;
     this.depthKept = true;
-    if (!this.multisampled) this.depthCopy ??= depthTarget(this.resolved!.width, this.resolved!.height);
     this.blit(this.multisampled ? this.resolved! : this.depthCopy!, 'depth');
   }
 
   /** The light drawn so far, one sample per pixel, for a drape's shader. */
-  backdrop(rect: THREE.Vector4 | null = null): THREE.Texture {
-    if (!this.multisampled) this.lightCopy ??= new THREE.WebGLRenderTarget(this.resolved!.width, this.resolved!.height, {
+  backdrop(rect: THREE.Vector4 | null = null): THREE.Texture | null {
+    if (!this.drawing) return null;
+    if (!this.multisampled) this.lightCopy ??= this.copy(new THREE.WebGLRenderTarget(this.resolved!.width, this.resolved!.height, {
       type: this.half ? THREE.HalfFloatType : THREE.UnsignedByteType,
       colorSpace: this.half ? THREE.LinearSRGBColorSpace : THREE.SRGBColorSpace,
       minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false, depthBuffer: false,
-    });
-    const to = this.multisampled ? this.resolved! : this.lightCopy!;
+    }));
+    const to = this.multisampled ? this.resolved! : this.lightCopy;
+    if (!to) return null;
     this.blit(to, 'color', true, rect);
     return to.texture;
   }
@@ -195,6 +238,7 @@ export class SceneBuffer {
    */
   present(depth = true): void {
     const { renderer, final, cover, mask, quad } = this;
+    if (!this.drawing) return;
     const autoClear = renderer.autoClear;
     renderer.autoClear = false;
     try {
@@ -277,20 +321,67 @@ export class SceneBuffer {
     return (this.renderer.properties.get(target) as { __webglFramebuffer: WebGLFramebuffer }).__webglFramebuffer;
   }
 
-  private allocate(width: number, height: number): void {
-    if (this.resolved?.width === width && this.resolved.height === height) return;
-    this.release();
+  /**
+   * Allocate for a drawing buffer of this size. Tries the wanted samples, then
+   * fewer, then none. False when none of them fits this device or `maxBytes`:
+   * the caller should offer fewer pixels. With `last`, there are none to give
+   * up: the ceiling no longer applies, and eight bits are tried at the end.
+   */
+  fit(width: number, height: number, last = false): boolean {
+    if (width < 1 || height < 1 || (this.resolved?.width === width && this.resolved.height === height)) return true;
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
-    this.half = !this.options.forceEightBit &&
-      !!(gl.getExtension('EXT_color_buffer_float') ?? gl.getExtension('EXT_color_buffer_half_float'));
-    if (!this.create(width, height)) {
-      this.release();
+    if (gl.isContextLost()) return true;
+    this.release();
+    this.half = this.stored ? this.stored === 'light' : this.canDrawHalfFloat;
+    if (this.tryFormat(width, height, last)) return true;
+    if (last && this.half && !this.stored) {
       this.half = false;
-      if (!this.create(width, height)) throw new Error('Scene buffer: this device cannot draw to an offscreen target.');
+      if (this.tryFormat(width, height, true)) return true;
     }
+    if (last && !gl.isContextLost()) throw new Error('Scene buffer: this device cannot draw to an offscreen target.');
+    return false;
   }
 
-  private create(width: number, height: number): boolean {
+  private tryFormat(width: number, height: number, last: boolean): boolean {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    const supported = (format: number) => new Set(gl.getInternalformatParameter(gl.RENDERBUFFER, format, gl.SAMPLES) as Int32Array | null ?? []);
+    // A framebuffer needs one count that both of its attachments support.
+    const depth = supported(gl.DEPTH24_STENCIL8);
+    const counts = [...supported(this.half ? gl.RGBA16F : gl.SRGB8_ALPHA8)].filter(n => n > 0 && n <= this.options.samples && depth.has(n)).sort((a, b) => b - a);
+    for (const samples of [...counts, 0]) {
+      if (!last && width * height * sceneBufferPixelBytes(samples, this.half) > (this.options.maxBytes ?? Infinity)) continue;
+      while (gl.getError() !== gl.NO_ERROR && !gl.isContextLost()); // Only this attempt's errors count.
+      if (this.create(width, height, samples) && gl.getError() === gl.NO_ERROR) {
+        this.stored ??= this.half ? 'light' : 'display';
+        return true;
+      }
+      this.release();
+      if (gl.isContextLost()) return false;
+    }
+    return false;
+  }
+
+  /** Whether this device can draw to a half-float target at all, of any size. */
+  get canDrawHalfFloat(): boolean {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    return !!(gl.getExtension('EXT_color_buffer_float') ?? gl.getExtension('EXT_color_buffer_half_float'));
+  }
+
+  /** Allocate an optional copy now, so that running out of memory is noticed; null then, until the next size. */
+  private copy(target: THREE.WebGLRenderTarget): THREE.WebGLRenderTarget | null {
+    if (this.copyFailed) return null;
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    while (gl.getError() !== gl.NO_ERROR && !gl.isContextLost());
+    this.renderer.initRenderTarget(target);
+    if (gl.getError() === gl.NO_ERROR) return target;
+    this.copyFailed = true;
+    target.depthTexture?.dispose();
+    target.dispose();
+    this.renderer.setRenderTarget(this.drawing);
+    return null;
+  }
+
+  private create(width: number, height: number, samples: number): boolean {
     const { renderer } = this;
     const gl = renderer.getContext() as WebGL2RenderingContext;
     const resolved = this.resolved = new THREE.WebGLRenderTarget(width, height, {
@@ -303,8 +394,7 @@ export class SceneBuffer {
     renderer.initRenderTarget(resolved);
     let framebuffer = this.framebuffer(resolved);
     const format = this.half ? gl.RGBA16F : gl.SRGB8_ALPHA8;
-    const supported = gl.getInternalformatParameter(gl.RENDERBUFFER, format, gl.SAMPLES) as Int32Array | null;
-    this.samples = Math.min(this.options.samples, supported?.length ? Math.max(...supported) : 0);
+    this.samples = samples;
     if (this.samples > 0) {
       const color = gl.createRenderbuffer()!, depth = gl.createRenderbuffer()!;
       framebuffer = gl.createFramebuffer()!;
@@ -352,6 +442,7 @@ export class SceneBuffer {
   /** Drop every handle without freeing it: the context that owned them is gone, or they are freed. */
   private forget(): void {
     this.multisampled = this.resolved = this.drawing = this.depthCopy = this.lightCopy = null;
+    this.copyFailed = false;
   }
 }
 

@@ -68,7 +68,7 @@ describe('shared display response', () => {
     const chunk = THREE.ShaderChunk.tonemapping_pars_fragment;
     installSceneExposure();
     expect(THREE.ShaderChunk.tonemapping_pars_fragment).toBe(chunk);
-    expect(chunk).toContain('return color * toneMappingExposure;');
+    expect(chunk).toContain('return cosmolabeStoreLight( color * toneMappingExposure );');
     expect(chunk).toContain('ACESFilmicToneMapping');
     expect(chunk.split('vec3 cosmolabeDisplayResponse(')).toHaveLength(2);
     // The dither is not part of what additive passes include.

@@ -1,3 +1,4 @@
+import { sceneBufferPixelBytes } from '../SceneBuffer.js';
 import { describe, expect, it } from 'vitest';
 import {
   CONSTRAINED_DEVICE_BUDGET,
@@ -53,7 +54,14 @@ describe('budget resolution', () => {
     expect(resolveDeviceBudget({ antialias: false }, { userAgent: IPHONE }).tier).toBe('constrained');
   });
 
-  it('keeps every desktop limit off', () => {
+  it('holds the light buffer of every allowed canvas, with its copies, on a phone; 4K at 4 samples on a desktop', () => {
+    const phone = CONSTRAINED_DEVICE_BUDGET, desktop = STANDARD_DEVICE_BUDGET;
+    expect(phone.maxDrawingBufferPixels * sceneBufferPixelBytes(phone.sceneBufferSamples)).toBeLessThanOrEqual(phone.sceneBufferBytes);
+    expect(3840 * 2160 * sceneBufferPixelBytes(desktop.sceneBufferSamples)).toBeLessThanOrEqual(desktop.sceneBufferBytes);
+    expect([sceneBufferPixelBytes(4), sceneBufferPixelBytes(0), sceneBufferPixelBytes(0, true, false), sceneBufferPixelBytes(0, false)]).toEqual([60, 25, 12, 17]);
+  });
+
+  it('keeps every other desktop limit off', () => {
     const b = STANDARD_DEVICE_BUDGET;
     expect([b.maxPixelRatio, b.maxDrawingBufferPixels, b.terrainCacheBytes, b.imageryTextureBytes]).toEqual([Infinity, Infinity, Infinity, Infinity]);
     expect([b.antialias, b.bloomResolutionScale, b.globeTexturesOnDemand, b.trajectoryWorkerIdleMs]).toEqual([true, 1, false, 0]);

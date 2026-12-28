@@ -50,6 +50,6 @@ float saGround = step(0.999, vSAContourGround) * (1.0 - step(1e-6, fwidth(vSACon
 float saAlpha = saLine * saFade * saContourOpacity * saGround;
 if (saAlpha > 0.99) saAlpha = 1.0; // A line's core is its exact colour, not a level off by dither.
 if (saAlpha > 0.0) gl_FragColor.rgb = cosmolabeDisplayInverse(
-  mix(cosmolabeDisplayResponse(gl_FragColor.rgb), saContourColor, saAlpha));
+  mix(cosmolabeShown(gl_FragColor.rgb), saContourColor, saAlpha));
 #include <colorspace_fragment>`);
 }

@@ -52,12 +52,34 @@ export function displayDitherPattern(x: number, y: number): number {
 }
 
 /**
+ * What the scene buffer's pixels hold (see `SceneBufferInfo.storage`). `light`
+ * is the normal case. `display` is for devices that cannot draw to a half-float
+ * target: eight bits have no room for light above 1, nor for the negative
+ * channels the inverse needs, so a pass stores what will be shown.
+ */
+export type DisplayStorage = 'light' | 'display';
+
+const STORAGE_CHUNK = 'cosmolabe_display_storage', STORE_DISPLAY = '#define COSMOLABE_STORE_DISPLAY\n';
+const chunks = THREE.ShaderChunk as unknown as Record<string, string>;
+chunks[STORAGE_CHUNK] ??= '';
+
+/** Set what programs compiled from now on store. Constant for the life of a renderer that has drawn. */
+export function setDisplayStorage(storage: DisplayStorage): void {
+  const define = storage === 'display' ? STORE_DISPLAY : '';
+  if (chunks[STORAGE_CHUNK] === define) return;
+  chunks[STORAGE_CHUNK] = define;
+  // Three puts this chunk before the shader without resolving includes in it.
+  chunks.tonemapping_pars_fragment = define + chunks.tonemapping_pars_fragment.replace(STORE_DISPLAY, '');
+}
+
+/**
  * `cosmolabeDisplayResponse(rgb)` and its inverse alone: for glare and bloom,
  * which add light in display space, and for materials that show a given colour.
  */
 export const DISPLAY_RESPONSE_GLSL = /* glsl */ `
 #ifndef COSMOLABE_DISPLAY_RESPONSE
 #define COSMOLABE_DISPLAY_RESPONSE
+#include <${STORAGE_CHUNK}>
 vec3 cosmolabeDisplayResponse(vec3 color) {
   float peak = max(color.r, max(color.g, color.b));
   if (peak <= ${DISPLAY_KNEE}) return max(color, vec3(0.0));
@@ -68,6 +90,9 @@ vec3 cosmolabeDisplayResponse(vec3 color) {
 // The light that is shown as \`shown\`. Channels far below a bright peak come out negative; the
 // response takes them back. The peak stops at ${DISPLAY_INVERSE_PEAK}, which is shown a fifth of a level below white.
 vec3 cosmolabeDisplayInverse(vec3 shown) {
+  #ifdef COSMOLABE_STORE_DISPLAY
+  return shown;
+  #else
   float level = max(shown.r, max(shown.g, shown.b));
   if (level <= ${DISPLAY_KNEE}) return shown;
   float top = min(level, ${INVERSE_TOP.toFixed(8)});
@@ -76,6 +101,22 @@ vec3 cosmolabeDisplayInverse(vec3 shown) {
   vec3 light = (shown * (top / level) - top * white) * (peak / (top * (1.0 - white)));
   // A half float holds the large negative value of a black channel too coarsely to return exactly to 0; go below it.
   return light - 0.02 * peak * vec3(lessThanEqual(shown, vec3(1e-5)));
+  #endif
+}
+// Exposed light as the scene buffer stores it, and a stored value as it is shown.
+vec3 cosmolabeStoreLight(vec3 light) {
+  #ifdef COSMOLABE_STORE_DISPLAY
+  return cosmolabeDisplayResponse(light);
+  #else
+  return light;
+  #endif
+}
+vec3 cosmolabeShown(vec3 stored) {
+  #ifdef COSMOLABE_STORE_DISPLAY
+  return clamp(stored, 0.0, 1.0);
+  #else
+  return cosmolabeDisplayResponse(stored);
+  #endif
 }
 #endif
 `;
@@ -115,7 +156,10 @@ float cosmolabeDitherPattern() {
   return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
 }
 vec3 cosmolabeDisplay(vec3 color) {
-  vec3 code = sRGBTransferOETF(vec4(cosmolabeDisplayResponse(color), 1.0)).rgb;
+  vec3 code = sRGBTransferOETF(vec4(cosmolabeShown(color), 1.0)).rgb;
+  #ifdef COSMOLABE_STORE_DISPLAY
+  return code; // Eight bits already; dither would only add noise.
+  #endif
   return code + cosmolabeDitherPattern() * min(vec3(${(2 * DISPLAY_DITHER_LEVELS / 255).toFixed(8)}), 2.0 * min(code, 1.0 - code));
 }
 `;
@@ -152,12 +196,18 @@ vec4 cosmolabeBlendOverScene(vec3 shown, float alpha) {
   if (sceneBackdropRead < 0.5) return cosmolabeBlendAsShown(shown, alpha);
   vec3 under = texelFetch(sceneBackdrop, ivec2(gl_FragCoord.xy), 0).rgb;
   vec3 code = alpha * sRGBTransferOETF(vec4(max(shown, vec3(0.0)), 1.0)).rgb
-    + (1.0 - alpha) * sRGBTransferOETF(vec4(cosmolabeDisplayResponse(under), 1.0)).rgb;
+    + (1.0 - alpha) * sRGBTransferOETF(vec4(cosmolabeShown(under), 1.0)).rgb;
   // Still a blend, so the samples of an edge pixel keep their own background. Very bright light
   // is let through less: the difference of two large values would round visibly.
   vec3 size = abs(under);
   float through = (1.0 - alpha) / max(1.0, max(size.r, max(size.g, size.b)));
-  return vec4(cosmolabeDisplayInverse(sRGBTransferEOTF(vec4(code, 1.0)).rgb) - through * under, 1.0 - through);
+  vec3 stored = cosmolabeDisplayInverse(sRGBTransferEOTF(vec4(code, 1.0)).rgb);
+  #ifdef COSMOLABE_STORE_DISPLAY
+  // Eight bits hold no negative difference.
+  vec3 most = stored / max(under, vec3(1e-4));
+  through = min(through, min(most.r, min(most.g, most.b)));
+  #endif
+  return vec4(stored - through * under, 1.0 - through);
 }
 `;
 
@@ -169,7 +219,7 @@ vec4 cosmolabeBlendOverScene(vec3 shown, float alpha) {
 const DISPLAY_OVER_GLSL = /* glsl */ `
 ${DISPLAY_RESPONSE_GLSL}
 vec3 cosmolabeSceneOver(vec3 asIs, vec3 light) {
-  if (max(asIs.r, max(asIs.g, asIs.b)) <= 0.0) return light;
+  if (max(asIs.r, max(asIs.g, asIs.b)) <= 0.0) return cosmolabeStoreLight(light);
   light = max(light, vec3(0.0));
   return cosmolabeDisplayInverse(asIs + cosmolabeDisplayResponse(asIs + light) - cosmolabeDisplayResponse(asIs));
 }
@@ -192,7 +242,7 @@ export function installSceneExposure(): void {
     throw new Error('Scene exposure: Three.js CustomToneMapping hook changed or is already in use.');
   }
   THREE.ShaderChunk.tonemapping_pars_fragment = chunk.replace(CUSTOM_HOOK,
-    `${DISPLAY_OVER_GLSL}\nvec3 CustomToneMapping( vec3 color ) { return color * toneMappingExposure; }`);
+    `${DISPLAY_OVER_GLSL.replace(`#include <${STORAGE_CHUNK}>`, '')}\nvec3 CustomToneMapping( vec3 color ) { return cosmolabeStoreLight( color * toneMappingExposure ); }`);
 }
 
 /** Make this renderer's materials write light × `multiplier` (1 = normalized) into the scene buffer. */

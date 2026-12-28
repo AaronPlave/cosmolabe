@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UniverseRenderer } from '../UniverseRenderer.js';
 import { CONSTRAINED_DEVICE_BUDGET, STANDARD_DEVICE_BUDGET, type DeviceBudget } from '../DeviceBudget.js';
 
-function harness(dpr: number, deviceBudget: DeviceBudget = STANDARD_DEVICE_BUDGET, css = { width: 1280, height: 800 }) {
+function harness(dpr: number, deviceBudget: DeviceBudget = STANDARD_DEVICE_BUDGET, css = { width: 1280, height: 800 },
+  fit: (width: number, height: number, last: boolean) => boolean = () => true) {
   vi.stubGlobal('window', { devicePixelRatio: dpr });
   const canvas = { clientWidth: css.width, clientHeight: css.height, width: css.width * dpr, height: css.height * dpr };
   const renderer = {
@@ -17,6 +18,8 @@ function harness(dpr: number, deviceBudget: DeviceBudget = STANDARD_DEVICE_BUDGE
   const state = Object.assign(Object.create(UniverseRenderer.prototype), {
     renderer,
     deviceBudget,
+    sceneBuffer: { fit },
+    sceneBufferPixels: Infinity,
     bloomEffect: { setSize: vi.fn() },
     _devicePixelBox: null,
   }) as {
@@ -41,6 +44,28 @@ function harness(dpr: number, deviceBudget: DeviceBudget = STANDARD_DEVICE_BUDGE
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe('resolution steps of the light buffer (#212)', () => {
+  it('shrinks the canvas until the buffer fits, and stays there', () => {
+    const fit = vi.fn((width: number, height: number, _last: boolean) => width * height <= 1e6);
+    const { canvas, state } = harness(2, STANDARD_DEVICE_BUDGET, { width: 1000, height: 800 }, fit);
+    state._syncBackingStore();
+    expect(canvas.width * canvas.height).toBeLessThanOrEqual(1e6);
+    expect(canvas.width * canvas.height).toBeGreaterThan(0.6e6);
+    expect(canvas.width / canvas.height).toBeCloseTo(1.25, 2);
+    expect(fit.mock.calls.every(call => call[2] === false)).toBe(true);
+    const attempts = fit.mock.calls.length;
+    state._syncBackingStore();
+    expect(fit.mock.calls.length).toBe(attempts + 1);
+  });
+
+  it('offers the last resort once, after its resolution steps', () => {
+    const last: boolean[] = [];
+    const { state } = harness(1, STANDARD_DEVICE_BUDGET, { width: 1000, height: 800 }, (_w, _h, l) => { last.push(l); return l; });
+    state._syncBackingStore();
+    expect(last).toEqual([false, false, false, false, false, true]);
+  });
+});
 
 describe('UniverseRenderer backing-store observations (#350)', () => {
   it.each([1, 1.25, 1.5, 2])('rejects delayed observations during one-pixel resizes at DPR %s', dpr => {

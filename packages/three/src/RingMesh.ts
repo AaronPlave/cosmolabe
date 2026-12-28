@@ -129,10 +129,10 @@ export class RingMesh extends THREE.Object3D {
         // Ring textures were authored for opacity in sRGB values; blended as light, the C and A rings
         // are up to 40 levels brighter.
         .replace('#include <premultiplied_alpha_fragment>',
-          'gl_FragColor = cosmolabeBlendOverScene(cosmolabeDisplayResponse(gl_FragColor.rgb), gl_FragColor.a);');
+          'gl_FragColor = cosmolabeBlendOverScene(cosmolabeShown(gl_FragColor.rgb), gl_FragColor.a);');
       shader.fragmentShader = DISPLAY_BACKDROP_GLSL + shader.fragmentShader;
     };
-    matExt.customProgramCacheKey = () => 'ring_shading_v4';
+    matExt.customProgramCacheKey = () => 'ring_shading_v5';
     mat.needsUpdate = true;
   }
 
