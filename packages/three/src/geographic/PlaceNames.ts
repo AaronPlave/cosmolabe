@@ -45,6 +45,15 @@ export class PlaceNames {
   selectedRef: string | null = null;
   readonly bodies = new Set<string>();
   readonly hiddenLayers = new Set<string>();
+  /**
+   * For still pictures (`UniverseRenderer.setInstantFades`): names are laid out
+   * anew in every frame, so that none keeps its place because it was there
+   * first, and more surface queries run per frame.
+   */
+  set instantFades(on: boolean) { this.layout.instantFades = on; }
+  get instantFades(): boolean { return this.layout.instantFades; }
+  /** Whether every name the last frame considered had a surface query's answer for that very view. */
+  settled = true;
   metrics = { scanned: 0, candidates: 0, drawn: 0, terrain: 0, rendered: 0, reference: 0, cpuMs: 0, enters: 0, exits: 0, losChecks: 0, losDeferred: 0, handoffs: 0, raycasts: 0, revalidations: 0 };
   indexBuildMs = 0;
   private drawn: Array<{ place: Place; box: ScreenRect }> = [];
@@ -93,6 +102,7 @@ export class PlaceNames {
     work?: (place: Place, body: BodyMesh, anchor: PlaceAnchor | undefined, refresh: boolean) => Generator<void, PlaceWorkResult | null>): void {
     const start = performance.now();
     this.metrics = { scanned: 0, candidates: 0, drawn: 0, terrain: 0, rendered: 0, reference: 0, cpuMs: 0, enters: this.layout.enters, exits: this.layout.exits, losChecks: 0, losDeferred: 0, handoffs: 0, raycasts: 0, revalidations: 0 };
+    if (this.instantFades) this.layout.clear();
     const candidates: Projection[] = [];
     const invalidated = new Set<string>();
     const considered = new Set<string>();
@@ -184,7 +194,7 @@ export class PlaceNames {
     const projected = [...retained, ...candidates.filter(p => !retainedIds.has(p.id)).slice(0, 512 - retained.length)];
     for (const id of this.layout.states.keys()) if (!candidates.some(p => p.id === id)) invalidated.add(id);
     this.metrics.candidates = projected.length;
-    const budget = new AnnotationBudget(2);
+    const budget = new AnnotationBudget(this.instantFades ? 100 : 2);
     // Results whose line of sight was taken from a view the user has left.
     const obsolete = new Set<string>();
     // Oldest result first guarantees refresh progress during continuous motion.
@@ -218,7 +228,7 @@ export class PlaceNames {
           // Advance small chunks under one shared deadline, including cold queries.
           let step = budget.run(() => pending!.steps.next());
           let chunks = 0;
-          const turnLimit = this.layout.states.get(p.id)?.accepted ? 64 : 16;
+          const turnLimit = this.instantFades ? Infinity : this.layout.states.get(p.id)?.accepted ? 64 : 16;
           while (step) {
             this.advancedAt.set(p.id, start);
             if (step.value.done) { result = { value: step.value.value }; this.pending.delete(p.id); break; }
@@ -264,6 +274,12 @@ export class PlaceNames {
     // name: a cold one waits for a query from the new view. A name already on
     // screen holds its place until that query answers (incumbents are queried
     // first), so a jump that still sees it does not make it flash out and back.
+    this.settled = projected.every(p => {
+      const los = this.visibility.get(p.id);
+      const body = meshes.get(p.place.layer.body)!;
+      return los ? !obsolete.has(p.id) && los.body === body && los.revision === body.terrainRevision
+        && los.eye.distanceTo(camera.position) <= Math.max(1e-10, camera.position.distanceTo(p.world) * .002) : invalidated.has(p.id);
+    });
     const unproven = (id: string) => obsolete.has(id) && !this.layout.states.has(id);
     for (const p of projected) {
       if (this.visibility.get(p.id)?.hidden) invalidated.add(p.id);

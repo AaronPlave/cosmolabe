@@ -35,7 +35,8 @@
     "typecheck:svelte": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings --output human",
     "test:visual": "node ../../scripts/visual-regression.mjs",
     "test:visual:update": "UPDATE_VISUAL_GOLDENS=1 node ../../scripts/visual-regression.mjs",
-    "build:embed": "vite build -c vite.embed.config.ts && rollup -c rollup.dts.config.mjs"
+    "build:embed": "vite build -c vite.embed.config.ts && rollup -c rollup.dts.config.mjs",
+    "build:capture": "vite build -c vite.capture.config.ts"
   },
   "devDependencies": {
     "@codemirror/autocomplete": "^6.20.3",

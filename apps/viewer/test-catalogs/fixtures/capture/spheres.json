@@ -1,0 +1,264 @@
+{
+  "name": "Capture check: coloured spheres",
+  "description": "Spheres at known places for scripts/capture.mjs (docs/capture.md). No kernels. The layout has no symmetry, so a flipped, rolled or shifted picture is a different one.",
+  "defaultTime": "2026-03-20T12:00:00Z",
+  "defaultViewpoint": "Front",
+  "items": [
+    {
+      "name": "Front",
+      "type": "Viewpoint",
+      "center": "Anchor",
+      "eye": [
+        10000,
+        0,
+        0
+      ],
+      "target": [
+        0,
+        0,
+        0
+      ],
+      "up": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "name": "Side",
+      "type": "Viewpoint",
+      "center": "Anchor",
+      "eye": [
+        7000,
+        7000,
+        2000
+      ],
+      "target": [
+        0,
+        0,
+        0
+      ],
+      "up": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "name": "Sun",
+      "class": "star",
+      "trajectory": {
+        "type": "FixedPoint",
+        "position": [
+          149597870,
+          0,
+          0
+        ]
+      },
+      "geometry": {
+        "type": "Globe",
+        "radius": 695000
+      }
+    },
+    {
+      "name": "Anchor",
+      "class": "planet",
+      "trajectory": {
+        "type": "FixedPoint",
+        "position": [
+          0,
+          0,
+          0
+        ]
+      },
+      "geometry": {
+        "type": "Globe",
+        "radius": 60,
+        "baseMap": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAADklEQVR4nGN4hgQYkDkAGHkVkWjA0i4AAAAASUVORK5CYII="
+      },
+      "label": {
+        "color": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "Red",
+      "class": "moon",
+      "center": "Anchor",
+      "trajectory": {
+        "type": "FixedPoint",
+        "position": [
+          0,
+          1500,
+          900
+        ]
+      },
+      "geometry": {
+        "type": "Globe",
+        "radius": 60,
+        "baseMap": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAEElEQVR4nGN4xsUFRwzIHABsigfRNSw5XAAAAABJRU5ErkJggg=="
+      },
+      "label": {
+        "color": [
+          0.9019607843137255,
+          0.0392156862745098,
+          0.0392156862745098
+        ]
+      }
+    },
+    {
+      "name": "Green",
+      "class": "moon",
+      "center": "Anchor",
+      "trajectory": {
+        "type": "FixedPoint",
+        "position": [
+          -2000,
+          -1200,
+          1400
+        ]
+      },
+      "geometry": {
+        "type": "Globe",
+        "radius": 60,
+        "baseMap": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAEElEQVR4nGPgesYFRwzIHABlqgfR1gES8gAAAABJRU5ErkJggg=="
+      },
+      "label": {
+        "color": [
+          0.0392156862745098,
+          0.9019607843137255,
+          0.0392156862745098
+        ]
+      }
+    },
+    {
+      "name": "Blue",
+      "class": "moon",
+      "center": "Anchor",
+      "trajectory": {
+        "type": "FixedPoint",
+        "position": [
+          500,
+          -700,
+          -1600
+        ]
+      },
+      "geometry": {
+        "type": "Globe",
+        "radius": 60,
+        "baseMap": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAEElEQVR4nGPg4noGRwzIHABeygfRbYkF1wAAAABJRU5ErkJggg=="
+      },
+      "label": {
+        "color": [
+          0.0392156862745098,
+          0.0392156862745098,
+          0.9019607843137255
+        ]
+      }
+    },
+    {
+      "name": "Yellow",
+      "class": "moon",
+      "center": "Anchor",
+      "trajectory": {
+        "type": "FixedPoint",
+        "position": [
+          0,
+          1900,
+          -300
+        ]
+      },
+      "geometry": {
+        "type": "Globe",
+        "radius": 60,
+        "baseMap": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAEElEQVR4nGN49owLjhiQOQDF6g6x3cPmqAAAAABJRU5ErkJggg=="
+      },
+      "label": {
+        "color": [
+          0.9019607843137255,
+          0.9019607843137255,
+          0.0392156862745098
+        ]
+      }
+    },
+    {
+      "name": "Cyan",
+      "class": "moon",
+      "center": "Anchor",
+      "trajectory": {
+        "type": "Keplerian",
+        "semiMajorAxis": 1000,
+        "eccentricity": 0,
+        "inclination": 90,
+        "ascendingNode": 90,
+        "argumentOfPeriapsis": 0,
+        "meanAnomaly": 200,
+        "period": "1d",
+        "epoch": "2026-03-20T12:00:00Z"
+      },
+      "geometry": {
+        "type": "Globe",
+        "radius": 60,
+        "baseMap": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAEElEQVR4nGPgevYMjhiQOQC4Kg6xAMtrZgAAAABJRU5ErkJggg=="
+      },
+      "label": {
+        "color": [
+          0.0392156862745098,
+          0.9019607843137255,
+          0.9019607843137255
+        ]
+      }
+    },
+    {
+      "name": "Departed",
+      "class": "moon",
+      "center": "Anchor",
+      "trajectory": {
+        "type": "FixedPoint",
+        "position": [
+          0,
+          300,
+          300
+        ]
+      },
+      "geometry": {
+        "type": "Globe",
+        "radius": 60,
+        "baseMap": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAEElEQVR4nGN4xvUMjhiQOQC/Cg6xAzk3+wAAAABJRU5ErkJggg=="
+      },
+      "label": {
+        "color": [
+          0.9019607843137255,
+          0.0392156862745098,
+          0.9019607843137255
+        ]
+      },
+      "endTime": "2026-03-20T00:00:00Z"
+    },
+    {
+      "name": "Aimed camera",
+      "class": "instrument",
+      "center": "Anchor",
+      "trajectory": {
+        "type": "FixedPoint",
+        "position": [
+          10000,
+          0,
+          0
+        ]
+      },
+      "geometry": {
+        "type": "Sensor",
+        "target": "Anchor",
+        "range": 12000,
+        "shape": "rectangular",
+        "horizontalFov": 20,
+        "verticalFov": 20,
+        "frustumOpacity": 0
+      }
+    }
+  ]
+}

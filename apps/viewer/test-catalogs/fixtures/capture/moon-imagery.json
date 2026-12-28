@@ -1,0 +1,139 @@
+{
+  "name": "Capture check: streamed Moon terrain with imagery and shadows",
+  "description": "The published LOLA terrain under the LROC imagery cubes (scripts/data-hosting/datasets.json), with terrain-cast shadows from a fixed low Sun, for repeated captures (docs/capture.md). Needs the lunar frame kernels.",
+  "defaultTime": "2026-03-20T12:00:00Z",
+  "defaultViewpoint": "Sunlit side",
+  "items": [
+    {
+      "name": "Sunlit side",
+      "type": "Viewpoint",
+      "center": "Moon",
+      "eye": [
+        1000,
+        -2000,
+        -600
+      ],
+      "target": [
+        0,
+        0,
+        0
+      ],
+      "up": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "name": "Low over the south",
+      "type": "Viewpoint",
+      "center": "Moon",
+      "eye": [
+        -375.4,
+        281.5,
+        -1820.5
+      ],
+      "target": [
+        -69.6,
+        350.7,
+        -1700.2
+      ],
+      "up": [
+        -0.1997,
+        0.1497,
+        -0.9684
+      ]
+    },
+    {
+      "name": "Sun",
+      "class": "star",
+      "trajectory": {
+        "type": "FixedPoint",
+        "position": [
+          70000000,
+          -110000000,
+          -60000000
+        ]
+      },
+      "geometry": {
+        "type": "Globe",
+        "radius": 695000
+      }
+    },
+    {
+      "name": "Moon",
+      "class": "moon",
+      "trajectory": {
+        "type": "FixedPoint",
+        "position": [
+          0,
+          0,
+          0
+        ]
+      },
+      "rotationModel": {
+        "type": "Spice",
+        "bodyFrame": "MOON_ME_DE421",
+        "inertialFrame": "ECLIPJ2000"
+      },
+      "geometry": {
+        "type": "Globe",
+        "radius": 1737.4,
+        "terrain": {
+          "type": "3dtiles",
+          "url": "../../data/moon-terrain-cube/tileset.json",
+          "errorTarget": 2,
+          "fadeDurationMs": 0,
+          "datum": {
+            "verticalDatum": "reference-sphere",
+            "heightConvention": "radial"
+          },
+          "sourceMetadata": {
+            "id": "moon-lola-118m+south-pole-lola-10m-residual (scripts/build-moon-terrain/cube.sh)",
+            "kind": "height-grid"
+          },
+          "cubeSphere": {
+            "cpuGrids": "../../data/moon-terrain-cube/cpu-grids.json"
+          },
+          "frame": "MOON_ME_DE421",
+          "solarShadows": true,
+          "orbitalSolarShadows": {
+            "halfKm": 1500,
+            "size": 256,
+            "maxAltitudeKm": 1150
+          },
+          "imagery": [
+            {
+              "type": "cube",
+              "id": "wac",
+              "name": "Moon · WAC context",
+              "attribution": "LROC team / USGS Astrogeology / ASU",
+              "resolutionMeters": 100,
+              "url": "../../data/moon-imagery-cube-wac/imagery.json",
+              "illumination": "baked"
+            },
+            {
+              "type": "cube",
+              "id": "nac",
+              "name": "Moon · NAC south-pole detail",
+              "attribution": "LROC team / USGS Astrogeology / ASU",
+              "resolutionMeters": 1,
+              "url": "../../data/moon-imagery-cube-nac-independent/imagery.json",
+              "illumination": "baked"
+            }
+          ]
+        }
+      },
+      "label": {
+        "color": [
+          0.7,
+          0.7,
+          0.7
+        ]
+      }
+    }
+  ],
+  "require": [
+    "../../base/lunar-surface.json"
+  ]
+}

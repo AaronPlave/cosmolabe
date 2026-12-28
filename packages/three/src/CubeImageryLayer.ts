@@ -1815,6 +1815,11 @@ export class CubeImageryLayer {
       tileSize, gutter, encoding: 'png', colorSpace: 'srgb', minLevel: range.minLevel, maxLevel: range.maxLevel, uri: '', tiles: [],
     };
   }
+  /** Choose the detail from this view alone from the next frame, not kept finer from an earlier one. Loaded tiles stay. For still pictures. */
+  restartRefinement(): void {
+    for (const source of this.sources) if (source.refinement && source.manifest) { source.refinement = this.refinementFor(source); source.cover = []; }
+    this.coverKeys.clear(); this.coverageCache.clear(); this.selectionCache.clear(); this.detailBias.clear();
+  }
   private refinementFor(source: Source): ImageryRefinement {
     const inventory = source.virtual?.inventory;
     return inventory ? new ImageryRefinement({ available: inventory.available, topology: inventory.topology }) : new ImageryRefinement(source.manifest!.tiles);
