@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { DISPLAY_BLEND_GLSL } from '../DisplayResponse.js';
+import { DISPLAY_BACKDROP_GLSL } from '../DisplayResponse.js';
+import { backdropUniforms, readBackdrop } from '../SceneBuffer.js';
 import { rectilinearPaddingPx, type ImageProjection } from '@cosmolabe/core';
 import { SURFACE_DRAPE_VERTEX, SURFACE_DRAPE_FADE } from '../geographic/SurfaceDrapeShader.js';
 import { tileFade } from '../geographic/TileFade.js';
@@ -320,7 +321,7 @@ const DEPTH_FRAGMENT = /* glsl */`
 const DRAPE_FRAGMENT = /* glsl */`
   #include <common>
   #include <packing>
-  ${DISPLAY_BLEND_GLSL}
+  ${DISPLAY_BACKDROP_GLSL}
   #include <logdepthbuf_pars_fragment>
   uniform sampler2D projImage;
   uniform sampler2D projDepth;
@@ -401,12 +402,13 @@ const DRAPE_FRAGMENT = /* glsl */`
       gl_FragDepth = max(0.0, gl_FragDepth - 1.0 / 16777216.0);
     #endif
     gl_FragColor = vec4(color.rgb, alpha);
-    gl_FragColor = cosmolabeBlendAsShown(gl_FragColor.rgb, gl_FragColor.a);
+    gl_FragColor = cosmolabeBlendOverScene(gl_FragColor.rgb, gl_FragColor.a);
     #include <colorspace_fragment>
   }
 `;
 
 const drapeUniforms = () => ({
+  ...backdropUniforms(),
   projImage: { value: null as THREE.Texture | null },
   projDepth: { value: null as THREE.Texture | null },
   projBodyToCamera: { value: new THREE.Matrix3() },
@@ -980,10 +982,11 @@ export class ObservationProjectionLayer {
     u.vectorAnchor.value.copy(anchor);
     if (item.opacity <= 0 || !draws.length) return true;
     const scissorTest = renderer.getScissorTest();
+    const material = modelPass ? this.modelDrape(gpu) : gpu.drape;
+    readBackdrop(renderer, gpu.drape.uniforms);
     if (!instrument) renderer.setScissorTest(false);
     try {
       this.scene.clear();
-      const material = modelPass ? this.modelDrape(gpu) : gpu.drape;
       material.side = side;
       for (const proxy of draws) {
         proxy.mesh.material = material;

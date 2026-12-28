@@ -42,7 +42,7 @@ export function displayInverse(shown: readonly number[]): [number, number, numbe
   const top = Math.min(level, INVERSE_TOP);
   const peak = 2 * DISPLAY_KNEE - 1 + (1 - DISPLAY_KNEE) ** 2 / (1 - top);
   const white = 1 - 1 / (DISPLAY_DESATURATION * (peak - top) + 1);
-  return [0, 1, 2].map(i => (shown[i] * top / level - top * white) * peak / (top * (1 - white))) as [number, number, number];
+  return [0, 1, 2].map(i => (shown[i] * top / level - top * white) * peak / (top * (1 - white)) - (shown[i] <= 1e-5 ? 0.02 * peak : 0)) as [number, number, number];
 }
 
 /** CPU twin of `cosmolabeDitherPattern`: static, in [-0.5, 0.5), for the pixel with these integer coordinates. */
@@ -73,7 +73,9 @@ vec3 cosmolabeDisplayInverse(vec3 shown) {
   float top = min(level, ${INVERSE_TOP.toFixed(8)});
   float peak = 2.0 * ${DISPLAY_KNEE} - 1.0 + ${((1 - DISPLAY_KNEE) ** 2).toFixed(4)} / (1.0 - top);
   float white = 1.0 - 1.0 / (${DISPLAY_DESATURATION} * (peak - top) + 1.0);
-  return (shown * (top / level) - top * white) * (peak / (top * (1.0 - white)));
+  vec3 light = (shown * (top / level) - top * white) * (peak / (top * (1.0 - white)));
+  // A half float holds the large negative value of a black channel too coarsely to return exactly to 0; go below it.
+  return light - 0.02 * peak * vec3(lessThanEqual(shown, vec3(1e-5)));
 }
 #endif
 `;
@@ -104,8 +106,8 @@ vec3 cosmolabeSolarDiskResponse(vec3 color) {
 
 /**
  * `cosmolabeDisplay(rgb)`: response, sRGB encoding, dither: what the canvas
- * stores. The dither never exceeds the value it is added to, so black stays
- * black and nothing goes negative.
+ * stores. The dither never reaches past black or white, so both stay as they
+ * are and nothing goes negative.
  */
 export const DISPLAY_FINAL_GLSL = /* glsl */ `
 ${DISPLAY_RESPONSE_GLSL}
@@ -114,7 +116,7 @@ float cosmolabeDitherPattern() {
 }
 vec3 cosmolabeDisplay(vec3 color) {
   vec3 code = sRGBTransferOETF(vec4(cosmolabeDisplayResponse(color), 1.0)).rgb;
-  return code + cosmolabeDitherPattern() * min(vec3(${(2 * DISPLAY_DITHER_LEVELS / 255).toFixed(8)}), 2.0 * code);
+  return code + cosmolabeDitherPattern() * min(vec3(${(2 * DISPLAY_DITHER_LEVELS / 255).toFixed(8)}), 2.0 * min(code, 1.0 - code));
 }
 `;
 
@@ -133,6 +135,29 @@ vec4 cosmolabeBlendAsShown(vec3 shown, float alpha) {
   vec3 overGrey = sRGBTransferEOTF(vec4(code + (1.0 - alpha) * 0.5, 1.0)).rgb;
   float through = dot(overGrey - overBlack, vec3(1.0 / 3.0 / 0.21404114));
   return vec4(cosmolabeDisplayInverse(overBlack), 1.0 - clamp(through, 0.0, 1.0));
+}
+`;
+
+/**
+ * `cosmolabeBlendOverScene(shown, alpha)`: the same for a drape drawn as its own
+ * pass, exact over any background, because it reads the light already in the
+ * scene buffer (`readBackdrop` sets the uniforms before the pass). Outside a
+ * scene buffer it falls back to `cosmolabeBlendAsShown`.
+ */
+export const DISPLAY_BACKDROP_GLSL = /* glsl */ `
+${DISPLAY_BLEND_GLSL}
+uniform highp sampler2D sceneBackdrop;
+uniform float sceneBackdropRead;
+vec4 cosmolabeBlendOverScene(vec3 shown, float alpha) {
+  if (sceneBackdropRead < 0.5) return cosmolabeBlendAsShown(shown, alpha);
+  vec3 under = texelFetch(sceneBackdrop, ivec2(gl_FragCoord.xy), 0).rgb;
+  vec3 code = alpha * sRGBTransferOETF(vec4(max(shown, vec3(0.0)), 1.0)).rgb
+    + (1.0 - alpha) * sRGBTransferOETF(vec4(cosmolabeDisplayResponse(under), 1.0)).rgb;
+  // Still a blend, so the samples of an edge pixel keep their own background. Very bright light
+  // is let through less: the difference of two large values would round visibly.
+  vec3 size = abs(under);
+  float through = (1.0 - alpha) / max(1.0, max(size.r, max(size.g, size.b)));
+  return vec4(cosmolabeDisplayInverse(sRGBTransferEOTF(vec4(code, 1.0)).rgb) - through * under, 1.0 - through);
 }
 `;
 

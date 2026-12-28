@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { DISPLAY_BLEND_GLSL } from '../DisplayResponse.js';
-import { drawsView } from '../SceneBuffer.js';
+import { DISPLAY_BACKDROP_GLSL } from '../DisplayResponse.js';
+import { backdropUniforms, drawsView, readBackdrop } from '../SceneBuffer.js';
 import type { SurfaceRasterDefinition, Universe } from '@cosmolabe/core';
 import type { BodyMesh } from '../BodyMesh.js';
 import { SURFACE_DRAPE_VERTEX, SURFACE_DRAPE_FADE } from '../geographic/SurfaceDrapeShader.js';
@@ -32,6 +32,7 @@ function materialFor(product: SouthPolarRaster) {
   const w = product.texture!.image.width, h = product.texture!.image.height;
   const step = stepM * m.displayStride;
   const uniforms = {
+    ...backdropUniforms(),
     grid: { value: product.texture },
     projectedRect: { value: new THREE.Vector4(westM, northM, step * w, step * h) },
     dataLimit: { value: new THREE.Vector2(width / w / m.displayStride, height / h / m.displayStride) },
@@ -55,7 +56,7 @@ function materialFor(product: SouthPolarRaster) {
     transparent: true, premultipliedAlpha: true, depthTest: true, depthWrite: false, depthFunc: THREE.LessEqualDepth,
     vertexShader: SURFACE_DRAPE_VERTEX,
     fragmentShader: `
-      ${DISPLAY_BLEND_GLSL}
+      ${DISPLAY_BACKDROP_GLSL}
       #include <common>
       #include <logdepthbuf_pars_fragment>
       uniform highp sampler2D grid;
@@ -97,7 +98,7 @@ function materialFor(product: SouthPolarRaster) {
           gl_FragDepth = max(0.0, gl_FragDepth - 1.0 / 16777216.0);
         #endif
         gl_FragColor = vec4(color, layerOpacity * coverage);
-        gl_FragColor = cosmolabeBlendAsShown(gl_FragColor.rgb, gl_FragColor.a);
+        gl_FragColor = cosmolabeBlendOverScene(gl_FragColor.rgb, gl_FragColor.a);
         #include <colorspace_fragment>
       }
     `,
@@ -241,8 +242,6 @@ export class SouthPolarRasterLayer {
             rect = footprintScreenRect(footprint, low, high, datum, bodyMatrix, camera, renderer.getViewport(new THREE.Vector4()), 1);
           }
           if (rect === 'empty') continue;
-          renderer.setScissor(rect ?? scissor);
-          renderer.setScissorTest(rect !== null || scissorTest);
           let material = this.materials.get(p);
           if (!material) {
             material = materialFor(p);
@@ -251,6 +250,9 @@ export class SouthPolarRasterLayer {
           material.uniforms.vectorAnchor.value.copy(anchor);
           material.uniforms.layerOpacity.value = p.opacity;
           for (const proxy of draws) proxy.mesh.material = material;
+          readBackdrop(renderer, material.uniforms, rect);
+          renderer.setScissor(rect ?? scissor);
+          renderer.setScissorTest(rect !== null || scissorTest);
           renderer.render(this.scene, camera);
         }
       } finally {

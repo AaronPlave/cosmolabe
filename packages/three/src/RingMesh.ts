@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { DDSLoader } from 'three/examples/jsm/loaders/DDSLoader.js';
-import { DISPLAY_BLEND_GLSL } from './DisplayResponse.js';
+import { DISPLAY_BACKDROP_GLSL } from './DisplayResponse.js';
+import { backdropUniforms, readBackdrop } from './SceneBuffer.js';
 import {
   injectShadowIntoShader,
   makeShadowUniforms,
@@ -55,6 +56,8 @@ export class RingMesh extends THREE.Object3D {
   /** Shared uniforms patched into the compiled program by reference. */
   private readonly shadowUniforms: ShadowUniforms = makeShadowUniforms();
 
+  private readonly backdrop = backdropUniforms();
+
   constructor(innerRadius: number, outerRadius: number) {
     super();
     this.innerRadius = innerRadius;
@@ -82,6 +85,7 @@ export class RingMesh extends THREE.Object3D {
 
     this.ringMesh = new THREE.Mesh(geometry, material);
     this.ringMesh.frustumCulled = false;
+    this.ringMesh.onBeforeRender = renderer => readBackdrop(renderer, this.backdrop);
     this.add(this.ringMesh);
   }
 
@@ -97,6 +101,7 @@ export class RingMesh extends THREE.Object3D {
       customProgramCacheKey: () => string;
     };
     matExt.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, this.backdrop);
       injectShadowIntoShader(shader, su as unknown as Record<string, { value: unknown }>);
       // Add ring world-normal varying. injectShadowIntoShader has already
       // inserted `vShadowWorldPos = ...` after <project_vertex>; append the
@@ -124,10 +129,10 @@ export class RingMesh extends THREE.Object3D {
         // Ring textures were authored for opacity in sRGB values; blended as light, the C and A rings
         // are up to 40 levels brighter.
         .replace('#include <premultiplied_alpha_fragment>',
-          'gl_FragColor = cosmolabeBlendAsShown(cosmolabeDisplayResponse(gl_FragColor.rgb), gl_FragColor.a);');
-      shader.fragmentShader = DISPLAY_BLEND_GLSL + shader.fragmentShader;
+          'gl_FragColor = cosmolabeBlendOverScene(cosmolabeDisplayResponse(gl_FragColor.rgb), gl_FragColor.a);');
+      shader.fragmentShader = DISPLAY_BACKDROP_GLSL + shader.fragmentShader;
     };
-    matExt.customProgramCacheKey = () => 'ring_shading_v3';
+    matExt.customProgramCacheKey = () => 'ring_shading_v4';
     mat.needsUpdate = true;
   }
 

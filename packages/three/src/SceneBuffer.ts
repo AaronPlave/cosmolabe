@@ -13,12 +13,27 @@ export interface SceneBufferInfo {
   readonly bytes: number;
 }
 
-type Marked = THREE.WebGLRenderTarget & { isCosmolabeSceneBuffer?: true };
+type Marked = THREE.WebGLRenderTarget & { isCosmolabeSceneBuffer?: true; owner?: SceneBuffer };
 
 /** True while drawing a view at the canvas's own size and viewport: to the canvas, or to its scene buffer. */
 export function drawsView(renderer: THREE.WebGLRenderer): boolean {
   const target = renderer.getRenderTarget() as Marked | null;
   return target === null || target.isCosmolabeSceneBuffer === true;
+}
+
+/** Uniforms of `DISPLAY_BACKDROP_GLSL`. */
+export const backdropUniforms = () => ({ sceneBackdrop: { value: null as THREE.Texture | null }, sceneBackdropRead: { value: 0 } });
+
+/**
+ * Let a drape read the light drawn so far. Call it before each of its passes and
+ * before setting that pass's scissor, which this resets; `rect` (as given to
+ * `setScissor`) bounds what is copied.
+ */
+export function readBackdrop(renderer: THREE.WebGLRenderer, uniforms: Record<string, THREE.IUniform>, rect: THREE.Vector4 | null = null): void {
+  const target = renderer.getRenderTarget() as Marked | null;
+  const texture = target?.owner?.backdrop(rect) ?? null;
+  uniforms.sceneBackdrop.value = texture;
+  uniforms.sceneBackdropRead.value = texture ? 1 : 0;
 }
 
 /**
@@ -37,6 +52,8 @@ export class SceneBuffer {
   private resolved: THREE.WebGLRenderTarget | null = null;
   /** Without multisampling the first pass's depth is overwritten in place, so it is copied here. */
   private depthCopy: THREE.WebGLRenderTarget | null = null;
+  /** Without multisampling a drape cannot read the texture it draws into, so the light under it is copied here. */
+  private lightCopy: THREE.WebGLRenderTarget | null = null;
   private multisampled: { framebuffer: WebGLFramebuffer; color: WebGLRenderbuffer; depth: WebGLRenderbuffer } | null = null;
   private samples = 0;
   private half = true;
@@ -99,7 +116,7 @@ export class SceneBuffer {
     if (!this.resolved) return null;
     const { width, height } = this.resolved;
     const color = this.half ? 8 : 4, depth = 4;
-    const perPixel = (color + depth) * (1 + this.samples) + (this.depthCopy ? 1 + depth : 0);
+    const perPixel = (color + depth) * (1 + this.samples) + (this.depthCopy ? 1 + depth : 0) + (this.lightCopy ? color : 0);
     return { width, height, samples: this.samples, format: this.half ? 'rgba16f' : 'srgb8', bytes: width * height * perPixel };
   }
 
@@ -118,6 +135,7 @@ export class SceneBuffer {
     this.renderer.getScissor(target.scissor).multiplyScalar(ratio).round();
     target.scissorTest = this.renderer.getScissorTest();
     this.renderer.setRenderTarget(target);
+    this.encodeClearColor();
     this.depthKept = false;
     this.foreground = false;
   }
@@ -128,6 +146,18 @@ export class SceneBuffer {
     this.depthKept = true;
     if (!this.multisampled) this.depthCopy ??= depthTarget(this.resolved!.width, this.resolved!.height);
     this.blit(this.multisampled ? this.resolved! : this.depthCopy!, 'depth');
+  }
+
+  /** The light drawn so far, one sample per pixel, for a drape's shader. */
+  backdrop(rect: THREE.Vector4 | null = null): THREE.Texture {
+    if (!this.multisampled) this.lightCopy ??= new THREE.WebGLRenderTarget(this.resolved!.width, this.resolved!.height, {
+      type: this.half ? THREE.HalfFloatType : THREE.UnsignedByteType,
+      colorSpace: this.half ? THREE.LinearSRGBColorSpace : THREE.SRGBColorSpace,
+      minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false, depthBuffer: false,
+    });
+    const to = this.multisampled ? this.resolved! : this.lightCopy!;
+    this.blit(to, 'color', true, rect);
+    return to.texture;
   }
 
   /** Draw something that covers annotations wherever it is visible: it has its own depth range. */
@@ -201,8 +231,14 @@ export class SceneBuffer {
   private bindCanvas(): void {
     const { renderer } = this;
     renderer.setRenderTarget(null);
+    this.encodeClearColor();
     renderer.setViewport(renderer.getViewport(new THREE.Vector4()));
     renderer.setScissor(renderer.getScissor(new THREE.Vector4()));
+  }
+
+  /** Three encodes the clear colour for the target bound when it was set. */
+  private encodeClearColor(): void {
+    this.renderer.setClearColor(this.renderer.getClearColor(new THREE.Color()), this.renderer.getClearAlpha());
   }
 
   dispose(): void {
@@ -214,7 +250,7 @@ export class SceneBuffer {
     this.mask.dispose();
   }
 
-  private blit(to: THREE.WebGLRenderTarget, what: 'color' | 'depth' | 'both'): void {
+  private blit(to: THREE.WebGLRenderTarget, what: 'color' | 'depth' | 'both', keep = false, rect: THREE.Vector4 | null = null): void {
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
     const { state } = this.renderer;
     const { width, height } = this.resolved!;
@@ -224,8 +260,11 @@ export class SceneBuffer {
     state.bindFramebuffer(gl.READ_FRAMEBUFFER, this.framebuffer(this.drawing!));
     state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.framebuffer(to));
     const mask = (what === 'depth' ? 0 : gl.COLOR_BUFFER_BIT) | (what === 'color' ? 0 : gl.DEPTH_BUFFER_BIT);
-    gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, mask, gl.NEAREST);
-    if (what !== 'depth' && this.multisampled) {
+    const ratio = this.renderer.getPixelRatio();
+    const x0 = rect ? Math.max(0, Math.floor(rect.x * ratio) - 1) : 0, x1 = rect ? Math.min(width, Math.ceil((rect.x + rect.z) * ratio) + 1) : width;
+    const y0 = rect ? Math.max(0, Math.floor(rect.y * ratio) - 1) : 0, y1 = rect ? Math.min(height, Math.ceil((rect.y + rect.w) * ratio) + 1) : height;
+    if (x1 > x0 && y1 > y0) gl.blitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, mask, gl.NEAREST);
+    if (what !== 'depth' && !keep && this.multisampled) {
       gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_STENCIL_ATTACHMENT]);
     }
     state.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
@@ -288,6 +327,7 @@ export class SceneBuffer {
     // this one, which it also lets the owner give a framebuffer. Nothing else follows from the mark.
     (drawing as THREE.WebGLRenderTarget & { isXRRenderTarget: boolean }).isXRRenderTarget = true;
     drawing.isCosmolabeSceneBuffer = true;
+    drawing.owner = this;
     drawing.texture.colorSpace = THREE.LinearSRGBColorSpace;
     // Public in Three, missing from its type declarations.
     (renderer as THREE.WebGLRenderer & { setRenderTargetFramebuffer(target: THREE.WebGLRenderTarget, framebuffer: WebGLFramebuffer): void })
@@ -302,7 +342,7 @@ export class SceneBuffer {
       gl.deleteRenderbuffer(this.multisampled.color);
       gl.deleteRenderbuffer(this.multisampled.depth);
     }
-    for (const target of [this.resolved, this.depthCopy]) {
+    for (const target of [this.resolved, this.depthCopy, this.lightCopy]) {
       target?.depthTexture?.dispose();
       target?.dispose();
     }
@@ -311,7 +351,7 @@ export class SceneBuffer {
 
   /** Drop every handle without freeing it: the context that owned them is gone, or they are freed. */
   private forget(): void {
-    this.multisampled = this.resolved = this.drawing = this.depthCopy = null;
+    this.multisampled = this.resolved = this.drawing = this.depthCopy = this.lightCopy = null;
   }
 }
 

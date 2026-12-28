@@ -48,6 +48,7 @@ float saFade = smoothstep(1e-8, 1e-7, saDelta);
 // faces so a threshold alone cannot admit a dashed strip at the top edge.
 float saGround = step(0.999, vSAContourGround) * (1.0 - step(1e-6, fwidth(vSAContourGround)));
 float saAlpha = saLine * saFade * saContourOpacity * saGround;
+if (saAlpha > 0.99) saAlpha = 1.0; // A line's core is its exact colour, not a level off by dither.
 if (saAlpha > 0.0) gl_FragColor.rgb = cosmolabeDisplayInverse(
   mix(cosmolabeDisplayResponse(gl_FragColor.rgb), saContourColor, saAlpha));
 #include <colorspace_fragment>`);
