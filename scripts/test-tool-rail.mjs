@@ -244,13 +244,13 @@ try {
     });
     await check('the expanded rail shows every name in full, and gives floating panels their place back', async () => {
       await showTool(page, 'Events');
-      await page.getByRole('button', { name: 'Float Events', exact: true }).click();
-      const header = await panel(page, 'Events').locator('header').boundingBox();
+      await page.getByRole('button', { name: 'Float Event finder', exact: true }).click();
+      const header = await panel(page, 'Event finder').locator('header').boundingBox();
       await page.mouse.move(header.x + 120, header.y + 12);
       await page.mouse.down();
       await page.mouse.move(200, 90, { steps: 6 });
       await page.mouse.up();
-      const at = async () => { const { x, y } = await panel(page, 'Events').boundingBox(); return { x: Math.round(x), y: Math.round(y) }; };
+      const at = async () => { const { x, y } = await panel(page, 'Event finder').boundingBox(); return { x: Math.round(x), y: Math.round(y) }; };
       const before = await at();
       for (let i = 0; i < 2; i++) {
         await nav.getByRole('button', { name: 'Expand the tool rail' }).click();

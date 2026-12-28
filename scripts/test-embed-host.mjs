@@ -60,7 +60,12 @@ await page.addInitScript(() => {
   const id = (fn) => { if (!ids.has(fn)) ids.set(fn, ++next); return ids.get(fn); };
   const add = EventTarget.prototype.addEventListener, remove = EventTarget.prototype.removeEventListener;
   EventTarget.prototype.addEventListener = function (type, fn, opts) {
-    if ((this === window || this === document) && fn) listeners.set(`${key(this, type, fn, opts)}|${id(fn)}`, type);
+    if ((this === window || this === document) && fn) {
+      const entry = `${key(this, type, fn, opts)}|${id(fn)}`;
+      listeners.set(entry, type);
+      // The browser takes a once-only listener away as it fires, without a call to see.
+      if (opts?.once) add.call(this, type, () => listeners.delete(entry), { once: true, capture: !!opts.capture });
+    }
     return add.call(this, type, fn, opts);
   };
   EventTarget.prototype.removeEventListener = function (type, fn, opts) {
