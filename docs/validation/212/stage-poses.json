@@ -1,0 +1,832 @@
+{
+ "version": 1,
+ "captures": [
+  {
+   "out": "earth-noon-zenith.png",
+   "request": {
+    "version": 1,
+    "mode": "scene",
+    "catalog": "apps/viewer/test-catalogs/atmosphere-earth.json",
+    "time": {
+     "utc": "2024-07-04T12:00:00Z"
+    },
+    "view": {
+     "viewpoint": "Surface zenith"
+    },
+    "image": {
+     "widthPx": 960,
+     "heightPx": 540
+    }
+   }
+  },
+  {
+   "out": "earth-noon-horizon.png",
+   "request": {
+    "version": 1,
+    "mode": "scene",
+    "catalog": "apps/viewer/test-catalogs/atmosphere-earth.json",
+    "time": {
+     "utc": "2024-07-04T12:00:00Z"
+    },
+    "view": {
+     "viewpoint": "Surface horizon"
+    },
+    "image": {
+     "widthPx": 960,
+     "heightPx": 540
+    }
+   }
+  },
+  {
+   "out": "earth-sun-30.png",
+   "request": {
+    "version": 1,
+    "mode": "scene",
+    "catalog": "apps/viewer/test-catalogs/atmosphere-earth.json",
+    "time": {
+     "utc": "2024-07-04T12:00:00Z"
+    },
+    "view": {
+     "version": 1,
+     "catalog": {
+      "catalog": "atmosphere-earth"
+     },
+     "time": {
+      "kind": "preserve"
+     },
+     "view": {
+      "kind": "pose",
+      "version": 1,
+      "frame": "ECLIPJ2000",
+      "origin": "Earth",
+      "camera": {
+       "position": [
+        3190.05,
+        0.0,
+        5525.328679
+       ],
+       "target": [
+        4056.075404,
+        0.0,
+        5025.328679
+       ],
+       "up": [
+        0.5,
+        0,
+        0.866025
+       ],
+       "fov": 60
+      }
+     },
+     "navigation": {
+      "selected": null,
+      "tracked": null,
+      "lookAt": null,
+      "mode": "free-orbit"
+     },
+     "playback": {
+      "playing": false,
+      "rate": 1
+     },
+     "display": {}
+    },
+    "image": {
+     "widthPx": 960,
+     "heightPx": 540
+    }
+   }
+  },
+  {
+   "out": "earth-sun-6.png",
+   "request": {
+    "version": 1,
+    "mode": "scene",
+    "catalog": "apps/viewer/test-catalogs/atmosphere-earth.json",
+    "time": {
+     "utc": "2024-07-04T12:00:00Z"
+    },
+    "view": {
+     "version": 1,
+     "catalog": {
+      "catalog": "atmosphere-earth"
+     },
+     "time": {
+      "kind": "preserve"
+     },
+     "view": {
+      "kind": "pose",
+      "version": 1,
+      "frame": "ECLIPJ2000",
+      "origin": "Earth",
+      "camera": {
+       "position": [
+        666.902048,
+        0.0,
+        6345.149145
+       ],
+       "target": [
+        1661.423944,
+        0.0,
+        6240.620681
+       ],
+       "up": [
+        0.104528,
+        0,
+        0.994522
+       ],
+       "fov": 60
+      }
+     },
+     "navigation": {
+      "selected": null,
+      "tracked": null,
+      "lookAt": null,
+      "mode": "free-orbit"
+     },
+     "playback": {
+      "playing": false,
+      "rate": 1
+     },
+     "display": {}
+    },
+    "image": {
+     "widthPx": 960,
+     "heightPx": 540
+    }
+   }
+  },
+  {
+   "out": "earth-sun-1.png",
+   "request": {
+    "version": 1,
+    "mode": "scene",
+    "catalog": "apps/viewer/test-catalogs/atmosphere-earth.json",
+    "time": {
+     "utc": "2024-07-04T12:00:00Z"
+    },
+    "view": {
+     "version": 1,
+     "catalog": {
+      "catalog": "atmosphere-earth"
+     },
+     "time": {
+      "kind": "preserve"
+     },
+     "view": {
+      "kind": "pose",
+      "version": 1,
+      "frame": "ECLIPJ2000",
+      "origin": "Earth",
+      "camera": {
+       "position": [
+        111.348098,
+        0.0,
+        6379.12828
+       ],
+       "target": [
+        1111.195793,
+        0.0,
+        6361.675873
+       ],
+       "up": [
+        0.017452,
+        0,
+        0.999848
+       ],
+       "fov": 60
+      }
+     },
+     "navigation": {
+      "selected": null,
+      "tracked": null,
+      "lookAt": null,
+      "mode": "free-orbit"
+     },
+     "playback": {
+      "playing": false,
+      "rate": 1
+     },
+     "display": {}
+    },
+    "image": {
+     "widthPx": 960,
+     "heightPx": 540
+    }
+   }
+  },
+  {
+   "out": "earth-night-limb-stars.png",
+   "request": {
+    "version": 1,
+    "mode": "scene",
+    "catalog": "apps/viewer/test-catalogs/atmosphere-earth.json",
+    "time": {
+     "utc": "2024-07-04T12:00:00Z"
+    },
+    "view": {
+     "version": 1,
+     "catalog": {
+      "catalog": "atmosphere-earth"
+     },
+     "time": {
+      "kind": "preserve"
+     },
+     "view": {
+      "kind": "pose",
+      "version": 1,
+      "frame": "ECLIPJ2000",
+      "origin": "Earth",
+      "camera": {
+       "position": [
+        -6778.1,
+        0,
+        0
+       ],
+       "target": [
+        -4467.5,
+        0,
+        6000
+       ],
+       "up": [
+        -1,
+        0,
+        0
+       ],
+       "fov": 45
+      }
+     },
+     "navigation": {
+      "selected": null,
+      "tracked": null,
+      "lookAt": null,
+      "mode": "free-orbit"
+     },
+     "playback": {
+      "playing": false,
+      "rate": 1
+     },
+     "display": {}
+    },
+    "image": {
+     "widthPx": 960,
+     "heightPx": 540
+    }
+   }
+  },
+  {
+   "out": "earth-sunset-from-orbit.png",
+   "request": {
+    "version": 1,
+    "mode": "scene",
+    "catalog": "apps/viewer/test-catalogs/atmosphere-earth.json",
+    "time": {
+     "utc": "2024-07-04T12:00:00Z"
+    },
+    "view": {
+     "version": 1,
+     "catalog": {
+      "catalog": "atmosphere-earth"
+     },
+     "time": {
+      "kind": "preserve"
+     },
+     "view": {
+      "kind": "pose",
+      "version": 1,
+      "frame": "ECLIPJ2000",
+      "origin": "Earth",
+      "camera": {
+       "position": [
+        -2300,
+        0,
+        6395
+       ],
+       "target": [
+        997700,
+        0,
+        6395
+       ],
+       "up": [
+        0,
+        0,
+        1
+       ],
+       "fov": 20
+      }
+     },
+     "navigation": {
+      "selected": null,
+      "tracked": null,
+      "lookAt": null,
+      "mode": "free-orbit"
+     },
+     "playback": {
+      "playing": false,
+      "rate": 1
+     },
+     "display": {}
+    },
+    "image": {
+     "widthPx": 960,
+     "heightPx": 540
+    }
+   }
+  },
+  {
+   "out": "earth-limb-orbit.png",
+   "request": {
+    "version": 1,
+    "mode": "scene",
+    "catalog": "apps/viewer/test-catalogs/atmosphere-earth-textured.json",
+    "time": {
+     "utc": "2024-07-04T12:00:00Z"
+    },
+    "view": {
+     "viewpoint": "Ascent 50 km"
+    },
+    "image": {
+     "widthPx": 960,
+     "heightPx": 540
+    }
+   }
+  },
+  {
+   "out": "earth-orbit-textured.png",
+   "request": {
+    "version": 1,
+    "mode": "scene",
+    "catalog": "apps/viewer/test-catalogs/atmosphere-earth-textured.json",
+    "time": {
+     "utc": "2024-07-04T12:00:00Z"
+    },
+    "view": {
+     "viewpoint": "Orbit 400 km"
+    },
+    "image": {
+     "widthPx": 960,
+     "heightPx": 540
+    }
+   }
+  },
+  {
+   "out": "earth-disc-textured.png",
+   "request": {
+    "version": 1,
+    "mode": "scene",
+    "catalog": "apps/viewer/test-catalogs/atmosphere-earth-textured.json",
+    "time": {
+     "utc": "2024-07-04T12:00:00Z"
+    },
+    "view": {
+     "viewpoint": "Whole disc"
+    },
+    "image": {
+     "widthPx": 960,
+     "heightPx": 540
+    }
+   }
+  },
+  {
+   "out": "earth-distant.png",
+   "request": {
+    "version": 1,
+    "mode": "scene",
+    "catalog": "apps/viewer/test-catalogs/atmosphere-earth-textured.json",
+    "time": {
+     "utc": "2024-07-04T12:00:00Z"
+    },
+    "view": {
+     "version": 1,
+     "catalog": {
+      "catalog": "atmosphere-earth-textured"
+     },
+     "time": {
+      "kind": "preserve"
+     },
+     "view": {
+      "kind": "pose",
+      "version": 1,
+      "frame": "ECLIPJ2000",
+      "origin": "Earth",
+      "camera": {
+       "position": [
+        250000,
+        250000,
+        60000
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ],
+       "up": [
+        0,
+        0,
+        1
+       ],
+       "fov": 10
+      }
+     },
+     "navigation": {
+      "selected": null,
+      "tracked": null,
+      "lookAt": null,
+      "mode": "free-orbit"
+     },
+     "playback": {
+      "playing": false,
+      "rate": 1
+     },
+     "display": {}
+    },
+    "image": {
+     "widthPx": 960,
+     "heightPx": 540
+    }
+   }
+  },
+  {
+   "out": "earth-twilight.png",
+   "request": {
+    "version": 1,
+    "mode": "scene",
+    "catalog": "apps/viewer/test-catalogs/atmosphere-earth-twilight.json",
+    "time": {
+     "utc": "2024-07-04T12:00:00Z"
+    },
+    "view": {
+     "viewpoint": "Sunward horizon"
+    },
+    "image": {
+     "widthPx": 960,
+     "heightPx": 540
+    }
+   }
+  },
+  {
+   "out": "mars-noon-horizon.png",
+   "request": {
+    "version": 1,
+    "mode": "scene",
+    "catalog": "apps/viewer/test-catalogs/atmosphere-mars.json",
+    "time": {
+     "utc": "2024-07-04T12:00:00Z"
+    },
+    "view": {
+     "viewpoint": "Surface horizon"
+    },
+    "image": {
+     "widthPx": 960,
+     "heightPx": 540
+    }
+   }
+  },
+  {
+   "out": "mars-sun-6.png",
+   "request": {
+    "version": 1,
+    "mode": "scene",
+    "catalog": "apps/viewer/test-catalogs/atmosphere-mars.json",
+    "time": {
+     "utc": "2024-07-04T12:00:00Z"
+    },
+    "view": {
+     "version": 1,
+     "catalog": {
+      "catalog": "atmosphere-mars"
+     },
+     "time": {
+      "kind": "preserve"
+     },
+     "view": {
+      "kind": "pose",
+      "version": 1,
+      "frame": "ECLIPJ2000",
+      "origin": "Mars",
+      "camera": {
+       "position": [
+        354.456019,
+        0,
+        3372.423747
+       ],
+       "target": [
+        1348.977914,
+        0,
+        3267.895284
+       ],
+       "up": [
+        0.104528,
+        0,
+        0.994522
+       ],
+       "fov": 60
+      }
+     },
+     "navigation": {
+      "selected": null,
+      "tracked": null,
+      "lookAt": null,
+      "mode": "free-orbit"
+     },
+     "playback": {
+      "playing": false,
+      "rate": 1
+     },
+     "display": {}
+    },
+    "image": {
+     "widthPx": 960,
+     "heightPx": 540
+    }
+   }
+  },
+  {
+   "out": "mars-sun-1.png",
+   "request": {
+    "version": 1,
+    "mode": "scene",
+    "catalog": "apps/viewer/test-catalogs/atmosphere-mars.json",
+    "time": {
+     "utc": "2024-07-04T12:00:00Z"
+    },
+    "view": {
+     "version": 1,
+     "catalog": {
+      "catalog": "atmosphere-mars"
+     },
+     "time": {
+      "kind": "preserve"
+     },
+     "view": {
+      "kind": "pose",
+      "version": 1,
+      "frame": "ECLIPJ2000",
+      "origin": "Mars",
+      "camera": {
+       "position": [
+        59.18111,
+        0,
+        3390.483534
+       ],
+       "target": [
+        1059.028805,
+        0,
+        3373.031128
+       ],
+       "up": [
+        0.017452,
+        0,
+        0.999848
+       ],
+       "fov": 60
+      }
+     },
+     "navigation": {
+      "selected": null,
+      "tracked": null,
+      "lookAt": null,
+      "mode": "free-orbit"
+     },
+     "playback": {
+      "playing": false,
+      "rate": 1
+     },
+     "display": {}
+    },
+    "image": {
+     "widthPx": 960,
+     "heightPx": 540
+    }
+   }
+  },
+  {
+   "out": "titan-surface.png",
+   "request": {
+    "version": 1,
+    "mode": "scene",
+    "catalog": "apps/viewer/test-catalogs/atmosphere-titan.json",
+    "time": {
+     "utc": "2024-07-04T12:00:00Z"
+    },
+    "view": {
+     "viewpoint": "Surface horizon"
+    },
+    "image": {
+     "widthPx": 960,
+     "heightPx": 540
+    }
+   }
+  },
+  {
+   "out": "titan-disc.png",
+   "request": {
+    "version": 1,
+    "mode": "scene",
+    "catalog": "apps/viewer/test-catalogs/atmosphere-titan.json",
+    "time": {
+     "utc": "2024-07-04T12:00:00Z"
+    },
+    "view": {
+     "viewpoint": "Whole disc"
+    },
+    "image": {
+     "widthPx": 960,
+     "heightPx": 540
+    }
+   }
+  },
+  {
+   "out": "saturn-rings.png",
+   "request": {
+    "version": 1,
+    "mode": "scene",
+    "catalog": "apps/viewer/test-catalogs/atmosphere-saturn-shadow.json",
+    "time": {
+     "utc": "2024-07-04T12:00:00Z"
+    },
+    "view": {
+     "viewpoint": "Clouds and shadows"
+    },
+    "image": {
+     "widthPx": 960,
+     "heightPx": 540
+    }
+   }
+  },
+  {
+   "out": "moon.png",
+   "request": {
+    "version": 1,
+    "mode": "scene",
+    "catalog": "apps/viewer/test-catalogs/earth-moon.json",
+    "time": {
+     "utc": "2024-07-04T12:00:00Z"
+    },
+    "view": {
+     "version": 1,
+     "catalog": {
+      "catalog": "earth-moon"
+     },
+     "time": {
+      "kind": "preserve"
+     },
+     "view": {
+      "kind": "pose",
+      "version": 1,
+      "frame": "ECLIPJ2000",
+      "origin": "Moon",
+      "camera": {
+       "position": [
+        4000,
+        3000,
+        800
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ],
+       "up": [
+        0,
+        0,
+        1
+       ],
+       "fov": 40
+      }
+     },
+     "navigation": {
+      "selected": null,
+      "tracked": null,
+      "lookAt": null,
+      "mode": "free-orbit"
+     },
+     "playback": {
+      "playing": false,
+      "rate": 1
+     },
+     "display": {}
+    },
+    "image": {
+     "widthPx": 960,
+     "heightPx": 540
+    }
+   }
+  },
+  {
+   "out": "earth-moon-overlays.png",
+   "request": {
+    "version": 1,
+    "mode": "scene",
+    "catalog": "apps/viewer/test-catalogs/earth-moon.json",
+    "time": {
+     "utc": "2024-07-04T12:00:00Z"
+    },
+    "view": {
+     "viewpoint": "Lunar Orbit"
+    },
+    "image": {
+     "widthPx": 960,
+     "heightPx": 540
+    }
+   }
+  },
+  {
+   "out": "iss-model.png",
+   "request": {
+    "version": 1,
+    "mode": "scene",
+    "catalog": "apps/viewer/test-catalogs/iss.json",
+    "time": {
+     "utc": "2026-11-04T11:30:00Z"
+    },
+    "view": {
+     "viewpoint": "ISS Close-up"
+    },
+    "image": {
+     "widthPx": 960,
+     "heightPx": 540
+    }
+   }
+  },
+  {
+   "out": "cassini-over-saturn.png",
+   "request": {
+    "version": 1,
+    "mode": "scene",
+    "catalog": "apps/viewer/test-catalogs/cassini-soi.json",
+    "time": {
+     "utc": "2004-07-01T02:48:00Z"
+    },
+    "view": {
+     "viewpoint": "SOI: Saturn beyond Cassini (2004-07-01)"
+    },
+    "image": {
+     "widthPx": 960,
+     "heightPx": 540
+    },
+    "allowMissing": [
+     "assets"
+    ]
+   }
+  },
+  {
+   "out": "iapetus-photo.png",
+   "request": {
+    "version": 1,
+    "mode": "scene",
+    "catalog": "apps/viewer/test-catalogs/cassini-observations.json",
+    "time": {
+     "utc": "2004-07-03T11:22:33.392Z"
+    },
+    "view": {
+     "viewpoint": "Iapetus \u00b7 ISS NAC exposure"
+    },
+    "image": {
+     "widthPx": 960,
+     "heightPx": 540
+    }
+   }
+  },
+  {
+   "out": "moon-instrument.png",
+   "request": {
+    "version": 1,
+    "mode": "instrument",
+    "catalog": "apps/viewer/test-catalogs/earth-moon.json",
+    "exposure": {
+     "utc": "2024-07-04T12:00:00Z"
+    },
+    "target": "Moon",
+    "camera": {
+     "widthPx": 512,
+     "heightPx": 512,
+     "focalLengthPx": [
+      1000,
+      1000
+     ],
+     "principalPointPx": [
+      256,
+      256
+     ],
+     "source": "ideal pinhole"
+    },
+    "pose": {
+     "source": "explicit",
+     "frame": "J2000",
+     "center": "Moon",
+     "positionKm": [
+      10000,
+      0,
+      0
+     ],
+     "cameraToFrame": [
+      0.5,
+      -0.5,
+      -0.5,
+      0.5
+     ]
+    }
+   }
+  }
+ ]
+}
