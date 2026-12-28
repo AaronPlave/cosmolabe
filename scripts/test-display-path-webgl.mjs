@@ -183,10 +183,17 @@ try {
       scene.remove(twin);
       const level = v => 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055);
       const linear = b => b / 255 <= 0.04045 ? b / 255 / 12.92 : ((b / 255 + 0.055) / 1.055) ** 2.4;
-      const buffers = { msaa: new SceneBuffer(renderer, { samples: 4 }), single: new SceneBuffer(renderer, { samples: 0 }), eightBit: new SceneBuffer(renderer, { samples: 4, forceEightBit: true }) };
+      // A second context without the extensions that make half floats renderable, as on a device that lacks them.
+      const plain = document.createElement('canvas').getContext('webgl2', { antialias: false, stencil: true, depth: true });
+      const extension = plain.getExtension.bind(plain);
+      plain.getExtension = name => (/color_buffer_(half_)?float/.test(name) ? null : extension(name));
+      const eightBitRenderer = new THREE.WebGLRenderer({ canvas: plain.canvas, context: plain, logarithmicDepthBuffer: true });
+      eightBitRenderer.setSize(S, S); eightBitRenderer.autoClear = false; applySceneExposure(eightBitRenderer);
+      const buffers = { msaa: new SceneBuffer(renderer, { samples: 4 }), single: new SceneBuffer(renderer, { samples: 0 }), eightBit: new SceneBuffer(eightBitRenderer, { samples: 4 }) };
       const pixels = (buffer, view = camera) => {
-        buffer.bind(); renderer.setClearColor(0, 1); renderer.clear(true, true, true); renderer.render(scene, view); buffer.present();
-        if (renderer.getRenderTarget() !== null) throw new Error('present must leave the canvas bound');
+        const by = buffer === buffers.eightBit ? eightBitRenderer : renderer, gl = by.getContext();
+        buffer.bind(); by.setClearColor(0, 1); by.clear(true, true, true); by.render(scene, view); buffer.present();
+        if (by.getRenderTarget() !== null) throw new Error('present must leave the canvas bound');
         const p = new Uint8Array(S * S * 4); gl.readPixels(0, 0, S, S, gl.RGBA, gl.UNSIGNED_BYTE, p); return p;
       };
       const measure = (bytes, expected) => {
@@ -202,8 +209,7 @@ try {
       scene.add(quad(`${RAMP}\nvoid main(){ gl_FragColor = vec4(ramp(), 1.0); ${OUTPUT} }`));
       const shown = {};
       for (const [name, buffer] of Object.entries(buffers)) {
-        // Eight bits clip light at 1 before the response.
-        shown[name] = { ...measure(pixels(buffer), (x, y) => displayResponse(name === 'eightBit' ? ramp(x, y).map(v => Math.min(1, v)) : ramp(x, y))), info: buffer.info };
+        shown[name] = { ...measure(pixels(buffer), (x, y) => displayResponse(ramp(x, y))), info: buffer.info };
       }
       // Two lit passes in one pixel are summed as light, then shown and dithered once.
       scene.add(quad(`${RAMP}\nvoid main(){ gl_FragColor = vec4(0.25 * ramp().bgr, 1.0); ${OUTPUT} }`, { transparent: true, premultipliedAlpha: true, blending: THREE.AdditiveBlending }));
@@ -234,7 +240,7 @@ try {
       scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material));
       const asIs = {};
       for (const [name, buffer] of Object.entries(buffers)) for (const exposure of [1, 4]) {
-        renderer.toneMappingExposure = exposure;
+        renderer.toneMappingExposure = eightBitRenderer.toneMappingExposure = exposure;
         const p = pixels(buffer), histogram = {};
         for (let i = 0; i < p.length; i++) if (i % 4 !== 3) { const d = Math.abs(p[i] - photo[i]); histogram[d] = (histogram[d] ?? 0) + 1; }
         asIs[`${name} x${exposure}`] = histogram;
@@ -418,12 +424,10 @@ try {
   // Near white the inverse divides by 1 - level, which float32 holds to about 1e-5.
   assert.ok(response.inverseError < 1e-4, `GLSL inverse departs from its CPU twin by ${response.inverseError}`);
   for (const [name, row] of Object.entries({ ...response.shown, summed: response.summed })) {
-    // Eight bits store the light rounded to a level of their own, so the two roundings can add up.
-    const eight = name === 'eightBit';
-    assert.ok(row.worst <= (eight ? 1.6 : 1.05) && Math.abs(row.bias) < (eight ? 0.1 : 0.02) && row.black === 0, `${name}: ${JSON.stringify(row)}`);
+    assert.ok(row.worst <= 1.05 && Math.abs(row.bias) < 0.02 && row.black === 0, `${name}: ${JSON.stringify(row)}`);
   }
   assert.deepEqual([response.shown.msaa.info.samples, response.shown.single.info.samples, response.shown.eightBit.info.format], [4, 0, 'srgb8']);
-  for (const [name, histogram] of Object.entries(response.asIs)) if (!name.startsWith('eightBit')) {
+  for (const [name, histogram] of Object.entries(response.asIs)) {
     assert.ok(Math.max(...Object.keys(histogram).map(Number)) <= 1, `as-is photograph, ${name}: ${JSON.stringify(histogram)}`);
   }
   for (const [name, rows] of Object.entries(response.shell)) for (const { label, expected, buffer, shown, wanted } of rows) for (let c = 0; c < 3; c++) {
