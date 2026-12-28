@@ -384,7 +384,7 @@
       <!-- Each labelled event is a control: hover and focus show it, a click
            or Enter seeks to its exact time. -->
       <div class="mo-labels" style="top:{layout.labels.top}px; height:{layout.labels.h}px">
-        {#each labelled as t (t.id)}<button type="button" class="mo-label" data-anchor={t.anchor} data-mo-event={t.id} style="left:{t.x * 100}%; max-width:{t.labelWidth}px"
+        {#each labelled as t (t.id)}<button type="button" class="mo-label" data-anchor={t.anchor} data-mo-event={t.id} data-mo-et={t.et} style="left:{t.x * 100}%; max-width:{t.labelWidth}px"
           aria-label="{t.label}, {etToUtcString(t.et)}: go to this time"
           onfocus={() => tip({ title: t.label, lines: [etToUtcString(t.et)], x: (plot?.getBoundingClientRect().left ?? 0) + t.x * width, y: (plot?.getBoundingClientRect().top ?? 0) - 14 })}
           onblur={() => tip(null)}
