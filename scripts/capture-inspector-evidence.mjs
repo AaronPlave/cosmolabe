@@ -28,8 +28,9 @@ async function open(catalog, viewport) {
   const page = await browser.newPage({ viewport, deviceScaleFactor: 2 });
   page.setDefaultTimeout(180_000);
   page.on('pageerror', (e) => record.errors.push(`${catalog}: ${e.message}`));
-  await page.goto(`${base}?catalog=${encodeURIComponent(`test-catalogs/${catalog}`)}`);
-  await page.waitForFunction(() => window.cosmo && window.renderer);
+  // The viewer takes the catalog by path without its .json, as the smoke checks do.
+  await page.goto(`${base}?catalog=test-catalogs/${catalog.replace(/\.json$/, '')}`, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => !!(window.cosmo && window.renderer));
   await page.evaluate(async () => { await window.renderer.waitForInitialAssets?.(); window.cosmo.setPlaying(false); });
   return page;
 }
@@ -140,5 +141,11 @@ await run('narrow', async () => {
 await browser.close();
 await save();
 console.log(`${record.scenes.length} pictures in ${out}; ${record.errors.length} errors`);
+// The readouts in the log too, so they can be read without the artifact.
+for (const scene of record.scenes) {
+  console.log(`\n== ${scene.name}: ${scene.note}\n   status: ${scene.status}${scene.heightReference ? `\n   ${scene.heightReference}` : ''}`);
+  for (const r of scene.readouts) console.log(`   ${r.label}: ${r.value ?? '—'}${r.qualifier ? ` (${r.qualifier})` : ''} [${r.id}, ${r.status}]`);
+  for (const r of scene.sources) console.log(`   source ${r.id}: ${r.text}`);
+}
 for (const e of record.errors) console.log(`error: ${e}`);
 if (!record.scenes.length) process.exit(1);

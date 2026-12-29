@@ -17,4 +17,10 @@ for attempt in $(seq 1 60); do
   sleep 1
 done
 
-CL_OUTPUT=/tmp/inspector-evidence node scripts/capture-inspector-evidence.mjs
+status=0
+CL_OUTPUT=/tmp/inspector-evidence node scripts/capture-inspector-evidence.mjs || status=$?
+if [[ "$status" != 0 ]]; then
+  echo "--- last lines of the viewer server log ---"
+  tail -40 /tmp/inspector-evidence-vite.log || true
+fi
+exit "$status"
