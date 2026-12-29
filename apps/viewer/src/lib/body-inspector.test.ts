@@ -166,6 +166,8 @@ describe('inspectorSubtitle', () => {
     expect(s('orbit', { reference: { name: 'Mars' } })).toBe('Spacecraft in Mars orbit');
     expect(s('surface', { reference: { name: 'Mars' }, surfaceState: 'flight' })).toBe('Flying over Mars');
     expect(s('surface', { surfaceState: 'landed' })).toBe('Landed on the Moon');
+    expect(s('surface', { reference: { name: 'Mars' }, surfaceState: 'stationary', parked: true })).toBe('Parked on Mars');
+    expect(s('surface', { reference: { name: 'Mars' }, surfaceState: 'stationary' })).toBe('Stationary near Mars');
     expect(s('surface', { reference: { name: 'Mars' }, surfaceState: 'driving' })).toBe('Driving on Mars');
     // Unknown operational state never claims the surface.
     expect(s('surface', { reference: { name: 'Mars' }, surfaceState: 'unknown' })).toBe('Spacecraft near Mars');
@@ -183,11 +185,16 @@ describe('buildInspector', () => {
     // The Finder's formatter: 234.5 m, not 234 m.
     expect(value(m.primary, 'clearance')).toBe('234.5 m');
     expect(ids(m.motion)).toEqual(['lat-lon', 'height', 'vertical-speed', 'heading']);
-    expect(m.motion.find(r => r.id === 'height')?.qualifier).toBe('above 1,737.4 km reference sphere');
+    // The height reference is stated once for the panel, not under each height.
+    expect(m.motion.find(r => r.id === 'height')?.qualifier).toBeUndefined();
+    expect(m.heightReference).toBe("Heights above the Moon's 1,737.4 km reference sphere");
     expect(value(m.motion, 'vertical-speed')).toBe('−1.1 m/s');
     expect(value(m.motion, 'heading')).toBe('135° SE');
     expect(ids(m.elements)).toEqual(['center-distance', 'relative-speed', 'semi-major-axis', 'eccentricity', 'inclination', 'periapsis-radius']);
-    expect(m.elementsNote).toMatch(/^Osculating at 2028-12-15 10:04:00 UTC, about Moon's center, in J2000\. .*no period/);
+    expect(m.elementsSummary).toMatchObject({ title: 'Instantaneous orbit around the Moon' });
+    expect(m.elementsSummary!.detail).toMatch(/^2028-12-15 10:04:00 UTC · J2000\n.*no period/);
+    expect(m.elementsSummary!.detail).not.toMatch(/UTC UTC/);
+    expect(m.elementsSummary!.help).toMatch(/^Osculating two-body elements/);
   });
 
   it('shows clearance quality honestly: held, pending, uncovered, none', () => {
@@ -250,7 +257,9 @@ describe('buildInspector', () => {
     const m = buildInspector(facts({ surfaceState: 'landed', surface: { ...facts().surface!, groundSpeedKmS: 0, verticalSpeedKmS: 0, headingDeg: null } }));
     expect(m.subtitle).toBe('Landed on the Moon');
     expect(ids(m.primary)).toEqual(['lat-lon', 'height']);
-    expect(m.primary[1]).toMatchObject({ label: 'Elevation', qualifier: 'above 1,737.4 km reference sphere' });
+    expect(m.primary[1]).toMatchObject({ label: 'Elevation' });
+    expect(m.primary[0]).toMatchObject({ id: 'lat-lon', wide: true });
+    expect(m.heightReference).toBe("Heights above the Moon's 1,737.4 km reference sphere");
     expect(value(m.motion, 'ground-speed')).toBe('0 m/s');
   });
 
@@ -273,7 +282,9 @@ describe('buildInspector', () => {
     expect(m.primary.map(r => [r.label, r.value])).toEqual([['Altitude', '85.3 km'], ['Orbital speed', '1.63 km/s']]);
     expect(m.motion.map(r => [r.id, r.value])).toEqual([
       ['periapsis-altitude', '77.5 km'], ['apoapsis-altitude', '93.9 km'], ['lat-lon', '89.400° S, 30.000° E'], ['spe', '42.0°']]);
-    expect(m.motion[0].qualifier).toBe('above 1,737.4 km sphere');
+    // One reference for altitude and apsis altitudes on a sphere, stated once.
+    expect(m.motion[0].qualifier).toBeUndefined();
+    expect(m.heightReference).toBe("Heights above the Moon's 1,737.4 km reference sphere");
     // Elements keep enough digits to show the apsidal range, and are radii from the centre.
     expect(m.elements.map(r => [r.id, r.value])).toEqual([
       ['center-distance', '1,822.7 km'], ['semi-major-axis', '1,823.1 km'], ['eccentricity', '0.00450'], ['inclination', '90.00°'],
@@ -333,7 +344,7 @@ describe('buildInspector', () => {
       reference: { name: 'Earth', meanRadiusKm: 6371, equatorialRadiusKm: 6378 } }), 'orbit');
     expect(m.primary[1]).toMatchObject({ id: 'relative-speed', value: '7.50 km/s', qualifier: 'Estimated from one side of a data gap' });
     expect(m.elements.some(r => r.id === 'eccentricity')).toBe(false);
-    expect(m.elementsNote).toMatch(/not computed here/);
+    expect(m.elementsSummary).toMatchObject({ title: 'Orbital elements not computed' });
   });
 
   it('marks a one-sided velocity as estimated', () => {
@@ -392,6 +403,7 @@ describe('formatting', () => {
     expect(formatSpeedReadout(4e-5)).toBe('40.0 mm/s');
     expect(formatKmPrecise(1822.66)).toBe('1,822.7 km');
     expect(formatKmPrecise(0.2236)).toBe('223.6 m');
+    expect(formatKmPrecise(-0.00001)).toBe('0.0 m');
     expect(formatVerticalSpeed(0.0000634)).toBe('+0.06 m/s');
     expect(formatVerticalSpeed(-0.0000203)).toBe('−0.02 m/s');
     expect(formatVerticalSpeed(0.000003)).toBe('0 m/s');

@@ -304,7 +304,7 @@
   const operational = $derived.by(() => {
     const f = motionFacts;
     if (!f?.surfaceAsset) return null;
-    return surfaceState(f.activities, vs.et, f.windowSamples ? windowMotion(f.windowSamples) : 'unknown', f.surfaceAsset, f.positionAvailable);
+    return surfaceState(f.activities, vs.et, f.windowSamples ? windowMotion(f.windowSamples) : 'unknown', f.surfaceAsset, f.positionAvailable, f.parked);
   });
 
   // The context last shown for this object: the latch that stops layout flips.
@@ -320,7 +320,7 @@
       stateEvidence: operational?.evidence,
       speAngleDeg: speAngle,
       camera: { rangeKm: distance, height: altitude ? { valueKm: altitude.value, sampled: altitude.sampled } : null },
-      utc: (et) => `${etToUtcString(et)} UTC`,
+      utc: (et) => etToUtcString(et),
     }, shownContext?.name === f.name ? shownContext.context : undefined);
     shownContext = { name: f.name, context: model.context };
     return model;
@@ -337,28 +337,34 @@
    */
   function sourceRows(a: StateAvailability | undefined, missing: string): { value: string; detail: string | null } {
     if (!a) return { value: missing, detail: null };
+    if (!a.available) return { value: 'Unavailable now', detail: null };
+    // Only what the evaluated source states; never read from a description.
     const kind = a.classification === 'planned' ? 'Predicted' : a.classification === 'synthetic' ? 'Simulated'
-      : a.classification ? a.classification[0].toUpperCase() + a.classification.slice(1) : 'Not stated by the source';
+      : a.classification ? a.classification[0].toUpperCase() + a.classification.slice(1) : null;
     const product = a.provenance?.source ?? a.sourceId ?? null;
-    const detail = [a.provenance?.version ? `version ${a.provenance.version}` : null, a.authority === 'exploratory' ? 'exploratory data' : a.authority === 'host' ? 'supplied by the host' : null]
-      .filter(Boolean).join(' · ') || null;
-    return { value: a.available ? [kind, product].filter(Boolean).join(' · ') : 'Unavailable now', detail };
+    const detail = [product ? shortId(product) : null, a.provenance?.version ? `version ${a.provenance.version}` : null,
+      a.authority === 'exploratory' ? 'exploratory data' : a.authority === 'host' ? 'supplied by the host' : null].filter(Boolean).join(' · ') || null;
+    return { value: kind ?? 'Not stated', detail };
   }
-  /** The coverage interval holding now, or the nearest ones around a gap, in UTC. */
-  const positionCoverage = $derived.by(() => {
+  /** The coverage interval holding now, or where it ends and resumes around a gap, in UTC. */
+  const positionCoverage = $derived.by((): { from: string | null; to: string | null; note: string | null } | null => {
     const a = selectedStateAvailability?.position, et = vs.et;
     const intervals = a?.coverage;
     if (!intervals?.length) return null;
-    const span = (c: { start: number; end: number }) => `${etToUtcString(c.start)} to ${etToUtcString(c.end)}`;
     const here = intervals.find(c => c.start <= et && et <= c.end);
-    if (here) return intervals.length > 1 ? `${span(here)} (1 of ${intervals.length} intervals)` : span(here);
+    if (here) return { from: etToUtcString(here.start), to: etToUtcString(here.end), note: intervals.length > 1 ? `Interval ${intervals.indexOf(here) + 1} of ${intervals.length}` : null };
     const before = intervals.filter(c => c.end < et).at(-1), after = intervals.find(c => c.start > et);
-    return [before ? `ends ${etToUtcString(before.end)}` : null, after ? `resumes ${etToUtcString(after.start)}` : null].filter(Boolean).join(' · ') || null;
+    return { from: after ? etToUtcString(after.start) : null, to: before ? etToUtcString(before.end) : null, note: 'Now is in a gap: data ended and resumes at these times' };
   });
-  /** A product id for people: the file or product name, the full id on demand. */
+  /**
+   * A product id for people: a URL or path is shown by its file name, any
+   * other id as written; long ones are shortened in the middle. The full id
+   * is on demand (title).
+   */
   function shortId(id: string): string {
-    const name = id.split(/[?#]/)[0]!.split('/').pop()!;
-    return name.length > 28 ? `${name.slice(0, 12)}…${name.slice(-10)}` : name;
+    const pathLike = /^[a-z][a-z0-9+.-]*:\/\/|^[./~]|^[^\s()]+\/[^\s()]+$/i.test(id) && !/\s/.test(id);
+    const name = pathLike ? (id.split(/[?#]/)[0]!.replace(/\/+$/, '').split('/').pop() || id) : id;
+    return name.length > 32 ? `${name.slice(0, 14)}…${name.slice(-12)}` : name;
   }
 
   function flyTo() {
@@ -424,7 +430,7 @@
       <p class="text-xs text-text-muted">Select a body</p>
     {:else}
     {#if inspector && !vs.selectedObservation}
-      <p class="inspector-subtitle" data-inspector-context={inspector.context}>{inspector.subtitle}</p>
+      <p class="inspector-status" data-inspector-context={inspector.context} title={operational?.evidence}>{inspector.subtitle}</p>
     {:else if bodyEntry?.classification}
       <div class="body-kind">{classificationLabel(bodyEntry.classification)}</div>
     {/if}
@@ -519,7 +525,7 @@
       {#if model.primary.length}
         <section class="inspector-primary" aria-label="Key measurements">
           {#each model.primary as r (r.id)}
-            <div class="primary-readout" data-readout={r.id} data-readout-kind={r.height ? 'height' : undefined} data-status={r.status}>
+            <div class="primary-readout" class:wide={r.wide} data-readout={r.id} data-readout-kind={r.height ? 'height' : undefined} data-status={r.status}>
               <span class="ui-label" title={r.help}>{r.label}</span>
               <span class="primary-value" data-readout-value>{r.value ?? '—'}</span>
               {#if r.qualifier}<span class="primary-qualifier">{r.qualifier}</span>{/if}
@@ -527,6 +533,7 @@
           {/each}
         </section>
       {/if}
+      {#if model.heightReference}<p class="height-reference" data-height-reference>{model.heightReference}</p>{/if}
 
       {#if model.motion.length}
         <section class="inspector-section" aria-labelledby="inspector-motion">
@@ -540,11 +547,16 @@
         {@render readoutRows(model.view)}
       </section>
 
-      {#if model.elements.length}
+      {#if model.elements.length || model.elementsSummary}
         <CollapsibleSection data-inspector-details="elements">
           {#snippet summary()}Orbital elements{/snippet}
           <div class="inspector-details-body">
-            {#if model.elementsNote}<p class="ui-helper">{model.elementsNote}</p>{/if}
+            {#if model.elementsSummary}
+              <div class="elements-summary" title={model.elementsSummary.help}>
+                <p class="elements-title">{model.elementsSummary.title}</p>
+                {#if model.elementsSummary.detail}{#each model.elementsSummary.detail.split('\n') as line (line)}<p class="elements-detail">{line}</p>{/each}{/if}
+              </div>
+            {/if}
             {@render readoutRows(model.elements)}
           </div>
         </CollapsibleSection>
@@ -555,13 +567,14 @@
       <CollapsibleSection data-inspector-details="source">
         {#snippet summary()}Reference, source &amp; quality{/snippet}
         <div class="inspector-details-body">
-          <div class="ui-data-row" data-source="position"><span class="ui-label">Position source</span>
+          <div class="ui-data-row" data-source="position"><span class="ui-label">Position data</span>
             <span class="readout-value"><span class="ui-readout">{position.value}</span>{#if position.detail}<span class="readout-qualifier">{position.detail}</span>{/if}</span></div>
-          <div class="ui-data-row" data-source="attitude"><span class="ui-label">Attitude source</span>
+          <div class="ui-data-row" data-source="attitude"><span class="ui-label">Pointing data</span>
             <span class="readout-value"><span class="ui-readout">{pointing.value}</span>{#if pointing.detail}<span class="readout-qualifier">{pointing.detail}</span>{/if}</span></div>
-          {#if arcDescription}<p class="ui-helper" data-source="trajectory">{arcDescription}</p>{/if}
-          {#if motionFacts?.frame}
-            <div class="ui-data-row"><span class="ui-label">Trajectory frame</span><span class="ui-readout text-right [overflow-wrap:anywhere]">{motionFacts.frame}</span></div>
+          {#if positionCoverage}
+            {#if positionCoverage.from}<div class="ui-data-row" data-source="coverage-from"><span class="ui-label">{positionCoverage.to && positionCoverage.note?.startsWith('Now is in a gap') ? 'Resumes' : 'Covered from'}</span><span class="readout-value"><span class="ui-readout">{positionCoverage.from}</span></span></div>{/if}
+            {#if positionCoverage.to}<div class="ui-data-row" data-source="coverage-to"><span class="ui-label">{positionCoverage.note?.startsWith('Now is in a gap') ? 'Ended' : 'Covered to'}</span><span class="readout-value"><span class="ui-readout">{positionCoverage.to}</span></span></div>{/if}
+            {#if positionCoverage.note}<p class="ui-helper detail-note" data-source="coverage">{positionCoverage.note}</p>{/if}
           {/if}
           {#if motionFacts?.reference}
             {@const ref = motionFacts.reference}
@@ -569,33 +582,37 @@
               <span class="readout-value"><span class="ui-readout">{ref.name}</span>
                 <span class="readout-qualifier">{ref.basis === 'inferred' ? 'Inferred' : 'Trajectory center'}{ref.held ? ' · kept while data is missing' : ''}</span></span></div>
             {#if ref.basis === 'inferred' && motionFacts.parentName}
-              <p class="ui-helper">Inside {ref.name}'s Hill sphere, a two-body estimate, and named by this vehicle's activities. The trajectory itself is stated about {motionFacts.parentName}.</p>
+              <p class="ui-helper detail-note">Inside {ref.name}'s Hill sphere, a two-body estimate, and named by this vehicle's activities. The trajectory itself is stated about {motionFacts.parentName}.</p>
             {/if}
+          {/if}
+          {#if motionFacts?.frame}
+            <div class="ui-data-row"><span class="ui-label">Trajectory frame</span><span class="readout-value"><span class="ui-readout">{motionFacts.frame}</span></span></div>
           {/if}
           {#if operational}
             <div class="ui-data-row" data-source="operational-state"><span class="ui-label">Surface state</span>
               <span class="readout-value"><span class="ui-readout">{operational.basis === 'activity' ? 'From activity records' : operational.basis === 'inferred' ? 'Inferred' : operational.basis === 'motion' ? 'From motion only' : 'Unknown'}</span>
                 <span class="readout-qualifier">{operational.evidence}</span></span></div>
           {/if}
-          {#if positionCoverage}
-            <div class="ui-data-row" data-source="coverage"><span class="ui-label">Position coverage</span>
-              <span class="readout-value"><span class="ui-readout">{positionCoverage}</span></span></div>
-          {/if}
           {#if clearance.sourceId}
-            <div class="ui-data-row" data-source="surface"><span class="ui-label">{clearance.surface === 'shape' ? 'Shape model' : 'Terrain'} for clearance</span>
+            <div class="ui-data-row" data-source="surface"><span class="ui-label">{clearance.surface === 'shape' ? 'Shape model' : 'Terrain'}</span>
               <span class="readout-value"><span class="ui-readout" title={[clearance.sourceId, clearance.sourceVersion].filter(Boolean).join(' · ')}>{shortId(clearance.sourceId)}</span>
                 <span class="readout-qualifier">{[clearance.sourceVersion && clearance.sourceVersion !== clearance.sourceId ? `version ${shortId(clearance.sourceVersion)}` : null,
-                  clearance.convention === 'radial' ? 'radial' : 'along the datum normal',
-                  clearance.uncertaintyKm != null ? `within ±${formatKm(clearance.uncertaintyKm)}` : null].filter(Boolean).join(' · ')}</span></span></div>
+                  clearance.convention === 'radial' ? 'clearance measured radially' : 'clearance along the datum normal',
+                  clearance.uncertaintyKm != null ? `±${formatKm(clearance.uncertaintyKm)}` : null].filter(Boolean).join(' · ')}</span></span></div>
           {/if}
           {#if surfaceProvenance}
-            <div class="ui-data-row"><span class="ui-label">Supplied positions</span><span class="ui-readout text-right [overflow-wrap:anywhere]">{surfaceProvenance.provenance.frame} · km{surfaceProvenance.provenance.purpose === 'synthetic-demo' ? ' · synthetic demo' : ''}</span></div>
+            <div class="ui-data-row"><span class="ui-label">Supplied positions</span><span class="readout-value"><span class="ui-readout">{surfaceProvenance.provenance.frame} · km{surfaceProvenance.provenance.purpose === 'synthetic-demo' ? ' · synthetic demo' : ''}</span></span></div>
             {#each surfaceProvenance.messages.filter(m => m !== terrainFrameStatus?.reason) as message (message)}
-              <p class="ui-helper">{message}</p>
+              <p class="ui-helper detail-note">{message}</p>
             {/each}
           {/if}
-          {#if description}
-            <p class="ui-helper">{description}</p>
+          {#if description || arcDescription}
+            <!-- The catalog's own words, kept apart from what is evaluated above. -->
+            <details class="catalog-notes" data-source="catalog-notes">
+              <summary class="ui-label">Catalog notes</summary>
+              {#if arcDescription}<p class="ui-helper" data-source="trajectory">{arcDescription}</p>{/if}
+              {#if description}<p class="ui-helper">{description}</p>{/if}
+            </details>
           {/if}
         </div>
       </CollapsibleSection>
@@ -644,14 +661,18 @@
 {/if}
 
 <style>
-  /* Selected Body inspector (#349): identity, a lead pair of physical
-   * readouts, then quieter grouped rows. Shared tokens from app.css; the
-   * lead values are the only enlarged type. */
-  .inspector-subtitle {
-    margin: 0 0 var(--space-ui-3);
-    color: var(--color-text-secondary);
+  /* Selected Body inspector (#349): a status band under the header, a lead
+   * pair of physical readouts, then grouped rows. Shared tokens from app.css;
+   * the lead values are the only enlarged type. */
+  .inspector-status {
+    /* Full width under the panel header: cancel the body's padding. */
+    margin: calc(-1 * var(--space-ui-3)) calc(-1 * var(--space-ui-4)) var(--space-ui-4);
+    padding: var(--space-ui-2) var(--space-ui-4);
+    border-bottom: 1px solid var(--color-border-default);
+    background: var(--color-surface-2);
+    color: var(--color-text-primary);
     font-family: var(--font-sans);
-    font-size: var(--text-label);
+    font-size: var(--text-interface);
     line-height: var(--leading-interface);
     overflow-wrap: anywhere;
   }
@@ -659,7 +680,7 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
     gap: var(--space-ui-3) var(--space-ui-4);
-    margin-bottom: var(--space-ui-4);
+    margin-bottom: var(--space-ui-3);
   }
   .primary-readout {
     display: flex;
@@ -667,24 +688,34 @@
     flex-direction: column;
     gap: 2px;
   }
+  /* Coordinates need the whole width; narrow panels never wrap them mid-value. */
+  .primary-readout.wide { grid-column: 1 / -1; }
+  .primary-readout .ui-label { color: var(--color-text-secondary); }
   .primary-value {
     color: var(--color-text-primary);
     font-family: var(--font-mono);
-    font-size: 16px;
+    font-size: 17px;
     font-variant-numeric: tabular-nums slashed-zero;
     line-height: 1.25;
     overflow-wrap: anywhere;
   }
   .primary-readout[data-status='unavailable'] .primary-value,
   .primary-readout[data-status='pending'] .primary-value { color: var(--color-text-muted); }
+  /* Qualifiers carry meaning (a reference, an uncertainty, a reason): readable size and contrast. */
   .primary-qualifier,
   .readout-qualifier {
-    color: var(--color-text-muted);
+    color: var(--color-text-secondary);
     font-family: var(--font-sans);
-    font-size: var(--text-metadata);
-    line-height: var(--leading-interface);
+    font-size: var(--text-label);
+    line-height: var(--leading-helper);
   }
   .primary-readout[data-status='pending'] .primary-qualifier { font-style: italic; }
+  .height-reference {
+    margin: 0 0 var(--space-ui-4);
+    color: var(--color-text-secondary);
+    font-size: var(--text-label);
+    line-height: var(--leading-helper);
+  }
   .readout-value {
     display: flex;
     min-width: 0;
@@ -695,18 +726,55 @@
   .inspector-section {
     display: flex;
     flex-direction: column;
-    gap: 1px;
     margin-bottom: var(--space-ui-4);
   }
-  .inspector-section h3 { margin: 0 0 var(--space-ui-1); }
-  .inspector-view .ui-readout { color: var(--color-text-secondary); }
+  /* Section headings: clear, medium weight, one step above the row labels. */
+  .inspector-section h3.ui-section-label {
+    margin: 0 0 var(--space-ui-1);
+    color: var(--color-text-secondary);
+    font-size: var(--text-label);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+  }
+  /* Rows: room to pair each label with its value when either wraps, a faint
+   * wash on hover, no per-row borders. */
+  .inspector-section :global(.ui-data-row),
+  .inspector-details-body :global(.ui-data-row) {
+    align-items: flex-start;
+    margin-inline: calc(-1 * var(--space-ui-1));
+    padding: 3px var(--space-ui-1);
+    border-radius: var(--radius-control);
+    transition: background var(--duration-chrome) var(--ease-chrome);
+  }
+  .inspector-section :global(.ui-data-row:hover),
+  .inspector-details-body :global(.ui-data-row:hover) { background: var(--color-chrome-highlight); }
+  .inspector-section :global(.ui-data-row .ui-label),
+  .inspector-details-body :global(.ui-data-row .ui-label) { color: var(--color-text-secondary); }
+  .inspector-section :global(.ui-readout),
+  .inspector-details-body :global(.ui-readout) { font-size: var(--text-interface); overflow-wrap: anywhere; }
   .inspector-details-body {
     display: flex;
     flex-direction: column;
-    gap: 1px;
-    padding-top: var(--space-ui-1);
+    padding: var(--space-ui-2) 0 var(--space-ui-1);
   }
-  .inspector-details-body .ui-helper { margin: var(--space-ui-1) 0; }
+  .inspector-details-body .detail-note { margin: 0 0 var(--space-ui-2); }
+  .elements-summary { margin-bottom: var(--space-ui-2); }
+  .elements-title {
+    margin: 0;
+    color: var(--color-text-primary);
+    font-size: var(--text-interface);
+  }
+  .elements-detail {
+    margin: 0;
+    color: var(--color-text-secondary);
+    font-size: var(--text-label);
+    line-height: var(--leading-helper);
+  }
+  .catalog-notes {
+    margin-top: var(--space-ui-2);
+  }
+  .catalog-notes > summary { cursor: pointer; color: var(--color-text-secondary); }
+  .catalog-notes > .ui-helper { margin: var(--space-ui-1) 0 0; }
   /* A missing state product: one compact, exceptional notice (#43). */
   .state-status {
     display: flex;

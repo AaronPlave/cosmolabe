@@ -32,7 +32,7 @@ async function scene(catalog: string): Promise<Universe> {
 /** The inspector at one epoch, from the same facts the panel gathers (clearance supplied). */
 function inspect(u: Universe, name: string, et: number, clearance: ClearanceFact = { surface: 'terrain', valueKm: 0.001, status: 'current' }, cameraKm = 1) {
   const f = inspectorMotionFacts(u, name, et, { positionAvailable: u.stateAvailability(name, et).position.available })!;
-  const op = f.surfaceAsset ? surfaceState(f.activities, et, f.windowSamples ? windowMotion(f.windowSamples) : 'unknown', f.surfaceAsset, f.positionAvailable) : undefined;
+  const op = f.surfaceAsset ? surfaceState(f.activities, et, f.windowSamples ? windowMotion(f.windowSamples) : 'unknown', f.surfaceAsset, f.positionAvailable, f.parked) : undefined;
   return { f, op, m: buildInspector({ ...f, clearance, surfaceState: op?.state, stateBasis: op?.basis, stateEvidence: op?.evidence, camera: { rangeKm: cameraKm, height: null } }) };
 }
 
@@ -92,7 +92,7 @@ describe('inspector on ingenuity-jezero.json', () => {
   beforeAll(async () => { u = await scene('ingenuity-jezero.json'); });
   const flight = (n: number) => u.activities.get(`ingenuity:flight:${n}`)!;
 
-  it('flies during a flight and is stationary on the parked arc after it, with state throughout', () => {
+  it('flies during a flight and is parked on the parked arc after it, with state throughout', () => {
     const f1 = flight(1), f2 = flight(2);
     const mid = inspect(u, 'Ingenuity', (f1.start + f1.end) / 2);
     expect(mid.f.positionAvailable).toBe(true);
@@ -103,12 +103,14 @@ describe('inspector on ingenuity-jezero.json', () => {
     expect(u.stateAvailability('Ingenuity', between).attitude?.available).not.toBe(false);
     // The catalog records no landings or outcomes for these flights, so stillness
     // after a flight is shown as stationary, with that reason, not as landed.
+    // The parked arc states a fixed surface position: parked, still not landed.
     const parked = inspect(u, 'Ingenuity', between);
-    expect(parked.m.subtitle).toBe('Stationary near Mars');
-    expect(parked.op).toMatchObject({ basis: 'motion' });
-    expect(parked.op!.evidence).toContain('no landing is recorded');
+    expect(parked.f.parked).toBe(true);
+    expect(parked.m.subtitle).toBe('Parked on Mars');
+    expect(parked.op).toMatchObject({ basis: 'motion', state: 'stationary' });
+    expect(parked.op!.evidence).toMatch(/^Parked: .*No landing is recorded\.$/);
     expect(parked.f.surface!.groundSpeedKmS).toBeLessThan(1e-6);
-    expect(inspect(u, 'Ingenuity', f1.end + 30).m.subtitle).toBe('Stationary near Mars');
+    expect(inspect(u, 'Ingenuity', f1.end + 30).m.subtitle).toBe('Parked on Mars');
   });
 
   it('follows host activity replacement and removal at a fixed time', () => {
@@ -119,7 +121,7 @@ describe('inspector on ingenuity-jezero.json', () => {
       provenance: { source: 'test', version: '1', authority: 'observed', limitations: 'Test record.', timing: 'estimated' } }]);
     expect(inspect(u, 'Ingenuity', between).m.subtitle).toBe('Landed on Mars');
     u.activities.replace('host-test', []);
-    expect(inspect(u, 'Ingenuity', between).m.subtitle).toBe('Stationary near Mars');
+    expect(inspect(u, 'Ingenuity', between).m.subtitle).toBe('Parked on Mars');
   });
 
   it('gives the same vertical and ground speed at an epoch whatever order playback visits it in', () => {

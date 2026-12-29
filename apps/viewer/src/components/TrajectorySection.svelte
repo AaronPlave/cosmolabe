@@ -43,7 +43,14 @@
     }
   });
 
-  const fmt = (s: number, unit: Unit) => String(Number((s / UNITS[unit]).toPrecision(8)));
+  // Shown to four decimals in the chosen unit, so a duration of 7,199.99 s
+  // reads 2 h, not 1.99999722; the stored duration is not changed until the
+  // value is edited. A tiny non-zero value keeps two significant digits.
+  const fmt = (s: number, unit: Unit) => {
+    const v = s / UNITS[unit];
+    const rounded = Number(v.toFixed(4));
+    return String(rounded === 0 && v !== 0 ? Number(v.toPrecision(2)) : rounded);
+  };
   const human = (s: number) => {
     const u = pickUnit(s);
     const v = s / UNITS[u];
@@ -122,6 +129,7 @@
                 min="0"
                 step="any"
                 value={fmt(info.durations[key], units[key])}
+                title={`${info.durations[key]} s`}
                 onchange={(e) => apply(key, e.currentTarget)}
                 aria-label="{label} trajectory duration in {units[key]}"
                 data-trajectory-duration={key}
