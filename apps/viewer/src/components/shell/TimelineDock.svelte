@@ -1867,7 +1867,7 @@
      labels and the rail their short values, and the plot gets the rest. */
   .transport.gridded {
     display: grid;
-    grid-template-columns: clamp(176px, 15cqw, 232px) minmax(0, 1fr) clamp(96px, 9cqw, 136px);
+    grid-template-columns: clamp(208px, 17cqw, 272px) minmax(0, 1fr) clamp(96px, 9cqw, 136px);
     grid-template-rows: auto auto;
     column-gap: 0;
     row-gap: 1px;
@@ -1891,15 +1891,28 @@
     justify-self: end;
     padding-left: 10px;
   }
+  /* Tracks sits right after playback, set apart by a thin rule, not a gap. */
   .transport.gridded .transport-add {
-    margin-left: 0;
+    margin-left: 6px;
+    padding-left: 6px;
+    padding-right: 0;
+    border-left: 1px solid var(--color-chrome-divider);
+  }
+  /* A quiet rule under the toolbar line, across the dock, above the ruler. */
+  .transport.gridded::after {
+    content: '';
+    grid-row: 2;
+    grid-column: 1 / -1;
+    align-self: start;
+    border-top: 1px solid var(--color-chrome-divider);
+    pointer-events: none;
   }
   .transport.gridded :global(.current-time) {
     min-width: 24ch;
     text-align: right;
   }
   .transport.gridded.narrow-grid {
-    grid-template-columns: clamp(150px, 20%, 196px) minmax(0, 1fr) clamp(80px, 11%, 112px);
+    grid-template-columns: clamp(176px, 24%, 224px) minmax(0, 1fr) clamp(80px, 11%, 112px);
   }
   .transport.gridded.narrow-grid :global(.current-time) {
     min-width: 19ch;

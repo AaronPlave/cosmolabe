@@ -18,6 +18,7 @@
   import { buttonVariants } from '$lib/components/ui/button';
   import { cn } from '$lib/utils.js';
   import { ChevronDown, ChevronRight, CircleHelp } from 'lucide-svelte';
+  import { Badge } from '$lib/components/ui/badge';
   import * as Popover from '$lib/components/ui/popover';
   import { vs } from '../../lib/viewer-state.svelte';
   import { getUniverse } from '../../lib/loader';
@@ -205,9 +206,9 @@
         <!-- Grouped by body, the group heading names it: only a tracked
              row keeps its designation, which tells it from the fixed one. -->
         {#if showEntity}
-          <span class="tl-secondary src-entity">{#if follows}<span class="src-tracked">Tracked</span>{/if}{follows ? (body ?? 'none') : entity}</span>
+          <span class="tl-secondary src-entity">{#if follows}<Badge variant="secondary" class="src-tracked">Tracked</Badge>{/if}<span class="src-name">{follows ? (body ?? 'none') : entity}</span></span>
         {:else if follows}
-          <span class="tl-secondary src-entity"><span class="src-tracked">Tracked</span></span>
+          <span class="tl-secondary src-entity"><Badge variant="secondary" class="src-tracked">Tracked</Badge></span>
         {/if}
         <span class="sr-only">{follows ? `tracked body ${body ?? 'none'}` : entity}</span>
       </button>
@@ -297,7 +298,10 @@
      name always shows. */
   .tl-row.stacked :global(.tl-readout) { max-width: 46vw; }
   .tl-row.stacked :global(.tl-readout .tl-num) { font-family: inherit; font-size: var(--text-label); }
-  .source-lane :global(.tl-label-main .tl-primary) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* The name gives way first: the kind of row and its Tracked qualifier keep
+     their width, a long body name ends in an ellipsis (the full label is in
+     the title) (#344 Dec 29). */
+  .source-lane :global(.tl-label-main .tl-primary) { flex: 0 1 auto; min-width: 4ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .source-lane :global(.tl-label-controls) { flex: none; }
   /* A long readout ends in an ellipsis; it never loses its start. */
   .source-lane :global(.tl-readout .tl-num) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
@@ -311,8 +315,9 @@
      failed, loading, not loaded, centre missing) is emphasized. */
   :global(.cov-readout) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 2px; border-radius: 3px; cursor: help; color: var(--color-text-muted); background: none; border: none; font-family: var(--font-sans); font-size: var(--text-metadata); text-align: right; }
   :global(.cov-readout.exceptional) { color: var(--color-text-secondary); font-weight: 500; }
-  .src-entity { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .src-tracked { margin-right: 4px; padding: 0 3px; border-radius: 2px; background: rgb(255 255 255 / 8%); color: var(--color-text-secondary); font-size: 10px; }
+  .src-entity { display: inline-flex; align-items: center; gap: 4px; flex: 1 1 0; min-width: 0; white-space: nowrap; }
+  .src-entity :global(.src-tracked) { flex: none; height: 16px; padding: 0 5px; }
+  .src-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   :global(.cov-readout:hover), :global(.cov-readout:focus-visible) { background: var(--color-control-hover); }
   :global(.cov-detail) { font-size: var(--text-label); }
   :global(.cov-detail) .cov-detail-head { margin: 0 0 4px; color: var(--color-text-muted); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }

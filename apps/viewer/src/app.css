@@ -382,11 +382,6 @@
     margin: 0 0.4em;
     color: var(--color-text-muted);
   }
-  /* The timeline toolbar's one control style (#344 re-review): speed,
-     Tracks, range and the date display share height, spacing, hover, focus
-     and the open state, with no persistent outline, so the ruler, the clock
-     and the play button carry the emphasis. UI sans with tabular digits;
-     monospace stays for timestamps. */
   /* A cluster of records too close to tell apart (#344): one vocabulary in
      every lane and the transport. A capsule only where its count fits (the
      aggregation decides, with the renderer's own budget); elsewhere a
