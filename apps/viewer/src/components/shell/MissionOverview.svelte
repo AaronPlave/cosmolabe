@@ -2,7 +2,16 @@
   /** A hover readout for the dock to draw in the timeline's shared callout. */
   export interface OverviewTip {
     title: string;
+    /** When, in the tooltip's mono time line. */
+    time?: string;
     lines: string[];
+    /** A pin's other records, listed short, and how many more. */
+    members?: { label: string; color?: string; kind?: string }[];
+    more?: number;
+    /** The record a pin stands for, so its tooltip takes the record's colour. */
+    recordId?: string;
+    /** A phase's colour. */
+    color?: string;
     /** Client coordinates of the anchor: the pointer's x, just above the strip. */
     x: number;
     y: number;
@@ -33,6 +42,8 @@
   import { bandPaint } from '../../lib/label-contrast';
   import { missionOverviewModel, overviewWindow, type OverviewInput } from '../../lib/mission-overview';
   import { etToUtcString } from '../../lib/viewer-state.svelte';
+  import { tooltipRange } from '../../lib/timeline-tooltip';
+  import { formatSeconds } from '../../lib/event-query';
   import { timelineTimestamp, pointerTimestamp } from '../../lib/timeline.svelte';
   import { setTimelineHover, wheelGesture } from '../../lib/timeline.svelte';
 
@@ -280,10 +291,6 @@
   const minute = (t: number) => etToUtcString(t).slice(0, 16);
   /** Dates at the granularity a span needs: a day, else to the minute. */
   const stamp = (t: number, scale: number) => (scale >= 2 * 86400 ? fullDay(t) : minute(t));
-  const range = (a: number, b: number, scale: number) => {
-    const x = stamp(a, scale), y = stamp(b, scale);
-    return x === y ? x : `${x} – ${y}`;
-  };
   const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   function phaseAt(e: PointerEvent) {
     if (!plot || !layout.phase) return null;
@@ -308,7 +315,7 @@
       const p = model.phases.find(q => f >= q.left && f <= q.right);
       if (p) {
         const a = input.start + p.left * span, b = input.start + p.right * span;
-        tip({ title: p.label, lines: [range(a, b, b - a), 'Phase', 'Click twice to fit it'], ...anchor });
+        tip({ title: p.label, time: tooltipRange(a, b, etToUtcString), lines: [`Duration: ${formatSeconds(b - a)}`], color: p.color, ...anchor });
         return;
       }
     }
@@ -320,12 +327,11 @@
     const near = at.kind === 'event' ? model.encounters.find(t => t.id === at.id) ?? null : null;
     if (near) {
       // Every record at that pixel, not only the one that stands for it.
-      // The mark stands for its first member; the rest are listed, short.
+      // The pin stands for its first member; the others at that pixel are
+      // listed short, then counted.
       const others = near.members.slice(1);
-      const more = others.length
-        ? [`${others.length} more nearby:`, ...others.slice(0, 3).map(m => `· ${m}`), ...(others.length > 3 ? [`· and ${others.length - 3} more`] : [])]
-        : [];
-      tip({ title: near.label, lines: [timelineTimestamp(near.et), ...more, 'Click to go there'], x: r.left + near.x * r.width, y: anchor.y });
+      tip({ title: near.label, time: timelineTimestamp(near.et), lines: [], recordId: near.id,
+        members: others.slice(0, 3).map(label => ({ label })), more: Math.max(0, others.length - 3), x: r.left + near.x * r.width, y: anchor.y });
       return;
     }
     // Density: the bin's interval and what it counts, only where it counts
@@ -347,7 +353,7 @@
     }
     else if (o && !inAct) lines.push(counted(o, 'observation loaded', 'observations loaded'));
     if (!lines.length) { tip({ title: pointerTimestamp(input.start + f * span, spp), lines: [], timestamp: true, ...anchor }); return; }
-    tip({ title: range(from, to, (to - from) * 2), lines, ...anchor });
+    tip({ title: lines[0]!, time: tooltipRange(from, to, t => pointerTimestamp(t, spp)), lines: lines.slice(1), ...anchor });
   }
 
 </script>
@@ -397,7 +403,7 @@
       <div class="mo-labels" style="top:{layout.labels.top}px; height:{layout.labels.h}px">
         {#each labelled as t (t.id)}<button type="button" class="mo-label" data-anchor={t.anchor} data-mo-event={t.id} data-mo-et={t.et} style="left:{t.x * 100}%; max-width:{t.labelWidth}px"
           aria-label="{t.label}, {etToUtcString(t.et)}: go to this time"
-          onfocus={() => tip({ title: t.label, lines: [etToUtcString(t.et)], x: (plot?.getBoundingClientRect().left ?? 0) + t.x * width, y: (plot?.getBoundingClientRect().top ?? 0) - 14 })}
+          onfocus={() => tip({ title: t.label, time: etToUtcString(t.et), lines: [], recordId: t.id, x: (plot?.getBoundingClientRect().left ?? 0) + t.x * width, y: (plot?.getBoundingClientRect().top ?? 0) - 14 })}
           onblur={() => tip(null)}
           onclick={(ev) => { if (ev.detail === 0) (onJump ?? onSeek)?.(t.et); }}>{t.short}</button>{/each}
       </div>

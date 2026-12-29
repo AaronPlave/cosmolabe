@@ -26,7 +26,7 @@
   } from '../../lib/viewer-state.svelte';
   import { navigatorPosition, nearestAcrossTracks } from '../../lib/timeline-navigator';
   import {
-    timeline, rowHover, isClusterId, publishRowHover, timelineSurface, ghostEt, timelineFraction, clockLines, timelineTimestamp, pointerTimestamp, zoomTimeline, stepZoomAnchor, zoomKeyDirection, TIMELINE_ZOOM_STEP,
+    timeline, rowHover, isClusterId, publishRowHover, timelineSurface, ghostEt, timelineFraction, clockLines, pointerTimestamp, zoomTimeline, stepZoomAnchor, zoomKeyDirection, TIMELINE_ZOOM_STEP,
     eventKey, eventHoverTargets, focusTrack, registerTimelineNavigator, registerRecordChooser, chooseTimelineRecord, profileRowHeight, selectTimelineInterval,
     type ProfileEventTick, type TimelineGestureOptions,
   } from '../../lib/timeline.svelte';
@@ -47,7 +47,8 @@
   } from '../../lib/observation-control.svelte';
   import { observationTrackMarks, resolvePluginTracks } from '../../lib/plugin-tracks';
   import MissionActivityTimeline from './MissionActivityTimeline.svelte';
-  import { activityEvent, activitySeries } from '../../lib/mission-activities';
+  import { activityEvent, activitySeries, laneColor } from '../../lib/mission-activities';
+  import { clusterTooltip, eventTooltip, type TooltipContent } from '../../lib/timeline-tooltip';
   import { selectActivity, seekActivity } from '../../lib/activity-control';
   import {
     buildTrackAdapters, activityTrackId, eventTrackId, pluginTrackId, profileTrackId, exposureMatcher, markRecord, rowInterval, type RecordAction, type TrackOperations, type TimelineTrackAdapter,
@@ -76,7 +77,7 @@
   } from '../../lib/event-finder.svelte';
   import { allTimelineEvents, visibleTimelineEvents, analysis, configuredProfiles, resolveProfile } from '../../lib/analysis.svelte';
   import {
-    eventCalloutLines, eventContainsTime, eventLaneTitle, eventTimelineFractions,
+    eventContainsTime, eventLaneTitle, eventTimelineFractions,
   } from '../../lib/event-query';
   import {
     ChevronLeft, Play, Pause, Check,
@@ -649,13 +650,13 @@
         const start = Math.min(...mark.items.map(d => eventStart(d.event))), end = Math.max(...mark.items.map(d => eventEnd(d.event)));
         return [{ id: `cluster:transport:${eventKey(first)}:${mark.items.length}`, fraction: mark.boxStart, endFraction: mark.boxEnd,
           count: mark.items.length, noun: first.kind === 'mission-activity' ? 'activities' : 'events', start, end,
-          members: mark.items.slice(0, 4).map(d => d.event.label), hint: 'Zoom in to tell them apart' }];
+          members: mark.items.slice(0, 4).map(d => d.event.label), hint: 'Zoom in to tell them apart', kind: first.kind, color: eventColor(first) }];
       }),
       ...observationMarks.filter(m => m.members.length > 1).map(m => {
         const start = Math.min(...m.members.map(x => x.record.startEt)), end = Math.max(...m.members.map(x => x.record.endEt));
         return { id: `cluster:transport:${m.id}`, fraction: m.boxFraction ?? m.fraction, endFraction: m.boxEndFraction ?? m.endFraction,
           count: m.members.length, noun: 'observations', start, end, members: m.members.slice(0, 4).map(x => x.record.label),
-          hint: 'Zoom in to tell them apart' };
+          hint: 'Zoom in to tell them apart', kind: 'observation' };
       }),
     ];
     return untrack(() => publishRowHover('transport', singles, clusters));
@@ -865,36 +866,50 @@
   // A cluster under the hover: its count, range and members, never one
   // event's card or a synthetic date (#344 Dec 27).
   const hoveredCluster = $derived(isClusterId(timeline.previewEventId) ? rowHover.clusters[timeline.previewEventId!] : undefined);
+  // One content model for every hover (`timeline-tooltip.ts`): title and
+  // category colour, when, a few facts, and for a cluster its members.
+  // No hint about clicking, and no "at its start or end" (#344 Dec 29).
   const callout = $derived.by(() => {
-    if (hoveredCluster && timeline.anchor) {
-      const c = hoveredCluster;
-      const range = c.end > c.start ? `${timelineTimestamp(c.start)} – ${timelineTimestamp(c.end)}` : timelineTimestamp(c.start);
-      const lines = [range, ...c.members, ...(c.count > c.members.length ? [`and ${c.count - c.members.length} more`] : []), c.hint];
-      const half = (calloutSize.w || 200) / 2;
-      const anchor = toWorkspace(timeline.anchor.x, timeline.anchor.y);
-      const x = Math.max(half + 8, Math.min(workspaceSize().width - half - 8, anchor.x));
-      const { y, below } = calloutY(anchor.y, calloutSize.h || 60);
-      return { title: `${c.count} ${c.noun}`, lines, x, y, below, kind: null, state: undefined, timestamp: false };
+    if (!timeline.anchor) return null;
+    let content: TooltipContent | null = null, kind: string | null = null, state: string | undefined, color: string | undefined;
+    if (hoveredCluster) {
+      content = clusterTooltip(hoveredCluster, etToUtcString);
+      kind = hoveredCluster.kind ?? null; color = hoveredCluster.color;
+    } else if (hoveredObservation) {
+      const r = hoveredObservation;
+      content = { title: r.title, time: observationUtc(r.et), lines: r.selection.target ? [r.selection.target] : [] };
+      kind = 'observation';
+    } else if (hoveredEvent) {
+      content = eventTooltip(hoveredEvent, etToUtcString);
+      kind = hoveredEvent.kind; state = hoveredEvent.state; color = eventColor(hoveredEvent);
     }
-    if ((!hoveredEvent && !hoveredObservation) || !timeline.anchor) return null;
-    const record = hoveredObservation;
-    const [title, ...rest] = record
-      ? [record.title, record.selection.target, observationUtc(record.et)]
-      : eventCalloutLines(hoveredEvent!, { utc: etToUtcString, selected: true });
-    const lines = rest.flatMap((line) => line.split(' · '));
-    // Which part of an interval the hover inspects: snapped to its start or
-    // end, say so; inside it, the time at the cursor. A point needs neither.
-    if (hoveredEvent && timeline.hoverEt != null) {
-      const s = eventStart(hoveredEvent), e = eventEnd(hoveredEvent), at = timeline.hoverEt;
-      const tol = Math.max(1e-3, (vs.scrubMax - vs.scrubMin) * 1e-6);
-      if (e > s) lines.unshift(Math.abs(at - s) <= tol ? 'At its start' : Math.abs(at - e) <= tol ? 'At its end' : `Inside, at ${timelineTimestamp(at)}`);
-    }
+    if (!content) return null;
     const half = (calloutSize.w || 200) / 2;
     const anchor = toWorkspace(timeline.anchor.x, timeline.anchor.y);
     const x = Math.max(half + 8, Math.min(workspaceSize().width - half - 8, anchor.x));
     const { y, below } = calloutY(anchor.y, calloutSize.h || 60);
-    return { title, lines, x, y, below, kind: hoveredEvent?.kind ?? 'observation', state: hoveredEvent?.state, timestamp: false };
+    return { ...content, x, y, below, kind, state, color, timestamp: false };
   });
+  /** An overview tip's glyph: its phase's colour, or the colour of the record its pin stands for. */
+  function overviewRecordPaint(tip: OverviewTip): { kind: string | null; color: string | undefined } {
+    if (tip.color) return { kind: null, color: tip.color };
+    const id = tip.recordId;
+    if (id?.startsWith('activity:')) {
+      const a = vs.activities.find(x => x.id === id.slice('activity:'.length));
+      return { kind: 'mission-activity', color: a ? eventColor(activityEvent(a)) : undefined };
+    }
+    if (id?.startsWith('event:')) {
+      const e = visibleTimelineEvents().find(x => eventKey(x) === id.slice('event:'.length));
+      return { kind: e?.kind ?? null, color: undefined };
+    }
+    return { kind: null, color: undefined };
+  }
+  /** An event's colour as its own lane draws it: an activity in its lane's colour, others by kind (CSS). */
+  function eventColor(event: GeometryEvent): string | undefined {
+    if (event.kind !== 'mission-activity') return undefined;
+    const series = missionActivitySeries.find(s => s.items.some(a => a.id === event.id));
+    return series ? laneColor(series.items, series.label) : undefined;
+  }
 
   // ── The one timeline tooltip (#344 re-review) ──
   //
@@ -912,9 +927,9 @@
       const at = toWorkspace(hoverTip.x, hoverTip.y);
       const { y, below } = calloutY(at.y, calloutSize.h || 48);
       return {
-        title: hoverTip.title, lines: hoverTip.lines, below,
+        title: hoverTip.title, time: hoverTip.time, lines: hoverTip.lines, members: hoverTip.members, more: hoverTip.more, below,
         x: Math.max(half + 8, Math.min(workspaceSize().width - half - 8, at.x)),
-        y, kind: null, state: undefined, timestamp: !!hoverTip.timestamp,
+        y, ...overviewRecordPaint(hoverTip), state: undefined, timestamp: !!hoverTip.timestamp,
       };
     }
     if (callout) return callout;
@@ -927,9 +942,9 @@
       const { y, below } = calloutY(at.y, calloutSize.h || 28);
       const spp = currentRange / Math.max(1, trackEl?.clientWidth ?? 1);
       return {
-        title: pointerTimestamp(timeline.hoverEt, spp), lines: readinessLines ?? [], below,
+        title: pointerTimestamp(timeline.hoverEt, spp), time: undefined, lines: readinessLines ?? [], members: undefined, more: 0, below,
         x: Math.max(half + 8, Math.min(workspaceSize().width - half - 8, at.x)),
-        y, kind: null, state: undefined, timestamp: true,
+        y, kind: null, state: undefined, color: undefined, timestamp: true,
       };
     }
     return null;
@@ -1449,14 +1464,22 @@
       bind:clientHeight={calloutSize.h}
     >
       <div class="callout-title">
-        {#if tooltip.kind}<span class="callout-glyph" data-ev-kind={tooltip.kind} data-ev-state={tooltip.state}></span>{/if}
+        {#if tooltip.kind || tooltip.color}<span class="callout-glyph" data-ev-kind={tooltip.kind ?? undefined} data-ev-state={tooltip.state} style={tooltip.color ? `--ev: ${tooltip.color}` : undefined}></span>{/if}
         {tooltip.title}
       </div>
+      <!-- Times in mono, words in the UI face (#344 Dec 29). -->
+      {#if tooltip.time}<div class="callout-line">{tooltip.time}</div>{/if}
       {#each tooltip.lines as line}
-        <!-- Dates, times and values in mono; words in the UI face, quieter
-             still when they say what a click does (#344 Dec 29). -->
-        <div class="callout-line" class:prose={!/^[\d−+-]/.test(line)} class:hint={/^(Click|Double|Drag)\b/.test(line)}>{line}</div>
+        <div class="callout-line prose">{line}</div>
       {/each}
+      {#if tooltip.members?.length}
+        <ul class="callout-members">
+          {#each tooltip.members as m}
+            <li>{#if m.kind || m.color}<span class="callout-glyph" data-ev-kind={m.kind} style={m.color ? `--ev: ${m.color}` : undefined}></span>{/if}{m.label}</li>
+          {/each}
+          {#if tooltip.more}<li class="callout-more">and {tooltip.more} more</li>{/if}
+        </ul>
+      {/if}
     </div>
   {/if}
   {#if inspector}
@@ -1837,7 +1860,9 @@
     font-variant-numeric: tabular-nums;
   }
   .callout-line.prose { font-family: var(--font-sans); }
-  .callout-line.hint { color: var(--color-text-muted, var(--color-text-secondary)); opacity: 0.8; }
+  .callout-members { margin: 2px 0 0; padding: 0; list-style: none; display: grid; gap: 1px; color: var(--color-text-secondary); font-size: var(--text-metadata); }
+  .callout-members li { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .callout-more { color: var(--color-text-muted); }
   .callout-glyph {
     flex-shrink: 0;
     width: 7px;

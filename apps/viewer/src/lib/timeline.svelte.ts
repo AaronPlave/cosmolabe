@@ -163,8 +163,11 @@ export interface RowCluster {
   readonly end: number;
   /** Members' names, a few at most. */
   readonly members: readonly string[];
-  /** What a click does: zoom in, or choose. */
+  /** What a click does: zoom in, or choose (for an accessible name; the tooltip doesn't repeat it). */
   readonly hint: string;
+  /** The members' colour as the row draws them, or their event kind for the CSS palette. */
+  readonly color?: string;
+  readonly kind?: string;
 }
 
 /**

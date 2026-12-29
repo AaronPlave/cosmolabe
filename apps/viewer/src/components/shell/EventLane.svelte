@@ -92,7 +92,7 @@
       if (d.kind === 'one') return [];
       const start = Math.min(...d.items.map(m => eventStart(m.event))), end = Math.max(...d.items.map(m => eventEnd(m.event)));
       return [{ id: `cluster:${row}:${eventKey(d.items[0]!.event)}:${d.items.length}`, fraction: d.boxStart, endFraction: d.boxEnd,
-        count: d.items.length, noun: 'events', start, end, members: d.items.slice(0, 4).map(m => m.event.label),
+        count: d.items.length, noun: 'events', start, end, members: d.items.slice(0, 4).map(m => m.event.label), kind: d.items[0]!.event.kind,
         hint: clusterHint(start, end, width, MIN_WINDOW_SECONDS) }];
     });
     return untrack(() => publishRowHover(row, singles, clusters));

@@ -59,7 +59,7 @@
     const clusters = marks.flatMap(m => m.count > 1 ? [{
       id: `cluster:${row}:${m.item.id}:${m.count}`, fraction: m.left / w, endFraction: (m.left + m.width) / w,
       count: m.count, noun: 'activities', start: m.windowStart, end: m.windowEnd,
-      members: m.members.slice(0, 4).map(a => a.name), hint: clusterHint(m.windowStart, m.windowEnd, width, MIN_WINDOW_SECONDS),
+      members: m.members.slice(0, 4).map(a => a.name), hint: clusterHint(m.windowStart, m.windowEnd, width, MIN_WINDOW_SECONDS), color,
     }] : []);
     return untrack(() => publishRowHover(row, singles, clusters));
   });
