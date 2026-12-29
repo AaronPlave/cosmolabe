@@ -1071,10 +1071,21 @@ try {
       control.setTimeRate(60);
       control.setPlaying(true);
     });
-    await page.waitForFunction(() => window.autoSeen.drawn.length >= 4, null, { timeout: 60_000 });
+    /** Wait for playback to get there, or say how far it got. */
+    const played = (done) => page.waitForFunction(done, null, { timeout: 60_000 }).catch(async () => {
+      const state = await inPage(() => {
+        const { control } = window.autoViewer;
+        return { clock: control.getTime() - window.host.T0, playing: control.isPlaying(), rate: control.getRate?.(), seen: window.autoSeen,
+          status: document.querySelector('[data-auto-status]')?.textContent, requests: { ...window.autoRequests, searches: window.autoRequests.searches.length },
+          images: control.listObservationProjections().map((p) => `${p.recordId} ${p.state} ${p.display}`),
+          rows: [...document.querySelectorAll('[data-auto-id]')].slice(0, 16).map((row) => `${row.dataset.autoId} ${row.dataset.autoPhase} ${row.dataset.autoResult} ${row.dataset.autoImage ?? ''}`) };
+      });
+      throw new Error(`Playback did not get there: ${JSON.stringify(state)}`);
+    });
+    await played(() => window.autoSeen.drawn.length >= 4);
     // "All" shows the user's own images at any time. These keep to their shutters, and to their limit when six open at once.
     await inPage(() => window.autoViewer.control.setObservationDisplayMode('image', 'all'));
-    await page.waitForFunction(() => window.autoSeen.drawn.filter((id) => window.autoStart(id) === window.autoStart('auto-16')).length >= 3, null, { timeout: 60_000 });
+    await played(() => window.autoSeen.drawn.filter((id) => window.autoStart(id) === window.autoStart('auto-16')).length >= 3);
     await inPage(() => { window.autoViewer.control.setPlaying(false); cancelAnimationFrame(window.autoWatch); });
     const r = await inPage(() => ({ seen: window.autoSeen, requests: window.autoRequests }));
     assert(r.seen.together === 3 && r.seen.held <= 6 && r.seen.records <= 13, `Drew too few, or went over budget: ${JSON.stringify(r.seen)}`);
@@ -1084,8 +1095,8 @@ try {
     assert(r.requests.searches.every((q) => q.allTargets), 'The provider can search all targets, so it should be asked to');
     assert(new Set(r.requests.inspected).size === r.requests.inspected.length && !r.requests.inspected.some((id) => id === 'auto-1' || id === 'auto-3'), `Repeated or needless checks: ${r.requests.inspected}`);
     await marked(3);
-    const played = await marks();
-    assert(listed.every((mark) => played.includes(mark)), `Left the timeline during playback: ${listed.filter((mark) => !played.includes(mark))}`);
+    const kept = await marks();
+    assert(listed.every((mark) => kept.includes(mark)), `Left the timeline during playback: ${listed.filter((mark) => !kept.includes(mark))}`);
     assert((await lane.boundingBox()).height === height, 'The timeline track changed height');
     if (process.env.CL_SHOTS) await page.screenshot({ path: path.join(process.env.CL_SHOTS, 'embed-automatic-playback.png') });
     await inPage(() => window.autoViewer.control.setObservationDisplayMode('image', 'off'));
