@@ -1057,7 +1057,6 @@ try {
     await inPage(() => {
       window.autoTicks = []; let last = performance.now(); setInterval(() => { const n = performance.now(); window.autoTicks.push(Math.round(n - last)); last = n; }, 250);
       window.autoTimes?.push(`play@${Math.round(performance.now())}`); window.autoStatus = [];
-      new MutationObserver(() => {}).observe(document.body, {});
       const { control } = window.autoViewer;
       const seen = window.autoSeen = { drawn: [], frames: 0, held: 0, records: 0, together: 0, early: [], late: [] };
       const watch = () => {
