@@ -9,7 +9,7 @@ radiometric calibration, and an instrument view is not a detector simulation.
 
 ```text
 surface light x transmittance + haze or sky, in one scene-linear unit
-    x exposure multiplier            (1 by default)
+    x exposure multiplier            (metered for each view by default)
     -> shared response               (identity up to 0.8, then a shoulder)
     -> sRGB encoding, with a static dither of at most half a level
 then, untouched by exposure: annotations and photographs shown as-is
@@ -191,21 +191,96 @@ are glare and bloom.
 ## Exposure policies
 
 ```ts
-new UniverseRenderer(canvas, universe, { solarExposure: { mode: 'normalized' } }); // default
+new UniverseRenderer(canvas, universe, { solarExposure: { mode: 'automatic' } }); // default
+renderer.setSolarExposurePolicy({ mode: 'normalized' });
 renderer.setSolarExposurePolicy({ mode: 'fixed-reference' });
 renderer.setSolarExposurePolicy({ mode: 'fixed-reference', stops: 3 });     // 8x
 renderer.setSolarExposurePolicy({ mode: 'fixed-reference', multiplier: 8 }); // the same
 ```
 
+**`automatic`** lights bodies as `normalized` does, and meters each view at its camera.
+See [below](#automatic-exposure).
+
 **`normalized`** lights every body, and its atmosphere, as at its own distance from
 the Sun. Titan at 9.5 AU is as bright as Earth. The camera's distance from the Sun
-has no effect.
+has no effect, and the multiplier is always 1. `?solarExposure=normalized` selects it.
 
 **`fixed-reference`** applies one multiplier to the whole scene and lets sunlight
 fall as `(1 AU / d)²`. Surfaces, sky, Sun and stars all follow it. Use it to compare
 bodies or to bracket an exposure. `?solarExposure=fixed` selects it in the viewer.
 
-There is no auto-exposure, smoothing or histogram.
+### Automatic exposure
+
+`ExposureMeter` works out how much light reaches a camera from the camera's position, the
+Sun, the bodies, their atmospheres and eclipses. It reads no pixels and remembers no
+earlier frame. The same moment and camera give the same picture, whether played, sought
+or captured.
+
+```text
+light = air x max(ground, (ground + sky around the horizon / 0.18) / 2)
+      + (1 - air) x sunlight on the ground
+stops = weight x min(10, log2(pi / 2) - 0.8 x log2(light))
+```
+
+| Term | Meaning |
+| --- | --- |
+| `light` | Relative to unshaded sunlight on a surface that faces the Sun |
+| `ground` | Sunlight, dimmed by the air, an eclipse and the horizon, plus skylight. Half the view is gray ground and half is sky, so a sky brighter than what it lights also counts |
+| `air` | 0 without an atmosphere, 1 in one, changing smoothly where it gets thin |
+| `weight` | 1 on the ground, falling to 0 in open space, so those views stay as in `normalized` |
+| `log2(pi / 2)` | 0.65 stops at full sunlight |
+| `0.8` | Share of a change in light that exposure makes up for |
+| `10` | The most it opens |
+
+**Why these numbers.**
+
+- *Full sunlight.* A photograph exposed by an incident-light meter shows a surface at its
+  own reflectance: an 18% gray card at 18% of white, sRGB level 118. `normalized` shows a
+  white surface at 2/π, which puts the card at 95. The 0.65 stops are the difference.
+- *Partial adaptation.* Daylight is about 100,000 lux, sunset about 400 and the end of
+  civil twilight about 3, or 15 stops. Making up for all of it would show noon and dusk
+  alike. Photographers underexpose dusk for the same reason, and eyes adapt only in part.
+  0.8 is a display choice within that practice, not a measured constant.
+- *Limit.* Ten stops is about the end of civil twilight. Beyond it, night gets dark.
+
+An 18% card facing up, as sRGB levels read from rendered frames, `normalized` →
+`automatic`:
+
+| Sun | Earth | Mars | Titan | Moon |
+| ---: | ---: | ---: | ---: | ---: |
+| 60° | 90 → 121 (+0.9 stops) | 87 → 115 (+0.9) | 84 → 113 (+0.9) | 89 → 116 (+0.8) |
+| 30° | 68 → 113 (+1.6) | 64 → 92 (+1.1) | 59 → 91 (+1.3) | 68 → 109 (+1.4) |
+| 10° | 35 → 80 (+2.3) | 32 → 60 (+1.7) | 28 → 61 (+2.0) | 39 → 90 (+2.3) |
+| 0° | 4 → 31 (+3.9) | 7 → 37 (+3.1) | 12 → 45 (+2.9) | 1 → 1 (+2.8) |
+| −6° | 1 → 16 (+9.4) | 1 → 27 (+5.6) | 5 → 42 (+4.0) | 1 → 1 (+2.8) |
+
+At a low Sun the card falls below 90 because the sky, not the ground, is then the bright
+half of the picture. Exposing for the card would burn out the sunset and make dusk look
+brighter than noon.
+
+**Without air** exposure opens by at most 2.8 stops. Nothing lights the ground in shadow
+there, so more would only burn out sunlit peaks and other bodies in the sky.
+
+**Each view meters for itself.** An instrument in orbit and a main camera on the ground
+stand in different light, and an instrument picture must not change with where the user
+looks from. The two can therefore show the same surface at different brightness. For the
+same exposure in both, use `normalized` or `fixed-reference`.
+
+**What does not get brighter.** Ambient fill light and city lights are divided by the
+multiplier, and boosted stars never had it, so all three look as in `normalized`.
+Annotations and as-is photographs keep their colours, so photographed ground can look
+dark beside a brighter sky.
+
+**Limits.**
+
+- The meter does not know terrain shadows, clouds or relief at the camera.
+- It does not look where the camera points. With a low Sun in view, the sky around it can
+  come close to white, most of all on Mars.
+- The Sun's disk follows the exposure with [its own curve](#exceptions-and-limits), so a
+  low Sun looks whiter than in `normalized`.
+- `shadow` and `flood` lighting are not metered. They show as in `normalized`.
+- The first frame inside an atmosphere takes about 25 to 40 ms longer, once.
+- Metered bodies are planets, moons, dwarf planets, asteroids and comets with a radius.
 
 ### What each part does in fixed mode
 
@@ -227,7 +302,7 @@ There is no auto-exposure, smoothing or histogram.
 
 | Policy | Star policy | Meaning |
 | --- | --- | --- |
-| `normalized` | `display-boost` | Magnitude 0 integrates to 0.6 CSS pixels of linear light. A legibility choice, far brighter than physical next to a sunlit surface. |
+| `automatic`, `normalized` | `display-boost` | Magnitude 0 integrates to 0.6 CSS pixels of linear light. A legibility choice, far brighter than physical next to a sunlit surface. |
 | `fixed-reference` | `physical-flux` | V magnitude against the Sun's −26.74, divided by the solid angle of the pixel, times the multiplier. |
 
 Physical flux is conserved across pixel ratio, field of view and position in the
@@ -241,8 +316,8 @@ appear about 10 stops up. Sky brightness still fades stars by one scalar
 
 | Field | Value |
 | --- | --- |
-| `policy` (`mode` is the same) | `normalized` or `fixed-reference` |
-| `multiplier`, `stops` | Exposure, linear and in stops |
+| `policy` (`mode` is the same) | `automatic`, `normalized` or `fixed-reference` |
+| `multiplier`, `stops` | Exposure, linear and in stops. In `automatic`, as metered for the last frame of the view asked for: `getSolarExposureMetadata('instrument')` for an instrument view |
 | `response` | `peak-shoulder-0.8` |
 | `unit` | `white-lambertian-normal-incidence=2/pi` |
 | `starPolicy` | `display-boost` or `physical-flux` |
@@ -261,7 +336,7 @@ appear about 10 stops up. Sky brightness still fades stars by one scalar
 | `StarField` | Display boost or physical flux | Added as light, before the shells. Final pass |
 | `SunVisual`, unresolved Sun core | Photosphere radiance through the atmosphere | Its own curve and limb profile, stored as the light that the final pass shows that way (exception) |
 | `SunGlareEffect`, `BloomEffect` | Linear half-float sources | Shared response, added in display space (exception) |
-| `InstrumentView`, window or full screen | Same materials, renderer and exposure | Same response |
+| `InstrumentView`, window or full screen | Same materials, renderer and policy; metered at its own camera in `automatic` | Same response |
 | Lines, labels, axes, sprites, frustums, markers | Authored display colours | `toneMapped: false`, drawn on the canvas after the final pass |
 | Geographic vectors, rasters and observation drapes | Authored display colours, blended as if in sRGB | Authored target. Final pass |
 | Grids and contours in a surface shader | Authored display colours, blended as if in sRGB | Stored as the light that shows them. Final pass |
@@ -287,7 +362,7 @@ appear about 10 stops up. Sky brightness still fades stars by one scalar
 - **A plugin's own object inside an atmosphere** gets no haze: the shell is drawn behind it.
   Haze acts on what lies beyond the atmosphere, and on bodies, terrain and models.
 - **Without a copy to read**, a drape is exact over black and mid-grey and close between.
-- **A distant unresolved Sun** fades with distance in `normalized` too: in a small canvas
+- **A distant unresolved Sun** fades with distance in `automatic` and `normalized` too: in a small canvas
   it is hard to see beyond about 10 AU without glare. That is unchanged here.
 - **Antialiased edges** are averaged as light, not as sRGB values. A thin bright
   part against black, such as a solar array, looks slightly brighter and wider.
@@ -305,6 +380,10 @@ appear about 10 stops up. Sky brightness still fades stars by one scalar
 
 ## Migration notes
 
+- **The default is now `automatic`.** Pass `{ mode: 'normalized' }` for the former look.
+  Views in open space do not change.
+- A shared view carries its exposure. One made before, without it, opens in `normalized`
+  and looks the same. Catalogs, viewpoints and scripts carry none and open in the default.
 - `{ mode: 'legacy-observer-adapted' }` is still accepted and means `normalized`.
   The former camera-distance adaptation is gone: seen from the outer solar system,
   an inner planet's haze is no longer brightened. Metadata reports `normalized`.
@@ -338,6 +417,7 @@ appear about 10 stops up. Sky brightness still fades stars by one scalar
 npm run build
 export CHROMIUM_PATH=/usr/bin/chromium CL_CHROMIUM=/usr/bin/chromium
 node scripts/test-display-path-webgl.mjs         # response, dither, invariance, umbra, overlays, instrument
+node scripts/test-automatic-exposure-webgl.mjs   # gray card, no steps, seek and replay, unchanged parts, instrument view
 node scripts/test-scene-buffer-webgl.mjs         # memory steps and recovery, 8-bit storage, authored colour, missing half floats
 node scripts/test-sky-irradiance-webgl.mjs       # displayed sky/ground equals the physical ratio
 node scripts/test-atmosphere-twilight-gpu.mjs    # gradients, contours, umbra
@@ -348,7 +428,7 @@ Set `CL_DISPLAY_BASELINE` to another built checkout to compare the airless Moon,
 annotations and an as-is photograph with it.
 
 `VR_SOLAR_EXPOSURE=paired VR_CAPTURE_ONLY=1 node scripts/visual-regression.mjs`
-captures the reference scenes in both policies, with the metadata beside each image.
+captures the reference scenes in the default and the fixed policy, with the metadata beside each image.
 
 [`docs/validation/212/stage-poses.json`](validation/212/stage-poses.json) holds the
 before-and-after views: `node scripts/capture.mjs batch --requests docs/validation/212/stage-poses.json`.

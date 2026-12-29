@@ -264,8 +264,9 @@ export interface UniverseRendererOptions {
    *  solar photospheres use a dedicated HDR source; other emissive bodies bloom.
    *  Default: disabled. */
   bloom?: BloomConfig;
-  /** Presentation exposure of everything the scene lights. Defaults to `normalized`:
-   *  each body lit as at its own Sun distance, whatever the camera does.
+  /** Presentation exposure of everything the scene lights. Defaults to `automatic`:
+   *  each body lit as at its own Sun distance, and each view metered at its camera.
+   *  `normalized` is the same without the metering.
    *  `fixed-reference` uses one multiplier for the whole scene. See docs/exposure-policy.md. */
   solarExposure?: SolarExposurePolicy;
   /** Deadline in ms for the initial asset set (the models and textures the
