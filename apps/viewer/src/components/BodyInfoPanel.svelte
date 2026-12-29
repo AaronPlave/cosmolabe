@@ -344,7 +344,7 @@
     const product = a.provenance?.source ?? a.sourceId ?? null;
     const detail = [product ? shortId(product) : null, a.provenance?.version ? `version ${a.provenance.version}` : null,
       a.authority === 'exploratory' ? 'exploratory data' : a.authority === 'host' ? 'supplied by the host' : null].filter(Boolean).join(' · ') || null;
-    return { value: kind ?? 'Not stated', detail };
+    return { value: kind ?? (detail ? 'Kind not stated' : 'Source not stated'), detail };
   }
   /** The coverage interval holding now, or where it ends and resumes around a gap, in UTC. */
   const positionCoverage = $derived.by((): { from: string | null; to: string | null; note: string | null } | null => {
@@ -363,7 +363,8 @@
    */
   function shortId(id: string): string {
     const pathLike = /^[a-z][a-z0-9+.-]*:\/\/|^[./~]|^[^\s()]+\/[^\s()]+$/i.test(id) && !/\s/.test(id);
-    const name = pathLike ? (id.split(/[?#]/)[0]!.replace(/\/+$/, '').split('/').pop() || id) : id;
+    // A path keeps its last part; a named product drops a trailing note in brackets.
+    const name = pathLike ? (id.split(/[?#]/)[0]!.replace(/\/+$/, '').split('/').pop() || id) : (id.replace(/\s*\([^()]*\)\s*$/, '') || id);
     return name.length > 32 ? `${name.slice(0, 14)}…${name.slice(-12)}` : name;
   }
 
@@ -596,8 +597,7 @@
           {#if clearance.sourceId}
             <div class="ui-data-row" data-source="surface"><span class="ui-label">{clearance.surface === 'shape' ? 'Shape model' : 'Terrain'}</span>
               <span class="readout-value"><span class="ui-readout" title={[clearance.sourceId, clearance.sourceVersion].filter(Boolean).join(' · ')}>{shortId(clearance.sourceId)}</span>
-                <span class="readout-qualifier">{[clearance.sourceVersion && clearance.sourceVersion !== clearance.sourceId ? `version ${shortId(clearance.sourceVersion)}` : null,
-                  clearance.convention === 'radial' ? 'clearance measured radially' : 'clearance along the datum normal',
+                <span class="readout-qualifier">{[clearance.convention === 'radial' ? 'clearance measured radially' : 'clearance along the datum normal',
                   clearance.uncertaintyKm != null ? `±${formatKm(clearance.uncertaintyKm)}` : null].filter(Boolean).join(' · ')}</span></span></div>
           {/if}
           {#if surfaceProvenance}

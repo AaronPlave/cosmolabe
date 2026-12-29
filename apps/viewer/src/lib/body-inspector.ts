@@ -568,7 +568,13 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
   const datum = s?.datumLabel ?? ref?.datumLabel;
   const heightReference = live && showsHeight && datum && refName ? `Heights above ${about}'s ${datum}` : null;
 
-  return { context, subtitle, primary, motion, view, elements, elementsSummary, heightReference };
+  // The camera's height above the reference figure needs no note of its own
+  // where the line above the readouts already names that figure.
+  const viewRows = heightReference
+    ? view.map(r => r.id === 'camera-height' && r.qualifier === 'above reference figure' ? { ...r, qualifier: undefined } : r)
+    : view;
+
+  return { context, subtitle, primary, motion, view: viewRows, elements, elementsSummary, heightReference };
 }
 
 /** Universe-derived facts, before terrain, camera and comm geometry are added. */

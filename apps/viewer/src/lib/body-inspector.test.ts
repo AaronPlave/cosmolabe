@@ -188,6 +188,11 @@ describe('buildInspector', () => {
     // The height reference is stated once for the panel, not under each height.
     expect(m.motion.find(r => r.id === 'height')?.qualifier).toBeUndefined();
     expect(m.heightReference).toBe("Heights above the Moon's 1,737.4 km reference sphere");
+    // Nor under the camera's height above that same figure.
+    const noted = buildInspector(facts({ camera: { rangeKm: 10, height: { valueKm: 5, sampled: false } } }));
+    expect(noted.view.find(r => r.id === 'camera-height')?.qualifier).toBeUndefined();
+    const sampled = buildInspector(facts({ camera: { rangeKm: 10, height: { valueKm: 5, sampled: true } } }));
+    expect(sampled.view.find(r => r.id === 'camera-height')?.qualifier).toBe('above terrain');
     expect(value(m.motion, 'vertical-speed')).toBe('−1.1 m/s');
     expect(value(m.motion, 'heading')).toBe('135° SE');
     expect(ids(m.elements)).toEqual(['center-distance', 'relative-speed', 'semi-major-axis', 'eccentricity', 'inclination', 'periapsis-radius']);
