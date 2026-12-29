@@ -47,6 +47,7 @@
     "test:illumination:webgl": "node scripts/test-surface-illumination-webgl.mjs",
     "test:night-imagery": "node scripts/test-night-imagery.mjs",
     "test:display:webgl": "node scripts/test-display-path-webgl.mjs",
+    "test:exposure:webgl": "node scripts/test-automatic-exposure-webgl.mjs",
     "test:sky-irradiance:webgl": "node scripts/test-sky-irradiance-webgl.mjs",
     "test:terrain-shadow:webgl": "node scripts/test-terrain-solar-shadow-webgl.mjs",
     "test:atmosphere-atlas:webgl": "node scripts/test-atmosphere-lut-atlas-webgl.mjs",

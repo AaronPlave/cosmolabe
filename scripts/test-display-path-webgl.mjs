@@ -79,6 +79,7 @@ function helpers() {
     const universe = new T.Universe();
     universe.loadCatalog({ name: 'display path', items });
     const v = new T.UniverseRenderer(canvas, universe, { scaleFactor: 1e-3, minBodyPixels: 0, showStars: false,
+      solarExposure: { mode: 'normalized' },
       showLabels: false, showTrajectories: false, antialias: false, modelResolver: url => url, ...options });
     v.timeController.pause(); v.cameraController.controls.enableDamping = false;
     return v;

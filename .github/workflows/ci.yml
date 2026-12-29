@@ -224,6 +224,7 @@ jobs:
               - 'scripts/test-observation-placement-gpu.mjs'
               - 'scripts/test-atmosphere-twilight-gpu.mjs'
               - 'scripts/test-display-path-webgl.mjs'
+              - 'scripts/test-automatic-exposure-webgl.mjs'
               - 'scripts/test-scene-buffer-webgl.mjs'
               - 'scripts/test-sky-irradiance-webgl.mjs'
               - 'scripts/test-site-mesh-depth-gpu.mjs'
@@ -432,6 +433,8 @@ jobs:
             'buffer-memory CL_SECTIONS=6,7 node scripts/test-scene-buffer-webgl.mjs /tmp/display-path/scene-buffer-memory' \
             'display-path node scripts/test-display-path-webgl.mjs /tmp/display-path' \
             'sky-irradiance node scripts/test-sky-irradiance-webgl.mjs' \
+            'exposure-worlds CL_SECTIONS=1,3,4,5 node scripts/test-automatic-exposure-webgl.mjs /tmp/display-path/exposure-worlds' \
+            'exposure-steps CL_SECTIONS=2 node scripts/test-automatic-exposure-webgl.mjs /tmp/display-path/exposure-steps' \
             | xargs -P 3 -I{} bash -c 'run {}'
       - name: Physical Sun illumination of terrain tiles (#204)
         run: node scripts/test-surface-illumination-webgl.mjs

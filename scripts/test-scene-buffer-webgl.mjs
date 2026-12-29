@@ -109,7 +109,7 @@ function helpers() {
     const canvas = document.createElement('canvas'); canvas.style.cssText = `width:${size}px;height:${size}px;display:block`;
     box.append(canvas); document.body.replaceChildren(box);
     const universe = new T.Universe(); universe.loadCatalog({ name: 'buffer', items });
-    const v = new T.UniverseRenderer(canvas, universe, { scaleFactor: 1e-3, minBodyPixels: 0, showStars: false, showLabels: false, showTrajectories: false, ...options });
+    const v = new T.UniverseRenderer(canvas, universe, { solarExposure: { mode: 'normalized' }, scaleFactor: 1e-3, minBodyPixels: 0, showStars: false, showLabels: false, showTrajectories: false, ...options });
     v.timeController.pause(); v.cameraController.controls.enableDamping = false;
     return v;
   };
