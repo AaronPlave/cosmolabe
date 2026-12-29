@@ -1,10 +1,12 @@
 #!/usr/bin/env node
-/** Frame time and scene-buffer memory of three views, for #212.
+/** Frame time and scene-buffer memory of five views, for #212.
  *
  *   npm run build && node scripts/benchmark-scene-buffer.mjs [--baseline /path/to/other/built/checkout]
  *
- * Draws a sky from the ground, a textured Earth from orbit and that orbit with an
- * instrument window, at 1920x1080 and 3024x1964, on the standard and constrained
+ * Draws a sky from the ground, a textured Earth from orbit, that orbit with an
+ * instrument window, with a photograph shown as-is over a third of the view, and
+ * with that photograph and two ring layers over most of it: the last two need the
+ * second colour target, and the rings copy the picture under them. At 1920x1080 and 3024x1964, on the standard and constrained
  * device tiers. With a baseline, frames of the two builds alternate, so heat and
  * load affect both alike. Options: --size 1920x1080, --tier standard, --view sky,
  * --frames 30, --json FILE, --headed.
@@ -26,9 +28,11 @@ const { values: options } = parseArgs({ options: {
 } });
 const sizes = (options.size ? [options.size] : ['1920x1080', '3024x1964']).map(s => s.split('x').map(Number));
 const tiers = options.tier ? [options.tier] : ['standard', 'constrained'];
-const views = options.view ? [options.view] : ['sky', 'orbit', 'instrument'];
+const views = options.view ? [options.view] : ['sky', 'orbit', 'instrument', 'photo', 'drape'];
 
 const bundle = async root => (await build({ stdin: { resolveDir: resolve(root), loader: 'js', contents: `
+  export * as THREE from 'three';
+  export { showAsIs } from './packages/three/dist/DisplayResponse.js';
   export { Universe } from './packages/core/dist/Universe.js';
   export { UniverseRenderer } from './packages/three/dist/UniverseRenderer.js';` },
   bundle: true, write: false, format: 'esm', platform: 'browser', external: ['@mapbox/vector-tile', 'pbf', 'pmtiles'] })).outputFiles[0].text;
@@ -57,7 +61,7 @@ try {
     await page.goto('http://benchmark.test/');
     const result = await page.evaluate(async ({ scripts, size, tier, view, frames }) => {
       const open = async script => {
-        const { Universe, UniverseRenderer } = await import(script);
+        const { THREE, showAsIs, Universe, UniverseRenderer } = await import(script);
         const box = document.createElement('div'), canvas = document.createElement('canvas'), feed = document.createElement('canvas');
         box.style.cssText = `position:absolute;inset:0;width:${size[0]}px;height:${size[1]}px`;
         canvas.style.cssText = 'width:100%;height:100%;display:block'; feed.style.cssText = 'position:absolute;right:16px;top:16px;width:480px;height:360px';
@@ -67,7 +71,9 @@ try {
           { name: 'Earth', class: 'planet', trajectory: { type: 'FixedPoint', position: [0, 0, 0] }, geometry: { type: 'Globe', radius: 6378.1, atmosphere: 'Earth', baseMap: 'http://benchmark.test/map.png' } },
           { name: 'Sun', class: 'star', trajectory: { type: 'FixedPoint', position: [0, 0, 149597870] }, geometry: { type: 'Globe', radius: 695000 } },
           { name: 'Craft', class: 'spacecraft', trajectory: { type: 'FixedPoint', position: [9000, 2000, 7000] },
-            geometry: { type: 'Sensor', target: 'Earth', shape: 'rectangular', horizontalFov: 50, verticalFov: 40 } }] });
+            geometry: { type: 'Sensor', target: 'Earth', shape: 'rectangular', horizontalFov: 50, verticalFov: 40 } },
+          ...(view === 'drape' ? [[7000, 9500], [9600, 16000]] : []).map(([innerRadius, outerRadius], i) => (
+            { name: `Rings ${i}`, class: 'planet', center: 'Earth', trajectory: { type: 'FixedPoint', position: [0, 0, 0] }, geometry: { type: 'Rings', innerRadius, outerRadius } }))] });
         const v = new UniverseRenderer(canvas, universe, { scaleFactor: 1e-3, minBodyPixels: 0, showLabels: false, showTrajectories: false, deviceBudget: tier, modelResolver: url => url });
         v.timeController.pause(); v.cameraController.controls.enableDamping = false; v.setSensorsVisible(false);
         const [eye, target, up, fov] = view === 'sky' ? [[4510, 0, 4511], [4600, 1000, 4600], [Math.SQRT1_2, 0, Math.SQRT1_2], 60] : [[9500, 3000, 6000], [0, 0, 0], [0, 1, 0], 50];
@@ -78,6 +84,10 @@ try {
           if (i === 200) throw new Error('the map did not load');
           if (i % 20 === 0) v.renderFrame();
           await new Promise(r => setTimeout(r, 25));
+        }
+        if (view === 'photo' || view === 'drape') {
+          const material = new THREE.MeshBasicMaterial({ map: v.getBodyMesh('Earth').mesh.material.map }), photo = new THREE.Mesh(new THREE.PlaneGeometry(4, 2.6), material);
+          showAsIs(material); photo.position.copy(c.position).multiplyScalar(0.62); photo.quaternion.copy(c.quaternion); v.scene.add(photo);
         }
         if (view === 'instrument') v.setInstrumentView('Craft', { surface: feed });
         return v;
@@ -98,12 +108,12 @@ try {
       const gl = viewers[0].renderer.getContext(), debug = gl.getExtension('WEBGL_debug_renderer_info');
       const at = (list, q) => list.slice().sort((a, b) => a - b)[Math.floor(q * (list.length - 1))];
       return { gpu: gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER), canvas: [gl.drawingBufferWidth, gl.drawingBufferHeight], canvasSamples: gl.getParameter(gl.SAMPLES),
-        buffer: viewers[0].getSceneBufferInfo(), times: times.map(list => ({ median: at(list, 0.5), p90: at(list, 0.9) })) };
+        buffer: viewers[0].getSceneBufferInfo(), baselineBuffer: viewers[1]?.getSceneBufferInfo?.(), times: times.map(list => ({ median: at(list, 0.5), p90: at(list, 0.9) })) };
     }, { scripts: Object.keys(bundles), size, tier, view, frames: Number(options.frames) });
     await page.close();
     if (!gpu) console.log(`Renderer: ${gpu = result.gpu}${/swiftshader|llvmpipe|software/i.test(gpu) ? '\n*** Software rendering. These times are not evidence for any GPU. ***' : ''}`);
     const [now, before] = result.times;
-    const row = { view, size: size.join('x'), tier, drawn: result.canvas.join('x'), samples: result.buffer.samples, bufferMB: +(result.buffer.bytes / 1e6).toFixed(1),
+    const row = { view, size: size.join('x'), tier, drawn: result.canvas.join('x'), samples: result.buffer.samples, bufferMB: +(result.buffer.bytes / 1e6).toFixed(1), ...(result.baselineBuffer && { baselineMB: +(result.baselineBuffer.bytes / 1e6).toFixed(1) }),
       ms: +now.median.toFixed(2), p90: +now.p90.toFixed(2), ...(before && { baselineMs: +before.median.toFixed(2), change: `${((now.median / before.median - 1) * 100).toFixed(1)}%` }) };
     rows.push(row);
     console.log(JSON.stringify(row));
