@@ -178,9 +178,10 @@ rather than as it jumping somewhere and then moving. Floating panels use
 `position: fixed`, which escapes the dock's scroll clipping with no portal.
 
 Pressing anywhere on a floating panel raises it: `panelZIndex` is just its place
-in `panelOrder`, offset from `FLOAT_Z_BASE` and bounded below the drawer and menu
-layers, because a floating instrument is part of the workspace and should not
-cover the catalog.
+in `panelOrder`, offset from `FLOAT_Z_BASE`. That orders panels among themselves
+only. Every dock sits in one layer (`WorkspacePanels`), so a panel lifted out of
+the left dock can come in front of one from the right, and none of them covers
+the rail or a menu.
 
 That is the entire mechanism. There is no tiling, no snapping and no
 persistence — a rectangle, one ordered list, and two constraints:

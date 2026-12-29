@@ -435,13 +435,16 @@ export const FLOAT_Z_BASE = 16;
 /**
  * A floating panel's `z-index`, from its place in the focus order.
  *
- * Bounded by the number of panels and kept below modal/transient layers (25+):
- * a floating instrument remains part of the workspace.
+ * It orders panels among themselves only: they all sit in one layer
+ * (`WorkspacePanels`), which is what keeps them under the rail and the menus.
  */
 export function panelZIndex(key: PanelKey): number {
   const i = shell.panelOrder.indexOf(key);
   return FLOAT_Z_BASE + (i < 0 ? 0 : Math.min(i, PANEL_KEYS.length - 1));
 }
+
+/** An expanded panel is over every floating one. */
+export const EXPANDED_Z = FLOAT_Z_BASE + PANEL_KEYS.length;
 
 /** A panel reports whether it is on screen at all. */
 export function setPanelMounted(key: PanelKey, value: boolean) {

@@ -45,9 +45,14 @@
   }
 </script>
 
-<PanelDock side="left" bind:el={left} />
-<PanelDock side="right" bind:el={right} />
-<PanelDock side="sheet" bind:el={sheet} />
+<!-- One layer for every dock. With a `z-index` of its own, each dock would hold
+     its floating panels together, and one lifted out of the left dock could never
+     come in front of one lifted out of the right. -->
+<div class="pointer-events-none absolute inset-0 z-15">
+  <PanelDock side="left" bind:el={left} />
+  <PanelDock side="right" bind:el={right} />
+  <PanelDock side="sheet" bind:el={sheet} />
+</div>
 
 <div class="contents" use:slot={'info'}><BodyInfoPanel /></div>
 <div class="contents" use:slot={'probe'}><ProbePanel width={240} /></div>

@@ -30,7 +30,7 @@
   import { X, Minus, Square, PictureInPicture2, Dock, Maximize2, Minimize2 } from 'lucide-svelte';
   import {
     shell, isMinimized, toggleMinimized, isFloating, floatOf, setFloat, dockPanel,
-    raisePanel, panelZIndex, setPanelMounted, isExpanded, toggleExpanded, type PanelKey,
+    raisePanel, panelZIndex, EXPANDED_Z, setPanelMounted, isExpanded, toggleExpanded, type PanelKey,
   } from '../../lib/shell.svelte';
   import { moveFloat, resizeFloat, floatFromDocked, type FloatRect } from '../../lib/panel-geometry';
   import { toWorkspace, workspaceSize } from '../../lib/workspace.svelte';
@@ -172,7 +172,7 @@
     // above floating panels and below modal layers.
     if (expanded) {
       const inset = compact ? '0.5rem' : '0.75rem';
-      return `position: fixed; left: calc(var(--size-rail) + ${inset}); right: ${inset}; top: ${inset}; bottom: calc(var(--size-dock-base) + ${inset}); width: auto; height: auto; z-index: 24`;
+      return `position: fixed; left: calc(var(--size-rail) + ${inset}); right: ${inset}; top: ${inset}; bottom: calc(var(--size-dock-base) + ${inset}); width: auto; height: auto; z-index: ${EXPANDED_Z}`;
     }
     if (compact) return undefined;
     if (rect) {

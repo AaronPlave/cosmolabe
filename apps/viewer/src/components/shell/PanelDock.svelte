@@ -43,11 +43,11 @@
 {#if side === 'sheet'}
   <!-- Even with an instrument open, more of a phone remains scene than sheet.
        Long instruments scroll inside the shared panel body. -->
-  <div bind:this={el} class="pointer-events-none absolute z-15 flex flex-col gap-2 overflow-hidden" {style} bind:clientHeight={shell.sheetHeight} data-sheet></div>
+  <div bind:this={el} class="pointer-events-none absolute flex flex-col gap-2 overflow-hidden" {style} bind:clientHeight={shell.sheetHeight} data-sheet></div>
 {:else}
   <div
     bind:this={el}
-    class="pointer-events-none absolute top-3 z-15 flex flex-col gap-2 overflow-hidden"
+    class="pointer-events-none absolute top-3 flex flex-col gap-2 overflow-hidden"
     class:items-start={side === 'left'}
     class:items-end={side === 'right'}
     {style}
