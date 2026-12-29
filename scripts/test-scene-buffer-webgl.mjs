@@ -606,6 +606,21 @@ const sections = {
         written.push({ photo, supported: !!separate, used: shots.map(s => s[1]), differs: shots[0][0].reduce((n, x, i) => Math.max(n, Math.abs(x - shots[1][0][i])), 0) });
         errors.push(gl.getError()); v.dispose();
       }
+      // A ring copies only the part of the screen that holds it. Copying everything gives the same pixels.
+      const placed = [], copy = T.SceneBuffer.prototype.backdrop;
+      for (const antialias of [true, false]) {
+        const v = window.makeViewer(T, ringed, { antialias }), gl = v.renderer.getContext();
+        const m = new THREE.MeshBasicMaterial({ color: 0xff2800 }); T.showAsIs(m); const card = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), m); card.position.set(8, 0, 6); v.scene.add(card);
+        const poses = { far: [[9000, 30000, 90000], [0, 0, 0]], edge: [[60000, 0, 900], [0, 0, 0]], corner: [[9000, 30000, 60000], [16000, 12000, 0]], close: [[3000, 7600, 17000], [0, 0, 0]], inside: [[9000, 300, 9000], [-9000, 0, 0]], away: [[9000, 30000, 60000], [9000, 60000, 160000]] };
+        for (const photo of [false, true]) for (const [name, [from, to]] of Object.entries(poses)) {
+          card.visible = photo; window.look(v, from, to);
+          let share = 1;
+          const shots = [false, true].map(whole => { T.SceneBuffer.prototype.backdrop = function (rect) { if (!whole && rect) share = rect.z * rect.w / 65536; return copy.call(this, whole ? null : rect); }; v.renderFrame(); v.renderFrame(); return window.grab(v.renderer); });
+          T.SceneBuffer.prototype.backdrop = copy;
+          placed.push({ antialias, photo, name, share, lit: shots[0].filter((x, i) => i % 4 < 3 && x > 8).length, differs: shots[0].reduce((n, x, i) => Math.max(n, Math.abs(x - shots[1][i])), 0) });
+        }
+        errors.push(gl.getError()); v.dispose();
+      }
       // The Moon with 0.55 of its colour shown as-is and the rest lit.
       const moon = [{ ...window.globe()[0], name: 'Moon' }, window.globe()[1]], m = window.makeViewer(T, moon, { antialias: false }), body = m.getBodyMesh('Moon'), share = body.lunarGlobeLighting.surfaceAsIs;
       window.look(m, [9000, 0, 14000]);
@@ -641,7 +656,7 @@ const sections = {
         life[antialias ? 'msaa' : 'single'] = { first: differ(first, second), changed: differ(first, before), unchanged: [differ(before, after), differ(before, late)], bytes, held: held.bytes, authored: held.authored, idle, released: released.bytes,
           stays: sizes.every(o => JSON.stringify(o) === JSON.stringify(sizes[0])), resized, objects, gone, restored, error };
       }
-      return { rows, rings, written, halves, life, errors, unwritten: [...unwritten] };
+      return { rows, rings, written, placed, halves, life, errors, unwritten: [...unwritten] };
     });
     if (process.env.CL_VERBOSE) console.log(JSON.stringify(result, null, 1));
     for (const row of result.rows) assert.ok(row.off <= 1 && row.authored, `photograph behind air: ${JSON.stringify(row)}`);
@@ -665,8 +680,11 @@ const sections = {
     for (const row of result.halves) assert.ok(row.off <= 1 && row.authored && Math.min(...row.lit) > 0.02, `half as-is: ${JSON.stringify(row)}`);
     for (const row of result.written) assert.ok(row.differs === 0 && row.used[1] === 0 && (!row.supported || row.photo || row.used[0] > 0), `written instead of blended: ${JSON.stringify(row)}`);
     console.log(JSON.stringify(result.written));
+    if (process.env.CL_VERBOSE) for (const row of result.placed) console.log(JSON.stringify(row));
+    assert.equal(result.placed.length, 24);
+    for (const row of result.placed) assert.ok(row.differs === 0 && (row.name === 'away' || row.lit > 100) && (!['far', 'edge', 'away'].includes(row.name) || row.share < 0.6), `a ring's part of the screen: ${JSON.stringify(row)}`);
     assert.equal(result.halves[0].before, false, 'a lit Moon made the authored target');
-    assert.deepEqual([...result.errors, ...result.unwritten], [0, 0, 0, 0, 0, 0], 'GL errors, or shaders without the second output');
+    assert.deepEqual([...result.errors, ...result.unwritten], [0, 0, 0, 0, 0, 0, 0, 0], 'GL errors, or shaders without the second output');
     for (const [name, l] of Object.entries(result.life)) {
       const all = name === 'msaa' ? [60, 80] : [17, 21]; // With the depth copy for annotations where there is one.
       assert.ok(l.authored && l.held - l.bytes === 200 * 200 * (all[1] - all[0]) && l.idle === l.held && l.released === l.bytes, `${name} bytes: ${JSON.stringify(l)}`);

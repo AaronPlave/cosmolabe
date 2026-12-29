@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { DDSLoader } from 'three/examples/jsm/loaders/DDSLoader.js';
 import { DISPLAY_BACKDROP_GLSL } from './DisplayResponse.js';
 import { backdropUniforms, doneWithBackdrop, readBackdrop } from './SceneBuffer.js';
+import { pointsScreenRect } from './geographic/GeographicFootprint.js';
 import {
   injectShadowIntoShader,
   makeShadowUniforms,
@@ -85,7 +86,11 @@ export class RingMesh extends THREE.Object3D {
 
     this.ringMesh = new THREE.Mesh(geometry, material);
     this.ringMesh.frustumCulled = false;
-    this.ringMesh.onBeforeRender = renderer => readBackdrop(renderer, this.backdrop, null, true);
+    const r = outerRadius, corners = [[-r, -r], [r, -r], [r, r], [-r, r]].map(([x, z]) => new THREE.Vector3(x, 0, z));
+    this.ringMesh.onBeforeRender = (renderer, _scene, camera) => {
+      const rect = pointsScreenRect(corners, this.ringMesh.matrixWorld, camera, renderer.getViewport(new THREE.Vector4()), 2);
+      readBackdrop(renderer, this.backdrop, rect === 'empty' ? new THREE.Vector4() : rect, true);
+    };
     this.ringMesh.onAfterRender = renderer => doneWithBackdrop(renderer);
     this.add(this.ringMesh);
   }

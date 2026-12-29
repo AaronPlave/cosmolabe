@@ -124,15 +124,7 @@ function overlapsLon(a: { west: number; east: number }, b: { west: number; east:
 export function footprintScreenRect(footprint: GeographicFootprint, low: number, high: number, datum: GeographicLayer['datum'],
   bodyToWorld: THREE.Matrix4, camera: THREE.Camera, viewport: THREE.Vector4, paddingPx: number): THREE.Vector4 | 'empty' | null {
   if (footprint.kind === 'global') return null;
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, behind = 0, total = 0;
-  const v = new THREE.Vector4(), m = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(bodyToWorld);
-  const project = (xKm: number, yKm: number, zKm: number) => {
-    v.set(xKm, yKm, zKm, 1).applyMatrix4(m);
-    total++;
-    if (v.w <= 1e-9) { behind++; return; }
-    const x = v.x / v.w, y = v.y / v.w;
-    x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
-  };
+  const points: THREE.Vector3[] = [], project = (xKm: number, yKm: number, zKm: number) => { points.push(new THREE.Vector3(xKm, yKm, zKm)); };
   if (footprint.kind === 'polar-cap') {
     if (datum.referenceShape.kind !== 'sphere' || low <= -datum.referenceShape.radiusKm) return null;
     const radius = datum.referenceShape.radiusKm;
@@ -151,8 +143,22 @@ export function footprintScreenRect(footprint: GeographicFootprint, low: number,
       project(p.xKm, p.yKm, p.zKm);
     }
   }
+  return pointsScreenRect(points, bodyToWorld, camera, viewport, paddingPx);
+}
+
+/** The part of `viewport` that holds the convex hull of `points`; null when that has no bound. */
+export function pointsScreenRect(points: readonly THREE.Vector3[], toWorld: THREE.Matrix4, camera: THREE.Camera, viewport: THREE.Vector4,
+  paddingPx: number): THREE.Vector4 | 'empty' | null {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, behind = 0;
+  const v = new THREE.Vector4(), m = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(toWorld);
+  for (const p of points) {
+    v.set(p.x, p.y, p.z, 1).applyMatrix4(m);
+    if (v.w <= 1e-9) { behind++; continue; }
+    const x = v.x / v.w, y = v.y / v.w;
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+  }
   // Wholly behind the camera: nothing to draw. Partly behind: the projection is unbounded.
-  if (behind === total) return 'empty';
+  if (behind === points.length) return 'empty';
   if (behind) return null;
   // NDC to viewport pixels, padded for marks drawn beyond their geometry.
   const left = Math.max(0, (x0 + 1) / 2 * viewport.z - paddingPx), right = Math.min(viewport.z, (x1 + 1) / 2 * viewport.z + paddingPx);
