@@ -106,7 +106,8 @@ carry on. Focus returns to the launcher.
 
 **Hovering** is a preview, for a mouse (`flyout-intent.ts`). A flyout opens after a
 220 ms rest on its launcher, changes at once along the rail, and closes 90 ms after
-the pointer leaves for the scene, or 260 ms if it is on its way to the flyout. A
+the pointer leaves for the scene, or 260 ms if it is on its way to the flyout. The
+gap between two launchers counts as neither, however slowly it is crossed. A
 launcher crossed on the way there does not take it. A hover moves no focus and opens
 no tool. Pressing the launcher, or using the flyout, holds it: the mouse then neither
 closes it nor changes what it shows. Pressing anything else, a pin included, closes

@@ -109,7 +109,9 @@
     if (!hovers(e)) return;
     const at = { x: e.clientX, y: e.clientY };
     const id = (e.target as Element | null)?.closest('[data-launcher]')?.getAttribute('data-launcher') ?? null;
-    if (id !== over) {
+    // The gap between two buttons is on the way from one to the next, not a way out.
+    const between = e.target === nav && !rail.expanded;
+    if (id !== over && !between) {
       over = id;
       if (id) intent.enter(id, at);
       else intent.leave(at);

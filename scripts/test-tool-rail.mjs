@@ -157,7 +157,12 @@ try {
       assert.equal(await focused(page), null, 'a hover took the focus');
       // The next category at once, in the same flyout, with no second arrival.
       await page.locator('[data-flyout]').evaluate((el) => { el.dataset.first = 'yes'; });
-      await page.mouse.move(...await middle(button('Observe')), { steps: 4 });
+      const [from, to] = [await middle(button('Analyze')), await middle(button('Observe'))];
+      // Slowly, too: the gap between two launchers is not a way out.
+      await page.mouse.move(from[0], (from[1] + to[1]) / 2);
+      await page.waitForTimeout(300);
+      assert.equal(await flyout('Analyze').getAttribute('data-first'), 'yes', 'the gap between two launchers closed the flyout');
+      await page.mouse.move(...to, { steps: 4 });
       await flyout('Observe').waitFor({ timeout: 1_000 });
       assert.equal(await flyout('Observe').getAttribute('data-first'), 'yes', 'the flyout was made again');
       await shot(page, 'flyout-hover');
