@@ -75,6 +75,7 @@ async function shot(page, name, note) {
   await p.screenshot({ path: `${out}/${name}.png` });
   record.scenes.push({ name, note, ...(await readouts(page)) });
   await save();
+  console.log(`${new Date().toISOString()} saved ${name}`);
 }
 
 async function setDisclosures(page, open) {

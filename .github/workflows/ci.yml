@@ -403,7 +403,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.inspector == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # Software WebGL with hosted terrain: one run took 18 minutes of pictures.
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
