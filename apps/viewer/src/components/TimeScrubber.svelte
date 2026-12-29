@@ -88,10 +88,8 @@
       band?: number;
       /** Records folded into this mark (a cluster), when more than one. */
       count?: number;
-      /** A cluster's drawn box (fractions) and form, from the shared aggregation. */
-      boxFraction?: number;
-      boxEndFraction?: number;
-      display?: 'capsule' | 'density';
+      /** Where a cluster's members fall (fractions), unioned: what its density mark draws. */
+      segments?: readonly { start: number; end: number }[];
       onSelect?: (e?: MouseEvent) => void;
       onPreview?: () => void;
       onPreviewEnd?: () => void;
@@ -136,19 +134,6 @@
    * mission context, so the ruler keeps its full height for dates and marks.
    */
   const MINIMAP_PX = 0;
-  /** A density mark is at least this wide, and never cut by an edge. */
-  const CAPSULE_MIN_W = 4;
-  function box(m: { fraction: number; endFraction?: number; boxFraction?: number; boxEndFraction?: number; count?: number }) {
-    let l = m.boxFraction ?? m.fraction, r = m.boxEndFraction ?? m.endFraction ?? m.fraction;
-    if ((m.count ?? 0) > 1 && trackWidth > 0) {
-      const min = CAPSULE_MIN_W / trackWidth;
-      if (r - l < min) { const c = (l + r) / 2; l = c - min / 2; r = c + min / 2; }
-      if (l < 0) { r -= l; l = 0; }
-      if (r > 1) { l -= r - 1; r = 1; }
-      l = Math.max(0, l);
-    }
-    return { l, w: Math.max(0, r - l) };
-  }
 
   const displayFraction = $derived(fraction);
   const targetFraction = $derived(requestedFraction);
@@ -223,35 +208,38 @@
         {/if}
         <div class="marks">
           {#each markers as marker}
-            <!-- Fixed geometry (#344 Dec 29): every instant a tick on one
-                 baseline, every duration a thin bar in its own bottom lane.
-                 Colour says the family; hover, current and selection change
-                 brightness or stroke, never height or Y, so nothing moves
-                 when families enter or leave the window. -->
-            {@const b = box(marker)}
-            {@const bandStyle = ''}
+            <!-- One band (#344 Dec 29): every mark, lone or dense, instant or
+                 interval, on the same baseline and height at every zoom.
+                 An instant is a thin tick; an interval its true width; a
+                 cluster is drawn where its members fall (unioned spans),
+                 never a badge-sized box. Colour says the family; hover,
+                 current and selection change brightness or outline only.
+                 Marks take no pointer events: the ruler resolves a press
+                 to the same target its hover shows (`timelineSurface`). -->
             {#if (marker.count ?? 0) > 1}
-              <!-- Overlapping events: a quiet density mark, no count badge and
-                   no target of its own (#344 Dec 28), so a press here scrubs
-                   like the rest of the ruler. Hover names the count and range
-                   (the row's published spans); zooming is the range control's. -->
-              <div class="event-marker density-mark" class:active={marker.active} data-ev-kind={marker.kind ?? ''} aria-hidden="true"
-                style="left: {b.l * 100}%; width: {b.w * 100}%;{bandStyle}"></div>
+              {#each marker.segments ?? [{ start: marker.fraction, end: marker.endFraction ?? marker.fraction }] as seg}
+                {#if seg.end >= 0 && seg.start <= 1}
+                  <div class="event-marker density-mark" class:active={marker.active} data-ev-kind={marker.kind ?? ''} aria-hidden="true"
+                    style="left: {Math.max(0, seg.start) * 100}%; width: max(1px, {(Math.min(1, seg.end) - Math.max(0, seg.start)) * 100}%)"></div>
+                {/if}
+              {/each}
             {:else}
-            <!-- No native title: the timeline's own callout names the event. -->
+            {@const l = Math.max(0, marker.fraction)}
+            {@const r = Math.min(1, marker.endFraction ?? marker.fraction)}
+            <!-- No native title: the timeline's own callout names the event.
+                 Focusable for the keyboard; the pointer goes to the ruler. -->
             <button
               type="button"
               class="event-marker"
-              class:interval={(marker.endFraction ?? marker.fraction) > marker.fraction}
+              class:interval={r > l}
               class:selected={marker.selected}
               class:preview={marker.preview}
               class:active={marker.active}
               class:previewed={marker.previewed}
               data-ev-kind={marker.kind ?? ''}
               data-ev-state={marker.state}
-              style="left: {b.l * 100}%; width: {b.w * 100}%;{bandStyle}"
+              style="left: {l * 100}%; width: {r > l ? `max(1px, ${(r - l) * 100}%)` : '0'}"
               aria-label={marker.title ?? 'Select timeline event'}
-              data-tl-event-mark
               onfocus={marker.onPreview}
               onblur={marker.onPreviewEnd}
               onclick={(event) => { event.stopPropagation(); marker.onSelect?.(event); }}
@@ -434,11 +422,13 @@
 
   /* One baseline for every instant: below the date labels, above the
      duration lane. */
+  /* One band for every mark: below the date labels, the same baseline and
+     height for instants, intervals and density at every zoom. The pointer
+     goes to the ruler, which resolves it to what the hover shows. */
   .event-marker {
     position: absolute;
     top: 10px;
-    bottom: 4px;
-    width: 1px;
+    bottom: 3px;
     min-width: 2px;
     padding: 0;
     border: 0;
@@ -446,18 +436,12 @@
     background: var(--ev);
     opacity: 0.45;
     transform: translateX(-50%);
-    cursor: pointer;
+    pointer-events: none;
   }
-
-  /* Clusters use the shared .tl-cluster vocabulary (app.css); here they
-     only keep the mark's placement. */
-  /* Durations: one thin bounded lane along the bottom. */
+  /* An interval at its true width, in the same band. */
   .event-marker.interval {
-    top: auto;
-    bottom: 0;
-    height: 3px;
-    min-width: 4px;
-    opacity: 0.72;
+    min-width: 1px;
+    opacity: 0.6;
     transform: none;
   }
 
@@ -489,10 +473,8 @@
   /* Overlapping events on the collapsed ruler: a restrained density mark in
      the family's colour, never a badge or a target. */
   .event-marker.density-mark {
-    pointer-events: none;
-    cursor: inherit;
+    min-width: 1px;
     opacity: 0.35;
-    border-radius: 1px;
     transform: none;
   }
   .event-marker.density-mark.active { opacity: 0.6; box-shadow: none; }

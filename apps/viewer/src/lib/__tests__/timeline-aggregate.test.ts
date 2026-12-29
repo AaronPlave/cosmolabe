@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aggregateSpans, clusterAction } from '../timeline-aggregate';
+import { aggregateSpans, clusterAction, unionSpans } from '../timeline-aggregate';
 
 const at = (id: string, start: number, end = start) => ({ item: id, start, end });
 
@@ -63,5 +63,12 @@ describe('semantic zoom aggregation (#344)', () => {
       expect((m.boxEnd - m.boxStart) * 1000).toBeCloseTo(4 * 6 + 10, 5);
       expect(m.boxEnd).toBeLessThanOrEqual(1);
     }
+  });
+});
+
+describe('density marks where members fall (#344 Dec 29)', () => {
+  it('unions spans closer than a pixel and keeps empty time empty', () => {
+    expect(unionSpans([{ start: 0.1, end: 0.1 }, { start: 0.1005, end: 0.11 }, { start: 0.3, end: 0.31 }], 0.001))
+      .toEqual([{ start: 0.1, end: 0.11 }, { start: 0.3, end: 0.31 }]);
   });
 });

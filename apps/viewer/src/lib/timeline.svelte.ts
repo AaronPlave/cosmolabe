@@ -154,6 +154,23 @@ export function hoverTarget(
   return { at: fraction, id: inside?.id ?? null };
 }
 
+/**
+ * What a press on a row does, by the same target its hover resolves to
+ * (#344 Dec 29): one record under the pointer is chosen (selected, the
+ * clock at its start); a cluster seeks to the pointer's time, never
+ * choosing an arbitrary member; anywhere else seeks there (snapped to a
+ * near edge, as the hover is).
+ */
+export function pressTarget(
+  fraction: number,
+  widthPx: number,
+  opts: TimelineGestureOptions,
+): { kind: 'choose'; id: string; at: number } | { kind: 'seek'; at: number } {
+  const hit = hoverTarget(fraction, widthPx, opts);
+  if (hit.id && !isClusterId(hit.id)) return { kind: 'choose', id: hit.id, at: hit.at };
+  return { kind: 'seek', at: hit.id ? fraction : hit.at };
+}
+
 /** A cluster as a row draws it, for the one tooltip: never one event. */
 export interface RowCluster {
   readonly count: number;
@@ -289,6 +306,12 @@ export interface TimelineSurfaceOptions {
   bounds: (e: { clientX: number; clientY: number }) => AxisBounds | null;
   /** The events a hover on a row (its `data-tl-row`) snaps to and previews. */
   targets: (row: string | null) => TimelineGestureOptions;
+  /**
+   * Chooses the record a press on `row` resolved to; true if it did. A row
+   * whose marks are their own buttons (the lanes) leaves this to them and
+   * answers false, and the press seeks.
+   */
+  choose?: (row: string | null, id: string) => boolean;
 }
 
 /** Half-width, in px, of the invisible grab target around the playhead line. */
@@ -570,7 +593,13 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
     const touch = e.pointerType === 'touch';
     const onPlayhead = nearPlayhead(e);
     const mark = onEventMark(e.target);
-    if (onPlayhead && !touch && !mark) {
+    // A record under the pointer wins over the playhead's grab for a click
+    // (a drag from there still scrubs), so a mark at the playhead can be
+    // chosen as its hover promises.
+    const rowId = rowOf(e.target)?.id ?? null;
+    const f0 = fractionAt(e, false, bounds);
+    const onRecord = !!opts.choose && f0 != null && pressTarget(f0, bounds.width, opts.targets(rowId)).kind === 'choose';
+    if (onPlayhead && !touch && !mark && !onRecord) {
       // Grabbing the playhead scrubs at once, like the transport track.
       e.preventDefault();
       holdSelection(true);
@@ -632,10 +661,13 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
       if (node.hasPointerCapture(e.pointerId)) node.releasePointerCapture(e.pointerId);
       // A click on a mark is the mark's: it selects.
       if (start.mark) return;
-      // A click or tap on the background: seek to it, snapped to an event
-      // edge when close.
+      // Anything else: the target the hover shows there. One record is
+      // chosen where the row chooses; otherwise seek (#344 Dec 29).
       const f = fractionAt(e, true, start.bounds);
-      if (f != null) scrubTo(hoverTarget(f, start.bounds.width, opts.targets(start.row)).at);
+      if (f != null) {
+        const hit = pressTarget(f, start.bounds.width, opts.targets(start.row));
+        if (!(hit.kind === 'choose' && opts.choose?.(start.row, hit.id))) scrubTo(hit.at);
+      }
       if (e.pointerType !== 'touch') previewAt(e);
       return;
     }

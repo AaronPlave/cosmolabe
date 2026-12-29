@@ -177,3 +177,21 @@ export function clusterAction(startEt: number, endEt: number, windowSpan: number
   const span = endEt - startEt;
   return span > minWindow && span < 0.9 * windowSpan ? 'zoom' : 'choose';
 }
+
+/**
+ * Where a cluster's members actually fall, for a density mark (#344 Dec 29):
+ * their spans (fractions of the window) unioned where less than `minGap`
+ * apart, so a dense run reads as one stretch and empty time between
+ * members stays empty. Never the aggregation's box, which is sized for a
+ * count badge and would draw time that holds nothing.
+ */
+export function unionSpans(spans: readonly { start: number; end: number }[], minGap: number): { start: number; end: number }[] {
+  const sorted = spans.map(s => ({ start: Math.min(s.start, s.end), end: Math.max(s.start, s.end) })).sort((a, b) => a.start - b.start);
+  const out: { start: number; end: number }[] = [];
+  for (const s of sorted) {
+    const last = out[out.length - 1];
+    if (last && s.start - last.end < minGap) last.end = Math.max(last.end, s.end);
+    else out.push({ ...s });
+  }
+  return out;
+}

@@ -62,7 +62,7 @@
   import { coverageRevision } from '../../lib/scene-buffer.svelte';
   import { etFromDate, etToDate, etFromCalendarString, type GeometryEvent, type MissionActivity } from '@cosmolabe/core';
   import ClusterChoice from './ClusterChoice.svelte';
-  import { aggregateSpans, clusterClick, clusterZoomWindow, clusterHint, type AggregatedMark } from '../../lib/timeline-aggregate';
+  import { aggregateSpans, clusterClick, clusterZoomWindow, clusterHint, unionSpans, type AggregatedMark } from '../../lib/timeline-aggregate';
   import { extentText, checkCustomRange } from '../../lib/timeline-range';
   import { catalogs } from '../../lib/catalogs.svelte';
   import { profileQuantity, eventRelevantToProfile } from '../../lib/profile-sampling';
@@ -556,9 +556,8 @@
       preview: false,
       active: mark.items.some(d => eventContainsTime(d.event, vs.et)),
       title: `${n} ${noun} · ${etToUtcString(eventStart(first))} – ${etToUtcString(Math.max(...mark.items.map(d => eventEnd(d.event))))} · ${clusterHint(eventStart(first), Math.max(...mark.items.map(d => eventEnd(d.event))), vs.scrubMax - vs.scrubMin, MIN_WINDOW_SECONDS)}`,
-      boxFraction: mark.boxStart,
-      boxEndFraction: mark.boxEnd,
-      display: mark.display,
+      // Drawn where its members fall, not as the aggregation's badge box.
+      segments: unionSpans(mark.items.map(d => d.span), 1 / Math.max(1, trackBox.width || 1000)),
       kind: first.kind,
       state: first.state,
       participants: relevanceOf(first),
@@ -664,7 +663,9 @@
   const familyCount = $derived(eventGeometry.families.length + (observationMarks.length ? 1 : 0));
   const overviewMarkers = $derived([...eventMarkers, ...clusterMarkers, ...observationMarks.map(mark => ({
     id: mark.id, fraction: mark.fraction, endFraction: mark.endFraction,
-    boxFraction: mark.boxFraction, boxEndFraction: mark.boxEndFraction, display: mark.display,
+    segments: mark.members.length > 1
+      ? unionSpans(mark.members.map(m => ({ start: timelineFraction(m.record.startEt), end: timelineFraction(m.record.endEt) })), 1 / Math.max(1, trackBox.width || 1000))
+      : undefined,
     count: mark.members.length > 1 ? mark.members.length : undefined,
     kind: 'observation', title: mark.members.length > 1
       ? `${mark.members.length} observations · ${etToUtcString(Math.min(...mark.members.map(m => m.record.startEt)))} – ${etToUtcString(Math.max(...mark.members.map(m => m.record.endEt)))} · ${clusterHint(Math.min(...mark.members.map(m => m.record.startEt)), Math.max(...mark.members.map(m => m.record.endEt)), vs.scrubMax - vs.scrubMin, MIN_WINDOW_SECONDS)}`
@@ -890,6 +891,20 @@
     const { y, below } = calloutY(anchor.y, calloutSize.h || 60);
     return { ...content, x, y, below, kind, state, color, timestamp: false };
   });
+  /**
+   * A press on the collapsed ruler, resolved to one record by the same
+   * targets its hover uses: choose it as a click on its mark would (#344
+   * Dec 29). The marks themselves take no pointer events, so this is the
+   * ruler's only way to select, and hover and click always agree. The
+   * expanded lanes' marks are their own buttons.
+   */
+  function chooseOnRuler(row: string | null, id: string): boolean {
+    if (row !== 'transport') return false;
+    const mark = overviewMarkers.find(m => m.id === id && !('count' in m && (m.count ?? 0) > 1));
+    if (!mark?.onSelect) return false;
+    mark.onSelect();
+    return true;
+  }
   /** An overview tip's glyph: its phase's colour, or the colour of the record its pin stands for. */
   function overviewRecordPaint(tip: OverviewTip): { kind: string | null; color: string | undefined } {
     if (tip.color) return { kind: null, color: tip.color };
@@ -1409,7 +1424,7 @@
   onpointerenter={() => { dockHovered = true; }}
   onpointerleave={() => { dockHovered = false; }}
   bind:clientHeight={height}
-  use:timelineSurface={{ bounds: surfaceBounds, targets: targetsFor }}
+  use:timelineSurface={{ bounds: surfaceBounds, targets: targetsFor, choose: chooseOnRuler }}
   class="timeline flex flex-col gap-0.5"
   class:pointer-events-auto={!inline}
   class:absolute={!inline}

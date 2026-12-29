@@ -8,7 +8,7 @@ vi.mock('../viewer-state.svelte', async (importOriginal) => ({
   cancelScrub: (et: number | undefined) => cancelScrub(et),
 }));
 
-const { timeline, timelineSurface, wheelIntent, wheelGesture, wheelPixels, wheelZoomFactor, hoverTarget, eventKey, ghostEt, profileRowHeight, clockLines, TL_HEAD_PX } =
+const { timeline, timelineSurface, wheelIntent, wheelGesture, wheelPixels, wheelZoomFactor, hoverTarget, pressTarget, eventKey, ghostEt, profileRowHeight, clockLines, TL_HEAD_PX } =
   await import('../timeline.svelte');
 const { vs, panScrubberBy, setScrubberWindow, zoomScrubberBy } = await import('../viewer-state.svelte');
 
@@ -512,6 +512,14 @@ describe('timeline hover targets', () => {
     expect(hoverTarget(0.55, 1000, opts)).toEqual({ at: 0.55, id: 'short' });
     expect(hoverTarget(0.7, 1000, opts)).toEqual({ at: 0.7, id: 'long' });
     expect(hoverTarget(0.3, 1000, opts)).toEqual({ at: 0.3, id: null });
+  });
+
+  it('resolves a press to the same target as the hover (#344 Dec 29)', () => {
+    expect(pressTarget(0.202, 1000, opts)).toEqual({ kind: 'choose', id: 'instant', at: 0.2 });
+    expect(pressTarget(0.3, 1000, opts)).toEqual({ kind: 'seek', at: 0.3 });
+    // A cluster never chooses a member: the press seeks to the pointer's time.
+    const dense = { snapTargets: [{ fraction: 0.5, id: 'cluster:transport:x:3' }], spans: [{ start: 0.48, end: 0.53, id: 'cluster:transport:x:3' }] };
+    expect(pressTarget(0.505, 1000, dense)).toEqual({ kind: 'seek', at: 0.505 });
   });
 
   it('keys events by query as well as id, since result ids recur across searches', () => {
