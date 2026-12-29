@@ -28,6 +28,9 @@
    * (`timeline-track-actions`); none changes the 3D scene, and opening a tool
    * never adds a track.
    */
+  import { Button } from '$lib/components/ui/button';
+  import * as InputGroup from '$lib/components/ui/input-group';
+  import SegmentedControl from '$lib/components/ui/segmented-control.svelte';
   import { buttonVariants } from '$lib/components/ui/button';
   import { cn } from '$lib/utils.js';
   import { ArrowLeft, ChevronDown, ChevronRight, Eye, EyeOff, GripVertical, Plus, Search, SlidersHorizontal, Undo2 } from 'lucide-svelte';
@@ -264,15 +267,12 @@
         {#if view === 'manage'}
           <header class="m-head">
             <h2 class="m-title">Tracks</h2>
-            <button class="m-primary" onclick={() => go('add')}><Plus size={13} />Add track</button>
+            <Button variant="secondary" size="sm" onclick={() => go('add')}><Plus />Add track</Button>
           </header>
           <div class="m-sub">
             <span class="m-label" id="group-label">Group</span>
-            <div class="segmented" role="radiogroup" aria-labelledby="group-label">
-              {#each groupings as g (g.id)}
-                <button role="radio" aria-checked={layout.grouping === g.id} onclick={() => setTimelineGrouping(g.id)}>{g.label}</button>
-              {/each}
-            </div>
+            <SegmentedControl label="Group" options={groupings.map(g => ({ value: g.id, label: g.label }))} value={layout.grouping}
+              onValueChange={id => setTimelineGrouping(id as TrackGrouping)} />
           </div>
           <ul class="m-list" bind:this={listEl} aria-label="Timeline tracks" onscroll={measure}>
             {#each arranged.groups as group, gi (group.key)}
@@ -297,7 +297,7 @@
                   <span class="m-name" title={track.entity ? `${track.entity} · ${track.label}` : track.label}>
                     {track.label}{#if showEntity && entityOf(track)}<span class="m-entity tl-sep-before">{entityOf(track)}</span>{/if}
                   </span>
-                  <button class="m-icon" aria-label="Hide {track.label}" title="Hide (keeps it listed here)" onclick={() => setTimelineTrackHidden(track.id, true)}><Eye size={14} /></button>
+                  <button class={cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }), 'text-muted-foreground')} aria-label="Hide {track.label}" title="Hide (keeps it listed here)" onclick={() => setTimelineTrackHidden(track.id, true)}><Eye /></button>
                   <TrackMenu {track} extra={rowActions(track.id, i, group.tracks.length)} />
                 </li>
               {/each}
@@ -310,7 +310,7 @@
                   <span class="m-name" title={track.entity ? `${track.entity} · ${track.label}` : track.label}>
                     {track.label}{#if entityOf(track)}<span class="m-entity tl-sep-before">{entityOf(track)}</span>{/if}
                   </span>
-                  <button class="m-icon" aria-label="Show {track.label}" title="Show" onclick={() => setTimelineTrackHidden(track.id, false)}><EyeOff size={14} /></button>
+                  <button class={cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }), 'text-muted-foreground')} aria-label="Show {track.label}" title="Show" onclick={() => setTimelineTrackHidden(track.id, false)}><EyeOff /></button>
                   <TrackMenu {track} hidden />
                 </li>
               {/each}
@@ -319,22 +319,22 @@
             {#if drag && dropIsMove}<li class="m-insert" style="top: {drag.lineY - 1}px" aria-hidden="true"></li>{/if}
           </ul>
           <footer class="m-foot">
-            <button class="m-quiet" disabled={!trackLayout.undoLabel} onclick={undoTimeline}
+            <button class={buttonVariants({ variant: 'ghost', size: 'sm' })} disabled={!trackLayout.undoLabel} onclick={undoTimeline}
               title={trackLayout.undoLabel ? `Undo: ${trackLayout.undoLabel}` : 'Nothing to undo'}><Undo2 size={13} />{trackLayout.undoLabel ? `Undo ${trackLayout.undoLabel.toLowerCase()}` : 'Undo'}</button>
-            <button class="m-quiet" disabled={isDefaultTrackLayout(layout)} onclick={resetTimelineLayout}>Reset to catalog defaults</button>
+            <button class={buttonVariants({ variant: 'ghost', size: 'sm' })} disabled={isDefaultTrackLayout(layout)} onclick={resetTimelineLayout}>Reset to catalog defaults</button>
           </footer>
         {:else}
           <header class="m-head">
-            <button class="m-back" onclick={() => go(view === 'add' ? 'manage' : 'add')} aria-label="Back"><ArrowLeft size={14} /></button>
+            <Button variant="ghost" size="icon-sm" onclick={() => go(view === 'add' ? 'manage' : 'add')} aria-label="Back"><ArrowLeft /></Button>
             <h2 class="m-title">{view === 'add' ? 'Add track' : view === 'add-profile' ? 'New geometry profile' : 'Data coverage'}</h2>
           </header>
           {#if view !== 'add-profile'}
-            <label class="m-search">
-              <Search size={13} />
-              <input bind:this={searchEl} type="search" bind:value={query}
+            <InputGroup.Root class="m-search">
+              <InputGroup.Addon><Search /></InputGroup.Addon>
+              <InputGroup.Input bind:ref={searchEl} type="search" bind:value={query}
                 placeholder={view === 'add' ? 'Search tracks, analyses and bodies' : 'Search bodies and spacecraft'}
                 aria-label={view === 'add' ? 'Search what to add' : 'Search entities'} />
-            </label>
+            </InputGroup.Root>
           {/if}
           <div class="m-list m-pad">
             {#if view === 'add'}
@@ -385,7 +385,7 @@
             {/if}
           </div>
           {#if view === 'add-profile'}
-            <footer class="m-foot end"><button class="m-quiet" onclick={() => go('add')}>Cancel</button></footer>
+            <footer class="m-foot end"><button class={buttonVariants({ variant: 'ghost', size: 'sm' })} onclick={() => go('add')}>Cancel</button></footer>
           {/if}
         {/if}
       </div>
@@ -400,17 +400,9 @@
   .manager { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; font-size: var(--text-body, 13px); }
   .m-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px 6px; }
   .m-title { flex: 1; margin: 0; font-size: var(--text-body, 13px); font-weight: 600; color: var(--color-text-primary); }
-  .m-primary { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 4px; background: var(--color-accent-muted); color: var(--color-accent); font-weight: 500; }
-  .m-primary:hover { background: color-mix(in srgb, var(--color-accent) 22%, transparent); }
-  .m-back { display: flex; padding: 4px; border-radius: 4px; color: var(--color-text-secondary); }
-  .m-back:hover { background: var(--color-control-hover); color: var(--color-text-primary); }
   .m-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 12px 8px; border-bottom: 1px solid var(--color-chrome-border); }
   .m-label { color: var(--color-text-muted); font-size: var(--text-label); }
-  .segmented { display: flex; gap: 1px; padding: 1px; border-radius: 4px; background: var(--color-surface-2, #171b20); }
-  .segmented button { padding: 2px 8px; border-radius: 3px; color: var(--color-text-secondary); font-size: var(--text-label); }
-  .segmented button[aria-checked="true"] { background: var(--color-control-hover); color: var(--color-text-primary); }
-  .m-search { display: flex; align-items: center; gap: 6px; margin: 0 12px 8px; padding: 5px 8px; border-radius: 4px; background: var(--color-surface-2, #171b20); color: var(--color-text-muted); }
-  .m-search input { flex: 1; min-width: 0; background: none; color: var(--color-text-primary); font-size: var(--text-body, 13px); }
+  :global(.m-search) { margin: 0 12px 8px; width: auto; }
   .m-list { position: relative; flex: 1; min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; list-style: none; margin: 0; padding: 4px 6px; }
   .m-pad { padding: 0 6px 8px; }
   .m-group { position: sticky; top: -4px; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; padding: 8px 6px 3px; background: var(--color-popover, #141920); color: var(--color-text-muted); font-size: var(--text-label); font-weight: 600; }
@@ -426,8 +418,6 @@
   .grip:active { cursor: grabbing; }
   .m-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-primary); }
   .m-entity { color: var(--color-text-muted); }
-  .m-icon { display: flex; padding: 6px; border-radius: 4px; color: var(--color-text-muted); }
-  .m-icon:hover { color: var(--color-text-primary); background: var(--color-control-hover); }
   .m-insert { position: absolute; left: 8px; right: 8px; height: 2px; border-radius: 1px; background: var(--color-accent); pointer-events: none; }
   .m-empty, .m-hint { margin: 0; padding: 8px 6px; color: var(--color-text-muted); font-size: var(--text-label); }
   .m-section { margin: 10px 6px 2px; color: var(--color-text-muted); font-size: var(--text-label); font-weight: 600; }
@@ -441,7 +431,4 @@
   .m-verb { flex: none; color: var(--color-accent); font-size: var(--text-label); white-space: nowrap; }
   .m-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--color-chrome-border); }
   .m-foot.end { justify-content: flex-end; }
-  .m-quiet { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 4px; color: var(--color-text-secondary); font-size: var(--text-label); }
-  .m-quiet:hover:not(:disabled) { background: var(--color-control-hover); color: var(--color-text-primary); }
-  .m-quiet:disabled { opacity: 0.45; }
 </style>
