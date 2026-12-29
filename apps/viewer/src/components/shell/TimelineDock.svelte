@@ -18,7 +18,7 @@
    * the scene; the profiles stay configured.
    */
   import {
-    vs, togglePlay, setTimeRate,
+    vs, togglePlay, setTimeRate, setDirection,
     stepForward, stepBackward, scrubTo, scrubToEt, jumpToEt, zoomScrubberBy, cancelScrub, setTime,
     resetScrubberZoom, setZoomDuration, etToUtcString,
     setScrubberWindow, panScrubberBy, getRenderer, previewObservationSelection,
@@ -1276,9 +1276,7 @@
     setTimeRate(vs.rate < 0 ? -speed : speed);
     speedOpen = false;
   }
-  function setDirection(sign: 1 | -1) {
-    if ((vs.rate < 0 ? -1 : 1) !== sign) setTimeRate(-vs.rate || sign);
-  }
+
   let trackManager = $state<ReturnType<typeof TimelineTrackManager>>();
   // A narrow desktop window (#344 Dec 27): the rails give the plots room —
   // a narrower controls column (Tracks as its icon) and the clock without
@@ -1487,7 +1485,7 @@
 
     <!-- The ruler is the surface's axis like any track (data-tl-plot on the
          track); the cell around it, with the readiness strip, is chrome. -->
-    <div bind:this={transportCellEl} class="transport-axis flex min-w-24 flex-1 items-center self-stretch" data-tl-row="transport" data-tl-no-axis>
+    <div bind:this={transportCellEl} class="transport-axis flex min-w-24 flex-1 items-center self-stretch" data-tl-row="transport">
       <TimeScrubber
         fraction={currentFraction}
         onScrub={(fraction) => { scrubTo(fraction); }}
@@ -1761,10 +1759,12 @@
     transform: translateX(-50%);
     transition: color var(--duration-chrome) var(--ease-chrome), background var(--duration-chrome) var(--ease-chrome);
   }
-  .edge-tab:hover {
+  /* Opaque in every state (#344 Dec 29): the tab floats over the scene, so
+     the hover tint is layered over the panel colour, never instead of it. */
+  .edge-tab:hover, .edge-tab:focus-visible {
     border-color: rgba(220, 224, 232, 0.32);
     color: var(--color-text-primary);
-    background: var(--color-control-hover);
+    background: linear-gradient(var(--color-control-hover), var(--color-control-hover)), var(--color-panel);
   }
   /* A dragged height shows its grip faintly, as the sign it is not automatic. */
   .resize-handle.manual::after {

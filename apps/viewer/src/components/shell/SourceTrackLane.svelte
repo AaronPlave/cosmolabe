@@ -185,7 +185,7 @@
   <!-- Expanded, this row is the section's header (name and combined state)
        and each channel below draws the only plot of its data. -->
   <div class="tl-row" class:stacked={!wide} class:focused class:inspected={timeline.hoverRow === track.id} class:header-only={expanded}
-    data-tl-row={track.id} data-tl-resize-base style="height: {expanded ? channelH : H}px">
+    data-tl-row={track.id} data-tl-resize-base style="height: {H}px">
     <div data-tl-no-axis class="tl-label has-disclosure">
       <!-- The chevron and the name are one grid item: a stacked row lays the
            label out with display: contents, and a loose chevron there took a

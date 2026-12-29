@@ -150,7 +150,9 @@
   .activity-lane:not(.focused):not(:hover) .tl-primary { color:var(--color-text-secondary); }
   .activity-lane { padding:2px 0; font-size:11px; }
   .activity-lane.wide { display:grid; align-items:center; }
-  .activity-axis { position:relative; background:rgb(255 255 255 / 3%); overflow:hidden; }
+  /* Clipped at the plot, with a few px of margin so a diamond at either end
+     of the window keeps its silhouette. */
+  .activity-axis { position:relative; background:rgb(255 255 255 / 3%); overflow:clip; overflow-clip-margin:6px; }
   .activity-mark { position:absolute; height:17px; background:var(--ev-fill); color:var(--ev-ink); border-radius:2px; overflow:hidden; font-size:10px; white-space:nowrap; text-align:center; }
   .activity-mark.bounded { background:color-mix(in srgb, var(--ev) 12%, transparent); box-shadow:inset 0 -2px color-mix(in srgb, var(--ev) 55%, transparent); color:var(--color-text-primary); }
   .activity-mark.active:not(.bounded):not(.point) { background:var(--ev-fill-on); color:var(--ev-ink-on); }
@@ -166,13 +168,15 @@
      focus, current and selected only change the diamond itself (brighter,
      outlined, larger), never add a filled or outlined rectangle around the
      invisible hit target. */
-  .activity-mark.point, .activity-mark.point.active, .activity-mark.point.selected, .activity-mark.point:hover, .activity-mark.point.previewed { background:none; opacity:1; border-radius:0; outline:none; box-shadow:none; }
+  /* The glyph is drawn outside the hit target's box (overflow visible), so
+     no state can clip the diamond (#344 Dec 29: the selected one was cut). */
+  .activity-mark.point, .activity-mark.point.active, .activity-mark.point.selected, .activity-mark.point:hover, .activity-mark.point.previewed { background:none; opacity:1; border-radius:0; outline:none; box-shadow:none; overflow:visible; }
   .activity-mark.point:focus-visible { outline:none; }
   .activity-mark.point::before { content:''; position:absolute; left:calc(50% - 3.5px); top:calc(50% - 3.5px); width:7px; height:7px; transform:rotate(45deg); background:var(--ev); transition:box-shadow var(--duration-chrome) var(--ease-chrome); }
   .activity-mark.point.active::before { background:color-mix(in srgb, var(--ev) 70%, white); }
   .activity-mark.point:hover::before, .activity-mark.point.previewed::before { box-shadow:0 0 0 1px rgb(255 255 255 / 70%); }
   .activity-mark.point:focus-visible::before { box-shadow:0 0 0 2px var(--color-accent); }
-  .activity-mark.point.selected::before { left:calc(50% - 4.5px); top:calc(50% - 4.5px); width:9px; height:9px; background:color-mix(in srgb, var(--ev) 55%, white); box-shadow:0 0 0 1.5px white; }
+  .activity-mark.point.selected::before { background:color-mix(in srgb, var(--ev) 55%, white); box-shadow:0 0 0 1.5px white; }
   /* A failed instant is a warning triangle, not only a differently colored diamond. */
   .activity-mark.point.failed::before { left:calc(50% - 4.5px); top:calc(50% - 4px); width:9px; height:8px; transform:none; clip-path:polygon(50% 0, 100% 100%, 0 100%); background:var(--color-error); }
   /* A cluster with a failure keeps the shared cluster shape, ringed in red. */

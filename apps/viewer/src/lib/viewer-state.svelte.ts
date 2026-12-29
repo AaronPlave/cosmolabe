@@ -1,5 +1,6 @@
 import type { ObservationPhotoInspection } from './observation-photos';
 import type { ObservationSelection, SensorFrustumMode } from '@cosmolabe/three';
+import { TimeController } from '@cosmolabe/three';
 import { normalizeGridSettings, type GridSettings } from '@cosmolabe/control';
 /**
  * Reactive viewer state — bridges UniverseRenderer ↔ Svelte reactivity.
@@ -1036,11 +1037,35 @@ export function togglePlay() {
   syncTimeState();
 }
 
+/**
+ * Direction and speed, one operation for the R and arrow keys, the command
+ * palette and the speed menu (#344 Dec 29): each keeps the clock playing or
+ * paused as it was, the current epoch, and (for direction) the magnitude;
+ * a speed step keeps the direction. None ever starts or stops playback.
+ */
+export function setDirection(sign: 1 | -1) {
+  if (!_renderer) return;
+  const tc = _renderer.timeController;
+  const magnitude = Math.abs(tc.rate) || 1;
+  if ((tc.rate < 0 ? -1 : 1) === sign && tc.rate !== 0) return;
+  tc.setRate(sign * magnitude);
+  syncTimeState();
+}
+
 export function reverse() {
   if (!_renderer) return;
-  _renderer.timeController.reverse();
-  if (!_renderer.timeController.playing) _renderer.timeController.play();
-  syncTimeState();
+  setDirection(_renderer.timeController.rate < 0 ? 1 : -1);
+}
+
+/** The next speed up (dir 1) or down (dir -1) from `rate`, same direction. */
+export function speedStep(rate: number, dir: 1 | -1, tiers: readonly number[]): number {
+  const speeds = tiers.filter(r => r > 0);
+  const sign = rate < 0 ? -1 : 1, magnitude = Math.abs(rate);
+  let i = speeds.findIndex(s => s >= magnitude - 1e-9);
+  if (i < 0) i = speeds.length - 1;
+  const exact = Math.abs(speeds[i]! - magnitude) <= 1e-9;
+  const next = dir > 0 ? (exact ? Math.min(i + 1, speeds.length - 1) : i) : Math.max(i - 1, 0);
+  return sign * speeds[next]!;
 }
 
 export function stepForward() {
@@ -1057,13 +1082,15 @@ export function stepBackward() {
 
 export function faster() {
   if (!_renderer) return;
-  _renderer.timeController.faster();
+  const tc = _renderer.timeController;
+  tc.setRate(speedStep(tc.rate, 1, TimeController.rateTiers));
   syncTimeState();
 }
 
 export function slower() {
   if (!_renderer) return;
-  _renderer.timeController.slower();
+  const tc = _renderer.timeController;
+  tc.setRate(speedStep(tc.rate, -1, TimeController.rateTiers));
   syncTimeState();
 }
 

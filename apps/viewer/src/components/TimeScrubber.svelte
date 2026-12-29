@@ -281,7 +281,7 @@
              red where it failed, empty where nothing is loaded; amber beneath
              where no attitude kernel has data. Scene-wide, never one body's. -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div class="kbuffer" aria-label="Scene data readiness" onpointermove={readinessHover} onpointerleave={() => onReadinessTip?.(null)}>
+        <div class="kbuffer" data-tl-no-axis aria-label="Scene data readiness" onpointermove={readinessHover} onpointerleave={() => onReadinessTip?.(null)}>
           {#each buffer.ranges as r}
             {#if r.end > 0 && r.start < 1 && r.state !== 'absent'}
               <div class="kbuffer-span {r.state}" class:thin={(Math.min(1, r.end) - Math.max(0, r.start)) * trackWidth < 1}
