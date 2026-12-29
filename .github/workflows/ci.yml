@@ -422,9 +422,17 @@ jobs:
         run: node scripts/test-atmosphere-twilight-gpu.mjs
       - name: Shared display path and sky-to-ground brightness (#212)
         run: |
-          node scripts/test-display-path-webgl.mjs /tmp/display-path
-          node scripts/test-scene-buffer-webgl.mjs /tmp/display-path/scene-buffer
-          node scripts/test-sky-irradiance-webgl.mjs
+          # Side by side, three at a time: one after another they take 5 minutes of this job's 20, and 9 on a slow runner.
+          mkdir -p /tmp/display-path
+          run() { local name=$1; shift; if env "$@" > "/tmp/display-path/$name.log" 2>&1; then echo "ok $name"; else echo "FAILED $name"; cat "/tmp/display-path/$name.log"; return 1; fi; }
+          export -f run
+          printf '%s\n' \
+            'buffer-colour CL_SECTIONS=1,2,3,4 node scripts/test-scene-buffer-webgl.mjs /tmp/display-path/scene-buffer-colour' \
+            'buffer-scenes CL_SECTIONS=5 node scripts/test-scene-buffer-webgl.mjs /tmp/display-path/scene-buffer-scenes' \
+            'buffer-memory CL_SECTIONS=6,7 node scripts/test-scene-buffer-webgl.mjs /tmp/display-path/scene-buffer-memory' \
+            'display-path node scripts/test-display-path-webgl.mjs /tmp/display-path' \
+            'sky-irradiance node scripts/test-sky-irradiance-webgl.mjs' \
+            | xargs -P 3 -I{} bash -c 'run {}'
       - name: Physical Sun illumination of terrain tiles (#204)
         run: node scripts/test-surface-illumination-webgl.mjs
       - name: Terrain solar shadows and their texture units (#205, #428)
