@@ -69,14 +69,6 @@
     /** Track height, px: taller when collapsed, where it is the overview. */
     trackHeight?: number;
     /**
-     * The overview's sub-bands: one per event family, so overlapping results
-     * from different queries do not pile into the same pixels. 1 draws every
-     * marker full height; `dense` (too many families to band) draws them as a
-     * density — faint marks whose overlaps build up.
-     */
-    bands?: number;
-    dense?: boolean;
-    /**
      * Ticks to draw on the track, as fractions of the *zoomed* range. Event
      * finder results use this so a search result reads as a position in time
      * and not only as a row in a list. Out-of-range fractions are the caller's
@@ -111,7 +103,7 @@
     fraction, onScrub, dragMode = null,
     startLabel, endLabel,
     buffer = null, requestedFraction = null, nowFraction = null, ruler = null, onReadinessTip,
-    range, trackHeight = 12, markers = [], bands = 1, dense = false,
+    range, trackHeight = 12, markers = [],
     hoverFraction = null, hoverLabel = '', ghostLine = true, layout = 'inline',
     trackEl = $bindable(),
   }: Props = $props();
@@ -213,12 +205,10 @@
         bind:clientWidth={trackWidth}
         class="track tl-axis"
         style="height: {trackHeight}px; --mini: {MINIMAP_PX}px"
-        class:banded={bands > 1}
-        class:dense
         data-tl-plot
       >
         {#if ticks.length}
-          <div class="ruler" class:labelled={!markers.length} class:with-marks={markers.length > 0} aria-hidden="true">
+          <div class="ruler labelled" aria-hidden="true">
             {#each ticks as t}
               <div class="ruler-tick" class:major={t.major} style="left: {t.fraction * 100}%"><span>{t.label}</span></div>
             {/each}
@@ -232,10 +222,13 @@
         {/if}
         <div class="marks">
           {#each markers as marker}
-            {@const lifted = marker.selected || marker.preview || marker.previewed}
-            {@const banded = bands > 1 && marker.band != null && !lifted}
+            <!-- Fixed geometry (#344 Dec 29): every instant a tick on one
+                 baseline, every duration a thin bar in its own bottom lane.
+                 Colour says the family; hover, current and selection change
+                 brightness or stroke, never height or Y, so nothing moves
+                 when families enter or leave the window. -->
             {@const b = box(marker)}
-            {@const bandStyle = banded ? ` top: ${(marker.band! / bands) * 100}%; height: ${100 / bands}%; bottom: auto;` : ''}
+            {@const bandStyle = ''}
             {#if (marker.count ?? 0) > 1}
               <!-- Overlapping events: a quiet density mark, no count badge and
                    no target of its own (#344 Dec 28), so a press here scrubs
@@ -458,10 +451,12 @@
 
   /* ── Event finder results ── */
 
+  /* One baseline for every instant: below the date labels, above the
+     duration lane. */
   .event-marker {
     position: absolute;
-    top: 0;
-    bottom: 0;
+    top: 10px;
+    bottom: 4px;
     width: 1px;
     min-width: 2px;
     padding: 0;
@@ -475,16 +470,19 @@
 
   /* Clusters use the shared .tl-cluster vocabulary (app.css); here they
      only keep the mark's placement. */
+  /* Durations: one thin bounded lane along the bottom. */
   .event-marker.interval {
+    top: auto;
+    bottom: 0;
+    height: 3px;
     min-width: 4px;
     opacity: 0.72;
     transform: none;
   }
 
   .event-marker.selected {
-    width: 2px;
     opacity: 1;
-    box-shadow: inset 0 0 0 1px var(--color-text-primary);
+    box-shadow: 0 0 0 1px var(--color-text-primary);
   }
 
   .event-marker.active {
@@ -502,8 +500,6 @@
     box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.55);
   }
 
-  /* Overview: a sub-band per family packs them without overlap; selected
-     and previewed rise out of their band to full height. */
   .event-marker.selected,
   .event-marker.preview,
   .event-marker.previewed {
@@ -519,12 +515,6 @@
     transform: none;
   }
   .event-marker.density-mark.active { opacity: 0.6; box-shadow: none; }
-  .track.dense .event-marker {
-    opacity: 0.3;
-  }
-  .track.dense .event-marker.interval {
-    opacity: 0.22;
-  }
 
   .track:hover .playhead {
     box-shadow: 0 0 5px rgba(255, 255, 255, 0.38);
@@ -561,8 +551,6 @@
   /* Labels read above the kernel buffer's spans. */
   .ruler.labelled { z-index: 2; }
   /* With marks on the track the labels sit beneath them, quieter. */
-  .ruler.with-marks .ruler-tick span { opacity: 0.85; }
-  .ruler.with-marks .ruler-tick { height: 100%; top: 0; border-left-color: rgb(255 255 255 / 7%); }
   .ruler-tick {
     position: absolute;
     bottom: 0;

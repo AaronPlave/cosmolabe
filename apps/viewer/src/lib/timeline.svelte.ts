@@ -671,7 +671,14 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
       const anchor = timelineEt(f);
       if (zoomScrubberBy(action.factor, anchor)) detachTimelineFollow();
     }
+    // The hover belongs to the old window: clear it now, and read it again
+    // at the pointer against the new window (and the marks it now draws)
+    // once the rows have re-rendered (#344 Dec 29), never a stale record.
+    setTimelineHover(null);
+    if (wheelFrame) cancelAnimationFrame(wheelFrame);
+    wheelFrame = requestAnimationFrame(() => { wheelFrame = 0; if (!drag && !pending) previewAt(e as unknown as PointerEvent); });
   };
+  let wheelFrame = 0;
 
   const listeners: [string, EventListener, AddEventListenerOptions?][] = [
     ['pointerdown', down as EventListener],

@@ -1505,8 +1505,6 @@
         onReadinessTip={t => { hoverTip = t; }}
         requestedFraction={lines ? null : requestedFraction}
         {nowFraction}
-        bands={familyCount <= MAX_BANDS ? Math.max(1, familyCount) : 1}
-        dense={familyCount > MAX_BANDS}
       />
     </div>
 
