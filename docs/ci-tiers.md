@@ -38,6 +38,7 @@ A path filter on PR changes runs independent, visible jobs:
 | StarField WebGL + viewer calibration | Shared scene engine/browser integration **or** StarField harness changes |
 | Global geographic viewer smoke | Shared scene engine/browser integration **or** geographic harness changes |
 | Command-line capture | Shared scene engine/browser integration, viewer sources **or** [capture](capture.md) command, page and fixture changes |
+| Selected Body inspector evidence | The Selected Body panel, its model and clearance, relative motion, or its evidence script; screenshots and readouts are uploaded as an artifact |
 
 Changes to the CI workflow, shared CI actions/scripts, package manifests,
 lockfile, viewer Vite config, and relevant smoke infrastructure trigger all

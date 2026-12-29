@@ -45,6 +45,7 @@
       "Surface build executor",
       "Embeddable workspace and reference host",
       "Command-line capture",
+      "Selected Body inspector evidence",
       "Targeted StarField WebGL and viewer",
       "Targeted geographic viewer smoke",
       "Streamed site analysis on the hosted Cassini mission"
