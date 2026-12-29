@@ -146,7 +146,7 @@ A lighter check found twelve rims on the drawn SPC albedo map (Weirich 2025, `IA
 
 ### How uncertainty is shown
 
-A layer can declare how well its points match the drawn map in `provenance.registration` (control network, what it was compared with, samples, rms and largest offset). Enceladus and Rhea do. Places then shows, for every name on that body, a line such as "Position uncertain: names on Rhea sit about 17 km from their features on the drawn map, up to 31 km", and gives the control network and the comparison under Place details. It never moves a point: Fly and Jump reach the source coordinates, not necessarily the feature.
+A layer can declare how well its points match the drawn map in `provenance.registration` (control network, what it was compared with, samples, rms and largest offset). Enceladus and Rhea do. Places then shows, for every name on that body, a line such as "Map registration uncertainty: ~17 km typical offset; up to 31 km in checked features", and gives the control network and the comparison under Place details. It never moves a point: Fly and Jump reach the source coordinates, not necessarily the feature.
 
 ### Where labels sit
 

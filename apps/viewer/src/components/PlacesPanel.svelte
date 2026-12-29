@@ -156,7 +156,7 @@
         <span class="font-mono text-xs" title="Planetocentric latitude · east longitude; matches Coordinates by default">{placeCoordinates(place, 4)}</span>
         <button type="button" class="flex h-7 w-7 shrink-0 items-center justify-center rounded text-text-secondary hover:bg-surface-3" aria-label="Copy coordinates" title="Copy planetocentric coordinates for Navigate" onclick={copy}><Copy size={13} /></button>
       </div>
-      {#if registration}<p class="text-xs text-warning" data-registration="uncertain">Position uncertain: names on {place.layer.body} sit about {kmText(registration.rmsKm)} km from their features on the drawn map, up to {kmText(registration.maxKm)} km.</p>{/if}
+      {#if registration}<p class="text-xs text-warning" data-registration="uncertain">Map registration uncertainty: ~{kmText(registration.rmsKm)} km typical offset; up to {kmText(registration.maxKm)} km in checked features.</p>{/if}
       <NavigationView scaleKm={target?.ok ? target.target.scaleKm : undefined} diameterKm={place.diameterKm} featureFraming />
       {#if !range.ok || navError}<p role="status">{!range.ok ? range.error : navError}</p>{/if}
       {#if copyStatus}<p role="status">{copyStatus}</p>{/if}
