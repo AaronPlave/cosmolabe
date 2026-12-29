@@ -20,6 +20,7 @@ Other devices use `standard`, which limits only the scene's light buffer.
 | Canvas MSAA (lines and labels) | As requested | Off |
 | [Scene buffer](exposure-policy.md#scene-buffer) samples (bodies and models) | 4 | None |
 | Scene buffer with every copy | At most 512 MiB: 4K at 4 samples | At most 60 MiB |
+| Added while a photograph, drape or ring is in view | At most 171 MiB | At most 20 MiB |
 | Bloom targets | Full buffer | Half the buffer in each dimension |
 | Largest globe map | Unlimited | 16 Mtexel (a 5120 × 2560 Earth fits; a 16K map does not) |
 | Globe maps (base, normal, displacement, bump) | Loaded at scene open | Loaded when a view draws the body large enough, freed when none does |

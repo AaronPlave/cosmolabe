@@ -380,6 +380,10 @@ materials of both kinds is drawn in both passes, each group once. Anything else 
 light: Three.js defaults to `toneMapped: true`, which follows the [exposure and display
 response](exposure-policy.md), and haze and transparent layers blend over it.
 
+`renderer.getSceneBufferInfo().limited` and `renderer.opticalEffects` say what this device
+could not do: fewer samples or pixels, no glare or bloom, or no memory for a picture at
+all. See [memory](exposure-policy.md#scene-buffer).
+
 An annotation is hidden by bodies and terrain in front of it, and by any model or site
 tile it overlaps. The renderer uses layer 6 during a frame; between frames an object's
 layers and materials are as the plugin left them.

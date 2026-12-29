@@ -103,6 +103,10 @@ setting. The core-only path uses the 10 × 10 source and 2 × 1 reduction target
 The full-resolution source and three half-resolution blur targets are allocated
 on the first frame that draws a halo and released when bloom is switched off.
 
+All of them are half-float. On a device without half-float targets, or while there is no
+memory for the core's, an unresolved Sun is drawn as a plain dot of at least 3 pixels,
+without glare. `UniverseRenderer.opticalEffects` reports which.
+
 This is a display rendering, not calibrated photometry. It uses the
 first atmosphere crossed on the viewing ray; simultaneous transmission through
 multiple planetary atmospheres and eclipse corona are outside this first pass.
