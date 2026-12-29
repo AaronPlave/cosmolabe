@@ -932,7 +932,7 @@ try {
       const host = window.host;
       // One exposure a minute from T0 + 30 min, on a wide camera above Earth, one of them of a body this scene
       // lacks, one aimed at the sky with Earth in view, one aimed at the sky alone, and five more at the same instant as auto-16.
-      const requests = window.autoRequests = { searches: [], inspected: [], loads: 0, live: 0, peak: 0 };
+      const requests = window.autoRequests = { searches: [], inspected: [], loads: 0, live: 0, peak: 0, photos: 0 };
       const image = (n) => {
         const canvas = document.createElement('canvas');
         canvas.width = canvas.height = 64;
@@ -952,6 +952,8 @@ try {
       const viewer = await host.mountCosmolabe(document.getElementById('viewer'), {
         observationArchives: [{
           id: 'survey', name: 'Survey', targets: ['Earth'], defaults: { target: 'Earth' }, supportsAllTargets: true,
+          // Thumbnails one at a time, as an archive that lists none with its results gives them.
+          photo: { matches: (id) => id.startsWith('auto-'), resolve: async (id) => { requests.photos++; return image(Number(id.slice(5))).toDataURL(); } },
           search: (query) => counted(() => {
             requests.searches.push({ allTargets: query.allTargets, start: query.start, end: query.end });
             const found = records.filter((r) => r.stopTime >= query.start && r.startTime <= query.end);
@@ -1008,6 +1010,43 @@ try {
     });
     assert(paused.et === start.et && paused.camera === start.camera && !paused.instrument, `Discovery moved the scene: ${JSON.stringify({ start, paused })}`);
 
+    // Stopped for longer than ten seconds, the list holds still: no row, picture or thumbnail state changes, and nothing is asked again.
+    await page.locator('[data-auto-status="ready"]').waitFor();
+    await rows.locator('[data-thumbnail="ready"]').first().waitFor();
+    await page.waitForFunction(() => !document.querySelector('[aria-label="Automatic observations"] [data-thumbnail="loading"]'));
+    const photos = await inPage(() => window.autoRequests.photos);
+    await rows.evaluate((list) => {
+      window.autoChanges = [];
+      window.autoObserver = new MutationObserver((changes) => window.autoChanges.push(...changes.map((c) => `${c.type} ${c.attributeName ?? ''} ${c.target.className}`)));
+      window.autoObserver.observe(list, { subtree: true, childList: true, attributes: true, attributeFilter: ['src', 'data-thumbnail', 'data-auto-id'] });
+    });
+    await page.waitForTimeout(11_000);
+    const changes = await inPage(() => { window.autoObserver.disconnect(); return window.autoChanges; });
+    assert(!changes.length, `The list changed ${changes.length} times with the clock stopped: ${[...new Set(changes)].slice(0, 5)}`);
+    assert((await inPage(() => window.autoRequests.photos)) === photos, 'Thumbnails were asked for again with the clock stopped');
+
+    // Every exposure found is on the timeline, prepared or not. A row's time goes to its exposure, and so does its mark.
+    const expand = page.getByTitle('Expand the observation timeline');
+    if (await expand.count()) await expand.click();
+    const lane = page.locator('[data-tl-row="plugin:automatic-observations"]');
+    const marks = () => lane.locator('[data-tl-event-mark]').evaluateAll((all) => all.map((mark) => mark.getAttribute('aria-label')));
+    const listed = await marks();
+    assert(listed.length > (await automatic()) && listed.length >= (await inPage(() => window.autoRequests.inspected.length)), `The timeline lists ${listed.length} exposures`);
+    const { height } = await lane.boundingBox();
+    const last = rows.locator('[data-auto-phase="upcoming"][data-auto-result="pending"]').last();
+    const goal = await last.getAttribute('data-auto-id');
+    await last.getByRole('button', { name: `Jump to ${goal} at`, exact: false }).click();
+    const jumped = await inPage((id) => window.autoViewer.control.getTime() - window.host.T0 - window.autoStart(id), goal);
+    assert(Math.abs(jumped) < 0.002, `The jump to ${goal} missed its shutter by ${jumped} s`);
+    await rows.locator(`.focused[data-auto-id="${goal}"]`).waitFor();
+    await lane.locator(`[aria-label^="Jump to ${goal} "][aria-pressed="true"]`).waitFor();
+    await lane.locator('[aria-label^="Jump to auto-0 "]').press('Enter');
+    const back = await inPage(() => window.autoViewer.control.getTime() - window.host.T0 - window.autoStart('auto-0'));
+    assert(Math.abs(back) < 0.002, `The mark of auto-0 missed its shutter by ${back} s`);
+    await inPage((et) => window.autoViewer.control.setTime({ kind: 'et', et }), start.et);
+    await page.waitForTimeout(500);
+    await page.locator('[data-auto-status="ready"]').waitFor();
+
     // Play 60x: every exposure lasts one second, a sixtieth of a second of playback, and is held for 6 s of it.
     // Every frame is sampled, not only the scheduler's own updates four times a second.
     await inPage(() => {
@@ -1045,6 +1084,9 @@ try {
     assert(r.requests.searches.every((q) => q.allTargets), 'The provider can search all targets, so it should be asked to');
     assert(new Set(r.requests.inspected).size === r.requests.inspected.length && !r.requests.inspected.some((id) => id === 'auto-1' || id === 'auto-3'), `Repeated or needless checks: ${r.requests.inspected}`);
     await marked(3);
+    const played = await marks();
+    assert(listed.every((mark) => played.includes(mark)), `Left the timeline during playback: ${listed.filter((mark) => !played.includes(mark))}`);
+    assert((await lane.boundingBox()).height === height, 'The timeline track changed height');
     if (process.env.CL_SHOTS) await page.screenshot({ path: path.join(process.env.CL_SHOTS, 'embed-automatic-playback.png') });
     await inPage(() => window.autoViewer.control.setObservationDisplayMode('image', 'off'));
     await page.waitForFunction(() => window.autoViewer.control.listObservationProjections().length === 0);
