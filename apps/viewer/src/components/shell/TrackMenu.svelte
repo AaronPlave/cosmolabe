@@ -6,6 +6,8 @@
    * focus, and the same menu on right-click or the context-menu key, so rows
    * carry no wall of icons. Delete asks first, in the menu.
    */
+  import { buttonVariants } from '$lib/components/ui/button';
+  import { cn } from '$lib/utils.js';
   import { tick } from 'svelte';
   import { Ellipsis } from 'lucide-svelte';
   import type { TrackDescriptor } from '../../lib/timeline-tracks';
@@ -14,8 +16,6 @@
   interface Props {
     track: TrackDescriptor;
     hidden?: boolean;
-    /** Icon size: lanes draw 11 px icons wide, 13 px stacked. */
-    size?: number;
     /** Context-specific actions listed first (the manager's Move up / down). */
     extra?: readonly TrackAction[];
     /** Only the `extra` actions (a group's menu), named `label`. */
@@ -23,7 +23,7 @@
     label?: string;
   }
 
-  let { track, hidden = false, size = 11, extra = [], only = false, label }: Props = $props();
+  let { track, hidden = false, extra = [], only = false, label }: Props = $props();
   const name = $derived(label ?? `${track.label} track actions`);
 
   const menuId = $props.id();
@@ -72,9 +72,9 @@
   }
 </script>
 
-<button bind:this={button} class="tl-icon-btn track-menu-btn" aria-haspopup="menu" aria-controls={menuId}
+<button bind:this={button} class={cn(buttonVariants({ variant: 'ghost', size: 'icon-row' }), 'text-muted-foreground track-menu-btn')} aria-haspopup="menu" aria-controls={menuId}
   aria-label={name} title={only ? name : 'Track actions (right-click the label too)'} onclick={openFromButton}>
-  <Ellipsis {size} />
+  <Ellipsis />
 </button>
 <div bind:this={menu} id={menuId} popover="auto" class="track-menu" role="menu" aria-label={name}
   style={`left:${left}px; top:${top}px`} data-tl-no-axis tabindex="-1" onkeydown={onKey}

@@ -104,7 +104,7 @@
         title={`${vehicleLabel} · ${heading}${selected ? ` · ${selected.name}` : ''} — ${focused ? 'selected; click again to clear' : 'click to select this track'}`}>
         <span class="tl-primary">{heading}</span>{#if showEntity && vehicleLabel}<span class="tl-secondary">{vehicleLabel}</span>{/if}
       </button>
-      {#if track}<span class="tl-label-controls"><TrackMenu bind:this={menu} {track} size={11} /></span>{/if}
+      {#if track}<span class="tl-label-controls"><TrackMenu bind:this={menu} {track} /></span>{/if}
     </div>
     <!-- Never an internal scrollbar: the plot is at least as tall as its
          rows, and the dock's track region scrolls. -->

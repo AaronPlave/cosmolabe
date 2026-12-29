@@ -15,6 +15,8 @@
    * no state is evaluated and nothing is fetched to draw a row, playback
    * never rebuilds it, and a pan only intersects cached spans.
    */
+  import { buttonVariants } from '$lib/components/ui/button';
+  import { cn } from '$lib/utils.js';
   import { ChevronDown, ChevronRight, CircleHelp } from 'lucide-svelte';
   import * as Popover from '$lib/components/ui/popover';
   import { vs } from '../../lib/viewer-state.svelte';
@@ -212,8 +214,8 @@
       </span>
       <span class="tl-label-controls">
         <Popover.Root>
-          <Popover.Trigger class="tl-icon-btn" aria-label="What this row's marks mean" title="Legend">
-            <CircleHelp size={wide ? 12 : 14} />
+          <Popover.Trigger class={cn(buttonVariants({ variant: 'ghost', size: 'icon-row' }), 'text-muted-foreground')} aria-label="What this row's marks mean" title="Legend">
+            <CircleHelp />
           </Popover.Trigger>
           <Popover.Portal>
             <Popover.Content side="top" sideOffset={6} collisionPadding={8} class="cov-legend w-[min(300px,calc(100vw-16px))] max-h-[60vh] overflow-y-auto p-3">
@@ -226,7 +228,7 @@
             </Popover.Content>
           </Popover.Portal>
         </Popover.Root>
-        <TrackMenu bind:this={menu} {track} size={wide ? 11 : 13} />
+        <TrackMenu bind:this={menu} {track} />
       </span>
     </div>
     <div class="tl-plot src-plot" data-tl-plot bind:clientWidth={plotWidth}>

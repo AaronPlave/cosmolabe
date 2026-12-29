@@ -79,13 +79,17 @@
     eventCalloutLines, eventContainsTime, eventLaneTitle, eventTimelineFractions,
   } from '../../lib/event-query';
   import {
-    ChevronLeft, Play, Pause, ArrowLeft, ArrowRight, Check,
+    ChevronLeft, Play, Pause, Check,
     ChevronRight, ChevronUp, ChevronDown,
   } from 'lucide-svelte';
   import TimeScrubber from '../TimeScrubber.svelte';
   import * as Popover from '$lib/components/ui/popover';
+  import { Button, buttonVariants } from '$lib/components/ui/button';
+  import { Separator } from '$lib/components/ui/separator';
+  import { Kbd } from '$lib/components/ui/kbd';
+  import SegmentedControl from '$lib/components/ui/segmented-control.svelte';
+  import { cn } from '$lib/utils.js';
   import Input from '$lib/components/ui/input/input.svelte';
-  import Button from '$lib/components/ui/button/button.svelte';
   import { layerRoot, toWorkspace, workspaceSize } from '../../lib/workspace.svelte';
 
   interface Props {
@@ -1467,13 +1471,13 @@
       <div class="playback-group">
       <div class="flex shrink-0 gap-px">
         {#if !secondaryHidden}
-          <button class="tl-btn" onclick={stepBackward} title="Step back (Left)" aria-label="Step back"><ChevronLeft size={14} /></button>
+          <Button variant="ghost" size={compact ? 'icon-lg' : 'icon-toolbar'} onclick={stepBackward} title="Step back (Left)" aria-label="Step back"><ChevronLeft /></Button>
         {/if}
-        <button class="tl-btn play-btn mx-0.5 border px-2" onclick={togglePlay} title="Play/Pause (Space)" aria-label={vs.playing ? 'Pause' : 'Play'} aria-pressed={vs.playing}>
-          {#if vs.playing}<Pause fill="currentColor" size={14} />{:else}<Play fill="currentColor" size={14} />{/if}
-        </button>
+        <Button variant="outline" size={compact ? 'icon-lg' : 'icon-toolbar'} class="mx-0.5" onclick={togglePlay} title="Play/Pause (Space)" aria-label={vs.playing ? 'Pause' : 'Play'}>
+          {#if vs.playing}<Pause fill="currentColor" />{:else}<Play fill="currentColor" />{/if}
+        </Button>
         {#if !secondaryHidden}
-          <button class="tl-btn" onclick={stepForward} title="Step forward (Right)" aria-label="Step forward"><ChevronRight size={14} /></button>
+          <Button variant="ghost" size={compact ? 'icon-lg' : 'icon-toolbar'} onclick={stepForward} title="Step forward (Right)" aria-label="Step forward"><ChevronRight /></Button>
         {/if}
       </div>
 
@@ -1485,31 +1489,26 @@
           <!-- The closed trigger shows the direction and the whole rate, in a
                slot wide enough for every supported rate: a new rate never
                truncates or moves the timeline. -->
-          <Popover.Trigger class="speed-btn tl-control" aria-label="Playback speed {rateLabel(Math.abs(vs.rate))}, {vs.rate < 0 ? 'reverse' : 'forward'}{vs.playing ? '' : ', paused'}" title="Playback speed and direction">
-            <span class="speed-text">{speedText}</span><ChevronDown size={12} />
+          <Popover.Trigger class={cn(buttonVariants({ variant: 'ghost', size: 'toolbar' }), 'speed-btn')} aria-label="Playback speed {rateLabel(Math.abs(vs.rate))}, {vs.rate < 0 ? 'reverse' : 'forward'}{vs.playing ? '' : ', paused'}" title="Playback speed and direction">
+            <span class="speed-text">{speedText}</span><ChevronDown class="text-muted-foreground" />
           </Popover.Trigger>
           <Popover.Portal>
-            <!-- Sized to its content within the viewport, scrolling at short
-                 heights; nothing in it spills out. -->
-            <Popover.Content side="top" sideOffset={8} collisionPadding={8} class="speed-menu tl-popover p-1">
-              <p class="speed-heading">Playback speed</p>
-              <p class="speed-label" id="speed-direction-label">Direction</p>
-              <div class="speed-dir" role="radiogroup" aria-labelledby="speed-direction-label">
-                <button role="radio" aria-checked={vs.rate >= 0} class:on={vs.rate >= 0} onclick={() => setDirection(1)}><ArrowRight size={12} strokeWidth={1.75} />Forward</button>
-                <button role="radio" aria-checked={vs.rate < 0} class:on={vs.rate < 0} onclick={() => setDirection(-1)}><ArrowLeft size={12} strokeWidth={1.75} />Reverse</button>
-              </div>
-              <p class="speed-label" id="speed-rate-label">Rate</p>
-              <div role="menu" aria-labelledby="speed-rate-label">
+            <!-- Built from the shared primitives (#344 Dec 29): sized to its
+                 content within the viewport, scrolling at short heights. -->
+            <Popover.Content side="top" sideOffset={8} collisionPadding={8} class="w-52 max-h-(--bits-popover-content-available-height) overflow-y-auto">
+              <Popover.Header><Popover.Title>Playback speed</Popover.Title></Popover.Header>
+              <SegmentedControl label="Direction" options={['forward', 'reverse']} value={vs.rate < 0 ? 'reverse' : 'forward'} onValueChange={v => setDirection(v === 'reverse' ? -1 : 1)} />
+              <div class="flex flex-col" role="radiogroup" aria-label="Rate">
                 {#each SPEEDS as s (s)}
-                  <button role="menuitemradio" aria-checked={Math.abs(vs.rate) === s} class="speed-item" class:on={Math.abs(vs.rate) === s} onclick={() => chooseSpeed(s)}>
-                    <span class="speed-check">{#if Math.abs(vs.rate) === s}<Check size={12} />{/if}</span>{rateLabel(s)}
-                  </button>
+                  <Button variant="ghost" size="sm" class="justify-between tabular-nums" role="radio" aria-checked={Math.abs(vs.rate) === s} onclick={() => chooseSpeed(s)}>
+                    {rateLabel(s)}<span class="inline-flex w-3.5">{#if Math.abs(vs.rate) === s}<Check />{/if}</span>
+                  </Button>
                 {/each}
               </div>
-              <div class="speed-keys">
-                <p class="speed-label">Keyboard shortcuts</p>
-                <p><kbd>↑</kbd><kbd>↓</kbd> Faster, slower</p>
-                <p><kbd>R</kbd> Reverse</p>
+              <Separator />
+              <div class="ui-meta flex flex-col gap-1">
+                <p class="flex items-center gap-1"><Kbd>↑</Kbd><Kbd>↓</Kbd> Faster, slower</p>
+                <p class="flex items-center gap-1"><Kbd>R</Kbd> Reverse</p>
               </div>
             </Popover.Content>
           </Popover.Portal>
@@ -1583,15 +1582,16 @@
         {#if expanded}<TimelineTrackManager bind:this={trackManager} tracks={trackDescriptors} {arranged} compact {sourceEntities} onAddSource={id => setTimelineSourceTrack(id, true)} />{/if}
         <!-- A phone keeps a full-size button: the edge tab is too small a
              touch target, and the shared dock owns the edge above it. -->
-        <button
-          class="tl-btn"
-          aria-pressed={expanded}
+        <Button
+          variant="ghost"
+          size="icon-lg"
+          aria-expanded={expanded}
           aria-label={expanded ? 'Collapse timeline' : 'Expand timeline'}
           title={expanded ? 'Collapse timeline' : 'Expand timeline'}
           onclick={toggleDepth}
         >
-          {#if expanded}<ChevronDown size={14} />{:else}<ChevronUp size={14} />{/if}
-        </button>
+          {#if expanded}<ChevronDown />{:else}<ChevronUp />{/if}
+        </Button>
       {/if}
     </div>
 
@@ -1710,42 +1710,6 @@
     background: var(--color-panel);
     box-shadow: inset 0 1px rgba(255, 255, 255, 0.015);
     backdrop-filter: blur(8px);
-  }
-  .tl-btn {
-    display: flex;
-    align-items: center;
-    flex-shrink: 0;
-    padding: 6px;
-    border: none;
-    border-radius: 4px;
-    background: none;
-    color: var(--color-text-secondary);
-    cursor: pointer;
-    transition:
-      color var(--duration-chrome) var(--ease-chrome),
-      background var(--duration-chrome) var(--ease-chrome),
-      transform var(--duration-chrome) var(--ease-chrome);
-  }
-  .tl-btn:hover {
-    color: var(--color-text-primary);
-    background: var(--color-control-hover);
-  }
-  .tl-btn:active {
-    transform: translateY(1px);
-  }
-  .tl-btn[aria-pressed='true'] {
-    color: var(--color-chrome-active);
-    background: var(--color-chrome-active-bg);
-  }
-  .play-btn {
-    border-color: var(--color-chrome-border);
-    background: rgba(255, 255, 255, 0.055);
-    color: var(--color-text-primary);
-  }
-  .play-btn[aria-pressed='true'] {
-    border-color: rgba(220, 224, 232, 0.2);
-    background: var(--color-chrome-active-bg);
-    color: var(--color-chrome-active);
   }
   /* The top edge, while the analysis region is open. A few px of grab target
      over the dock's border, visible only as a faint bar on hover. */
@@ -2076,25 +2040,9 @@
      apart, as on the range and Tracks controls (#344 Dec 27). */
   :global(.speed-btn) {
     justify-content: flex-start;
-    gap: 4px;
-    width: calc(9ch + 22px);
-    padding: 0 6px;
+    width: calc(9ch + 24px);
   }
   :global(.speed-btn .speed-text) { flex: none; white-space: nowrap; }
-  :global(.speed-menu) { width: max-content; min-width: 11rem; max-width: calc(100vw - 16px); max-height: min(28rem, var(--bits-popover-content-available-height, 28rem)); overflow-y: auto; }
-  :global(.speed-menu .speed-heading) { margin: 2px 6px 6px; color: var(--color-text-primary); font-size: var(--text-label); font-weight: 600; }
-  :global(.speed-menu .speed-label) { margin: 6px 6px 3px; color: var(--color-text-muted); font-size: var(--text-metadata); }
-  :global(.speed-menu .speed-dir) { display: flex; gap: 2px; padding: 2px; margin: 0 2px 4px; border: 1px solid var(--color-chrome-border); border-radius: 5px; background: var(--color-surface-1); }
-  :global(.speed-menu .speed-dir button) { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 3px 10px; border-radius: 3px; color: var(--color-text-secondary); font-size: var(--text-label); white-space: nowrap; }
-  :global(.speed-menu .speed-dir button:hover) { background: var(--color-control-hover); }
-  :global(.speed-menu .speed-dir button.on) { background: var(--color-surface-3); color: var(--color-text-primary); }
-  :global(.speed-menu .speed-item) { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 8px; border-radius: 3px; color: var(--color-text-secondary); font-size: var(--text-label); font-variant-numeric: tabular-nums; text-align: left; white-space: nowrap; }
-  :global(.speed-menu .speed-item:hover), :global(.speed-menu .speed-item:focus-visible) { background: var(--color-control-hover); color: var(--color-text-primary); outline: none; }
-  :global(.speed-menu .speed-item.on) { color: var(--color-text-primary); }
-  :global(.speed-menu .speed-check) { display: inline-flex; width: 12px; }
-  :global(.speed-menu .speed-keys) { margin-top: 4px; padding: 0 0 4px; border-top: 1px solid var(--color-chrome-divider); }
-  :global(.speed-menu .speed-keys p:not(.speed-label)) { display: flex; align-items: center; gap: 4px; margin: 3px 8px; color: var(--color-text-secondary); font-size: var(--text-metadata); }
-  :global(.speed-menu kbd) { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 4px; border: 1px solid var(--color-chrome-border); border-bottom-width: 2px; border-radius: 4px; background: var(--color-surface-2); color: var(--color-text-primary); font-family: var(--font-sans); font-size: 10px; }
   :global(.current-time.compact-current) {
     font-size: 12px;
     min-width: 0;
@@ -2113,11 +2061,6 @@
   @media (max-width: 719px) {
     .transport {
       min-height: 38px;
-    }
-    .tl-btn {
-      min-width: 34px;
-      min-height: 34px;
-      justify-content: center;
     }
     .lane-region {
       max-height: 30cqh;

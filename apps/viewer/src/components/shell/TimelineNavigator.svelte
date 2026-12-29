@@ -18,6 +18,8 @@
    * Shift+] step the focused track from the dock. Compact (a narrow
    * expanded dock) moves Fit, Fly to and Replay into a More menu.
    */
+  import { buttonVariants } from '$lib/components/ui/button';
+  import { cn } from '$lib/utils.js';
   import { tick, untrack } from 'svelte';
   import { ChevronDown, ChevronLeft, ChevronRight, Ellipsis } from 'lucide-svelte';
   import { vs, setPlaying, setScrubberWindow, etToUtcString, detachTimelineFollow } from '../../lib/viewer-state.svelte';
@@ -217,26 +219,26 @@
     <span class="nav-track-name" title={track.descriptor.label}>{track.descriptor.label}</span>
   {/if}
 
-  <button class="tl-icon-btn" aria-label={`Previous ${track.noun}`} title={`Previous ${track.noun}: select it and move the clock to it ([)`}
-    disabled={!position.previous && !track.stepBeyond} onclick={() => step(-1)}><ChevronLeft size={14} /></button>
+  <button class={cn(buttonVariants({ variant: 'ghost', size: 'icon-row' }), 'text-muted-foreground')} aria-label={`Previous ${track.noun}`} title={`Previous ${track.noun}: select it and move the clock to it ([)`}
+    disabled={!position.previous && !track.stepBeyond} onclick={() => step(-1)}><ChevronLeft /></button>
   <button bind:this={trigger} class="nav-record" aria-haspopup="dialog" aria-expanded={chooserOpen} aria-controls={chooserId}
     aria-label={selected ? `${selected.label}, ${count}. Choose ${track.noun}` : `Choose ${track.noun}`} onclick={openChooser}>
     <span class="nav-record-name">{selected ? selected.label : `No ${track.noun} selected`}</span>
     <span class="nav-count">{count}</span>
     <ChevronDown size={12} />
   </button>
-  <button class="tl-icon-btn" aria-label={`Next ${track.noun}`} title={`Next ${track.noun}: select it and move the clock to it (])`}
-    disabled={!position.next && !track.stepBeyond} onclick={() => step(1)}><ChevronRight size={14} /></button>
+  <button class={cn(buttonVariants({ variant: 'ghost', size: 'icon-row' }), 'text-muted-foreground')} aria-label={`Next ${track.noun}`} title={`Next ${track.noun}: select it and move the clock to it (])`}
+    disabled={!position.next && !track.stepBeyond} onclick={() => step(1)}><ChevronRight /></button>
 
   {#snippet actionBtns()}
-    {#if canFit}<button class="nav-btn" onclick={fit} title="Fit the window to the selected {track.noun}">Fit</button>{/if}
+    {#if canFit}<button class={cn(buttonVariants({ variant: 'ghost', size: 'toolbar' }), 'nav-btn')} onclick={fit} title="Fit the window to the selected {track.noun}">Fit</button>{/if}
     {#if track.actions.includes('fly')}
-      <button class="nav-btn" disabled={!selected || pending === 'replay'} aria-busy={pending === 'fly'}
+      <button class={cn(buttonVariants({ variant: 'ghost', size: 'toolbar' }), 'nav-btn')} disabled={!selected || pending === 'replay'} aria-busy={pending === 'fly'}
         onclick={() => pending === 'fly' ? cancelAction() : act(selected, 'fly')}
         title="Fly the camera to the selected {track.noun}">{pending === 'fly' ? 'Flying…' : 'Fly to'}</button>
     {/if}
     {#if track.actions.includes('replay')}
-      <button class="nav-btn" disabled={!selected} aria-busy={pending === 'replay'}
+      <button class={cn(buttonVariants({ variant: 'ghost', size: 'toolbar' }), 'nav-btn')} disabled={!selected} aria-busy={pending === 'replay'}
         aria-label={pending === 'replay' ? 'Cancel replay' : undefined}
         onclick={() => pending === 'replay' ? cancelAction() : act(selected, 'replay')}
         title={pending === 'replay' ? 'Preparing the replay · click to cancel' : `Replay the selected ${track.noun}`}>{pending === 'replay' ? 'Preparing…' : 'Replay'}</button>
@@ -245,8 +247,8 @@
   {#if hasActions}
     {#if compact}
       <span class="nav-actions">
-        <button bind:this={moreTrigger} class="tl-icon-btn" aria-label={`More ${track.noun} actions`} title="Fit, fly to and replay"
-          aria-haspopup="menu" onclick={openMore}><Ellipsis size={14} /></button>
+        <button bind:this={moreTrigger} class={cn(buttonVariants({ variant: 'ghost', size: 'icon-row' }), 'text-muted-foreground')} aria-label={`More ${track.noun} actions`} title="Fit, fly to and replay"
+          aria-haspopup="menu" onclick={openMore}><Ellipsis /></button>
       </span>
       <div bind:this={moreMenu} popover="auto" class="nav-more" role="menu" aria-label={`${track.noun} actions`}
         style={`left:${moreLeft}px; bottom:${moreBottom}px`} data-tl-no-axis>
@@ -283,14 +285,10 @@
   .nav-record-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .nav-count { flex:none; color:var(--color-text-muted); font-variant-numeric:tabular-nums; }
   .nav-actions { display:flex; align-items:center; gap:2px; margin-left:4px; }
-  .nav-btn { padding:2px 6px; border-radius:3px; color:var(--color-text-secondary); white-space:nowrap; }
-  .nav-btn:hover:not(:disabled) { background:var(--color-control-hover); color:var(--color-text-primary); }
-  .nav-btn:disabled { opacity:.45; cursor:default; }
-  .nav-btn[aria-busy="true"] { color:var(--color-text-primary); }
   .nav-error { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--color-warning, #e0b062); }
   .nav-more { position:fixed; top:auto; right:auto; margin:0; display:flex; flex-direction:column; align-items:stretch; gap:2px; padding:4px; border:1px solid var(--color-chrome-border); border-radius:6px; background:var(--color-surface-1); color:var(--color-text-primary); box-shadow:0 4px 18px #0008; font-size:var(--text-label); }
   .nav-more:not(:popover-open) { display:none; }
-  .nav-more .nav-btn { text-align:left; padding:5px 8px; }
+  .nav-more .nav-btn { justify-content:flex-start; }
   /* Collapsed on a wide dock there is room to name the track ("Cassini · Encounters"); phones keep it short. */
   .compact .nav-track { max-width:180px; }
   .compact .nav-record { flex-basis:120px; }

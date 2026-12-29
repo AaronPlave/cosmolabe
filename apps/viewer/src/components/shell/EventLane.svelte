@@ -164,7 +164,7 @@
       <span class="tl-primary">{title}</span>
       {#if relation}<span class="tl-secondary">{relation}</span>{/if}
     </button>
-    {#if track}<span class="tl-label-controls"><TrackMenu bind:this={menu} {track} size={wide ? 11 : 13} /></span>{/if}
+    {#if track}<span class="tl-label-controls"><TrackMenu bind:this={menu} {track} /></span>{/if}
   </div>
 
   {#if item.visible}

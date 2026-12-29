@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Kbd } from '$lib/components/ui/kbd';
   /** Keyboard reference for the rail's help popover, grouped, with what is unavailable in the current camera mode marked. */
   import { KEYMAP } from '../../lib/keymap';
   import { vs, getRenderer } from '../../lib/viewer-state.svelte';
@@ -23,7 +24,7 @@
       <dl class="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
         {#each group.bindings as binding (binding.id)}
           <dt class="m-0 self-center">
-            <kbd class="rounded border border-border-subtle bg-surface-2 px-1.5 py-0.5 font-mono text-metadata {binding.unavailable ? 'text-text-muted' : 'text-text-secondary'}">{binding.display}</kbd>
+            <Kbd muted={binding.unavailable}>{binding.display}</Kbd>
           </dt>
           <dd class="m-0 self-center text-xs {binding.unavailable ? 'text-text-muted' : 'text-text-secondary'}">
             {binding.label}{#if binding.unavailable}<span class="block text-metadata">Not in this camera mode</span>{/if}

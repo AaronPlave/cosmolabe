@@ -129,7 +129,7 @@
       title="{resolved.track.label} — {focused ? 'selected; click again to clear' : 'click to select this track'}">
       <span class="tl-primary">{resolved.track.label}</span>
     </button>
-    {#if track}<span class="tl-label-controls"><TrackMenu bind:this={menu} {track} size={wide ? 11 : 13} /></span>{/if}
+    {#if track}<span class="tl-label-controls"><TrackMenu bind:this={menu} {track} /></span>{/if}
   </div>
 
   <div class="tl-plot lane-plot" data-tl-plot role="group" aria-label="{resolved.track.label} intervals" bind:clientWidth={plotWidth}>

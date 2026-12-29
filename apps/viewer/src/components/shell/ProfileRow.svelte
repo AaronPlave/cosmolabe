@@ -14,6 +14,8 @@
    * without turning into a dashboard. On a phone the row stacks its label,
    * value and controls in a header line over a full-width plot.
    */
+  import { buttonVariants } from '$lib/components/ui/button';
+  import { cn } from '$lib/utils.js';
   import { siteAnalysisUnsupported } from '../../lib/site-analysis-support';
   import { siteFrameIsBodyFrame, streamedSiteElevation, streamedSiteFrameProblem } from '../../lib/streamed-site-analysis';
   import { SiteFrameGate, SITE_FRAME_VALID, identityOf } from '../../lib/site-frame-gate';
@@ -277,7 +279,6 @@
   const pair = $derived(bodies ? spec?.site && item.profile.site ? `${item.profile.site.label ?? `${bodies.observer} site`} → ${bodies.target}` : `${bodies.observer} → ${bodies.target}` : 'choose bodies');
   const rangeText = $derived(series && hasData && spec ? `${spec.format(series.min)} – ${spec.format(series.max)}` : '');
   const readoutText = $derived(readout != null && spec ? `${readoutApprox ? '≈ ' : ''}${spec.format(readout)}` : '—');
-  const icon = $derived(wide ? 11 : 13);
   const computing = $derived(!!streamedSeries && !streamedSeries.failed && streamedSeries.progress < 1);
   const computingPercent = $derived(streamedSeries ? Math.min(99, Math.floor(streamedSeries.progress * 100)) : 0);
   const closing = $derived(spec?.id === 'range-rate' && readout != null && readout < 0);
@@ -317,16 +318,16 @@
     <span class="tl-label-controls">
       {#if shown}
         <button
-          class="tl-icon-btn"
+          class={cn(buttonVariants({ variant: 'ghost', size: 'icon-row' }), 'text-muted-foreground')}
           onclick={() => toggleRowExpanded(item.id)}
           aria-pressed={expanded}
           aria-label={expanded ? 'Collapse profile row' : 'Expand profile row'}
           title={expanded ? 'Collapse row' : 'Expand row'}
         >
-          {#if expanded}<ChevronsDownUp size={icon} />{:else}<ChevronsUpDown size={icon} />{/if}
+          {#if expanded}<ChevronsDownUp />{:else}<ChevronsUpDown />{/if}
         </button>
       {/if}
-      {#if track}<TrackMenu bind:this={menu} {track} size={icon} />{/if}
+      {#if track}<TrackMenu bind:this={menu} {track} />{/if}
     </span>
   </div>
 
