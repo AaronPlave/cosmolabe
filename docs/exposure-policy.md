@@ -279,6 +279,8 @@ appear about 10 stops up. Sky brightness still fades stars by one scalar
   response, then add to the finished image. Bloom's result is not sRGB-encoded.
 - **As-is colours** come back within one 8-bit level, at any exposure. The 8-bit target
   rounds after each layer, so a stack of haze and drapes can lose up to one level.
+- **A plugin's own object inside an atmosphere** gets no haze: the shell is drawn behind it.
+  Haze acts on what lies beyond the atmosphere, and on bodies, terrain and models.
 - **Without a copy to read**, a drape is exact over black and mid-grey and close between.
 - **A distant unresolved Sun** fades with distance in `normalized` too: in a small canvas
   it is hard to see beyond about 10 AU without glare. That is unchanged here.
