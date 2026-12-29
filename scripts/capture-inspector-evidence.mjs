@@ -97,12 +97,15 @@ await run('lro', async () => {
   await shot(page, 'lro-collapsed', `LRO at ${LRO_UTC}, disclosures collapsed`);
   await setDisclosures(page, true);
   await shot(page, 'lro-expanded', `LRO at ${LRO_UTC}, Orbital elements and Reference, source & quality expanded`);
-  // Playback over the Moon at 1x: consecutive frames, about 0.5 s apart.
+  // Playback over the Moon at 1x: consecutive frames. Each picture takes a
+  // while under software rendering, so the frames record their own clock.
   await setDisclosures(page, false);
   await page.evaluate(() => { window.cosmo.setTimeRate(1); window.cosmo.setPlaying(true); });
+  const start = await page.evaluate(() => window.cosmo.getTime());
   for (let i = 0; i < 6; i++) {
     await page.waitForTimeout(500);
-    await shot(page, `lro-playback-${i}`, `LRO in 1x playback, frame ${i} (about 0.5 s apart)`);
+    const et = await page.evaluate(() => window.cosmo.getTime());
+    await shot(page, `lro-playback-${i}`, `LRO in 1x playback, frame ${i}, ${(et - start).toFixed(1)} s of simulation after the first`);
   }
   await page.evaluate(() => window.cosmo.setPlaying(false));
   await page.close();
