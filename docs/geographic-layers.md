@@ -228,6 +228,8 @@ geometries, nonfinite numbers, invalid dimensions, unclosed/degenerate/crossing
 rings and holes outside/touching/intersecting the exterior or one another produce
 per-feature diagnostics and `skippedFeatures`. A malformed feature is skipped
 as a whole; valid parts of an invalid Multi geometry are not silently retained.
+If every feature in a catalog source is skipped, the source is reported as failed,
+with the first reason. A collection with no features loads as an empty layer.
 Ring winding is preserved. Polygon topology is checked in a seam-unwrapped
 longitude/latitude plane, not on arbitrary spherical arcs. Exactly 180-degree
 edges and pole-enclosing/global rings are ambiguous in this v1 contract; split

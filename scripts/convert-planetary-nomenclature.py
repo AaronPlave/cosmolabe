@@ -152,7 +152,22 @@ def point_position(pm: ET.Element, domain: str) -> list[float] | None:
     return [lon, lat]
 
 
-def to_features(xml: bytes, domain: str) -> tuple[list[dict], dict[str, int]]:
+def load_decisions(path: Path | None) -> dict:
+    """Reviewed choices for one body's archive: which of several records to keep,
+    which IDs to leave out, and how well the points match the drawn map."""
+    if path is None:
+        return {}
+    data = json.loads(path.read_text(encoding='utf-8'))
+    if not isinstance(data, dict) or set(data) - {'note', 'sourceSha256', 'keep', 'omit', 'registration'}:
+        raise ValueError('Decisions file may only hold note, sourceSha256, keep, omit and registration')
+    if set(data.get('keep', {})) & set(data.get('omit', {})):
+        raise ValueError('An ID cannot be both kept and omitted')
+    return data
+
+
+def to_features(xml: bytes, domain: str, decisions: dict | None = None) -> tuple[list[dict], dict[str, int]]:
+    decisions = decisions or {}
+    keep, omit = decisions.get('keep', {}), decisions.get('omit', {})
     validate_xml(xml)
     try:
         root = ET.fromstring(xml)
@@ -163,7 +178,10 @@ def to_features(xml: bytes, domain: str) -> tuple[list[dict], dict[str, int]]:
     placemarks = (node for node in root.iter() if local(node.tag) == 'Placemark')
     features: list[dict] = []
     skipped = {'unnamed': 0, 'non_point_or_invalid_coordinate': 0, 'duplicate': 0, 'longitude_domain_mismatch': 0}
-    seen: set[str] = set()
+    if omit:
+        skipped['omitted_by_decision'] = 0
+    by_id: dict[str, dict] = {}
+    used: set[str] = set()
     for count, pm in enumerate(placemarks, 1):
         if count > MAX_PLACEMARKS:
             raise ValueError('KML exceeds the placemark limit')
@@ -186,10 +204,15 @@ def to_features(xml: bytes, domain: str) -> tuple[list[dict], dict[str, int]]:
         official_id = lookup(fields, ('Feature_ID', 'Feature ID', 'Gazetteer_ID', 'Gazetteer ID', 'ID')) or (link_id[1] if link_id else pm.attrib.get('id', '').strip())
         fallback = hashlib.sha256(json.dumps([name, kind, coords], ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()[:20]
         place_id = f'gazetteer:{official_id}' if official_id and len(official_id) <= 128 else f'gazetteer:anchor:{fallback}'
-        if place_id in seen:
+        if place_id in omit:
+            skipped['omitted_by_decision'] += 1
+            used.add(place_id)
+            continue
+        if place_id in keep and coords != keep[place_id]['coordinates']:
             skipped['duplicate'] += 1
             continue
-        seen.add(place_id)
+        if place_id in keep:
+            used.add(place_id)
         props = {
             'name': name, 'placeKind': 'nomenclature',
             'coordinateRole': 'source-placemark-anchor',
@@ -197,7 +220,19 @@ def to_features(xml: bytes, domain: str) -> tuple[list[dict], dict[str, int]]:
         }
         if kind:
             props['featureClass'] = kind
-        features.append({'type': 'Feature', 'id': place_id, 'properties': props, 'geometry': {'type': 'Point', 'coordinates': coords}})
+        feature = {'type': 'Feature', 'id': place_id, 'properties': props, 'geometry': {'type': 'Point', 'coordinates': coords}}
+        if place_id in by_id:
+            # An exact copy is harmless. Different records under one ID need a
+            # reviewed choice: file order says nothing about which is current.
+            if by_id[place_id] != feature:
+                raise ValueError(f'{place_id} ({name}) has several different records; choose one in a --decisions file')
+            skipped['duplicate'] += 1
+            continue
+        by_id[place_id] = feature
+        features.append(feature)
+    unused = (set(keep) | set(omit)) - used
+    if unused:
+        raise ValueError(f'Decisions name records the archive does not hold: {sorted(unused)}')
     return features, skipped
 
 
@@ -252,6 +287,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument('--frame', help='Verified physical body-fixed frame (for example MOON_ME_DE421); never inferred from the body name')
     p.add_argument('--layer-id', help='Stable dataset identity; default uses body and input filename')
     p.add_argument('--attribution', default='User-supplied KML/KMZ placemarks')
+    p.add_argument('--decisions', type=Path, help='JSON file with reviewed record choices and registration for this archive')
     p.add_argument('--source-url', default='', help='Download URL for provenance (not fetched)')
     return p
 
@@ -272,7 +308,10 @@ def convert(args: argparse.Namespace) -> dict:
             raise ValueError('Only oblate ellipsoids [a,a,c] are supported by the current importer')
         shape = {'kind': 'ellipsoid', 'radiiKm': [a, b, c]}
     data = input_kml(args.input)
-    features, skipped = to_features(data, args.longitude_domain)
+    decisions = load_decisions(getattr(args, 'decisions', None))
+    if decisions.get('sourceSha256') not in (None, hashlib.sha256(args.input.read_bytes()).hexdigest()):
+        raise ValueError('The decisions file was reviewed for a different archive')
+    features, skipped = to_features(data, args.longitude_domain, decisions)
     if skipped['longitude_domain_mismatch']:
         raise ValueError(f"Longitude domain mismatch: {skipped['longitude_domain_mismatch']} placemarks outside {args.longitude_domain}; verify --longitude-domain before converting")
     if not features:
@@ -304,6 +343,7 @@ def convert(args: argparse.Namespace) -> dict:
                 'attribution': args.attribution, 'sourceUrl': args.source_url,
                 'sourceFile': args.input.name, 'sourceSha256': hashlib.sha256(args.input.read_bytes()).hexdigest(),
                 'converter': 'cosmolabe:191:v2', 'geometrySemantics': 'point-anchor-not-feature-boundary',
+                **({'registration': decisions['registration']} if 'registration' in decisions else {}),
             },
         } for i, name in enumerate(names)],
     }
