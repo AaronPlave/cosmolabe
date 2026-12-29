@@ -19,7 +19,7 @@
    */
   import {
     vs, togglePlay, setTimeRate, setDirection,
-    stepForward, stepBackward, scrubTo, scrubToEt, jumpToEt, zoomScrubberBy, cancelScrub, setTime,
+    stepForward, stepBackward, scrubTo, scrubToEt, jumpToEt, cancelScrub, setTime,
     resetScrubberZoom, setZoomDuration, etToUtcString,
     setScrubberWindow, panScrubberBy, getRenderer, previewObservationSelection,
     detachTimelineFollow, recenterOnPlayhead, openBodyInfo, selectObservationInterval, setPlaying, MIN_WINDOW_SECONDS,
