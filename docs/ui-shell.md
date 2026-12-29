@@ -64,8 +64,10 @@ height and which track has focus; the components only draw what it returns.
   (activities, else loaded observations or events) is marked for what it
   is, without texture. Bands appear only for data the scene has: contiguous
   phase bands as opaque fills whose labels take dark or light ink by the
-  fill (`label-contrast.ts`), milestone pins, activity/event starts and
-  loaded observations as histograms, and hatching where window-limited
+  fill (`label-contrast.ts`), milestone pins, the starts of activities that
+  are neither a phase nor a pin, and loaded observations as histograms (each
+  record drawn once: a phase as a band, a milestone or event as a pin,
+  anything else in the density), and hatching where window-limited
   providers have not queried (unknown, not zero) or failed (tinted); the
   range's end dates have their own inset row in the timeline's mono type.
   Milestones follow one policy (`overviewMilestone`, documented in
@@ -85,23 +87,26 @@ height and which track has focus; the components only draw what it returns.
   playhead's grip, a cap above the strip, seeks, through the transport's own
   scrub path (`scrubToEt`, `cancelScrub`). A cancelled gesture puts back what
   it changed. Hover is band-aware and uses the timeline's one tooltip: a
-  phase and its interval, a milestone with its exact time and every other
-  record at that pixel, a bin's interval and what it counts where it counts
+  phase and its interval, a milestone with its exact time, a short list of
+  the other records at that pixel and what a click does, a bin's interval and what it counts where it counts
   something (unknown where unqueried or failed), and otherwise just the time
   at the pointer, never a report that nothing happened.
-- **Toolbar.** Expanded on desktop, the transport is one row: the label
-  gutter holds play, step, speed and **Tracks**; the ruler sits over the
-  track plots; the rail holds the range control and the clock, each in a
-  fixed slot, so a new duration, unit or time never moves the axis. No
-  second row, and the playhead crosses the ruler and lanes, never a control.
+- **Toolbar.** Expanded on desktop, the transport is its own line over the
+  ruler: play, step, speed and **Tracks** on the left; the range control and
+  the clock, each in a fixed slot, on the right. Neither sets the width of
+  the label gutter (sized for row labels) or the readout rail (sized for
+  short values), so most of the width goes to the plots, and a new
+  duration, unit or time never moves the axis. The playhead crosses the
+  ruler and lanes, never a control. Collapsed, the transport stays one line.
 - **Speed.** One button shows the whole rate, plain forward (`1 day/s`)
   and with a minus in reverse (`−1 day/s`), in a slot wide enough for every
   supported rate; the play glyph points backward in reverse. Its menu has a
   Playback speed heading, a labelled Forward / Reverse selector, the clock's
   own rates to pick from directly (the current one checked) and the keys
   (↑ ↓ step the rate, R reverses); it fits its content within the viewport
-  and scrolls at short heights. Choosing a speed or a direction never starts
-  or stops playback.
+  and scrolls at short heights. Choosing a speed or a direction, from the
+  menu or a key, never starts or stops playback, and the keys step the rate
+  within its direction.
 - **Toolbar controls.** Speed, Tracks, the range control and the date
   display share one control style (`.tl-control`): height, spacing, hover,
   focus and open state, no persistent outline, UI sans with tabular digits
@@ -124,7 +129,12 @@ height and which track has focus; the components only draw what it returns.
   is left as the scrub set it. The readiness strip is chrome with its own
   handling and never previews an event. Collapsed, the ruler leads with its
   dates and a quiet row of marks: no minimap (the expanded overview and the
-  range menu give the mission context) and no mission-phase fills. It is a
+  range menu give the mission context) and no mission-phase fills. Every
+  instant is a tick on one baseline and every duration a thin bar in a lane
+  of its own along the bottom; colour gives the family, and hover, current
+  and selection change brightness or outline, never a mark's height or
+  place, so nothing moves as families enter or leave the window. A wheel
+  zoom or pan clears the hover and reads it again at the pointer. It is a
   compact time navigator, not a small expanded timeline: a lone event is a
   thin tick that hovers and clicks to its exact time; overlapping events are
   a quiet density mark with no count badge and no target of its own, so a
@@ -139,9 +149,13 @@ height and which track has focus; the components only draw what it returns.
 - **One tooltip.** Every transient hover (an event, observation or cluster
   on a lane or the ruler, the overview, the readiness strip) shows in one
   tooltip: a surface with its own hover owns it while the pointer is on it,
-  elsewhere an event preview does; never two at once, nothing while a drag
-  pans or scrubs, placed clear of the window's edges. The selected-event
-  inspector is persistent and separate.
+  elsewhere an event preview does, and otherwise the time at the pointer
+  (to the precision a pixel carries there). Never two at once, nothing
+  while a drag pans or scrubs, always a small gap above the dock, expanded
+  or collapsed, following the time across and clamped to the window's
+  edges. Titles are in the UI face, times and values in monospace, and
+  what a click does is quieter. The overview draws its own faint hover
+  line. The selected-event inspector is persistent and separate.
 - **Transport.** The local window's scrubber and its time ruler: UTC ticks
   aligned to whole hours, days, months or years (`time-ruler.ts`), labelled
   throughout (quieter where marks share the track). The scene's readiness
@@ -149,8 +163,12 @@ height and which track has focus; the components only draw what it returns.
   data) has its own thin strip under the ruler with a hover readout in the
   shared callout, and is never attributed to one body. Play and step stay
   direct; speed and reverse are one menu with a chevron, the same collapsed
-  and expanded. The range menu gives the exact extent: no second pair of end
-  dates. The local playhead runs as one line from the ruler through every
+  and expanded. The range menu gives the exact extent, Zoom out and Zoom in
+  (by two, about the playhead when it's in view, else the window's centre;
+  off at the limits), the named ranges, and a Custom range: Start and End
+  in UTC, opened on the window shown, that apply exactly or say what's
+  wrong (never swapped or clamped). Both change the window only, never the
+  time. The local playhead runs as one line from the ruler through every
   row. Marks that the screen can't separate become clusters laid out with
   the renderer's own budget (`timeline-aggregate.ts`): a count capsule sized
   for its digits only where it fits between its neighbours, else a

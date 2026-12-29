@@ -1519,7 +1519,7 @@
       {#if gridded}
         <!-- One toolbar: Tracks ends the label gutter, apart from playback,
              so no second row is spent on it; a narrow gutter keeps its icon. -->
-        <span class="transport-add"><TimelineTrackManager bind:this={trackManager} tracks={trackDescriptors} {arranged} {sourceEntities} compact={controlsWidth > 0 && controlsWidth < 270} onAddSource={id => setTimelineSourceTrack(id, true)} /></span>
+        <span class="transport-add"><TimelineTrackManager bind:this={trackManager} tracks={trackDescriptors} {arranged} {sourceEntities} compact={transportWidth > 0 && transportWidth < 720} onAddSource={id => setTimelineSourceTrack(id, true)} /></span>
       {/if}
     </div>
 
@@ -1880,31 +1880,46 @@
   .overview-wrap {
     padding: 0 12px;
   }
+  /* Desktop, expanded (#344 Dec 29): a standalone transport line (playback,
+     speed and Tracks on the left; range and clock on the right) over the
+     ruler, so neither the controls nor the full UTC clock sets the width of
+     the label gutter or the readout rail. The rows' gutter fits their
+     labels and the rail their short values, and the plot gets the rest. */
   .transport.gridded {
     display: grid;
-    grid-template-columns: clamp(284px, 22cqw, 340px) minmax(0, 1fr) max-content;
-    grid-template-areas: 'controls track clock';
+    grid-template-columns: clamp(176px, 15cqw, 232px) minmax(0, 1fr) clamp(96px, 9cqw, 136px);
+    grid-template-rows: auto auto;
     column-gap: 0;
+    row-gap: 1px;
   }
   .transport.gridded .transport-controls {
-    grid-area: controls;
+    grid-row: 1;
+    grid-column: 1 / 3;
+    justify-self: start;
+    width: auto;
     min-width: 0;
     overflow: hidden;
     padding-right: 4px;
   }
   .transport.gridded .transport-axis {
-    grid-area: track;
+    grid-row: 2;
+    grid-column: 2;
   }
   .transport.gridded .transport-rail {
-    grid-area: clock;
+    grid-row: 1;
+    grid-column: 2 / 4;
+    justify-self: end;
     padding-left: 10px;
+  }
+  .transport.gridded .transport-add {
+    margin-left: 0;
   }
   .transport.gridded :global(.current-time) {
     min-width: 24ch;
     text-align: right;
   }
   .transport.gridded.narrow-grid {
-    grid-template-columns: clamp(216px, 26%, 284px) minmax(0, 1fr) max-content;
+    grid-template-columns: clamp(150px, 20%, 196px) minmax(0, 1fr) clamp(80px, 11%, 112px);
   }
   .transport.gridded.narrow-grid :global(.current-time) {
     min-width: 19ch;
@@ -1943,7 +1958,7 @@
   }
   .transport.phone-stacked .transport-axis {
     grid-area: track;
-    padding-top: 12px; /* room for the ghost's timestamp above the track */
+    padding-top: 2px; /* the hover time floats above the dock now (#344 Dec 29) */
   }
   /* The ghost and the playhead, once, through every row. Weight and opacity
      tell them apart, not colour. */
