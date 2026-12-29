@@ -61,7 +61,8 @@
      */
     ruler?: { start: number; end: number; unixOffset: number } | null;
     /** The readiness strip's hover readout, for the shared callout (client coordinates). */
-    onReadinessTip?: (tip: { title: string; lines: string[]; x: number; y: number } | null) => void;
+    /** The scene data's readiness at the pointer, as secondary lines for the timeline's one tooltip. */
+    onReadinessTip?: (lines: string[] | null) => void;
     /** The range control beside the track, in the inline layout. */
     range?: RangeControlProps;
     /** Track height, px: taller when collapsed, where it is the overview. */
@@ -115,16 +116,18 @@
     failed: 'Failed to load',
     absent: 'Not loaded',
   };
+  // The strip is part of the timeline's axis (#344 Dec 29): hover, seek and
+  // scrub there work as on the ruler, and the time tooltip adds what the
+  // strip says at that time. Where no range reports, it says it doesn't know.
   function readinessHover(e: PointerEvent) {
     if (!buffer || !onReadinessTip) return;
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const f = (e.clientX - r.left) / Math.max(1, r.width);
     const here = buffer.ranges.find(x => f >= x.start && f <= x.end);
     const gap = buffer.attitudeGaps.some(g => f >= g.start && f <= g.end);
-    const title = here ? (READINESS_WORDS[here.state] ?? here.state) : 'Loaded: can be shown at once';
-    const lines = ['Scene position data at this time'];
+    const lines = [`Scene positions: ${here ? (READINESS_WORDS[here.state] ?? here.state) : 'not known here'}`];
     if (gap) lines.push('No attitude data covers this time');
-    onReadinessTip({ title, lines, x: e.clientX, y: r.top - 22 });
+    onReadinessTip(lines);
   }
 
   /**
@@ -272,7 +275,7 @@
              red where it failed, empty where nothing is loaded; amber beneath
              where no attitude kernel has data. Scene-wide, never one body's. -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div class="kbuffer" data-tl-no-axis aria-label="Scene data readiness" onpointermove={readinessHover} onpointerleave={() => onReadinessTip?.(null)}>
+        <div class="kbuffer" aria-label="Scene data readiness" onpointermove={readinessHover} onpointerleave={() => onReadinessTip?.(null)}>
           {#each buffer.ranges as r}
             {#if r.end > 0 && r.start < 1 && r.state !== 'absent'}
               <div class="kbuffer-span {r.state}" class:thin={(Math.min(1, r.end) - Math.max(0, r.start)) * trackWidth < 1}

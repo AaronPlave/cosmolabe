@@ -860,6 +860,8 @@
   // rather than ellipsize. Brief on purpose: the selected-event inspector is
   // where the full detail lives.
   let calloutSize = $state({ w: 0, h: 0 });
+  // What the readiness strip says at the pointer, while the pointer is on it.
+  let readinessLines = $state<string[] | null>(null);
   // A cluster under the hover: its count, range and members, never one
   // event's card or a synthetic date (#344 Dec 27).
   const hoveredCluster = $derived(isClusterId(timeline.previewEventId) ? rowHover.clusters[timeline.previewEventId!] : undefined);
@@ -925,7 +927,7 @@
       const { y, below } = calloutY(at.y, calloutSize.h || 28);
       const spp = currentRange / Math.max(1, trackEl?.clientWidth ?? 1);
       return {
-        title: pointerTimestamp(timeline.hoverEt, spp), lines: [], below,
+        title: pointerTimestamp(timeline.hoverEt, spp), lines: readinessLines ?? [], below,
         x: Math.max(half + 8, Math.min(workspaceSize().width - half - 8, at.x)),
         y, kind: null, state: undefined, timestamp: true,
       };
@@ -1556,7 +1558,7 @@
         markers={expanded && arranged.groups.length ? [] : overviewMarkers}
         buffer={kernelBuffer}
         ruler={rulerWindow}
-        onReadinessTip={t => { hoverTip = t; }}
+        onReadinessTip={l => { readinessLines = l; }}
         requestedFraction={lines ? null : requestedFraction}
         {nowFraction}
       />
