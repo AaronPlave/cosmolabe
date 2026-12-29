@@ -137,9 +137,11 @@ describe('EventMarkers', () => {
     const group = new EventMarkers(body);
     group.setMarkers([marker()]);
     group.update(1, [0, 0, 0], (_name, et) => [et, 0, 0], [0, 99]);
-    const sprite = group.children[0] as THREE.Sprite;
-    expect(sprite.visible).toBe(false);
+    // Not reached yet: nothing drawn, and no sprite made for it.
+    expect(group.children.some(child => child.visible)).toBe(false);
+    expect(group.spriteCount()).toBe(0);
     group.update(1, [0, 0, 0], (_name, et) => [et, 0, 0], [90, 100]);
+    const sprite = group.children[0] as THREE.Sprite;
     expect(sprite.visible).toBe(true);
     group.update(1, [0, 0, 0], (_name, et) => [et, 0, 0], [101, 200]);
     expect(sprite.visible).toBe(false);
@@ -166,10 +168,10 @@ describe('EventMarkers', () => {
   it('keeps caps attached to the resolved trajectory while the playhead advances', () => {
     const group = new EventMarkers(body, { intervalSamples: 5 });
     group.setMarkers([marker({ temporality: 'interval', startEt: 10, endEt: 20, selected: true })]);
-    const start = group.children.find((child): child is THREE.Sprite => child instanceof THREE.Sprite && child.name.endsWith('_start'))!;
-    const end = group.children.find((child): child is THREE.Sprite => child instanceof THREE.Sprite && child.name.endsWith('_end'))!;
     const resolve = (_name: string, et: number): [number, number, number] => [et, et * et, 0];
     group.update(2, [1, 0, 0], resolve, [10, 16]);
+    const start = group.children.find((child): child is THREE.Sprite => child instanceof THREE.Sprite && child.name.endsWith('_start'))!;
+    const end = group.children.find((child): child is THREE.Sprite => child instanceof THREE.Sprite && child.name.endsWith('_end'))!;
     expect(start.position.toArray()).toEqual([22, 200, 0]);
     expect(end.position.toArray()).toEqual([42, 800, 0]);
     expect(end.visible).toBe(false);
@@ -185,9 +187,9 @@ describe('EventMarkers', () => {
   it('does not move the interval glyph to the advancing trail edge before its midpoint', () => {
     const group = new EventMarkers(body, { intervalSamples: 5 });
     group.setMarkers([marker({ temporality: 'interval', startEt: 10, endEt: 20, selected: true })]);
+    group.update(1, [0, 0, 0], (_name, et) => [et, 0, 0], [10, 12.5]);
     const span = group.children.find((child): child is THREE.Sprite => child instanceof THREE.Sprite && child.name.endsWith('_midpoint'))!;
 
-    group.update(1, [0, 0, 0], (_name, et) => [et, 0, 0], [10, 12.5]);
     expect(span.position.x).toBe(15);
     expect(span.visible).toBe(false);
 
@@ -288,6 +290,7 @@ describe('EventMarkers', () => {
     expect(group.anchorFor('e1', 'q1')?.toArray()).toEqual([0, 0, 0]);
 
     group.setMarkers([marker({ color: 0x71b896, selected: true })]);
+    group.update(1, [0, 0, 0], () => [0, 0, 0], [90, 100]);
     const selected = group.children[0] as THREE.Sprite;
     const selectedUniforms = (selected.material as THREE.SpriteMaterial).userData.eventGlyphUniforms;
     expect(selectedUniforms.eventGlyphFill.value).toBe(1);
@@ -416,6 +419,7 @@ describe('EventMarkers', () => {
   it('uses derivative AA and scales the stroke in CSS pixels at DPR 2', () => {
     const group = new EventMarkers(body);
     group.setMarkers([marker()]);
+    group.update(1, [0, 0, 0], () => [0, 0, 0], [90, 100]);
     const material = (group.children[0] as THREE.Sprite).material as THREE.SpriteMaterial;
     const shader = { uniforms: {}, vertexShader: 'void main() {', fragmentShader: 'void main() {\n#include <map_fragment>' };
     material.onBeforeCompile(shader as never, {} as never);
@@ -842,18 +846,20 @@ describe('events on the future lead (#105)', () => {
     ]);
     const update = () => group.update(1, [0, 0, 0], (_name, t) => [t, 0, 0], [0, 10], () => 0.8,
       undefined, 1, undefined, { range: [0, 40], alphaAt: () => 1 });
-    const sprites = () => group.children.map((child) => child as THREE.Sprite);
+    // Sprites exist only for results that have been drawn; look them up by result.
+    const sprite = (id: string) => group.children.find((child) => child.name === `future-kind_${id}`) as THREE.Sprite | undefined;
+    const shown = () => ['history', 'selected', 'other', 'preview'].map(id => !!sprite(id)?.visible);
     update();
-    expect(sprites().map((sprite) => sprite.visible)).toEqual([true, true, false, false]);
+    expect(shown()).toEqual([true, true, false, false]);
     group.setContextActive(true);
     group.setPreview({ id: 'preview', queryId: 'q1' });
     update();
-    expect(sprites().map((sprite) => sprite.visible)).toEqual([true, true, false, true]);
-    expect(sprites()[0].material.opacity).toBeCloseTo(0.8 * 0.35);
-    expect(sprites()[1].material.opacity).toBe(1);
+    expect(shown()).toEqual([true, true, false, true]);
+    expect(sprite('history')!.material.opacity).toBeCloseTo(0.8 * 0.35);
+    expect(sprite('selected')!.material.opacity).toBe(1);
     group.setPreview(null);
     update();
-    expect(sprites()[3].visible).toBe(false);
+    expect(sprite('preview')!.visible).toBe(false);
     expect(group.anchorFor('other', 'q1')).toBeNull();
     group.dispose();
   });
@@ -1008,6 +1014,51 @@ describe('camera-relative span strokes', () => {
     // The stroke reaches the clip plane right in front of the camera, rather
     // than stopping kilometres short of it.
     expect(nearest).toBeLessThan(2e-9);
+    group.dispose();
+  });
+});
+
+describe('thousands of results (#338 owner review)', () => {
+  // 3,585 one-second-apart valleys, like a full Ingenuity window of raw local extrema.
+  const many = Array.from({ length: 3585 }, (_, i) => marker({ id: `v${i}`, startEt: i, endEt: i }));
+  const resolve = (_name: string, et: number): [number, number, number] => [et, 0, 0];
+  it('touches and makes sprites only for results in the drawn range, plus the hovered one', () => {
+    const group = new EventMarkers(body);
+    group.setMarkers(many);
+    expect(group.spriteCount()).toBe(0);
+    group.update(1, [0, 0, 0], resolve, [1000, 1009]);
+    expect(group.activeCount()).toBe(10);
+    expect(group.spriteCount()).toBe(10);
+    // Hovering a result outside the drawn range (with no lead shown) draws nothing more.
+    group.setPreview({ id: 'v3000', queryId: 'q1' });
+    group.update(1, [0, 0, 0], resolve, [1000, 1009]);
+    expect(group.activeCount()).toBe(10);
+    // With the lead showing ahead, the hovered result is drawn too, and only it.
+    group.update(1, [0, 0, 0], resolve, [1000, 1009], () => 1, undefined, 1, undefined, { range: [1000, 3600], alphaAt: () => 1 });
+    expect(group.activeCount()).toBe(11);
+    group.setPreview(null);
+    group.update(1, [0, 0, 0], resolve, [2000, 2004]);
+    expect(group.activeCount()).toBe(5);
+    expect(group.children.filter(child => child.visible)).toHaveLength(5);
+    // Rerun or delete: everything is released.
+    group.setMarkers([]);
+    expect(group.spriteCount()).toBe(0);
+    expect(group.children).toHaveLength(0);
+    group.dispose();
+  });
+  it('keeps a frame and a hover change cheap with the whole set loaded', () => {
+    const group = new EventMarkers(body);
+    group.setMarkers(many);
+    group.update(1, [0, 0, 0], resolve, [1000, 1060]);
+    const frames = 200, started = performance.now();
+    for (let f = 0; f < frames; f++) {
+      group.setPreview({ id: `v${1000 + (f % 60)}`, queryId: 'q1' });
+      group.update(1, [0, 0, 0], resolve, [1000 + f, 1060 + f]);
+    }
+    const perFrame = (performance.now() - started) / frames;
+    // Generous for shared CI runners; scanning all 3,585 results each frame took far longer.
+    expect(perFrame).toBeLessThan(5);
+    expect(group.activeCount()).toBeLessThanOrEqual(62);
     group.dispose();
   });
 });

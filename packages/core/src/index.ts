@@ -266,7 +266,7 @@ export { surfaceTrajectoryAvailability } from './geometry/surface-trajectory.js'
 export type { SurfaceTrajectoryProvenance, SurfaceTrajectoryAvailability, SurfaceTrajectoryDiagnostic } from './geometry/surface-trajectory.js';
 export { LUNAR_SURFACE_FRAME, lunarProductFrame } from './geographic/lunar-frame.js';
 export type { UniverseTrajectoryAnalysisOptions } from "./geometry/trajectory-extrema.js";
-export { assessTrajectoryCoverage, findTrajectoryExtrema, validateTrajectoryExtremaQuery, universeTrajectoryAnalysisProvider, trajectoryExtremumEvent, trajectoryIntervalEvent } from './geometry/trajectory-extrema.js';
+export { assessTrajectoryCoverage, findTrajectoryExtrema, validateTrajectoryExtremaQuery, universeTrajectoryAnalysisProvider, trajectoryExtremumEvent, trajectoryIntervalEvent, DEFAULT_MIN_PROMINENCE_KM, extremumProminence } from './geometry/trajectory-extrema.js';
 export type { TrajectoryAnalysisProvider, ResidentTrajectoryAnalysisProvider, TrajectoryHeightMetric, TrajectoryExtremaQuery, TrajectoryExtremum, TrajectoryExtremaResponse, TrajectoryHeightInterval, TrajectoryIntervalBoundary, TrajectorySearchSummary, TrajectoryAnalysisOptions, TrajectoryAnalysisProgress } from './geometry/trajectory-extrema.js';
 
 export type { MeasurementDefinition } from './geometry/measurement-definition.js';

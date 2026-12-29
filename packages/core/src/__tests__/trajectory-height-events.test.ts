@@ -418,3 +418,56 @@ describe('source coverage that cannot be read is never known (#338 seventh revie
     expect(await findTrajectoryExtrema(query({ ...win, find: 'above', thresholdKm: 2.5 }), known.sampled)).toMatchObject({ status: 'complete', faults: [] });
   });
 });
+
+describe('minimum prominence of local peaks and valleys (#338 owner review)', () => {
+  const win = (end = 400) => ({ scope: { kind: 'windows' as const, windows: [{ start: 0, end }] } });
+  it('drops sub-metre wiggles of a near-flat profile by default and keeps them when asked for raw extrema', async () => {
+    // 10 m cruise with ±0.2 m ripple (heights in km).
+    const ripple = heights(t => .010 + .0002 * Math.sin(t / 3));
+    const byDefault = await findTrajectoryExtrema(query({ ...win(), find: 'local' }), ripple);
+    expect(byDefault).toMatchObject({ status: 'complete', results: [] });
+    const raw = await findTrajectoryExtrema(query({ ...win(), find: 'local', minProminenceKm: 0 }), ripple);
+    expect(raw.results.length).toBeGreaterThan(15);
+    // Interior turning points rise 0.4 m; the first and last are bounded by the window edge.
+    expect(raw.results.slice(1, -1).every(r => Math.abs(r.prominenceKm! - .0004) < 1e-5)).toBe(true);
+    expect(raw.results.every(r => r.prominenceKm! > 0 && r.prominenceKm! <= .0004 + 1e-5)).toBe(true);
+  });
+  it('keeps a genuine low-prominence event and a distinct large one, not their riders', async () => {
+    // A 3 m bump, then a 1 km peak carrying 0.5 m ripple.
+    const p = heights(t => 1 + .003 * Math.exp(-(((t - 100) / 3) ** 2)) + Math.exp(-(((t - 250) / 20) ** 2)) + .0005 * Math.sin(t * 1.3) * Math.exp(-(((t - 250) / 20) ** 2)));
+    const r = await findTrajectoryExtrema(query({ ...win(), find: 'local' }), p);
+    expect(r.results.map(x => Math.round(x.et))).toEqual([100, 250]);
+    expect(r.results[0].prominenceKm).toBeCloseTo(.003, 4);
+    expect(r.results[1].prominenceKm).toBeGreaterThan(.9);
+    // A larger minimum keeps only the distinct peak; the absolute filter is separate.
+    expect((await findTrajectoryExtrema(query({ ...win(), find: 'local', minProminenceKm: .005 }), p)).results.map(x => Math.round(x.et))).toEqual([250]);
+    expect((await findTrajectoryExtrema(query({ ...win(), find: 'local', thresholdKm: 1.5 }), p)).results.map(x => Math.round(x.et))).toEqual([250]);
+  });
+  it('measures clearance relief over terrain separately from a level reference height', async () => {
+    // Level flight 2 km above the sphere over two 50 m terrain rises.
+    const p = heights(() => 2);
+    const terrainAt = (et: number) => .05 * (Math.exp(-(((et - 120) / 8) ** 2)) + Math.exp(-(((et - 280) / 8) ** 2)));
+    let clock = 0;
+    const agl = heights(t => { clock = t; return 2; }, { terrain: async () => ({ heightKm: terrainAt(clock), sourceUncertaintyKm: null }) });
+    const radial = await findTrajectoryExtrema(query({ ...win(), find: 'local', extremum: 'minimum' }), p);
+    expect(radial.results).toEqual([]);
+    const valleys = await findTrajectoryExtrema(query({ ...win(), find: 'local', extremum: 'minimum', metric: 'heightAbovePhysicalTerrain', terrain: { id: 'grid', revision: 'v1' } }), agl);
+    expect(valleys.results.map(x => Math.round(x.et))).toEqual([120, 280]);
+    expect(valleys.results.every(x => Math.abs(x.prominenceKm! - .05) < .002)).toBe(true);
+  });
+  it('never measures prominence across a gap', async () => {
+    // Near zero before a gap at 150–160 s; afterwards about 5 km with a 0.5 m bump.
+    const p = heights(t => t > 150 && t < 160 ? null : t <= 150 ? 0 : 5 + .0005 * Math.exp(-(((t - 180) / 3) ** 2)));
+    const byDefault = await findTrajectoryExtrema(query({ ...win(300), find: 'local' }), p);
+    expect(byDefault.results).toEqual([]);
+    const raw = await findTrajectoryExtrema(query({ ...win(300), find: 'local', minProminenceKm: 0 }), p);
+    expect(raw.results.map(x => Math.round(x.et))).toEqual([180]);
+    expect(raw.results[0].prominenceKm).toBeCloseTo(.0005, 5);
+  });
+  it('validates the minimum as a non-negative height for local extrema only', () => {
+    expect(validateTrajectoryExtremaQuery(query({ find: 'local', minProminenceKm: -1 }))).toMatchObject({ code: 'invalid-query' });
+    expect(validateTrajectoryExtremaQuery(query({ minProminenceKm: .001 }))).toMatchObject({ code: 'invalid-query' });
+    expect(validateTrajectoryExtremaQuery(query({ find: 'above', thresholdKm: 1, minProminenceKm: .001 }))).toMatchObject({ code: 'invalid-query' });
+    expect(validateTrajectoryExtremaQuery(query({ find: 'local', minProminenceKm: 0 }))).toBeUndefined();
+  });
+});

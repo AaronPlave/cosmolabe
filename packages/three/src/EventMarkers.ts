@@ -149,6 +149,8 @@ interface MarkerVisual {
   /** Epochs this visual covers: the whole event, or its piece on this line. */
   pieceStart: number;
   pieceEnd: number;
+  /** The glyphs this visual draws; their sprites exist only while it is in view. */
+  specs: Array<{ shape: GlyphShape; name: string }>;
 }
 
 /** A time-tagged polyline: the drawn trail, or an interval's own samples. */
@@ -527,6 +529,17 @@ export class EventMarkers extends THREE.Object3D {
   readonly spanEmphasis: Line2;
   readonly spanPreview: Line2;
   private visuals: MarkerVisual[] = [];
+  /**
+   * Large result sets (thousands of peaks) stay cheap: visuals are indexed by
+   * key and by start epoch, only those overlapping the drawn time range (plus
+   * the selected and hovered ones) are updated each frame, and only those have
+   * sprites at all.
+   */
+  private byKey = new Map<string, MarkerVisual[]>();
+  private byStart: MarkerVisual[] = [];
+  private longestPiece = 0;
+  private selectedVisuals: MarkerVisual[] = [];
+  private active: MarkerVisual[] = [];
   private readonly options: EventMarkersOptions;
   private preview: { id: string; queryId: string } | null = null;
   private contextActive = false;
@@ -555,8 +568,27 @@ export class EventMarkers extends THREE.Object3D {
   }
 
   setPreview(preview: { id: string; queryId: string } | null): void {
+    const previous = this.preview;
     this.preview = preview;
-    for (const visual of this.visuals) this.styleVisual(visual);
+    // Only the previously and newly hovered results change style.
+    for (const key of [previous, preview]) {
+      if (!key) continue;
+      for (const visual of this.visualsFor(key.id, key.queryId)) this.styleVisual(visual);
+    }
+  }
+
+  private visualsFor(id: string, queryId: string): MarkerVisual[] {
+    return this.byKey.get(`${queryId}\u0000${id}`) ?? [];
+  }
+
+  /** Visuals drawn in the last update (in view, or selected / hovered). */
+  activeCount(): number {
+    return this.active.length;
+  }
+
+  /** Sprites that exist: only for results that have been in view. */
+  spriteCount(): number {
+    return this.visuals.reduce((n, visual) => n + visual.sprites.length, 0);
   }
 
   /** Recede ordinary markers while an event is the subject of the scene. */
@@ -576,7 +608,7 @@ export class EventMarkers extends THREE.Object3D {
    * selection seeks to the event start).
    */
   anchorFor(id: string, queryId: string, boundary?: 'start' | 'end', fallback = false): THREE.Vector3 | null {
-    const visual = this.visuals.find((item) => item.marker.id === id && item.marker.queryId === queryId);
+    const visual = this.visualsFor(id, queryId)[0];
     if (!visual) return null;
     const index = boundary === 'start' ? 1 : boundary === 'end' ? 2 : 0;
     if (visual.marker.temporality === 'interval' && boundary && visual.layout !== 'point' &&
@@ -585,7 +617,7 @@ export class EventMarkers extends THREE.Object3D {
     }
     if (!visual.present[0]) {
       if (!fallback || !visual.visibleRange) return null;
-      const cap = [1, 2].find((i) => visual.present[i] && visual.sprites[i].visible);
+      const cap = [1, 2].find((i) => visual.present[i] && visual.sprites[i]?.visible);
       if (cap !== undefined) return visual.sprites[cap].position.clone();
       for (const { line, start, end } of this.drawnSpans(visual)) {
         const from = Math.max(start, visual.visibleRange[0], line.time(0));
@@ -594,13 +626,13 @@ export class EventMarkers extends THREE.Object3D {
       }
       return null;
     }
-    if (visual.sprites[0]?.visible || visual.spriteBaseOpacity[0] > 0) return visual.sprites[0].position.clone();
+    if (visual.sprites[0] && (visual.sprites[0].visible || visual.spriteBaseOpacity[0] > 0)) return visual.sprites[0].position.clone();
     return visual.sprites.find((sprite) => sprite.visible)?.position.clone() ?? null;
   }
 
   /** An interval's trail-visible samples in world space (empty for instants). */
   visibleSpanPoints(id: string, queryId: string): THREE.Vector3[] {
-    const visual = this.visuals.find((item) => item.marker.id === id && item.marker.queryId === queryId);
+    const visual = this.visualsFor(id, queryId)[0];
     if (!visual || visual.marker.temporality !== 'interval' || !visual.visibleRange) return [];
     const [start, end] = visual.visibleRange;
     return visual.points.filter((_, i) => visual.times[i] >= start && visual.times[i] <= end);
@@ -608,13 +640,13 @@ export class EventMarkers extends THREE.Object3D {
 
   /** Current projected representation of an interval, for callout copy and tests. */
   layoutFor(id: string, queryId: string): IntervalLayout | null {
-    return this.visuals.find((item) => item.marker.id === id && item.marker.queryId === queryId)?.layout ?? null;
+    return this.visualsFor(id, queryId)[0]?.layout ?? null;
   }
 
   /** Draw-enabled objects from the last update, not a pixel/occlusion guarantee. */
   visibilityFor(id: string, queryId: string): { glyphs: number; spans: number } {
     if (!this.visible) return { glyphs: 0, spans: 0 };
-    const visuals = this.visuals.filter(v => v.marker.id === id && v.marker.queryId === queryId);
+    const visuals = this.visualsFor(id, queryId);
     return { glyphs: visuals.reduce((n, v) => n + v.sprites.filter(s => s.visible && s.material.opacity > 0).length, 0),
       spans: this.selectedStroke.currentKey === `${queryId}\u0000${id}` && this.spanEmphasis.visible ? 1 : 0 };
   }
@@ -642,21 +674,29 @@ export class EventMarkers extends THREE.Object3D {
       ? 2 * Math.tan(THREE.MathUtils.degToRad(perspective.fov) / 2) / (viewport.height * (perspective.zoom || 1))
       : null;
     const projected = new THREE.Vector3();
-    for (const visual of this.visuals) {
+    // Candidates: the selected and hovered results, and those whose piece can
+    // overlap the drawn range (found by start epoch, not by scanning them all).
+    const candidates = new Set<MarkerVisual>(this.selectedVisuals);
+    if (this.preview) for (const visual of this.visualsFor(this.preview.id, this.preview.queryId)) candidates.add(visual);
+    if (visibleRange) {
+      const from = visibleRange[0] - this.longestPiece;
+      let lo = 0, hi = this.byStart.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (this.byStart[mid].pieceStart < from) lo = mid + 1; else hi = mid; }
+      for (let i = lo; i < this.byStart.length && this.byStart[i].pieceStart <= visibleRange[1]; i++)
+        if (this.byStart[i].pieceEnd >= visibleRange[0]) candidates.add(this.byStart[i]);
+    }
+    for (const visual of this.active) if (!candidates.has(visual)) this.deactivate(visual);
+    const active: MarkerVisual[] = [];
+    for (const visual of candidates) {
       const { marker } = visual;
       const emphasized = !!marker.selected || this.isPreview(marker);
       const range = emphasized && leadVisibility ? leadVisibility.range : visibleRange;
       visual.visibleRange = range;
-      const available = !this.options.sampleAvailable || visual.times.every(t => this.options.sampleAvailable!(t));
-      if (!available) visual.framePositions = null;
-      const inRange = available && range !== null &&
-        visual.pieceStart <= range[1] && visual.pieceEnd >= range[0];
-      if (!inRange) {
-        visual.visibleRange = null;
-        for (let i = 0; i < visual.sprites.length; i++) {
-          visual.spriteBaseOpacity[i] = 0;
-          visual.sprites[i].visible = false;
-        }
+      const overlaps = range !== null && visual.pieceStart <= range[1] && visual.pieceEnd >= range[0];
+      const available = overlaps && (!this.options.sampleAvailable || visual.times.every(t => this.options.sampleAvailable!(t)));
+      if (overlaps && !available) visual.framePositions = null;
+      if (!available) {
+        this.deactivate(visual);
         continue;
       }
       if (!visual.framePositions) {
@@ -669,14 +709,12 @@ export class EventMarkers extends THREE.Object3D {
           }
           visual.framePositions = positions;
         } catch {
-          visual.visibleRange = null;
-          for (let i = 0; i < visual.sprites.length; i++) {
-            visual.spriteBaseOpacity[i] = 0;
-            visual.sprites[i].visible = false;
-          }
+          this.deactivate(visual);
           continue;
         }
       }
+      this.ensureSprites(visual);
+      active.push(visual);
 
       const positions = visual.framePositions;
       const clipStart = range![0];
@@ -731,6 +769,7 @@ export class EventMarkers extends THREE.Object3D {
         }
       }
     }
+    this.active = active;
     this.updateSpanEmphasis();
   }
 
@@ -742,8 +781,8 @@ export class EventMarkers extends THREE.Object3D {
     const dt = this.emphasisClock.tick();
     const drawable = (visual: MarkerVisual) =>
       visual.marker.temporality === 'interval' && visual.visibleRange !== null && visual.layout !== 'point';
-    const selected = this.visuals.find((visual) => visual.marker.selected && drawable(visual));
-    const preview = this.visuals.find((visual) =>
+    const selected = this.active.find((visual) => visual.marker.selected && drawable(visual));
+    const preview = this.active.find((visual) =>
       !visual.marker.selected && this.isPreview(visual.marker) && drawable(visual));
     this.drawStroke(this.selectedStroke, selected, dt);
     this.drawStroke(this.previewStroke, preview, dt);
@@ -769,8 +808,8 @@ export class EventMarkers extends THREE.Object3D {
   }
 
   private writeStroke(stroke: SpanStroke, key: string | null): void {
-    const visual = key === null ? undefined : this.visuals.find((item) =>
-      markerKey(item.marker) === key && item.visibleRange !== null && item.layout !== 'point');
+    const visual = key === null ? undefined : (this.byKey.get(key) ?? []).find((item) =>
+      item.visibleRange !== null && item.layout !== 'point');
     let segments = 0;
     if (visual) {
       if (stroke === this.previewStroke) stroke.setColor(visual.marker.color ?? this.options.color ?? DEFAULT_COLOR);
@@ -823,7 +862,7 @@ export class EventMarkers extends THREE.Object3D {
    * hit it), or null if this line does not draw that epoch right now.
    */
   anchorAt(id: string, queryId: string, et: number): THREE.Vector3 | null {
-    for (const visual of this.visuals) {
+    for (const visual of this.active) {
       if (visual.marker.id !== id || visual.marker.queryId !== queryId || !visual.visibleRange) continue;
       for (const { line, start, end } of this.drawnSpans(visual)) {
         if (et < start || et > end) continue;
@@ -836,7 +875,7 @@ export class EventMarkers extends THREE.Object3D {
 
   /** Called after camera movement, immediately before the final marker pass. */
   applyAnchorOpacity(opacityAt: (anchor: THREE.Vector3) => number): void {
-    for (const visual of this.visuals) {
+    for (const visual of this.active) {
       for (let i = 0; i < visual.sprites.length; i++) {
         const sprite = visual.sprites[i];
         const baseOpacity = visual.spriteBaseOpacity[i];
@@ -869,7 +908,7 @@ export class EventMarkers extends THREE.Object3D {
   ): void {
     const cell = minSeparationPx;
     const projected = new THREE.Vector3();
-    for (const visual of this.visuals) {
+    for (const visual of this.active) {
       const isEmphasized = !!visual.marker.selected || this.isPreview(visual.marker);
       if (isEmphasized !== emphasized) continue;
       const sprite = visual.sprites[0];
@@ -911,7 +950,7 @@ export class EventMarkers extends THREE.Object3D {
     let nearest: EventMarkerHit | null = null;
     const radiusSq = radiusPx * radiusPx;
     const projected = new THREE.Vector3();
-    for (const visual of this.visuals) {
+    for (const visual of this.active) {
       for (let i = 0; i < visual.sprites.length; i++) {
         const sprite = visual.sprites[i];
         if (!sprite.visible) continue;
@@ -945,7 +984,7 @@ export class EventMarkers extends THREE.Object3D {
     // stretch between the last coarse sample and the trail head.
     const a = new THREE.Vector3();
     const b = new THREE.Vector3();
-    for (const visual of this.visuals) {
+    for (const visual of this.active) {
       if (visual.marker.temporality !== 'interval' || !visual.visibleRange) continue;
       const renderOrder = visual.marker.selected || this.isPreview(visual.marker) ? 3 : 1;
       for (const { line, start, end } of this.drawnSpans(visual)) {
@@ -1016,18 +1055,19 @@ export class EventMarkers extends THREE.Object3D {
     const color = marker.selected ? this.options.selectedColor ?? SELECTED_COLOR : marker.color ?? this.options.color ?? DEFAULT_COLOR;
     // Fallback world-unit size for callers that do not pass a viewport.
     const unitsPerPx = (this.options.markerSize ?? 0.021) / DIAMOND_QUAD_PX;
-    for (let i = 0; i < visual.sprites.length; i++) {
-      const sprite = visual.sprites[i];
-      const material = sprite.material as THREE.SpriteMaterial;
-      material.color.set(color);
-      const uniforms = glyphUniforms(material);
+    for (let i = 0; i < visual.specs.length; i++) {
       const diamond = i === 0;
-      uniforms.eventGlyphKind.value = diamond ? 0 : 1;
-      uniforms.eventGlyphFill.value = diamond ? state.fill : 0;
-      uniforms.eventGlyphStrokeCssPx.value = diamond ? state.diamondStroke : state.capStroke;
       const basePx = !diamond ? CAP_QUAD_PX
         : marker.temporality === 'interval' ? INTERVAL_DIAMOND_QUAD_PX : DIAMOND_QUAD_PX;
       visual.spriteSizePx[i] = basePx * state.scale;
+      const sprite = visual.sprites[i];
+      if (!sprite) continue;
+      const material = sprite.material as THREE.SpriteMaterial;
+      material.color.set(color);
+      const uniforms = glyphUniforms(material);
+      uniforms.eventGlyphKind.value = diamond ? 0 : 1;
+      uniforms.eventGlyphFill.value = diamond ? state.fill : 0;
+      uniforms.eventGlyphStrokeCssPx.value = diamond ? state.diamondStroke : state.capStroke;
       const scale = visual.spriteSizePx[i] * unitsPerPx;
       sprite.scale.set(scale, scale, 1);
       sprite.renderOrder = marker.selected ? 4 : preview ? 3 : 2;
@@ -1036,13 +1076,9 @@ export class EventMarkers extends THREE.Object3D {
 
   private rebuildVisuals(markers: readonly EventMarker[]): void {
     this.clearVisuals();
-    const markerSize = this.options.markerSize ?? 0.021;
     const intervalSamples = Math.max(2, Math.floor(this.options.intervalSamples ?? 65));
 
     for (const marker of markers) {
-      const color = marker.selected
-        ? (this.options.selectedColor ?? SELECTED_COLOR)
-        : (marker.color ?? this.options.color ?? DEFAULT_COLOR);
       const visual: MarkerVisual = {
         marker: { ...marker },
         times: [],
@@ -1058,16 +1094,12 @@ export class EventMarkers extends THREE.Object3D {
         present: [],
         pieceStart: marker.pieceStartEt ?? marker.startEt,
         pieceEnd: marker.pieceEndEt ?? marker.endEt,
+        specs: [],
       };
 
       if (marker.temporality === 'instant') {
         visual.times = [marker.startEt];
-        visual.sprites.push(this.makeSprite(
-          eventGlyphShape(marker.glyph ?? 'diamond'),
-          color,
-          markerSize,
-          `${marker.kind}_${marker.id}`,
-        ));
+        visual.specs.push({ shape: eventGlyphShape(marker.glyph ?? 'diamond'), name: `${marker.kind}_${marker.id}` });
         visual.spriteSampleIndices.push(0);
         visual.present.push(true);
       } else {
@@ -1087,24 +1119,53 @@ export class EventMarkers extends THREE.Object3D {
           midIndex = visual.times.findIndex((t) => t >= midpoint);
           if (Math.abs(visual.times[midIndex] - midpoint) > duration * 1e-9) visual.times.splice(midIndex, 0, midpoint);
         }
-        visual.sprites.push(this.makeSprite(
-          eventGlyphShape(marker.glyph ?? 'diamond'),
-          color,
-          markerSize,
-          `${marker.kind}_${marker.id}_midpoint`,
-        ));
-        visual.sprites.push(
-          this.makeSprite('cap', color, markerSize, `${marker.kind}_${marker.id}_start`),
-          this.makeSprite('cap', color, markerSize, `${marker.kind}_${marker.id}_end`),
+        visual.specs.push(
+          { shape: eventGlyphShape(marker.glyph ?? 'diamond'), name: `${marker.kind}_${marker.id}_midpoint` },
+          { shape: 'cap', name: `${marker.kind}_${marker.id}_start` },
+          { shape: 'cap', name: `${marker.kind}_${marker.id}_end` },
         );
         visual.spriteSampleIndices.push(midIndex, 0, visual.times.length - 1);
         visual.present.push(ownsMidpoint, pieceStart <= marker.startEt, pieceEnd >= marker.endEt);
       }
 
+      visual.spriteBaseOpacity = visual.specs.map(() => 0);
+      visual.spriteEpochs = visual.spriteSampleIndices.map(i => visual.times[i]);
       this.styleVisual(visual);
-      for (const sprite of visual.sprites) this.add(sprite);
       this.visuals.push(visual);
+      const key = markerKey(visual.marker);
+      const same = this.byKey.get(key);
+      if (same) same.push(visual);
+      else this.byKey.set(key, [visual]);
+      if (marker.selected) this.selectedVisuals.push(visual);
+      this.longestPiece = Math.max(this.longestPiece, visual.pieceEnd - visual.pieceStart);
     }
+    this.byStart = [...this.visuals].sort((a, b) => a.pieceStart - b.pieceStart);
+  }
+
+  /** Creates a visual's sprites when it comes into view. */
+  private ensureSprites(visual: MarkerVisual): void {
+    if (visual.sprites.length) return;
+    const marker = visual.marker;
+    const color = marker.selected ? (this.options.selectedColor ?? SELECTED_COLOR) : (marker.color ?? this.options.color ?? DEFAULT_COLOR);
+    const size = this.options.markerSize ?? 0.021;
+    visual.sprites = visual.specs.map(spec => this.makeSprite(spec.shape, color, size, spec.name));
+    this.styleVisual(visual);
+    for (const sprite of visual.sprites) this.add(sprite);
+  }
+
+  /** Out of view: hidden. Its sprites, if it ever had any, are kept for when it returns. */
+  private deactivate(visual: MarkerVisual): void {
+    visual.visibleRange = null;
+    for (let i = 0; i < visual.spriteBaseOpacity.length; i++) visual.spriteBaseOpacity[i] = 0;
+    for (const sprite of visual.sprites) sprite.visible = false;
+  }
+
+  private release(visual: MarkerVisual): void {
+    for (const sprite of visual.sprites) {
+      this.remove(sprite);
+      (sprite.material as THREE.Material).dispose();
+    }
+    visual.sprites = [];
   }
 
   private makeSprite(
@@ -1144,13 +1205,13 @@ export class EventMarkers extends THREE.Object3D {
   }
 
   private clearVisuals(): void {
-    for (const visual of this.visuals) {
-      for (const sprite of visual.sprites) {
-        this.remove(sprite);
-        (sprite.material as THREE.Material).dispose();
-      }
-    }
+    for (const visual of this.visuals) this.release(visual);
     this.visuals = [];
+    this.byKey.clear();
+    this.byStart = [];
+    this.selectedVisuals = [];
+    this.active = [];
+    this.longestPiece = 0;
   }
 
 }

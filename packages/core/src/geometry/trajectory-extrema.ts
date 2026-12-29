@@ -74,6 +74,64 @@ export function assessTrajectoryCoverage(window: Window, coverage: readonly Wind
   }
   return { pieces, temporal: !coverage ? 'unknown' as const : !pieces.length || maximumGapSeconds>0 ? 'partial' as const : 'complete' as const, maximumGapSeconds, endpointReconciliations };
 }
+/**
+ * Default minimum prominence of a local peak or valley: 1 m. A turning point
+ * must rise (or fall) at least this far relative to its surroundings to count.
+ * Finer than the published altitude steps of reconstructed flights and about
+ * the vertical resolution of the hosted terrain grids, so sub-metre wiggles of
+ * a nearly flat profile (interpolation, grid seams, roundoff) are not listed.
+ * It is not an error bound. Set `minProminenceKm: 0` for every raw turning point.
+ */
+export const DEFAULT_MIN_PROMINENCE_KM = 0.001;
+/**
+ * Topographic prominence of each candidate within one contiguous, time-ordered
+ * run of samples, in the run's units: how far a peak (direction 1) rises, or a
+ * valley (direction -1) falls, above the higher of the two lowest points between
+ * it and the nearest more extreme point on each side (or the run's edge). The
+ * candidates are refined points between samples and join the run for this.
+ */
+export function extremumProminence(run: readonly { et: number; value: number }[], candidates: readonly { et: number; value: number }[], direction: 1 | -1): number[] {
+  if (!candidates.length) return [];
+  // A candidate refined onto a sample's epoch replaces that sample.
+  const at = new Set(candidates.map(p => p.et));
+  const points = [...run.filter(p => !at.has(p.et)).map(p => ({ et: p.et, v: direction * p.value, c: -1 })), ...candidates.map((p, c) => ({ et: p.et, v: direction * p.value, c }))]
+    .sort((a, b) => a.et - b.et || b.c - a.c);
+  const n = points.length, v = points.map(p => p.v);
+  // Sparse table for range minima.
+  const table: Float64Array[] = [Float64Array.from(v)];
+  for (let k = 1; (1 << k) <= n; k++) {
+    const prev = table[k - 1], next = new Float64Array(n - (1 << k) + 1), half = 1 << (k - 1);
+    for (let i = 0; i < next.length; i++) next[i] = Math.min(prev[i], prev[i + half]);
+    table.push(next);
+  }
+  const rangeMin = (from: number, to: number) => {
+    if (from > to) return Infinity;
+    const k = 31 - Math.clz32(to - from + 1);
+    return Math.min(table[k][from], table[k][to - (1 << k) + 1]);
+  };
+  const left = new Int32Array(n).fill(-1), right = new Int32Array(n).fill(n);
+  const stack: number[] = [];
+  for (let i = 0; i < n; i++) {
+    while (stack.length && v[stack[stack.length - 1]] <= v[i]) stack.pop();
+    left[i] = stack.length ? stack[stack.length - 1] : -1;
+    stack.push(i);
+  }
+  stack.length = 0;
+  for (let i = n - 1; i >= 0; i--) {
+    while (stack.length && v[stack[stack.length - 1]] < v[i]) stack.pop();
+    right[i] = stack.length ? stack[stack.length - 1] : n;
+    stack.push(i);
+  }
+  const out = new Array<number>(candidates.length).fill(0);
+  for (let i = 0; i < n; i++) {
+    const c = points[i].c;
+    if (c < 0) continue;
+    const baseLeft = rangeMin(left[i] + 1, i - 1), baseRight = rangeMin(i + 1, right[i] - 1);
+    const base = Math.max(baseLeft, baseRight);
+    out[c] = Number.isFinite(base) ? Math.max(0, v[i] - base) : 0;
+  }
+  return out;
+}
 function validFields(q: TrajectoryExtremaQuery): boolean {
   const ref = q?.reference;
   const radii = ref?.kind === 'sphere' ? [ref.radiusKm] : ref?.kind === 'ellipsoid' ? ref.radiiKm : [];
@@ -94,7 +152,8 @@ function validFields(q: TrajectoryExtremaQuery): boolean {
     && (q.find === undefined || ['best', 'local', 'above', 'below'].includes(q.find))
     && (q.find === 'above' || q.find === 'below'
       ? typeof q.thresholdKm === 'number' && Number.isFinite(q.thresholdKm) && q.extremum === (q.find === 'above' ? 'maximum' : 'minimum')
-      : q.find === 'local' ? q.thresholdKm === undefined || (typeof q.thresholdKm === 'number' && Number.isFinite(q.thresholdKm)) : q.thresholdKm === undefined);
+      : q.find === 'local' ? q.thresholdKm === undefined || (typeof q.thresholdKm === 'number' && Number.isFinite(q.thresholdKm)) : q.thresholdKm === undefined)
+    && (q.minProminenceKm === undefined || (q.find === 'local' && typeof q.minProminenceKm === 'number' && Number.isFinite(q.minProminenceKm) && q.minProminenceKm >= 0));
 }
 function valid(q: TrajectoryExtremaQuery): boolean {
   try {
@@ -105,7 +164,7 @@ function valid(q: TrajectoryExtremaQuery): boolean {
   }
 }
 export function validateTrajectoryExtremaQuery(query: unknown): import('@cosmolabe/interop').TrajectoryAnalysisFault | undefined {
-  return valid(query as TrajectoryExtremaQuery) ? undefined : { code: 'invalid-query', message: 'Explicit compatible metric/datum, frame, objects, scope and positive bounded sampling parameters required. Above/below spans need a finite thresholdKm with maximum/minimum respectively; a threshold filters only local extrema.' };
+  return valid(query as TrajectoryExtremaQuery) ? undefined : { code: 'invalid-query', message: 'Explicit compatible metric/datum, frame, objects, scope and positive bounded sampling parameters required. Above/below spans need a finite thresholdKm with maximum/minimum respectively; a threshold filters only local extrema; minProminenceKm is a non-negative height for local extrema only.' };
 }
 /** Abandon this consumer's wait without cancelling a source request shared by
  * other terrain consumers. Late source completion cannot publish a result. */
@@ -299,6 +358,8 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
       return peak;
     };
     const localCandidates: Sample[] = [];
+    // Each local candidate's rise above (or fall below) its surroundings, in km.
+    const prominenceOf = new Map<Sample, number>();
     type Span = { kind: 'interval' | 'touch'; start: TrajectoryIntervalBoundary; end: TrajectoryIntervalBoundary; extreme: Sample | undefined };
     const jobSpans: Span[] = [];
     const boundary = (kind: TrajectoryIntervalBoundary['kind'], et: number, bracketSeconds: number | null): TrajectoryIntervalBoundary => ({ kind, et, utc: etToDate(et).toISOString(), bracketSeconds });
@@ -428,6 +489,7 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
         continue;
       }
       prefetched.clear();
+      const pieceStart = localCandidates.length;
       // Refine every bracketed local candidate, rather than only the largest knot.
       for (let k = 1; k < sampled.length - 1 && !budget && !interrupted(); k++) {
         const a = sampled[k - 1], m = sampled[k], b = sampled[k + 1];
@@ -447,6 +509,24 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
           }
           else localCandidates.push(peak);
         }
+      }
+      if (find === 'local') {
+        // Prominence within each run of samples with no gap: never measured across
+        // missing state or terrain, so a gap cannot make a candidate look larger.
+        const fresh = localCandidates.slice(pieceStart);
+        let run: Sample[] = [];
+        const flush = () => {
+          if (!run.length) return;
+          const first = run[0].et, last = run[run.length - 1].et;
+          const inRun = fresh.filter(c => c.et > first && c.et < last);
+          extremumProminence(run, inRun, direction).forEach((value, n) => prominenceOf.set(inRun[n], value));
+          run = [];
+        };
+        for (const sample of sampled) {
+          if (sample) run.push(sample);
+          else flush();
+        }
+        flush();
       }
     }
     // The source says it cannot tell where it has data: sampling can be numerically
@@ -475,9 +555,9 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
             : 'Endpoints and interpolation-segment subdivisions sampled; local brackets numerically refined. Narrow unsampled extrema or gaps may be missed. Time tolerance controls bracket width, not source accuracy or global height error.' } };
     };
     if (find === 'local') {
-      const threshold = q.thresholdKm;
-      localCandidates.filter(c => threshold === undefined || direction * (c.value - threshold) > 0)
-        .forEach((c, n) => results.push(record(c, `extremum:${index}.${n}`, 'local')));
+      const threshold = q.thresholdKm, minimum = q.minProminenceKm ?? DEFAULT_MIN_PROMINENCE_KM;
+      localCandidates.filter(c => (threshold === undefined || direction * (c.value - threshold) > 0) && (prominenceOf.get(c) ?? 0) >= minimum)
+        .forEach((c, n) => results.push({ ...record(c, `extremum:${index}.${n}`, 'local'), prominenceKm: prominenceOf.get(c) ?? 0 }));
     }
     else if (find === 'best' && best)
       results.push(record(best, `extremum:${index}`));

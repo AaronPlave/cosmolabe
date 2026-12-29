@@ -613,6 +613,8 @@ export interface ScriptExtremaRequest {
    * `above`/`below`: continuous spans past thresholdKm (with maximum/minimum). */
   find?: 'best' | 'local' | 'above' | 'below';
   thresholdKm?: number;
+  /** `local` only: smallest prominence in km (default 0.001, 1 m; 0 lists every raw turning point). */
+  minProminenceKm?: number;
   scope: { kind: 'activities'; activityKind?: string; ids?: string[]; window?: { start: number; end: number } }
     | { kind: 'windows'; windows: { start: number; end: number }[] };
 }

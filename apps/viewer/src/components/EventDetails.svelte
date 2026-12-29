@@ -41,7 +41,7 @@
   const boundaryLabel = (b: NonNullable<GeometryEvent['trajectoryInterval']>['startBoundary']) =>
     b.kind === 'crossing' ? `refined crossing (within ${Number(b.bracketSeconds).toPrecision(2)} s)`
       : b.kind === 'window-edge' ? 'search edge — already past the threshold, not a crossing'
-        : b.kind === 'data-gap' ? 'data gap — last verified epoch, not a crossing'
+        : b.kind === 'data-gap' ? 'source data stops — last epoch with data, not a crossing'
           : b.kind === 'budget' ? 'numerical limit — last verified epoch, not a crossing' : 'reaches the threshold exactly';
   // Surface-site results (#217): the site → target segment, drawn with the
   // existing Reference Geometry direction so it follows the selected epoch.

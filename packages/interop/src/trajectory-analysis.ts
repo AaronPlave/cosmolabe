@@ -21,6 +21,14 @@ export interface TrajectoryExtremaQuery {
   find?: 'best' | 'local' | 'above' | 'below';
   /** Required for `above`/`below`; optional candidate filter for `local`; not allowed for `best`. */
   thresholdKm?: number;
+  /**
+   * `local` only: the smallest prominence a peak or valley must have, in km:
+   * how far it rises (or falls) relative to the lowest (or highest) ground
+   * between it and the nearest more extreme point on each side, within one
+   * run of samples with no gap. Default 0.001 (1 m); 0 lists every raw
+   * turning point. Unlike {@link thresholdKm} this is relative, not absolute.
+   */
+  minProminenceKm?: number;
   /** Explicit datum. Never inferred from display geometry. */
   reference: {
     kind: 'sphere';
@@ -72,6 +80,8 @@ export interface TrajectoryExtremum {
   /** `local` marks one of every bracketed local extremum; absent/`best` is the
    * single best candidate of its interval. */
   candidate?: 'best' | 'local';
+  /** `local` candidates: their prominence in km (see `minProminenceKm`). */
+  prominenceKm?: number;
   object: string;
   activityId: string | null;
   activityName: string | null;

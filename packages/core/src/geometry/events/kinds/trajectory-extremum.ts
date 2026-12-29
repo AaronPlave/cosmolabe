@@ -1,7 +1,7 @@
 import { ACTIVITY_KINDS } from '../../../MissionActivity.js';
 import type { EventKind } from '../registry.js';
 import type { EventQuery } from '../types.js';
-import { trajectoryExtremumEvent, trajectoryIntervalEvent, validateTrajectoryExtremaQuery } from '../../trajectory-extrema.js';
+import { DEFAULT_MIN_PROMINENCE_KM, trajectoryExtremumEvent, trajectoryIntervalEvent, validateTrajectoryExtremaQuery } from '../../trajectory-extrema.js';
 
 /** Find choices: the form's `extremum` value, mapped onto the typed query. */
 export const HEIGHT_FIND_MODES = {
@@ -22,7 +22,7 @@ export function heightFindMode(extremum: 'maximum' | 'minimum', find: 'best' | '
 export const trajectoryExtremumKind: EventKind = {
   kind: 'trajectory-extremum', label: 'Altitude / terrain clearance', engine: 'trajectory-analysis',
   description: 'Find the highest or lowest height, every local peak or valley, or every span above or below a height, relative to a reference sphere, ellipsoid, or physical terrain. Closest approach instead minimizes center-to-center distance; its altitude is measured at that encounter.', primaryRole: 'observer', defaultStep: .1, defaultAbcorr: 'NONE',
-  resultNotice: 'Sampled and locally refined, not certified global extrema. Highest/lowest gives one candidate per vehicle and interval; local peaks/valleys give every bracketed turning point; above/below give continuous spans whose endpoints are the last verified epochs, split at any data gap. Incomplete searches cannot establish an overall winner.',
+  resultNotice: 'Sampled and locally refined, not certified global extrema. Highest/lowest gives one candidate per vehicle and interval; local peaks/valleys give every bracketed turning point at least the minimum prominence (default 1 m) above or below its surroundings; above/below give continuous spans whose endpoints are the last verified epochs, split at any data gap. Incomplete searches cannot establish an overall winner.',
   roles: [
     { role: 'center', label: 'Central body' },
     { role: 'observer', label: 'Vehicle(s)', required: false, emptyLabel: 'All matching trajectory objects' },
@@ -40,6 +40,7 @@ export const trajectoryExtremumKind: EventKind = {
       ], help: 'Local peaks/valleys are isolated turning points; Above/Below are continuous spans. "All peaks above 200 m" is not "all time above 200 m".' },
     { kind: 'number', key: 'thresholdKm', label: 'Height', unit: 'km', when: { key: 'extremum', values: ['above', 'below'] }, help: 'Each result is a span with height strictly above (or below) this value. Reaching it exactly is reported as an instant.' },
     { kind: 'number', key: 'candidateThresholdKm', label: 'Only beyond', unit: 'km', required: false, when: { key: 'extremum', values: ['local-maximum', 'local-minimum'] }, help: 'Optional. Keeps peaks higher than this, or valleys lower than this. Not a continuous-interval condition.' },
+    { kind: 'number', key: 'minProminenceKm', label: 'Minimum prominence', unit: 'km', min: 0, default: DEFAULT_MIN_PROMINENCE_KM, when: { key: 'extremum', values: ['local-maximum', 'local-minimum'] }, help: 'How far a peak must rise, or a valley fall, relative to the ground on either side before the next more extreme point. Default 1 m, about the vertical resolution of the hosted terrain and finer than reconstructed flight steps; it is not an error bound. 0 lists every raw turning point. Unlike Only beyond, this is relative, not an absolute height.' },
     { kind: 'choice', key: 'scope', label: 'Where to search', default: 'window', options: [
         { value: 'window', label: 'Time window' },
         { value: 'activities', label: 'Mission activities' },
@@ -68,6 +69,8 @@ export const trajectoryExtremumKind: EventKind = {
       return { code: 'invalid-params', message: 'Enter the height (km) the trajectory must stay above or below.' };
     if (p.candidateThresholdKm !== undefined && (typeof p.candidateThresholdKm !== 'number' || !Number.isFinite(p.candidateThresholdKm)))
       return { code: 'invalid-params', message: 'The peak/valley filter must be a finite height in km.' };
+    if (String(p.extremum).startsWith('local-') && p.minProminenceKm !== undefined && (typeof p.minProminenceKm !== 'number' || !Number.isFinite(p.minProminenceKm) || p.minProminenceKm < 0))
+      return { code: 'invalid-params', message: 'The minimum prominence must be zero or a positive height.' };
     if (p.scope === 'selected-activities' && (!Array.isArray(p.activityIds) || !p.activityIds.length || p.activityIds.length > 128 || !p.activityIds.every(id => typeof id === 'string')))
       return { code: 'invalid-params', message: 'Select at least one explicit mission activity (maximum 128).' };
     if (p.activityKind !== undefined && p.activityKind !== 'all' && !ACTIVITY_KINDS.includes(p.activityKind as typeof ACTIVITY_KINDS[number]))

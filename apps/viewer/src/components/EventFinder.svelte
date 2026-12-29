@@ -16,6 +16,8 @@
   import SurfaceSiteParam from './SurfaceSiteParam.svelte';
   import EventMetricValue from './EventMetricValue.svelte';
   import { getSpice } from '../lib/loader';
+  import { heightFromDisplay, heightToDisplay, heightUnitFor, type HeightUnit } from '../lib/height-units';
+  import { rowOffset, virtualWindow } from '../lib/virtual-window';
   import {
     EVENT_KINDS, cancelSearch, ef, clearSelection, currentKind, resetForm, runSearch,
     selectEvent, previewEvent, removeConfiguredQuery, setKind, setParam, setRole, setSort, setStep, setWindow, resetWindow,
@@ -29,7 +31,7 @@
     type DistanceFind, type DistanceFrom, type EventFamily,
   } from '../lib/event-families';
   import {
-    eventSummary, faultMessage, formatMetric, formatSeconds, metricSeekTitle, headlineMetric, missingRoles,
+    eventSummary, faultMessage, formatKm, formatMetric, formatSeconds, metricSeekTitle, headlineMetric, missingRoles,
     eventContainsTime, sortEvents, sortMetricLabel,
   } from '../lib/event-query';
 
@@ -38,6 +40,10 @@
   }
 
   let { onClose }: Props = $props();
+  /** Height fields typed in metres or km; stored in km. */
+  const HEIGHT_KEYS = ['thresholdKm', 'candidateThresholdKm', 'minProminenceKm'];
+  let heightUnits = $state<Record<string, HeightUnit>>({});
+  const heightUnit = (key: string): HeightUnit => heightUnits[key] ?? heightUnitFor(ef.form?.params[key]);
 
   // The form is built from the catalog's own time span, which is not known
   // until a scene has loaded — so it is built on mount, not at module scope.
@@ -74,10 +80,13 @@
     return `${span.condition === 'above' ? 'Peak' : 'Lowest'} ${span.metric === 'heightAbovePhysicalTerrain' ? 'clearance' : 'height'}`;
   }
   function spanPartial(span: NonNullable<GeometryEvent['trajectoryInterval']>): string {
-    const at = (b: typeof span.startBoundary, edge: string) => b.kind === 'data-gap' ? `${edge} at a data gap` : b.kind === 'budget' ? `${edge} at the work limit` : null;
-    const reasons = [at(span.startBoundary, 'starts'), at(span.endBoundary, 'ends'), span.partialReasons?.includes('undersampled') ? 'sampled more coarsely than requested' : null,
+    // Data gaps are explained once for the whole search (sourceEdgeSpans); a row says only where it is cut.
+    const gapStart = span.startBoundary.kind === 'data-gap', gapEnd = span.endBoundary.kind === 'data-gap';
+    const at = (b: typeof span.startBoundary, edge: string) => b.kind === 'budget' ? `${edge} at the work limit` : null;
+    const reasons = [gapStart && gapEnd ? 'cut where source data stops at both ends' : gapStart ? 'starts where source data starts' : gapEnd ? 'ends where source data stops' : null,
+      at(span.startBoundary, 'starts'), at(span.endBoundary, 'ends'), span.partialReasons?.includes('undersampled') ? 'sampled more coarsely than requested' : null,
       span.partialReasons?.includes('unknown-coverage') ? 'the source does not say which times it covers' : null].filter(Boolean);
-    return `Partial — ${reasons.join(', ') || 'incomplete coverage'}`;
+    return `Partial: ${reasons.join(', ') || 'incomplete coverage'}`;
   }
   function heightReference(result: { metric: string; body: string }): string {
     return result.metric === 'heightAbovePhysicalTerrain'
@@ -89,6 +98,19 @@
   const visibleParam = (param: EventParamSpec) => !param.when || param.when.values.includes(form?.params[param.when.key] ?? '');
   let incomplete = $derived(ef.events.some(event => (event.trajectoryAnalysis ?? event.trajectoryInterval)?.coverage === 'partial'));
   let spanResults = $derived(ef.events.some(event => !!event.trajectoryInterval));
+  /** Distinct searched intervals with partial results, not one entry per result. */
+  let partialScopes = $derived.by(() => {
+    const seen = new Map<string, { object: string; start: number; end: number; source: string; terrain: string | null }>();
+    for (const event of ef.events) {
+      const result = event.trajectoryAnalysis ?? event.trajectoryInterval;
+      if (!result || result.coverage !== 'partial') continue;
+      const key = `${result.object}\u0000${result.window.start}\u0000${result.window.end}`;
+      if (!seen.has(key)) seen.set(key, { object: result.object, start: result.window.start, end: result.window.end, source: result.source.id ?? 'identity unknown', terrain: result.terrain?.id ?? null });
+    }
+    return [...seen.values()];
+  });
+  /** Spans cut where the source's data stops; explained once, not on every row. */
+  let sourceEdgeSpans = $derived(ef.events.filter(event => event.trajectoryInterval && (event.trajectoryInterval.startBoundary.kind === 'data-gap' || event.trajectoryInterval.endBoundary.kind === 'data-gap')).length);
   // Stretches the search could not examine, kept with its results (#471 review).
   let searchedGaps = $derived.by(() => { void analysis.eventResultRuns; return ef.configuredId && !ef.running ? eventResultCompleteness(ef.configuredId) : null; });
   const gapReason = (message: string) => message.replace(/^Not searched ET [^:]*:\s*/, '');
@@ -162,6 +184,50 @@
   }
   let resultsListEl = $state<HTMLDivElement>();
 
+  // Long result lists (thousands of peaks) mount only the rows near the view;
+  // spacers keep the scroll range, and sorting, selection and order are the whole list's.
+  const VIRTUAL_MIN = 150, ROW_ESTIMATE = 76, ROW_GAP = 4, OVERSCAN = 800;
+  const rowKey = (event: GeometryEvent) => `${event.queryId}\u0000${event.id}`;
+  const measuredRows = new Map<string, number>();
+  let measureVersion = $state(0);
+  let scrollVersion = $state(0);
+  let virtual = $derived(shownEvents.length > VIRTUAL_MIN);
+  let rowHeights = $derived.by(() => { void measureVersion; return shownEvents.map(event => measuredRows.get(rowKey(event)) ?? ROW_ESTIMATE + ROW_GAP); });
+  let listWindow = $derived.by(() => {
+    void scrollVersion;
+    const list = resultsListEl, scroller = list?.closest<HTMLElement>('.instrument-body');
+    if (!virtual || !list || !scroller) return { first: 0, last: shownEvents.length, top: 0, bottom: 0 };
+    const listTop = list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    return virtualWindow(rowHeights, scroller.scrollTop - listTop, scroller.scrollTop - listTop + scroller.clientHeight, OVERSCAN);
+  });
+  let windowedEvents = $derived(virtual ? shownEvents.slice(listWindow.first, listWindow.last) : shownEvents);
+  $effect(() => {
+    const scroller = resultsListEl?.closest<HTMLElement>('.instrument-body');
+    if (!scroller) return;
+    const bump = () => { scrollVersion++; };
+    scroller.addEventListener('scroll', bump, { passive: true });
+    const resized = new ResizeObserver(bump);
+    resized.observe(scroller);
+    return () => { scroller.removeEventListener('scroll', bump); resized.disconnect(); };
+  });
+  /** Records a mounted row's height so the spacers stay exact. */
+  function measureRow(node: HTMLElement, key: string) {
+    let current = key;
+    const observer = new ResizeObserver(() => {
+      const height = node.offsetHeight + ROW_GAP;
+      if (measuredRows.get(current) !== height) { measuredRows.set(current, height); measureVersion++; }
+    });
+    observer.observe(node);
+    return { update(next: string) { current = next; }, destroy() { observer.disconnect(); } };
+  }
+  /** Measurement details are mounted only while their disclosure is open. */
+  let openDetails = $state(new Set<string>());
+  function toggleDetails(key: string, open: boolean) {
+    const next = new Set(openDetails);
+    if (open) next.add(key); else next.delete(key);
+    openDetails = next;
+  }
+
   // Scene and timeline markers can select a result outside the list's current
   // scroll window. Reveal its row so the time jump has an obvious explanation.
   $effect(() => {
@@ -169,6 +235,16 @@
     const queryId = ef.selectedQueryId;
     // Only when the list is showing the selection's own query.
     if (!selectedId || queryId !== ef.configuredId) return;
+    // A windowed list may not have the selected row mounted: scroll to where it is first.
+    const index = untrack(() => virtual ? shownEvents.findIndex(event => event.id === selectedId && event.queryId === queryId) : -1);
+    if (index >= 0 && (index < untrack(() => listWindow.first) || index >= untrack(() => listWindow.last))) {
+      const list = resultsListEl, scroller = list?.closest<HTMLElement>('.instrument-body');
+      if (list && scroller) {
+        const listTop = list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+        scroller.scrollTop = listTop + rowOffset(untrack(() => rowHeights), index) - scroller.clientHeight / 3;
+        scrollVersion++;
+      }
+    }
     void tick().then(() => {
       if (ef.selectedId !== selectedId || ef.selectedQueryId !== queryId) return;
       const list = resultsListEl;
@@ -349,8 +425,8 @@
           {/each}
         </select>
       </div>
-      {#each (kind.params ?? []).filter(p => (p.key === 'thresholdKm' || p.key === 'candidateThresholdKm') && visibleParam(p)) as param}
-        {@render parameter(param)}
+      {#each (kind.params ?? []).filter(p => HEIGHT_KEYS.includes(p.key) && visibleParam(p)) as param}
+        {@render heightParameter(param)}
       {/each}
       <div class="flex items-center gap-2 mb-1.5">
         <label for="event-height-metric" class="ui-label w-20 shrink-0">Height</label>
@@ -437,6 +513,27 @@
       {/each}
     {/if}
 
+    {#snippet heightParameter(param: EventParamSpec)}
+      <!-- Heights are stored in km; metres or km can be typed. -->
+      {@const unit = heightUnit(param.key)}
+      <div class="flex items-center gap-2 mb-1.5">
+        <label for={`event-param-${param.key}`} class="ui-label w-20 shrink-0" title={param.help}>{param.label}</label>
+        <input id={`event-param-${param.key}`}
+          type="number"
+          class="ui-control min-w-0 flex-1 bg-surface-3 text-text-primary border border-border rounded px-1.5 py-1 font-mono outline-none"
+          placeholder={param.kind === 'number' && param.required === false ? 'optional' : ''}
+          min={param.kind === 'number' && param.min !== undefined ? Number(heightToDisplay(String(param.min), unit)) : undefined}
+          value={heightToDisplay(form.params[param.key], unit)}
+          oninput={(e) => setParam(param.key, heightFromDisplay((e.target as HTMLInputElement).value, unit))}
+        />
+        <select aria-label={`${param.label} unit`} class="ui-control bg-surface-3 text-text-primary border border-border rounded px-1 py-1"
+          value={unit}
+          onchange={(e) => { heightUnits[param.key] = (e.target as HTMLSelectElement).value as HeightUnit; }}>
+          <option value="m">m</option>
+          <option value="km">km</option>
+        </select>
+      </div>
+    {/snippet}
     {#snippet parameter(param: EventParamSpec)}
       <div class="flex items-center gap-2 mb-1.5">
         <label for={`event-param-${param.key}`} class="ui-label w-20 shrink-0" title={param.help}>{paramLabel(param)}</label>
@@ -614,7 +711,7 @@
       <p class="ui-helper mb-2" role="status">No explicit mission activities match. Choose another kind, vehicle or time window. Activities are not inferred from trajectory arcs.</p>
     {/if}
 
-          {#each (kind.params ?? []).filter(p => !['metric', 'extremum', 'thresholdKm', 'candidateThresholdKm'].includes(p.key) && visibleParam(p)) as param}
+          {#each (kind.params ?? []).filter(p => !['metric', 'extremum', ...HEIGHT_KEYS].includes(p.key) && visibleParam(p)) as param}
             {@render parameter(param)}
           {/each}
     <div class="flex items-center gap-2 mb-2">
@@ -836,7 +933,7 @@
   {:else if ef.searched && ef.events.length === 0}
     <div class="ui-label mt-2 pt-2 border-t border-border">
       {#if kind.engine === 'trajectory-analysis' && multiEvent}
-        <p>{heightFind === 'above' || heightFind === 'below' ? `Never ${heightFind} ${form?.params.thresholdKm} km` : `No local ${heightFind === 'local-minimum' ? 'valleys' : 'peaks'}`} in the searched time.</p>
+        <p>{heightFind === 'above' || heightFind === 'below' ? `Never ${heightFind} ${formatKm(Number(form?.params.thresholdKm))}` : `No local ${heightFind === 'local-minimum' ? 'valleys' : 'peaks'}`} in the searched time.</p>
         {#if heightSearchFaults.length}<p class="height-caution mt-1" role="status">{heightSearchFaults.length} searched interval{heightSearchFaults.length === 1 ? '' : 's'} had data gaps, unknown source coverage or reached the work limit, so events there could be missing.</p>{/if}
       {:else if kind.engine !== 'trajectory-analysis' && searchedGaps && !searchedGaps.complete}
         <!-- Nothing matched where the window could be searched; the rest could not be. -->
@@ -897,7 +994,8 @@
       </div>
       {/if}
       <div bind:this={resultsListEl} class="event-results flex flex-col gap-1">
-        {#each shownEvents as event}
+        {#if virtual && listWindow.top > 0}<div aria-hidden="true" style:height={`${listWindow.top - ROW_GAP}px`}></div>{/if}
+        {#each windowedEvents as event (rowKey(event))}
           {@const headline = headlineMetric(event)}
           {@const atPlayhead = eventContainsTime(event, vs.et)}
           {@const measured = event.trajectoryAnalysis ?? event.trajectoryInterval}
@@ -906,6 +1004,7 @@
                selects the result, the extremum readout seeks to its own
                epoch, and the selected result's details follow both. -->
           <div
+            use:measureRow={rowKey(event)}
             class="result-wrap analysis-row rounded border"
             role="group"
             aria-label={event.label}
@@ -936,7 +1035,7 @@
               <!-- Who and when lead; then the span's own extreme and duration. -->
               <p class="height-identity">{span.object}{span.activityName ? ` · ${span.activityName}` : ''}</p>
               {#if span.kind === 'touch'}
-                <div class="height-answer"><strong>Reaches {span.thresholdKm} km</strong> {heightReference(span)}</div>
+                <div class="height-answer"><strong>Reaches {formatKm(span.thresholdKm)}</strong> {heightReference(span)}</div>
                 <p class="height-context">{eventTime(event)} UTC · exact touch, not a span</p>
               {:else}
                 <p class="height-context">{compactRange(span.start, span.end)} UTC</p>
@@ -990,7 +1089,7 @@
             <div class="event-selected-details -mt-1 px-2 pb-2"><EventDetails {event} legend /></div>
           {/if}
           {#if measured}
-            <details class="measurement-details ui-helper px-2 pb-2"><summary class="cursor-pointer">{event.trajectoryInterval ? 'How this was found' : 'Measurement details'}</summary><EventDetails {event} /></details>
+            <details class="measurement-details ui-helper px-2 pb-2" open={openDetails.has(rowKey(event))} ontoggle={(e) => toggleDetails(rowKey(event), (e.currentTarget as HTMLDetailsElement).open)}><summary class="cursor-pointer">{event.trajectoryInterval ? 'How this was found' : 'Measurement details'}</summary>{#if openDetails.has(rowKey(event))}<EventDetails {event} />{/if}</details>
           {/if}
           {#if isSelectedEvent(event)}
             <!-- Deselect without re-seeking; clicking the row itself still
@@ -1001,8 +1100,10 @@
           {/if}
           </div>
         {/each}
+        {#if virtual && listWindow.bottom > 0}<div aria-hidden="true" style:height={`${listWindow.bottom - ROW_GAP}px`}></div>{/if}
       </div>
       {#if kind.engine === 'trajectory-analysis'}
+        {#if sourceEdgeSpans}<p class="height-caution ui-helper mt-2" role="status">{sourceEdgeSpans} span{sourceEdgeSpans === 1 ? '' : 's'} stop{sourceEdgeSpans === 1 ? 's' : ''} where the source's position data stops, not at a height crossing. Outside those stretches the source gives no position (reconstructed flight data only, for example), so the height there is not established and no span is joined across it. A pose the viewer holds between them is a display hold, not data.</p>{/if}
         {#if multiEvent && heightSearchFaults.length}<p class="height-caution ui-helper mt-2" role="status">{heightSearchFaults.length} searched interval{heightSearchFaults.length === 1 ? '' : 's'} had data gaps, unknown source coverage or reached the work limit, so more events could be missing there.</p>{/if}
         {#if incomplete && spanResults}<p class="height-caution ui-helper mt-2" role="status">Partial spans were last verified where they stop; no span is bridged across a gap.</p>
         {:else if incomplete && multiEvent}<p class="height-caution ui-helper mt-2" role="status">Some peaks or valleys come from intervals with gaps or limits; they are sampled candidates there.</p>
@@ -1014,11 +1115,12 @@
           {:else}
           <p class="mt-1">{ef.events.length} intervals produced candidates; {ef.events.filter(e=>e.trajectoryAnalysis?.completeness?.temporal==='complete').length} have complete temporal coverage at source epoch encoding precision; {ef.events.filter(e=>e.trajectoryAnalysis?.completeness?.numerical==='budget-limited').length} reached local numerical limits. Source accuracy and global height error remain uncertified.</p>
           {/if}
-          <p class="mt-1">{ef.hint ?? 'One sampled and locally refined candidate per object and matching interval; not certified global extrema.'}</p>
-          {#each shownEvents.filter(event => event.trajectoryAnalysis?.coverage === 'partial') as event}
-            {@const result = event.trajectoryAnalysis!}
-            <p class="mt-1">Candidate scope: {result.object} · {compactRange(result.window.start, result.window.end)} UTC. Trajectory: {result.source.id ?? 'identity unknown'}{result.terrain ? `; terrain: ${result.terrain.id}` : ''}.</p>
+          <p class="mt-1">{ef.hint ?? (multiEvent ? 'Every sampled and locally refined peak, valley or span per object and matching interval; not certified, and no overall winner.' : 'One sampled and locally refined candidate per object and matching interval; not certified global extrema.')}</p>
+          <!-- One line per limited searched interval, however many results it produced. -->
+          {#each partialScopes.slice(0, 8) as scope}
+            <p class="mt-1">Limited interval: {scope.object} · {compactRange(scope.start, scope.end)} UTC. Trajectory: {scope.source}{scope.terrain ? `; terrain: ${scope.terrain}` : ''}.</p>
           {/each}
+          {#if partialScopes.length > 8}<p class="mt-1">…and {partialScopes.length - 8} more limited intervals.</p>{/if}
           {#if incomplete}<p class="mt-1">Temporal gaps, unavailable samples and numerical limits are separate. A numerically limited interval could contain a higher value. Missing terrain never falls back to a reference surface.</p>{/if}
         </details>
       {/if}

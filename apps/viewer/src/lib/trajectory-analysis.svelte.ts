@@ -1,5 +1,5 @@
 /** Shared semantic operation for UI, typed scripts, embedding and Ask. */
-import { InterpolatedStatesTrajectory, CompositeTrajectory, TLETrajectory, WaypointTrajectory, type TrajectoryAnalysisProvider, findTrajectoryExtrema as compute, validateTrajectoryExtremaQuery, universeTrajectoryAnalysisProvider, trajectoryExtremumEvent, trajectoryIntervalEvent, bodyFixedToGeodetic, HEIGHT_FIND_MODES, heightFindMode, type HeightFindMode, type TrajectoryExtremaQuery, type TrajectoryAnalysisOptions, type TrajectoryExtremaResponse } from '@cosmolabe/core';
+import { InterpolatedStatesTrajectory, CompositeTrajectory, TLETrajectory, WaypointTrajectory, type TrajectoryAnalysisProvider, findTrajectoryExtrema as compute, validateTrajectoryExtremaQuery, universeTrajectoryAnalysisProvider, trajectoryExtremumEvent, trajectoryIntervalEvent, bodyFixedToGeodetic, HEIGHT_FIND_MODES, heightFindMode, DEFAULT_MIN_PROMINENCE_KM, type HeightFindMode, type TrajectoryExtremaQuery, type TrajectoryAnalysisOptions, type TrajectoryExtremaResponse } from '@cosmolabe/core';
 import { analysis, createConfiguredEventQuery, setEventResults } from './analysis.svelte';
 import { selectEvent, syncEventResultsInScene, removeConfiguredQuery, streamedSpiceName } from './event-finder.svelte';
 import { getStreamedAnalysis } from './loader';
@@ -427,6 +427,7 @@ export async function runTrajectoryEventQuery(eventQuery: import('@cosmolabe/cor
   const metric = p.metric as TrajectoryExtremaQuery['metric'];
   const mode = HEIGHT_FIND_MODES[(Object.hasOwn(HEIGHT_FIND_MODES, String(p.extremum)) ? p.extremum : 'maximum') as HeightFindMode];
   const threshold = mode.find === 'above' || mode.find === 'below' ? p.thresholdKm : mode.find === 'local' ? p.candidateThresholdKm : undefined;
+  const prominence = mode.find === 'local' && typeof p.minProminenceKm === 'number' ? p.minProminenceKm : undefined;
   const datum = terrain?.terrainDatum;
   let reference: TrajectoryExtremaQuery['reference'];
   if (metric === 'heightAbovePhysicalTerrain') {
@@ -450,7 +451,8 @@ export async function runTrajectoryEventQuery(eventQuery: import('@cosmolabe/cor
   const query: TrajectoryExtremaQuery = {
     objects,
     body: bodyName, frame: typeof p.frame === 'string' ? p.frame : universe.frames.bodyFixedFrameFor(bodyName),
-    metric, extremum: mode.extremum, ...(mode.find !== 'best' ? { find: mode.find } : {}), ...(typeof threshold === 'number' ? { thresholdKm: threshold } : {}), reference,
+    metric, extremum: mode.extremum, ...(mode.find !== 'best' ? { find: mode.find } : {}), ...(typeof threshold === 'number' ? { thresholdKm: threshold } : {}),
+    ...(prominence !== undefined ? { minProminenceKm: prominence } : {}), reference,
     scope: scope === 'window' ? { kind: 'windows', windows: [eventQuery.window] } : { kind: 'activities', ids: activities.map(a => a.id), window: eventQuery.window },
     stepSeconds: eventQuery.step ?? .1, timeToleranceSeconds: Number(p.timeToleranceSeconds ?? .005),
     sampling: p.sampling === 'fixed' ? 'fixed' : 'adaptive',
@@ -487,7 +489,8 @@ function eventConfiguration(query: TrajectoryExtremaQuery, activities: readonly 
   return { kind: 'trajectory-extremum', bodies: { center: query.body, ...(query.objects.length === 1 ? { observer: query.objects[0] } : {}) },
     window: { start: Math.min(...windows.map(w => w.start)), end: Math.max(...windows.map(w => w.end)) }, step: query.stepSeconds, abcorr: 'NONE',
     params: { metric: query.metric, extremum: heightFindMode(query.extremum, query.find),
-      ...(query.thresholdKm !== undefined ? { [query.find === 'local' ? 'candidateThresholdKm' : 'thresholdKm']: query.thresholdKm } : {}), scope: scope.kind === 'windows' ? 'window' : 'selected-activities',
+      ...(query.thresholdKm !== undefined ? { [query.find === 'local' ? 'candidateThresholdKm' : 'thresholdKm']: query.thresholdKm } : {}),
+      ...(query.find === 'local' ? { minProminenceKm: query.minProminenceKm ?? DEFAULT_MIN_PROMINENCE_KM } : {}), scope: scope.kind === 'windows' ? 'window' : 'selected-activities',
       ...(scope.kind==='activities'?{activityIds:selected.map(a=>a.id),...(scope.activityKind?{activityKind:scope.activityKind}:{})}:{}),
       timeToleranceSeconds: query.timeToleranceSeconds, sampling: query.sampling ?? 'fixed', frame: query.frame,
       ...(query.reference.kind === 'sphere' ? { radiusKm: query.reference.radiusKm } : {}), ...(query.terrain ? { terrainId: query.terrain.id, terrainRevision: query.terrain.revision } : {}) } };

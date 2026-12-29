@@ -69,7 +69,7 @@ export function agentMetadata(policy: AgentMetadataPolicy = {}) {
     imageryProducts: s.imageryProducts.map(p => product(p)), overlays: s.overlays.map(layer),
   });
   const trajectoryExtremum = (r: TrajectoryExtremum) => ({
-    id:r.id,...(r.candidate ? {candidate:r.candidate} : {}),object:r.object,activityId:r.activityId,activityName:r.activityName,body:r.body,frame:text(r.frame),
+    id:r.id,...(r.candidate ? {candidate:r.candidate} : {}),...(r.prominenceKm !== undefined ? {prominenceKm:r.prominenceKm} : {}),object:r.object,activityId:r.activityId,activityName:r.activityName,body:r.body,frame:text(r.frame),
     metric:r.metric,extremum:r.extremum,value:r.value,units:r.units,et:r.et,utc:r.utc,
     location:{positionKm:r.location.positionKm.slice(0,3),latitudeDeg:r.location.latitudeDeg,longitudeDeg:r.location.longitudeDeg,convention:r.location.convention},
     datum:r.datum.kind === 'sphere' ? {kind:'sphere',radiusKm:r.datum.radiusKm} : {kind:'ellipsoid',radiiKm:r.datum.radiiKm.slice(0,3)},

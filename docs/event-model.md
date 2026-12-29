@@ -489,6 +489,17 @@ candidate are kept, marked partial with temporal coverage `unknown` (spans add
 `partialReasons: ['unknown-coverage']`), its search is partial, and no
 full-scope winner is awarded. A gap that the catalog establishes, such as a
 lifetime ending inside the window, stays `partial` either way.
+A local peak or valley must also stand out from its surroundings by a minimum
+prominence (`minProminenceKm`, default 1 m): how far it rises, or falls,
+relative to the lowest (or highest) ground between it and the nearest more
+extreme point on each side. Prominence is measured only within a run of
+samples with no gap, so a gap never makes a candidate look larger. The default
+is about the vertical resolution of the hosted terrain and finer than
+reconstructed flight altitude steps, so sub-metre wiggles of a nearly flat
+profile (interpolation, grid seams, roundoff) are not listed; it is not an
+error bound, and 0 lists every raw turning point. The absolute filter
+`thresholdKm` (peaks higher than X) is separate, and above/below spans are
+unaffected. Each local result carries its `prominenceKm`.
 Typed callers set `find` (`best`, `local`, `above`, `below`) and `thresholdKm`
 on `TrajectoryExtremaQuery`; spans come back in the response's `intervals`.
 In a streamed catalog the same solver reads vehicle states and body-fixed
