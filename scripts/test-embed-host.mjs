@@ -959,7 +959,7 @@ try {
             const found = records.filter((r) => r.stopTime >= query.start && r.startTime <= query.end);
             return { records: found.slice(query.offset, query.offset + 24), total: found.length, more: query.offset + 24 < found.length };
           }),
-          inspect: (record) => counted(() => { requests.inspected.push(record.id);
+          inspect: (record) => counted(() => { requests.inspected.push(record.id); (window.autoTimes ??= []).push(`${record.id.slice(5)}@${Math.round(performance.now())}`);
             return { availability: { surface: 'image', replay: 'none' }, surfaceTarget: 'Earth' }; }),
           async load(record) {
             const n = Number(record.id.slice(5));
@@ -1047,24 +1047,7 @@ try {
     await page.waitForTimeout(500);
     await page.locator('[data-auto-status="ready"]').waitFor();
 
-    for (const label of ['open', 'closed', 'closed, off', 'open, off']) {
-      const shut = label.startsWith('closed');
-      const name = shut ? 'Collapse timeline' : 'Expand timeline';
-      if (await page.getByRole('button', { name, exact: true }).count()) await page.getByRole('button', { name, exact: true }).first().click();
-      if (label.endsWith('off')) await toggle.uncheck();
-      await page.waitForTimeout(500);
-      const fps = await inPage(async () => {
-        const { control } = window.autoViewer;
-        control.setTimeRate(0.001); control.setPlaying(true);
-        let n = 0, longest = 0, last = performance.now(); const until = last + 4000;
-        await new Promise((done) => { const f = (t) => { n++; longest = Math.max(longest, performance.now() - last); last = performance.now(); last < until ? requestAnimationFrame(f) : done(); }; requestAnimationFrame(f); });
-        control.setPlaying(false);
-        return { fps: n / 4, longest };
-      });
-      console.log(`DIAG timeline ${label}: ${JSON.stringify(fps)}`);
-    }
     if (await page.getByRole('button', { name: 'Collapse timeline', exact: true }).count()) await page.getByRole('button', { name: 'Collapse timeline', exact: true }).first().click();
-    await toggle.check();
     await inPage((et) => window.autoViewer.control.setTime({ kind: 'et', et }), start.et);
     await page.waitForTimeout(500);
     await page.locator('[data-auto-status="ready"]').waitFor();
@@ -1072,6 +1055,9 @@ try {
     // Play 60x: every exposure lasts one second, a sixtieth of a second of playback, and is held for 6 s of it.
     // Every frame is sampled, not only the scheduler's own updates four times a second.
     await inPage(() => {
+      window.autoTicks = []; let last = performance.now(); setInterval(() => { const n = performance.now(); window.autoTicks.push(Math.round(n - last)); last = n; }, 250);
+      window.autoTimes?.push(`play@${Math.round(performance.now())}`); window.autoStatus = [];
+      new MutationObserver(() => {}).observe(document.body, {});
       const { control } = window.autoViewer;
       const seen = window.autoSeen = { drawn: [], frames: 0, held: 0, records: 0, together: 0, early: [], late: [] };
       const watch = () => {
@@ -1095,11 +1081,12 @@ try {
       control.setPlaying(true);
     });
     /** Wait for playback to get there, or say how far it got. */
+    const statuses = []; const poll = setInterval(() => { page.locator('[data-auto-status]').first().textContent({ timeout: 500 }).then((t) => { if (statuses.at(-1)?.[1] !== t) statuses.push([Date.now() % 1e6, t]); }, () => {}); }, 200); setTimeout(() => { clearInterval(poll); console.log(`DIAG ${JSON.stringify(statuses)}`); }, 45_000);
     const played = (done) => page.waitForFunction(done, null, { timeout: 60_000 }).catch(async () => {
       const state = await inPage(() => {
         const { control } = window.autoViewer;
         return { clock: control.getTime() - window.host.T0, playing: control.isPlaying(), rate: control.getRate?.(), seen: window.autoSeen,
-          requests: { ...window.autoRequests, searches: window.autoRequests.searches.length },
+          times: window.autoTimes, ticks: window.autoTicks.slice(0, 120), requests: { ...window.autoRequests, searches: window.autoRequests.searches.length },
           images: control.listObservationProjections().map((p) => `${p.recordId} ${p.state} ${p.display}`) };
       });
       throw new Error(`Playback did not get there: ${JSON.stringify(state)}`);
