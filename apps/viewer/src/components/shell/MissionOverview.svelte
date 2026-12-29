@@ -248,10 +248,9 @@
       e.preventDefault();
       const next = overviewWindow(base, w, { kind: 'pan', delta: (e.key === 'ArrowLeft' ? -0.1 : 0.1) * s }, minSpan);
       onWindow(next.start, next.end);
-    } else if (e.key === '+' || e.key === '=' || e.key === '-') {
-      e.preventDefault();
-      onZoom(e.key === '-' ? 1.25 : 0.8, (windowStart + windowEnd) / 2);
     }
+    // − and + are the timeline's own zoom keys (the dock handles them, the
+    // same step and anchor everywhere).
   }
 
   // Wheel or pinch zooms the same window as the ruler, by the same rule:

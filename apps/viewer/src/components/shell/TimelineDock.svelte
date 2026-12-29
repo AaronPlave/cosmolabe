@@ -26,7 +26,7 @@
   } from '../../lib/viewer-state.svelte';
   import { navigatorPosition, nearestAcrossTracks } from '../../lib/timeline-navigator';
   import {
-    timeline, rowHover, isClusterId, publishRowHover, timelineSurface, ghostEt, timelineFraction, clockLines, timelineTimestamp, pointerTimestamp,
+    timeline, rowHover, isClusterId, publishRowHover, timelineSurface, ghostEt, timelineFraction, clockLines, timelineTimestamp, pointerTimestamp, zoomTimeline, stepZoomAnchor, zoomKeyDirection, TIMELINE_ZOOM_STEP,
     eventKey, eventHoverTargets, focusTrack, registerTimelineNavigator, registerRecordChooser, chooseTimelineRecord, profileRowHeight, selectTimelineInterval,
     type ProfileEventTick, type TimelineGestureOptions,
   } from '../../lib/timeline.svelte';
@@ -1252,20 +1252,31 @@
   function onOverviewJump(et: number) { overviewSeek = jumpToEt(et); }
   function onOverviewSeekCancel() { cancelScrub(overviewSeek); overviewSeek = undefined; }
   // Its wheel zooms and pans the same window as the ruler, by the same rule.
-  function onOverviewZoom(factor: number, anchorEt: number) { if (zoomScrubberBy(factor, anchorEt)) detachTimelineFollow(); }
-  /** The range menu's zoom steps: the same zoom as the wheel, a factor of 2, about the playhead if it's in view. */
+  function onOverviewZoom(factor: number, anchorEt: number) { zoomTimeline(factor, anchorEt); }
+  /** A zoom step from the keys or the range menu: the same zoom as the wheel. */
   function zoomStep(direction: 'in' | 'out') {
-    const inView = vs.et >= vs.scrubMin && vs.et <= vs.scrubMax;
-    const anchor = inView ? vs.et : (vs.scrubMin + vs.scrubMax) / 2;
-    if (zoomScrubberBy(direction === 'in' ? 0.5 : 2, anchor) && !inView) detachTimelineFollow();
+    zoomTimeline(direction === 'in' ? 1 / TIMELINE_ZOOM_STEP : TIMELINE_ZOOM_STEP, stepZoomAnchor());
+  }
+  // The zoom keys act on the timeline while the pointer is over the dock or
+  // focus is inside it; elsewhere they're left to the page.
+  let dockHovered = false;
+  function onZoomKey(e: KeyboardEvent) {
+    if (e.defaultPrevented || !rootEl) return;
+    if (!dockHovered && !rootEl.contains(document.activeElement)) return;
+    const dir = zoomKeyDirection(e);
+    if (!dir) return;
+    e.preventDefault();
+    zoomStep(dir);
   }
   /** Custom range: exactly the typed window, or why not. Moves the view only, never the time. */
+  // An explicit range is a fixed window: Follow stays off until it's turned
+  // back on, so playback never moves the dates that were typed.
   function applyCustomRange(start: string, end: string): string | null {
     const checked = checkCustomRange(start, end, { min: vs.scrubBaseMin, max: vs.scrubBaseMax, minSpan: MIN_WINDOW_SECONDS }, etFromCalendarString);
     if ('error' in checked) return checked.error;
+    detachTimelineFollow();
     setScrubberWindow(checked.start, checked.end);
     vs.rangeChoice = null;
-    if (!(vs.et >= checked.start && vs.et <= checked.end)) detachTimelineFollow();
     return null;
   }
   function onOverviewPan(seconds: number) { detachTimelineFollow(); panScrubberBy(seconds); }
@@ -1372,9 +1383,14 @@
 <!-- Desktop: its own dock along the full bottom edge. Compact:
      rendered bare inside the shared bottom dock, so the phone gets one bar of
      chrome rather than two stacked boxes. -->
+<svelte:window onkeydown={onZoomKey} />
 <div
   bind:this={rootEl}
   data-scene-occluder
+  role="region"
+  aria-label="Timeline"
+  onpointerenter={() => { dockHovered = true; }}
+  onpointerleave={() => { dockHovered = false; }}
   bind:clientHeight={height}
   use:timelineSurface={{ bounds: surfaceBounds, targets: targetsFor }}
   class="timeline flex flex-col gap-0.5"

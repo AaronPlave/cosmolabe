@@ -34,3 +34,17 @@ describe('pointer timestamps (#344 Dec 29)', () => {
     expect(pointerTimestamp(et, 86400)).toBe('2004-07-01 UTC');
   });
 });
+
+describe('timeline zoom keys (#344 Dec 29)', () => {
+  it('reads + = and − as zoom, never in a field or with a browser modifier', async () => {
+    const { zoomKeyDirection } = await import('../timeline.svelte');
+    const k = (key: string, extra: Partial<KeyboardEvent> = {}) => zoomKeyDirection({ key, ctrlKey: false, metaKey: false, altKey: false, target: null, ...extra } as KeyboardEvent);
+    expect(k('+')).toBe('in');
+    expect(k('=')).toBe('in');
+    expect(k('-')).toBe('out');
+    expect(k('-', { ctrlKey: true })).toBeNull();
+    expect(k('=', { metaKey: true })).toBeNull();
+    expect(k('+', { target: { tagName: 'INPUT' } as unknown as EventTarget })).toBeNull();
+    expect(k('a')).toBeNull();
+  });
+});

@@ -669,7 +669,7 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
     if (action.kind === 'pan') panTimelineByPixels(action.px, b.width);
     else {
       const anchor = timelineEt(f);
-      if (zoomScrubberBy(action.factor, anchor)) detachTimelineFollow();
+      zoomTimeline(action.factor, anchor);
     }
     // The hover belongs to the old window: clear it now, and read it again
     // at the pointer against the new window (and the marks it now draws)
@@ -777,6 +777,46 @@ export function chooseTimelineRecord(trackId: string, recordId: string): boolean
  * label, the overview's date tips and the drag's requested time all read
  * the same, with the UTC suffix, in the one monospace timestamp style.
  */
+/**
+ * The one timeline zoom (#344 Dec 29): the wheel, a pinch, the − and + keys,
+ * the range menu's steps and the overview all go through it, so each keeps
+ * the anchor's place and leaves Follow the same way: a zoom that changes
+ * the window detaches it.
+ */
+export function zoomTimeline(factor: number, anchorEt: number): boolean {
+  const changed = zoomScrubberBy(factor, anchorEt);
+  if (changed) detachTimelineFollow();
+  return changed;
+}
+
+/** A zoom step (keys, the range menu): a factor of 2. */
+export const TIMELINE_ZOOM_STEP = 2;
+
+/**
+ * Where a zoom step anchors: the time under the pointer on the timeline, as
+ * the wheel would; else the playhead while it's in view; else the window's
+ * centre.
+ */
+export function stepZoomAnchor(): number {
+  if (timeline.hoverEt != null) return timeline.hoverEt;
+  if (vs.et >= vs.scrubMin && vs.et <= vs.scrubMax) return vs.et;
+  return (vs.scrubMin + vs.scrubMax) / 2;
+}
+
+/**
+ * The timeline's zoom keys: + or = zooms in, − (or _) out. Never in a text
+ * field, and never with Ctrl, ⌘ or Alt, which belong to the browser's own
+ * zoom. Shift is allowed, since + needs it on many keyboards.
+ */
+export function zoomKeyDirection(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'target'>): 'in' | 'out' | null {
+  if (e.ctrlKey || e.metaKey || e.altKey) return null;
+  const t = e.target as { isContentEditable?: boolean; tagName?: string } | null;
+  if (t && (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return null;
+  if (e.key === '+' || e.key === '=') return 'in';
+  if (e.key === '-' || e.key === '_' || e.key === '\u2212') return 'out';
+  return null;
+}
+
 export function timelineTimestamp(et: number): string {
   return etToUtcString(et);
 }
