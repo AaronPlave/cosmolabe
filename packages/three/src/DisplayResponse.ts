@@ -9,9 +9,11 @@ import * as THREE from 'three';
  *
  * Every lit pass draws `light × exposure` into the scene buffer, linear. The
  * response, the sRGB encoding and the dither run once per pixel when the buffer
- * is shown (`SceneBuffer.present`). A material that must show a given colour
- * whatever the exposure, a photograph for example, writes the inverse of the
- * response instead. Annotations drawn after that step need neither.
+ * is shown (`SceneBuffer.present`). A colour that must look the same whatever the
+ * exposure, a photograph for example, is not light: it goes to the buffer's
+ * second target (`cosmolabeAuthor`), and a pixel shows
+ * `authored + response(authored + light) - response(authored)`. Annotations drawn
+ * after that step need neither.
  */
 export const DISPLAY_RESPONSE_NAME = 'peak-shoulder-0.8';
 /** Peak channel up to which the response is the identity. */
@@ -62,6 +64,46 @@ export type DisplayStorage = 'light' | 'display';
 /** Defined ahead of every fragment shader of a context whose buffer stores `display`; see `SceneBuffer`. */
 export const STORE_DISPLAY_DEFINE = '#define COSMOLABE_STORE_DISPLAY';
 
+/** Defined, with the output and the variable themselves, by `withAuthoredOutput`. */
+const AUTHORED_DEFINE = '#define COSMOLABE_AUTHORED';
+/** Name of the second fragment output, for checks. */
+export const AUTHORED_OUTPUT = 'cosmolabeAuthoredOut';
+
+/**
+ * Give a GLSL ES 3.00 fragment shader the second output: 0 with the first
+ * output's alpha unless its code sets `cosmolabeAuthored`, so any blend that
+ * covers or dims the light treats the authored colour the same. Applied to
+ * every fragment shader of a scene buffer's context, because an output left
+ * unwritten would be undefined. Null when the shader has no single colour
+ * output to pair it with.
+ */
+export function withAuthoredOutput(source: string): string | null {
+  if (!/^\s*#version 300 es/.test(source) || /\blocation\s*=\s*1\s*\)\s*out\b/.test(source)) return null;
+  const outputs = [...source.matchAll(/^[ \t]*(layout\s*\(\s*location\s*=\s*0\s*\)\s*)?out\s+(?:(?:highp|mediump|lowp)\s+)?vec4\s+(\w+)\s*;/gm)];
+  const main = /\bvoid\s+main\s*\(/g;
+  if (outputs.length !== 1 || !main.test(source)) return null;
+  const [declaration, layout, first] = outputs[0];
+  return source
+    .replace(declaration, layout ? declaration : `layout(location = 0) ${declaration.trim()}`)
+    .replace(main, 'void cosmolabeMain(')
+    // Extensions must stay ahead of everything else.
+    .replace(/^\s*#version[^\n]*\n(?:\s*#extension[^\n]*\n)*/, head => `${head}${AUTHORED_DEFINE}
+layout(location = 1) out highp vec4 ${AUTHORED_OUTPUT};
+highp vec4 cosmolabeAuthored = vec4(0.0, 0.0, 0.0, -1.0);
+`) + `
+void main() {
+  cosmolabeMain();
+  ${AUTHORED_OUTPUT} = cosmolabeAuthored.a < 0.0 ? vec4(cosmolabeAuthored.rgb, ${first}.a) : cosmolabeAuthored;
+}
+`;
+}
+
+/** CPU twin of `cosmolabeShownOver`. */
+export function displayOver(authored: readonly number[], light: readonly number[]): [number, number, number] {
+  const both = displayResponse(authored.map((a, i) => Math.max(0, a + light[i]))), alone = displayResponse(authored);
+  return [0, 1, 2].map(i => authored[i] + both[i] - alone[i]) as [number, number, number];
+}
+
 /**
  * `cosmolabeDisplayResponse(rgb)` and its inverse alone: for glare and bloom,
  * which add light in display space, and for materials that show a given colour.
@@ -107,6 +149,29 @@ vec3 cosmolabeShown(vec3 stored) {
   return cosmolabeDisplayResponse(stored);
   #endif
 }
+// What a pixel shows: an authored colour untouched, and light added to it through the
+// same shoulder, starting from the authored colour's level.
+vec3 cosmolabeShownOver(vec3 authored, vec3 light) {
+  if (max(authored.r, max(authored.g, authored.b)) <= 0.0) return cosmolabeDisplayResponse(light);
+  return authored + cosmolabeDisplayResponse(max(authored + light, vec3(0.0))) - cosmolabeDisplayResponse(authored);
+}
+// Give this fragment an authored colour (display-linear) with exposed light on it. Returns what gl_FragColor takes.
+vec3 cosmolabeAuthor(vec3 authored, vec3 light) {
+  #if defined(COSMOLABE_AUTHORED) && !defined(COSMOLABE_STORE_DISPLAY)
+  cosmolabeAuthored.rgb = authored;
+  return light;
+  #else
+  return cosmolabeShownOver(authored, light);
+  #endif
+}
+// Paint a displayed colour over the surface this fragment has drawn so far, whose stored light is passed in.
+vec3 cosmolabePaint(vec3 stored, vec3 color, float alpha) {
+  #if defined(COSMOLABE_AUTHORED) && !defined(COSMOLABE_STORE_DISPLAY)
+  if (max(cosmolabeAuthored.r, max(cosmolabeAuthored.g, cosmolabeAuthored.b)) > 0.0)
+    return cosmolabeAuthor(mix(cosmolabeShownOver(cosmolabeAuthored.rgb, stored), color, alpha), vec3(0.0));
+  #endif
+  return cosmolabeDisplayInverse(mix(cosmolabeShown(stored), color, alpha));
+}
 #endif
 `;
 
@@ -144,73 +209,63 @@ ${DISPLAY_RESPONSE_GLSL}
 float cosmolabeDitherPattern() {
   return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
 }
-vec3 cosmolabeDisplay(vec3 color) {
-  vec3 code = sRGBTransferOETF(vec4(cosmolabeShown(color), 1.0)).rgb;
+vec3 cosmolabeEncode(vec3 shown) {
+  vec3 code = sRGBTransferOETF(vec4(shown, 1.0)).rgb;
   #ifdef COSMOLABE_STORE_DISPLAY
   return code; // Eight bits already; dither would only add noise.
   #endif
   return code + cosmolabeDitherPattern() * min(vec3(${(2 * DISPLAY_DITHER_LEVELS / 255).toFixed(8)}), 2.0 * min(code, 1.0 - code));
 }
+vec3 cosmolabeDisplay(vec3 color) { return cosmolabeEncode(cosmolabeShown(color)); }
+vec3 cosmolabeDisplay(vec3 authored, vec3 light) { return cosmolabeEncode(clamp(cosmolabeShownOver(authored, light), 0.0, 1.0)); }
 `;
 
 /**
- * `cosmolabeBlendAsShown(shown, alpha)`: a translucent layer that looks as if it
- * were blended in the sRGB values on screen, as ring opacities and drape
- * opacities were authored, although the scene buffer blends light. Returns light
- * premultiplied for (ONE, ONE_MINUS_SRC_ALPHA). Exact over black and over
- * mid-grey, close between them.
- */
-export const DISPLAY_BLEND_GLSL = /* glsl */ `
-${DISPLAY_RESPONSE_GLSL}
-vec4 cosmolabeBlendAsShown(vec3 shown, float alpha) {
-  vec3 code = sRGBTransferOETF(vec4(max(shown, vec3(0.0)), 1.0)).rgb * alpha;
-  vec3 overBlack = sRGBTransferEOTF(vec4(code, 1.0)).rgb;
-  vec3 overGrey = sRGBTransferEOTF(vec4(code + (1.0 - alpha) * 0.5, 1.0)).rgb;
-  float through = dot(overGrey - overBlack, vec3(1.0 / 3.0 / 0.21404114));
-  return vec4(cosmolabeDisplayInverse(overBlack), 1.0 - clamp(through, 0.0, 1.0));
-}
-`;
-
-/**
- * `cosmolabeBlendOverScene(shown, alpha)`: the same for a drape drawn as its own
- * pass, exact over any background, because it reads the light already in the
- * scene buffer (`readBackdrop` sets the uniforms before the pass). Outside a
- * scene buffer it falls back to `cosmolabeBlendAsShown`.
+ * `cosmolabeBlendOverScene(shown, alpha)`: a translucent layer drawn as its own
+ * pass that looks as if it were blended in the sRGB values on screen, as ring and
+ * drape opacities were authored, over authored colour and light together. It
+ * reads both from the scene buffer (`readBackdrop` sets the uniforms before the
+ * pass) and leaves the result as an authored colour, so haze in front still
+ * dims it. For (ONE, ONE_MINUS_SRC_ALPHA). Where they cannot be read, it is exact
+ * over black and over mid-grey and close between them.
  */
 export const DISPLAY_BACKDROP_GLSL = /* glsl */ `
-${DISPLAY_BLEND_GLSL}
+${DISPLAY_RESPONSE_GLSL}
 uniform highp sampler2D sceneBackdrop;
-uniform float sceneBackdropRead;
+uniform highp sampler2D sceneBackdropAuthored;
+uniform float sceneBackdropRead; // 1 read; 0.5 a scene buffer without a copy to read; 0 no scene buffer
 vec4 cosmolabeBlendOverScene(vec3 shown, float alpha) {
-  if (sceneBackdropRead < 0.5) return cosmolabeBlendAsShown(shown, alpha);
-  vec3 under = texelFetch(sceneBackdrop, ivec2(gl_FragCoord.xy), 0).rgb;
-  vec3 code = alpha * sRGBTransferOETF(vec4(max(shown, vec3(0.0)), 1.0)).rgb
-    + (1.0 - alpha) * sRGBTransferOETF(vec4(cosmolabeShown(under), 1.0)).rgb;
+  if (alpha <= 0.0) return vec4(0.0);
+  vec3 over = alpha * sRGBTransferOETF(vec4(max(shown, vec3(0.0)), 1.0)).rgb;
+  if (sceneBackdropRead < 0.75) {
+    vec3 overBlack = sRGBTransferEOTF(vec4(over, 1.0)).rgb;
+    vec3 overGrey = sRGBTransferEOTF(vec4(over + (1.0 - alpha) * 0.5, 1.0)).rgb;
+    float covered = 1.0 - clamp(dot(overGrey - overBlack, vec3(1.0 / 3.0 / 0.21404114)), 0.0, 1.0);
+    return vec4(sceneBackdropRead < 0.25 ? overBlack : cosmolabeAuthor(overBlack, vec3(0.0)), covered);
+  }
+  vec3 light = texelFetch(sceneBackdrop, ivec2(gl_FragCoord.xy), 0).rgb;
   // Still a blend, so the samples of an edge pixel keep their own background. Very bright light
   // is let through less: the difference of two large values would round visibly.
-  vec3 size = abs(under);
+  vec3 size = abs(light);
   float through = (1.0 - alpha) / max(1.0, max(size.r, max(size.g, size.b)));
+  #if defined(COSMOLABE_AUTHORED) && !defined(COSMOLABE_STORE_DISPLAY)
+  vec3 authored = texelFetch(sceneBackdropAuthored, ivec2(gl_FragCoord.xy), 0).rgb;
+  vec3 code = over + (1.0 - alpha) * sRGBTransferOETF(vec4(clamp(cosmolabeShownOver(authored, light), 0.0, 1.0), 1.0)).rgb;
+  vec3 result = sRGBTransferEOTF(vec4(code, 1.0)).rgb;
+  // Eight bits hold no negative difference.
+  vec3 most = result / max(authored, vec3(1e-4));
+  float authoredThrough = min(1.0 - alpha, min(most.r, min(most.g, most.b)));
+  cosmolabeAuthored = vec4(result - authoredThrough * authored, 1.0 - authoredThrough);
+  return vec4(-through * light, 1.0 - through); // The pixel's light is in \`result\` now.
+  #else
+  vec3 code = over + (1.0 - alpha) * sRGBTransferOETF(vec4(cosmolabeShown(light), 1.0)).rgb;
   vec3 stored = cosmolabeDisplayInverse(sRGBTransferEOTF(vec4(code, 1.0)).rgb);
   #ifdef COSMOLABE_STORE_DISPLAY
-  // Eight bits hold no negative difference.
-  vec3 most = stored / max(under, vec3(1e-4));
+  vec3 most = stored / max(light, vec3(1e-4));
   through = min(through, min(most.r, min(most.g, most.b)));
   #endif
-  return vec4(stored - through * under, 1.0 - through);
-}
-`;
-
-/**
- * Photographs shown as-is (display-linear, no exposure) with scene light on top.
- * The photograph alone is shown untouched; light added to it goes through the
- * same shoulder, starting from the photograph's level.
- */
-const DISPLAY_OVER_GLSL = /* glsl */ `
-${DISPLAY_RESPONSE_GLSL}
-vec3 cosmolabeSceneOver(vec3 asIs, vec3 light) {
-  if (max(asIs.r, max(asIs.g, asIs.b)) <= 0.0) return cosmolabeStoreLight(light);
-  light = max(light, vec3(0.0));
-  return cosmolabeDisplayInverse(asIs + cosmolabeDisplayResponse(asIs + light) - cosmolabeDisplayResponse(asIs));
+  return vec4(stored - through * light, 1.0 - through);
+  #endif
 }
 `;
 
@@ -226,12 +281,12 @@ const CUSTOM_HOOK = 'vec3 CustomToneMapping( vec3 color ) { return color; }';
  */
 export function installSceneExposure(): void {
   const chunk = THREE.ShaderChunk.tonemapping_pars_fragment;
-  if (chunk.includes('cosmolabeSceneOver(')) return;
+  if (chunk.includes('cosmolabeStoreLight(')) return;
   if (!chunk.includes(CUSTOM_HOOK)) {
     throw new Error('Scene exposure: Three.js CustomToneMapping hook changed or is already in use.');
   }
   THREE.ShaderChunk.tonemapping_pars_fragment = chunk.replace(CUSTOM_HOOK,
-    `${DISPLAY_OVER_GLSL}\nvec3 CustomToneMapping( vec3 color ) { return cosmolabeStoreLight( color * toneMappingExposure ); }`);
+    `${DISPLAY_RESPONSE_GLSL}\nvec3 CustomToneMapping( vec3 color ) { return cosmolabeStoreLight( color * toneMappingExposure ); }`);
 }
 
 /** Make this renderer's materials write light × `multiplier` (1 = normalized) into the scene buffer. */
@@ -243,7 +298,7 @@ export function applySceneExposure(renderer: THREE.WebGLRenderer, multiplier = 1
 
 /**
  * Make a material that shows a photograph as-is keep its colours: skip the
- * exposure, and write the inverse of the response into the scene buffer.
+ * exposure, and draw into the scene buffer's authored target.
  */
 export function showAsIs(material: THREE.Material): void {
   if (material.userData.cosmolabeAsIs) return;
@@ -251,11 +306,32 @@ export function showAsIs(material: THREE.Material): void {
   material.toneMapped = false;
   const compile = material.onBeforeCompile.bind(material);
   const key = material.customProgramCacheKey.bind(material);
+  const authored = { value: 0 };
   material.onBeforeCompile = (shader, renderer) => {
     compile(shader, renderer);
     if (!shader.fragmentShader.includes('#include <colorspace_fragment>')) throw new Error('As-is display: Three.js colorspace_fragment hook changed.');
-    shader.fragmentShader = DISPLAY_RESPONSE_GLSL + shader.fragmentShader.replace('#include <colorspace_fragment>',
-      'gl_FragColor.rgb = cosmolabeDisplayInverse(gl_FragColor.rgb);\n#include <colorspace_fragment>');
+    shader.uniforms.cosmolabeToScene = authored;
+    shader.fragmentShader = `uniform float cosmolabeToScene;\n${DISPLAY_RESPONSE_GLSL}` + shader.fragmentShader.replace('#include <colorspace_fragment>',
+      'if (cosmolabeToScene > 0.5) gl_FragColor.rgb = cosmolabeAuthor(gl_FragColor.rgb, vec3(0.0));\n#include <colorspace_fragment>');
   };
   material.customProgramCacheKey = () => `${key()}:as-is`;
+  drawsAuthoredColour(material, () => true, active => { authored.value = active ? 1 : 0; });
+}
+
+/** What a scene buffer's target offers the materials drawn into it. */
+export interface AuthoredTarget { readonly owner?: { author(): boolean } | undefined }
+
+/**
+ * Ask the scene buffer for its authored target before each draw of `material`
+ * for which `needed()` holds. A material that calls `cosmolabeAuthor` must do
+ * this: without the target, what it authors is lost.
+ */
+export function drawsAuthoredColour(material: THREE.Material, needed: () => boolean, told?: (active: boolean) => void): void {
+  const render = material.onBeforeRender.bind(material);
+  material.onBeforeRender = (renderer, scene, camera, geometry, object, group) => {
+    render(renderer, scene, camera, geometry, object, group);
+    if (!needed()) return;
+    const active = (renderer.getRenderTarget() as AuthoredTarget | null)?.owner?.author() ?? false;
+    told?.(active);
+  };
 }

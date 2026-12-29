@@ -9,6 +9,9 @@ import { SOLAR_CENTER_RADIANCE, SOLAR_RADIUS_KM, SOLAR_REFERENCE_DISTANCE_KM, so
 export const SOLAR_LAYER = 4;
 export const SOLAR_OPTICAL_FOOTPRINT = 8;
 
+/** Least diameter in pixels of a Sun drawn without its optical core. */
+export const SOLAR_LEAST_DOT = 3;
+
 /** A radiance source, independent of the scene's lighting and generic bloom. */
 export class SunVisual {
   readonly material: THREE.ShaderMaterial;
@@ -33,6 +36,7 @@ export class SunVisual {
       uSolarExposure: { value: new THREE.Vector3(...solarRadianceToScene()) },
       ...makeAtmosphereProfileUniforms(vacuum, 1, 1, 2, null),
       sourcePass: { value: false },
+      enlarge: { value: 1 },
       occluderCount: { value: 0 },
       worldToOccluder: { value: Array.from({ length: 8 }, () => new THREE.Matrix4()) },
       occluderRadius: { value: new Float32Array(8) },
@@ -46,6 +50,7 @@ export class SunVisual {
       uniforms: this.uniforms,
       vertexShader: /* glsl */ `
         uniform bool sourcePass;
+        uniform float enlarge;
         uniform mat3 sourceProjection;
         varying vec3 vWorldPosition;
         varying vec3 vViewPosition;
@@ -54,7 +59,7 @@ export class SunVisual {
         #include <common>
         #include <logdepthbuf_pars_vertex>
         void main() {
-          vec4 world = modelMatrix * vec4(position, 1.0);
+          vec4 world = modelMatrix * vec4(position * enlarge, 1.0);
           vec4 view = viewMatrix * world;
           vWorldPosition = world.xyz;
           vViewPosition = view.xyz;
@@ -171,6 +176,7 @@ export class SunVisual {
       // The silhouette is unbounded when the sphere intersects the eye plane.
       this.diameterPixels = this.minorDiameterPixels = radius > 0 ? height * 2 : 0;
     }
+    this.uniforms.enlarge.value = 1;
     this.uniforms.resolvedWeight.value = resolvedSolarWeight(this.minorDiameterPixels);
     this.uniforms.granulationWeight.value = 0.03 * THREE.MathUtils.smoothstep(this.minorDiameterPixels, 512, 1400);
   }
@@ -184,6 +190,16 @@ export class SunVisual {
     const distance = this.exposure.policy === 'fixed-reference' ? SOLAR_REFERENCE_DISTANCE_KM : bodyDistanceKm;
     this.uniforms.uSolarExposure.value
       .set(...solarRadianceToScene(distance, this.physicalRadiusKm)).multiplyScalar(this.exposure.multiplier);
+  }
+
+  /**
+   * Without the optical core, draw the disk at any size, and never so small that
+   * it falls between pixels: a distant Sun stays a dot, larger than it is. Call
+   * after `update`.
+   */
+  drawWithoutOptics(): void {
+    this.uniforms.resolvedWeight.value = 1;
+    this.uniforms.enlarge.value = Math.max(1, SOLAR_LEAST_DOT / Math.max(this.minorDiameterPixels, 1e-6));
   }
 
   /** Call after `update`, which resets the exposure to its 1 AU reference. */

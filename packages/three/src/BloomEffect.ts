@@ -3,6 +3,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { DISPLAY_RESPONSE_GLSL } from './DisplayResponse.js';
+import { allocateTargets } from './SceneBuffer.js';
 import { isLine, isMesh, isPoints, isSprite } from './internal/three-typeguards.js';
 
 /**
@@ -54,6 +55,8 @@ export class BloomEffect {
   private readonly bloomComposer: EffectComposer;
   private readonly renderPass: RenderPass;
   private readonly bloomPass: UnrealBloomPass;
+  /** Whether the targets fit at this size; null before anything needed them. */
+  private fits: boolean | null = null;
   // Drawing-buffer size the composer is allocated for, in device pixels.
   private readonly bufferSize = new THREE.Vector2();
 
@@ -162,6 +165,17 @@ export class BloomEffect {
     // Sizes both targets and every pass (the bloom mip chain) in device pixels.
     const { width, height } = this.scaledSize(x, y);
     this.bloomComposer.setSize(width, height);
+    this.fits = null;
+  }
+
+  /** True when the targets did not fit in memory: nothing glows until the next size or `retry`. */
+  get outOfMemory(): boolean { return this.fits === false; }
+  retry(): void { if (this.fits === false) this.fits = null; }
+
+  private allocate(): boolean {
+    const { bloomPass, bloomComposer } = this;
+    return this.fits ??= allocateTargets(this.renderer, [bloomComposer.renderTarget1, bloomComposer.renderTarget2,
+      bloomPass.renderTargetBright, ...bloomPass.renderTargetsHorizontal, ...bloomPass.renderTargetsVertical]);
   }
 
   /** The composer's size for a drawing buffer of this size. */
@@ -198,7 +212,7 @@ export class BloomEffect {
     this.scene.traverseVisible(obj => {
       if ((isMesh(obj) || isLine(obj) || isPoints(obj) || isSprite(obj)) && obj.layers.test(_bloomTestLayers)) hasSource = true;
     });
-    if (!hasSource) return;
+    if (!hasSource || !this.allocate()) return;
 
     this.darkenNonBloom();
 

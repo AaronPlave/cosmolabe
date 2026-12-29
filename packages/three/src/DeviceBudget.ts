@@ -45,6 +45,12 @@ export interface DeviceBudget {
    * Samples are given up first, then resolution (see `SceneBuffer.fit`).
    */
   readonly sceneBufferBytes: number;
+  /**
+   * What photographs, drapes and rings may add to that ceiling while one is in
+   * view: their own target. A third of it, so having one never costs samples or
+   * pixels the scene had without it.
+   */
+  readonly sceneBufferAuthoredBytes: number;
   /** Bloom composer resolution as a fraction of the drawing buffer. */
   readonly bloomResolutionScale: number;
   /**
@@ -97,6 +103,8 @@ export const STANDARD_DEVICE_BUDGET: DeviceBudget = Object.freeze({
   sceneBufferSamples: 4,
   // 4K at 4 samples is 475 MiB; 5K gets 2 samples.
   sceneBufferBytes: 512 * MiB,
+  // 4K at 4 samples: 158 MiB more, 633 in all.
+  sceneBufferAuthoredBytes: 171 * MiB,
   bloomResolutionScale: 1,
   globeTexturesOnDemand: false,
   maxConcurrentGlobeTextureLoads: Infinity,
@@ -131,6 +139,8 @@ export const CONSTRAINED_DEVICE_BUDGET: DeviceBudget = Object.freeze({
   sceneBufferSamples: 0,
   // The largest drawing buffer above with every copy: 25 bytes a pixel.
   sceneBufferBytes: 60 * MiB,
+  // 8 bytes a pixel with its copy: 79 MiB in all.
+  sceneBufferAuthoredBytes: 20 * MiB,
   bloomResolutionScale: 0.5,
   globeTexturesOnDemand: true,
   maxConcurrentGlobeTextureLoads: 1,

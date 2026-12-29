@@ -517,6 +517,9 @@ void main() {
     }
   }
   gl_FragColor = vec4(through, 1.0);
+  #ifdef COSMOLABE_AUTHORED
+  cosmolabeAuthored = gl_FragColor; // Photographs and drapes behind the air are dimmed alike.
+  #endif
 }
 `;
 

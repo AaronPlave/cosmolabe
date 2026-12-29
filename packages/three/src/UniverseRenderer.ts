@@ -287,8 +287,15 @@ const EXCLUDED_TRAJECTORY_CLASSES = new Set(['star', 'barycenter']);
 const OVERLAY_LAYER = 2;
 /** Annotations that plugins and bodies add to the main scene; unlike OVERLAY_LAYER, instruments see them too. */
 const SCENE_ANNOTATION_LAYER = 6;
+/** See `UniverseRenderer.opticalEffects`. */
+export type OpticalEffectState = 'on' | 'off' | 'unsupported' | 'memory';
+
 /** Resolution steps of 0.7 the light buffer may take before eight bits are tried: down to a sixth of the pixels. */
 const SCENE_BUFFER_STEPS = 5;
+/** The same for a buffer that fitted before: it cannot fall back to eight bits, so it may shrink further, to 3 % of the pixels. */
+const SCENE_BUFFER_LATER_STEPS = 10;
+/** Least time between attempts at more pixels, or at any buffer, after one did not fit. */
+const SCENE_BUFFER_RETRY_MS = 2000;
 
 const EVENT_TRAJECTORY_PRIORITY: Record<string, number> = {
   spacecraft: 6,
@@ -461,6 +468,10 @@ export class UniverseRenderer {
   private readonly sceneBuffer: SceneBuffer;
   /** Most pixels the light buffer was found to fit in; learned from a failed allocation and kept. */
   private sceneBufferPixels = Infinity;
+  /** The canvas size and ratio those were last asked for at, and when a buffer last did not fit. */
+  private sceneBufferWanted = '';
+  private sceneBufferFailedAt = -Infinity;
+  private sceneBufferWarned = false;
   private readonly annotationPass = new AnnotationPass(SCENE_ANNOTATION_LAYER);
   /** Batched geographic rendering, placement, selection and accuracy status. */
   readonly geographicVectors: GeographicVectorLayer;
@@ -790,6 +801,7 @@ export class UniverseRenderer {
     applySceneExposure(this.renderer, this.solarExposure.multiplier);
     this.sceneBuffer = new SceneBuffer(this.renderer, {
       samples: options.antialias ?? true ? this.deviceBudget.sceneBufferSamples : 0, maxBytes: this.deviceBudget.sceneBufferBytes,
+      authoredBytes: this.deviceBudget.sceneBufferAuthoredBytes,
     });
     this.renderer.setPixelRatio(this.budgetedPixelRatio());
     this.renderer.setSize(canvas.clientWidth, canvas.clientHeight);
@@ -949,11 +961,7 @@ export class UniverseRenderer {
     // Selective bloom / Sun glare. Constructed before buildScene so emissive
     // bodies can be routed onto BLOOM_LAYER as they're added.
     if (options.bloom?.enabled) {
-      this.bloomEffect = new BloomEffect(
-        this.renderer, this.scene, this.camera,
-        canvas.clientWidth, canvas.clientHeight,
-        this.bloomConfigFor(options.bloom),
-      );
+      this.setBloom({ ...options.bloom, enabled: true });
     }
 
     // Register custom-geometry visualizers BEFORE buildScene so matching
@@ -1418,6 +1426,13 @@ export class UniverseRenderer {
   renderFrame(): void {
     try {
       this.drawFrame();
+      // The first photograph, drape or ring needs a target this buffer had no room for beside it: draw
+      // the frame again in one that has. At most once; a frame that is left short is replaced by the next.
+      if (this.sceneBuffer.outgrown) {
+        this.annotationPass.end();
+        this.drawFrame();
+      }
+      if (this.sceneBuffer.endFrame()) this.sceneBufferPixels = Infinity;
     } finally {
       this.annotationPass.end();
     }
@@ -1425,6 +1440,8 @@ export class UniverseRenderer {
 
   private drawFrame(): void {
     this._syncBackingStore();
+    // Passes would draw raw light to the canvas. The picture stays out until a buffer fits again.
+    if (!this.sceneBuffer.ready) return;
     const et = this.timeController.et;
     const canvasHeight = this.renderer.domElement.clientHeight;
     const halfFovTan = Math.tan((this.camera.fov * Math.PI / 180) / 2);
@@ -1977,7 +1994,8 @@ export class UniverseRenderer {
       solar.selectAtmosphere(this.camera, center, atmospheres);
       if (!showOptics) solar.uniforms.resolvedWeight.value = 1;
       if (showOptics && mesh.visible && (solarHaloStrength > 0 || solar.uniforms.resolvedWeight.value < 1)) {
-        drawSolarOptics = true;
+        if (this.solarOptics()) drawSolarOptics = true;
+        else solar.drawWithoutOptics();
       }
     }
 
@@ -2044,8 +2062,7 @@ export class UniverseRenderer {
     this._renderDebugFrame++;
 
     if (drawSolarOptics) {
-      this.sunGlareEffect ??= new SunGlareEffect(this.renderer);
-      drawSolarOptics = this.sunGlareEffect.beginFrame(this.camera, this.solarSources, solarHaloStrength);
+      drawSolarOptics = this.sunGlareEffect!.beginFrame(this.camera, this.solarSources, solarHaloStrength);
     }
 
     // Pass 1: Bodies and atmosphere (layer 0) — log depth for cosmic scale.
@@ -2399,7 +2416,7 @@ export class UniverseRenderer {
   /** Size, samples, format and memory of the scene-linear buffer; null before the first frame. */
   getSceneBufferInfo(): SceneBufferInfo | null {
     const { info } = this.sceneBuffer;
-    return info && this.sceneBufferPixels < Infinity ? { ...info, limited: [...info.limited, 'resolution'] } : info;
+    return info && this.sceneBufferPixels < Infinity && this.sceneBuffer.ready ? { ...info, limited: [...info.limited, 'resolution'] } : info;
   }
 
   private renderInstrumentScene(): void {
@@ -2532,11 +2549,27 @@ export class UniverseRenderer {
   private _syncBackingStore(): void {
     if (typeof window === 'undefined') return;
     const { domElement: canvas } = this.renderer;
+    // Pixels given up are asked for again when the canvas changes size, but not at every step of a drag.
+    const wanted = `${canvas.clientWidth}x${canvas.clientHeight}@${window.devicePixelRatio}`;
+    const now = performance.now();
+    if (now - this.sceneBufferFailedAt < SCENE_BUFFER_RETRY_MS) {
+      if (!this.sceneBuffer.ready) return;
+    } else if (this.sceneBufferPixels < Infinity && (wanted !== this.sceneBufferWanted || !this.sceneBuffer.ready)) {
+      this.sceneBufferPixels = Infinity;
+    }
+    if (this.sceneBufferPixels === Infinity) this.sceneBufferWanted = wanted;
     for (let step = 0; ; step++) {
       this.sizeBackingStore();
       // The light buffer has the canvas's size, so when it does not fit, both shrink.
-      const last = step === SCENE_BUFFER_STEPS;
+      const last = step === (this.sceneBuffer.keepsLight ? SCENE_BUFFER_LATER_STEPS : SCENE_BUFFER_STEPS);
       if (this.sceneBuffer.fit(canvas.width, canvas.height, last)) return;
+      this.sceneBufferFailedAt = now;
+      if (last) {
+        // Not `ready`: `drawFrame` waits.
+        if (!this.sceneBufferWarned) console.warn('[Cosmolabe] No graphics memory left for the picture at any size; trying again every few seconds.');
+        this.sceneBufferWarned = true;
+        return;
+      }
       const { sceneBufferBytes } = this.deviceBudget;
       this.sceneBufferPixels = Math.min(canvas.width * canvas.height * 0.7, sceneBufferBytes / sceneBufferPixelBytes(0));
     }
@@ -2604,7 +2637,44 @@ export class UniverseRenderer {
     }
   }
 
-  /** Get the bloom effect (null when disabled). */
+  private bloomWanted = false;
+
+  /**
+   * What the optical passes really do, whatever was asked for. `unsupported`: the
+   * device cannot draw to half floats. `memory`: their targets do not fit at this
+   * size. The Sun itself is always drawn; without its optical core (`sun` not
+   * `on`) a distant one is a plain dot.
+   */
+  get opticalEffects(): { bloom: OpticalEffectState; glare: OpticalEffectState; sun: OpticalEffectState; atmospheres: OpticalEffectState } {
+    if (!this.sceneBuffer.canDrawHalfFloat) {
+      const asked = this.bloomWanted ? 'unsupported' : 'off';
+      return { bloom: asked, glare: asked, sun: 'unsupported', atmospheres: 'unsupported' };
+    }
+    const enabled = this.bloomEffect?.enabled === true, sun = this.solarOpticsFailedAt > -Infinity ? 'memory' : 'on';
+    return {
+      bloom: !enabled ? 'off' : this.bloomEffect!.outOfMemory ? 'memory' : 'on',
+      glare: !enabled ? 'off' : sun === 'memory' || this.sunGlareEffect?.haloOutOfMemory ? 'memory' : 'on',
+      sun, atmospheres: 'on',
+    };
+  }
+
+  /** The Sun's optical pass, or null while this device has no half floats or no memory for it. */
+  private solarOptics(): SunGlareEffect | null {
+    if (this.sunGlareEffect || !this.sceneBuffer.canDrawHalfFloat) return this.sunGlareEffect;
+    const now = performance.now();
+    if (now - this.solarOpticsFailedAt < SCENE_BUFFER_RETRY_MS) return null;
+    const effect = new SunGlareEffect(this.renderer);
+    if (!effect.usable) {
+      effect.dispose();
+      this.solarOpticsFailedAt = now;
+      return null;
+    }
+    this.solarOpticsFailedAt = -Infinity;
+    return this.sunGlareEffect = effect;
+  }
+  private solarOpticsFailedAt = -Infinity;
+
+  /** Get the bloom effect (null when disabled, or on a device that cannot draw it; see `opticalEffects`). */
   getBloomEffect(): BloomEffect | null {
     return this.bloomEffect;
   }
@@ -2614,8 +2684,16 @@ export class UniverseRenderer {
    * Pass `{ enabled: true }` to lazily construct it on first call.
    */
   setBloom(config: BloomConfig): void {
+    if (config.enabled !== undefined) this.bloomWanted = config.enabled;
     if (config.enabled === false) this.sunGlareEffect?.releaseHaloTargets();
+    if (config.enabled) {
+      // What did not fit may fit now.
+      if (this.sunGlareEffect?.haloOutOfMemory) this.sunGlareEffect.releaseHaloTargets();
+      this.bloomEffect?.retry();
+      this.solarOpticsFailedAt = -Infinity;
+    }
     if (config.enabled && !this.bloomEffect) {
+      if (!this.sceneBuffer.canDrawHalfFloat) return; // `opticalEffects` says so.
       const canvas = this.renderer.domElement;
       this.bloomEffect = new BloomEffect(
         this.renderer, this.scene, this.camera,

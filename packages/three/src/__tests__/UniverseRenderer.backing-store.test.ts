@@ -18,8 +18,8 @@ function harness(dpr: number, deviceBudget: DeviceBudget = STANDARD_DEVICE_BUDGE
   const state = Object.assign(Object.create(UniverseRenderer.prototype), {
     renderer,
     deviceBudget,
-    sceneBuffer: { fit },
-    sceneBufferPixels: Infinity,
+    sceneBuffer: { fit, ready: true, keepsLight: false },
+    sceneBufferPixels: Infinity, sceneBufferWanted: '', sceneBufferFailedAt: -Infinity,
     bloomEffect: { setSize: vi.fn() },
     _devicePixelBox: null,
   }) as {
@@ -64,6 +64,34 @@ describe('resolution steps of the light buffer (#212)', () => {
     const { state } = harness(1, STANDARD_DEVICE_BUDGET, { width: 1000, height: 800 }, (_w, _h, l) => { last.push(l); return l; });
     state._syncBackingStore();
     expect(last).toEqual([false, false, false, false, false, true]);
+  });
+
+  it('gives pixels back after a resize once memory is free, but not at every step of a drag', () => {
+    const clock = vi.spyOn(performance, 'now');
+    let room = 1e6; clock.mockReturnValue(10_000);
+    const { canvas, state } = harness(2, STANDARD_DEVICE_BUDGET, { width: 1000, height: 800 }, (w, h) => w * h <= room);
+    state._syncBackingStore();
+    room = Infinity; canvas.clientWidth = 1010; clock.mockReturnValue(10_500); state._syncBackingStore();
+    expect(canvas.width * canvas.height).toBeLessThan(1.2e6);
+    clock.mockReturnValue(13_000); state._syncBackingStore();
+    expect([canvas.width, canvas.height]).toEqual([2020, 1600]);
+    clock.mockRestore();
+  });
+
+  it('waits when nothing fits after a good start, and tries again', () => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(10_000), warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let room = 0, calls = 0;
+    const { canvas, state } = harness(1, STANDARD_DEVICE_BUDGET, { width: 1000, height: 800 }, () => { calls++; return room > 0; });
+    const buffer = (state as unknown as { sceneBuffer: { ready: boolean; keepsLight: boolean } }).sceneBuffer;
+    buffer.keepsLight = true;
+    expect(() => state._syncBackingStore()).not.toThrow();
+    expect(calls).toBe(11);
+    buffer.ready = false; state._syncBackingStore();
+    expect(calls).toBe(11);
+    room = 1; clock.mockReturnValue(12_500); state._syncBackingStore();
+    expect([canvas.width, canvas.height, calls]).toEqual([1000, 800, 12]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    clock.mockRestore(); warn.mockRestore();
   });
 });
 

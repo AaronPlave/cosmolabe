@@ -16,6 +16,7 @@ import { cubeFaceToDirection, cubeTileId } from './surface/CubeSphere.js';
 import { isMesh } from './internal/three-typeguards.js';
 import type { SolarShadowQuality } from './SolarShadowClipmap.js';
 import type { IrregularShadowCaster, IrregularSolarShadow } from './IrregularSolarShadow.js';
+import { drawsAuthoredColour } from './DisplayResponse.js';
 import { injectSolarIlluminance } from './EclipseShadow.js';
 import {
   createSurfaceAsIsUniforms, injectAirlessPhotometry, injectAsIsDisplayIntoShader, LIGHTING_MODES,
@@ -263,6 +264,7 @@ export class DskVisualTiles {
           this.solarShadow?.inject(shader, meshToBody, tileId, coverageKey);
         };
         material.customProgramCacheKey = () => `dsk_visual_v2/${!!this.baseMap}/${!!this.solarShadow}/${!!this.config.photometry}`;
+        drawsAuthoredColour(material, () => this.solarShadow?.showsDiagnostic ?? false);
         this.imagery?.bindRadialMaterial(material, meshToBody);
       });
       if (!renderable) return;

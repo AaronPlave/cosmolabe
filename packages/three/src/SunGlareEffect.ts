@@ -3,6 +3,7 @@ import type { BodyMesh } from './BodyMesh.js';
 import { SOLAR_OPTICAL_FOOTPRINT, type SunVisual } from './SunVisual.js';
 import { DISPLAY_RESPONSE_GLSL, SOLAR_DISK_RESPONSE_GLSL } from './DisplayResponse.js';
 import { solarRadianceToScene } from './SolarRadiometry.js';
+import { allocateTargets } from './SceneBuffer.js';
 import { isMesh } from './internal/three-typeguards.js';
 
 // Leave one clear texel on each side of the projected 8 px photosphere.
@@ -36,7 +37,15 @@ export class SunGlareEffect {
   private readonly size = new THREE.Vector2();
   private readonly projected = new THREE.Vector3();
 
+  /** Whether the small targets of the unresolved core fit. Without them the caller must draw the disk itself. */
+  readonly usable: boolean;
+  /** Whether the halo's targets, as large as the canvas, fit at this size; null before anything needed them. */
+  private haloFits: boolean | null = null;
+  /** True when the halo did not fit in memory: it is not drawn until the next size or `releaseHaloTargets`. */
+  get haloOutOfMemory(): boolean { return this.haloFits === false; }
+
   constructor(private readonly renderer: THREE.WebGLRenderer) {
+    this.usable = allocateTargets(renderer, [this.coreTarget, this.signalTarget]);
     this.target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
     this.blurQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
       uniforms: { source: { value: this.target.texture }, stepUV: { value: new THREE.Vector2() } },
@@ -260,10 +269,11 @@ export class SunGlareEffect {
     this.renderer.getDrawingBufferSize(this.size);
     const visible = [...sources].filter(([mesh, visual]) => this.isVisible(mesh, visual, camera, strength));
     if (visible.length === 0) return;
-    const drawHalo = strength > 0 && visible.some(([, visual]) => visual.uniforms.resolvedWeight.value > 0);
+    let drawHalo = strength > 0 && visible.some(([, visual]) => visual.uniforms.resolvedWeight.value > 0);
     if (drawHalo) {
       if (this.target.width !== this.size.x || this.target.height !== this.size.y) {
         this.target.setSize(this.size.x, this.size.y);
+        this.haloFits = null;
         this.previousBounds.delete(this.target);
       }
       const width = Math.ceil(this.size.x / 2), height = Math.ceil(this.size.y / 2);
@@ -273,6 +283,8 @@ export class SunGlareEffect {
           this.previousBounds.delete(target);
         }
       }
+      this.haloFits ??= allocateTargets(this.renderer, [this.target, ...this.blurTargets]);
+      if (!this.haloFits) { drawHalo = false; strength = 0; }
     }
     const savedTarget = this.renderer.getRenderTarget();
     const savedClear = this.renderer.getClearColor(new THREE.Color());
@@ -572,6 +584,7 @@ export class SunGlareEffect {
   }
 
   releaseHaloTargets(): void {
+    this.haloFits = null;
     for (const target of [this.target, ...this.blurTargets]) {
       target.dispose();
       this.previousBounds.delete(target);

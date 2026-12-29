@@ -124,6 +124,8 @@ export class IrregularSolarShadow {
   setDebug(mode: SolarShadowDebugMode): void { this.uniforms.irregularShadowDebug.value = mode; }
 
   /** Red is normalized visibility on valid coverage. Green is its blend weight. */
+  /** A diagnostic view is drawn as an as-is colour. */
+  get showsDiagnostic(): boolean { return this.uniforms.irregularLocalDebug.value || this.uniforms.irregularShadowDebug.value > 0; }
   setLocalDebug(enabled: boolean): void { this.uniforms.irregularLocalDebug.value = enabled; }
 
   get hasLocalWindow(): boolean { return this.localSize > 0; }

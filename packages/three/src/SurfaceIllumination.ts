@@ -347,6 +347,9 @@ export function createSurfaceAsIsUniforms(mode: LightingMode = 'natural'): Surfa
   };
 }
 
+/** Whether a surface with these uniforms may show an as-is colour where no layer covers it. */
+export const surfaceShowsAsIs = (u: SurfaceAsIsUniforms): boolean => u.surfaceAsIs.value > 0;
+
 /** Linear diffuse ambient for matte lunar terrain. The source color is linear at this point. */
 export const LUNAR_NATURAL_NIGHT_FLOOR = new THREE.Color(LIGHTING_MODES.natural.ambientHex).r / Math.PI;
 
@@ -509,7 +512,9 @@ surfaceShownAsIs = diffuseColor.rgb * surfaceBakedShare * surfaceBakedGate;
 ` + hook,
   ).replace('#include <tonemapping_fragment>', `#ifdef TONE_MAPPING
 // Exposure and the response apply to scene light only; an as-is photograph keeps its colours.
-gl_FragColor.rgb = cosmolabeSceneOver(surfaceShownAsIs, (gl_FragColor.rgb - surfaceShownAsIs) * toneMappingExposure);
+gl_FragColor.rgb = max(surfaceShownAsIs.r, max(surfaceShownAsIs.g, surfaceShownAsIs.b)) > 0.0
+  ? cosmolabeAuthor(surfaceShownAsIs, max((gl_FragColor.rgb - surfaceShownAsIs) * toneMappingExposure, vec3(0.0)))
+  : cosmolabeStoreLight(gl_FragColor.rgb * toneMappingExposure);
 #endif`);
 }
 

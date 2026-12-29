@@ -16,7 +16,8 @@ import { TilesRenderer } from '3d-tiles-renderer/three';
 import { injectShadowIntoShader, type ShadowUniforms } from './EclipseShadow.js';
 import { aerialPerspectiveCacheKey, aerialPerspectiveTextureUnits, injectAerialPerspectiveIntoShader, type AerialPerspectiveUniforms } from './AerialPerspective.js';
 import { isMesh, isMeshBasicMaterial } from './internal/three-typeguards.js';
-import { combineImageryIllumination, createSurfaceAsIsUniforms, DEFAULT_IMAGERY_ILLUMINATION, imageryAsIsWeight, injectAsIsDisplayIntoShader, injectOverlayAsIsIntoShader, LIGHTING_MODES, LUNAR_NATURAL_NIGHT_FLOOR, nightImageryBaseError, type ImageryIllumination, type ImageryLightingMode, type LightingMode, type SurfaceIlluminationSummary } from './SurfaceIllumination.js';
+import { drawsAuthoredColour } from './DisplayResponse.js';
+import { combineImageryIllumination, createSurfaceAsIsUniforms, DEFAULT_IMAGERY_ILLUMINATION, imageryAsIsWeight, injectAsIsDisplayIntoShader, injectOverlayAsIsIntoShader, LIGHTING_MODES, LUNAR_NATURAL_NIGHT_FLOOR, nightImageryBaseError, surfaceShowsAsIs, type ImageryIllumination, type ImageryLightingMode, type LightingMode, type SurfaceIlluminationSummary } from './SurfaceIllumination.js';
 import { injectMatteSurfaceIntoShader, MATTE_SURFACE_CACHE_KEY, usesMatteSurface, type SurfaceMaterial } from './SurfaceMaterial.js';
 import { QuantizedMeshPlugin, ImageOverlayPlugin, XYZTilesOverlay, WMSTilesOverlay, WMTSTilesOverlay, TMSTilesOverlay, TilesFadePlugin, DebugTilesPlugin, XYZTilesPlugin, WMTSTilesPlugin, WMTSCapabilitiesLoader, CesiumIonAuthPlugin, type WMTSCapabilitiesResult } from '3d-tiles-renderer/three/plugins';
 import { TerrainSampler, bodyFixedToGeodetic, geodeticToBodyFixed, type BodyFixedCartesian, type BodyFixedPosition, type TerrainDatum, type TerrainSample, type TerrainSamplerDiagnostics, type TerrainSourceMetadata } from './TerrainSampler.js';
@@ -953,6 +954,13 @@ export class TerrainManager {
     const uncovered = this.isImageryOnly && !this.globeBasemap ? this.layers[0]?.illumination : this.config.illumination;
     // A night base is refused at construction (nightImageryBaseError), so this is 0 or 1.
     this.asIs.surfaceAsIs.value = imageryAsIsWeight(uncovered, this.lightingMode, this.imageryLightingMode);
+  }
+
+  /** Whether tiles may show a colour as-is: baked imagery, Flood, or a shadow diagnostic. Virtual imagery asks for itself. */
+  private get showsAsIs(): boolean {
+    if (surfaceShowsAsIs(this.asIs) || (this.solarMaterialUniforms?.debug.value ?? 0) > 0) return true;
+    for (const overlay of this.activeOverlays.values()) if ((overlay as unknown as OverlayInternals).asIs === 1) return true;
+    return false;
   }
 
   /**
@@ -4101,6 +4109,7 @@ export class TerrainManager {
           if (sym.description === 'OVERLAY_PARAMS') (mat as unknown as Record<symbol, unknown>)[sym] = (basic as unknown as Record<symbol, unknown>)[sym];
         }
         this.customizedMaterials.add(mat);
+        drawsAuthoredColour(mat, () => this.showsAsIs);
         this.lastTileMaterial = new WeakRef(mat);
         child.material = mat;
         basic.dispose();
@@ -4128,6 +4137,7 @@ export class TerrainManager {
         // This changes rasterization only; lattice, normals and CPU stay exact.
         if (this.cubeConfigured) mat.side = THREE.DoubleSide;
         this.customizedMaterials.add(mat);
+        drawsAuthoredColour(mat, () => this.showsAsIs);
         this.lastTileMaterial = new WeakRef(mat);
         if ('roughness' in mat) (mat as THREE.MeshStandardMaterial).roughness = 0.85;
         if ('metalness' in mat) (mat as THREE.MeshStandardMaterial).metalness = 0;

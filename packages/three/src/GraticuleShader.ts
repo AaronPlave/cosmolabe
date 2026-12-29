@@ -121,7 +121,7 @@ if (uGridVisible > 0.0) {
   vec3 bodyNormal = normalize(p / vec3(uGridShape.x * uGridShape.x, uGridShape.x * uGridShape.x, uGridShape.y * uGridShape.y));
   float horizon = smoothstep(${GRID_PRESENTATION.horizon[0]}, ${GRID_PRESENTATION.horizon[1]}, dot(bodyNormal, normalize(-vGridOffset)));
   float alpha = grid.a * horizon * uGridVisible * uGridOpacity;
-  if (alpha > 0.0) gl_FragColor.rgb = cosmolabeDisplayInverse(mix(cosmolabeShown(gl_FragColor.rgb), grid.rgb, alpha));
+  if (alpha > 0.0) gl_FragColor.rgb = cosmolabePaint(gl_FragColor.rgb, grid.rgb, alpha);
 }
 #include <colorspace_fragment>`);
 }

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
-  DISPLAY_DITHER_LEVELS, DISPLAY_KNEE, DISPLAY_RESPONSE_GLSL, displayDitherPattern, displayInverse, displayResponse, installSceneExposure, solarDiskResponse,
+  DISPLAY_DITHER_LEVELS, DISPLAY_KNEE, DISPLAY_RESPONSE_GLSL, displayDitherPattern, displayInverse, displayOver, displayResponse, installSceneExposure, solarDiskResponse, withAuthoredOutput,
 } from '../DisplayResponse.js';
 
 const grey = (p: number) => displayResponse([p, p, p])[0];
@@ -93,5 +93,31 @@ describe('Sun disk response', () => {
       const [v] = solarDiskResponse([c, c, c]);
       expect(v).toBeGreaterThan(previous); expect(v).toBeLessThan(0.94); previous = v;
     }
+  });
+});
+
+describe('authored colour beside light', () => {
+  it('shows an authored colour untouched, and light on it through the shoulder', () => {
+    for (const c of [[1, 1, 1], [1, 0.02, 0], [0.3, 0.2, 0.1]]) displayOver(c, [0, 0, 0]).forEach((v, i) => expect(v).toBeCloseTo(c[i], 12));
+    expect(displayOver([0, 0, 0], [3, 2, 1])).toEqual(displayResponse([3, 2, 1]));
+    displayOver([0.2, 0.1, 0], [0.3, 0.3, 0.3]).forEach((v, i) => expect(v).toBeCloseTo([0.5, 0.4, 0.3][i], 12));
+  });
+
+  const three = '#version 300 es\n#define varying in\nlayout(location = 0) out highp vec4 pc_fragColor;\n#define gl_FragColor pc_fragColor\nvoid main() { gl_FragColor = vec4(1.0); }';
+  it('gives a shader a second output that follows the first one\'s alpha', () => {
+    const out = withAuthoredOutput(three)!;
+    expect(out.startsWith('#version 300 es\n#define COSMOLABE_AUTHORED\nlayout(location = 1) out highp vec4 cosmolabeAuthoredOut;')).toBe(true);
+    expect(out).toContain('void cosmolabeMain() { gl_FragColor');
+    expect(out).toContain('vec4(cosmolabeAuthored.rgb, pc_fragColor.a)');
+    expect(out.match(/void main\(\)/g)).toHaveLength(1);
+  });
+
+  it('keeps extensions first, numbers a plain output, and leaves alone what it cannot pair', () => {
+    const own = withAuthoredOutput('#version 300 es\n#extension GL_X : enable\nprecision highp float;\nout vec4 color;\nvoid main() { color = vec4(1.0); }')!;
+    expect(own.indexOf('#extension')).toBeLessThan(own.indexOf('COSMOLABE_AUTHORED'));
+    expect(own).toContain('layout(location = 0) out vec4 color;');
+    expect(withAuthoredOutput(withAuthoredOutput(three)!)).toBeNull();
+    expect(withAuthoredOutput('void main() { gl_FragColor = vec4(1.0); }')).toBeNull();
+    expect(withAuthoredOutput('#version 300 es\nout uvec4 id;\nvoid main() { id = uvec4(1u); }')).toBeNull();
   });
 });

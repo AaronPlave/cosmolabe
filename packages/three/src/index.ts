@@ -9,7 +9,7 @@ export { fetchWithRetry } from './fetchWithRetry.js';
 
 // Main renderer
 export { UniverseRenderer } from './UniverseRenderer.js';
-export type { UniverseRendererOptions, SurfacePickResult, PhysicalPickSummary, TrajectoryCacheBuilder } from './UniverseRenderer.js';
+export type { OpticalEffectState, UniverseRendererOptions, SurfacePickResult, PhysicalPickSummary, TrajectoryCacheBuilder } from './UniverseRenderer.js';
 export {
   PICK_PRECEDENCE, resolveSceneHit, resolveSurfaceAltitude, coordinateDecimals, pointerResolution, formatLatitude, formatLongitude, formatHeight,
   describeDatum, describeSource, surfacePointToText,

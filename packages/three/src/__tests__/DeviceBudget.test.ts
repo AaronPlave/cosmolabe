@@ -58,6 +58,11 @@ describe('budget resolution', () => {
     const phone = CONSTRAINED_DEVICE_BUDGET, desktop = STANDARD_DEVICE_BUDGET;
     expect(phone.maxDrawingBufferPixels * sceneBufferPixelBytes(phone.sceneBufferSamples)).toBeLessThanOrEqual(phone.sceneBufferBytes);
     expect(3840 * 2160 * sceneBufferPixelBytes(desktop.sceneBufferSamples)).toBeLessThanOrEqual(desktop.sceneBufferBytes);
+    // With the authored target: 79 MiB and 633 MiB. It never costs samples or pixels the light buffer had.
+    for (const b of [phone, desktop]) for (const n of [0, 1, 2, 4]) {
+      expect(b.sceneBufferBytes / sceneBufferPixelBytes(n) * sceneBufferPixelBytes(n, true, true, true)).toBeLessThanOrEqual(b.sceneBufferBytes + b.sceneBufferAuthoredBytes);
+    }
+    expect([sceneBufferPixelBytes(4, true, true, true), sceneBufferPixelBytes(0, true, true, true), sceneBufferPixelBytes(0, true, false, true)]).toEqual([80, 33, 16]);
     expect([sceneBufferPixelBytes(4), sceneBufferPixelBytes(0), sceneBufferPixelBytes(0, true, false), sceneBufferPixelBytes(0, false)]).toEqual([60, 25, 12, 17]);
   });
 

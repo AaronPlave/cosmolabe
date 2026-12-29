@@ -20,7 +20,8 @@ import { normalizedRay, type PhysicalSurfaceMetadata, type SurfaceIntersection, 
 import { classifyImageryCoverage, type ImageryInterpolation, type ImageryLayerInfo, type ImageryLatitudeConvention } from './ImageryLayers.js';
 import type { ImageryTimePolicy } from './ImageryTime.js';
 import { isDrawnCubeImagerySource } from './CubeImageryLayer.js';
-import { createSurfaceAsIsUniforms, injectAsIsDisplayIntoShader, LIGHTING_MODES, LUNAR_NATURAL_NIGHT_FLOOR, validAirlessPhotometry, type ImageryLightingMode, type LightingMode } from './SurfaceIllumination.js';
+import { drawsAuthoredColour } from './DisplayResponse.js';
+import { createSurfaceAsIsUniforms, injectAsIsDisplayIntoShader, LIGHTING_MODES, LUNAR_NATURAL_NIGHT_FLOOR, surfaceShowsAsIs, validAirlessPhotometry, type ImageryLightingMode, type LightingMode } from './SurfaceIllumination.js';
 import { injectMatteSurfaceIntoShader, MATTE_SURFACE_CACHE_KEY, usesMatteSurface } from './SurfaceMaterial.js';
 
 /**
@@ -533,6 +534,7 @@ export class BodyMesh extends THREE.Object3D {
       material.customProgramCacheKey = () => (lighting ? '_lunar_globe' : '') + (matte ? MATTE_SURFACE_CACHE_KEY : '');
     }
     if (lighting) {
+      drawsAuthoredColour(material, () => surfaceShowsAsIs(lighting));
       lighting.nightFloor.value = LUNAR_NATURAL_NIGHT_FLOOR;
       this.mesh.onBeforeRender = (_renderer, _scene, camera) => {
         lighting.centerView.value.setFromMatrixPosition(this.mesh.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
@@ -1366,12 +1368,17 @@ export class BodyMesh extends THREE.Object3D {
           if (atm) injectAtmosphericLightingIntoShader(shader, atm as unknown as Record<string, { value: unknown }>, true);
         };
         mat.customProgramCacheKey = () => `${logDepth ? 'dsk_logdepth' : 'model_nologdepth'}${dskBaseMap ? '_basemap' : ''}${receiveShadow ? '_shadow_v2' : ''}${atm ? '_atm_v2' + atmosphereLUTAtlasCacheKey(atm as unknown as Record<string, { value: unknown }>) : ''}${solar ? (solar.globalOnly ? '_irregular_global_sun' : '_irregular_sun') : ''}${cube ? '_baked_display' : ''}${cube?.config.photometry ? '_photometry' : ''}`;
+        if (cube && solar && !this.authoringMaterials.has(mat)) {
+          this.authoringMaterials.add(mat);
+          drawsAuthoredColour(mat, () => this.dskSolarShadow?.showsDiagnostic ?? false);
+        }
         cube?.bindCoarseMaterial(mat);
         if (recompile) mat.needsUpdate = true;
       }
     });
   }
 
+  private readonly authoringMaterials = new WeakSet<THREE.Material>();
   private modelAtmosphere: AerialPerspectiveUniforms | null = null;
   get modelAtmosphereUniforms(): AerialPerspectiveUniforms | null { return this.modelAtmosphere; }
 

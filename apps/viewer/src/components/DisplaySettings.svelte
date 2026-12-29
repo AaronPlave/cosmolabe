@@ -79,11 +79,14 @@
   // What the light buffer had to give up on this device (#212): kept visible, because the picture is then not the usual one.
   const sceneBufferText = $derived.by(() => {
     void vs.frameTick;
-    const limited = getRenderer()?.getSceneBufferInfo()?.limited ?? [];
+    const renderer = getRenderer(), limited = renderer?.getSceneBufferInfo()?.limited ?? [], effects = renderer?.opticalEffects;
+    if (limited.includes('memory')) return 'The picture has stopped: this device has no graphics memory left for it. It comes back by itself when there is. Closing other tabs or making the window smaller helps.';
     const lines = [];
     if (limited.includes('effects')) lines.push('Atmospheres, glare and bloom are off: this device cannot draw high dynamic range light.');
     else if (limited.includes('format')) lines.push('This device has no memory for high dynamic range light: overlapping light is approximate, and dark gradients may show steps.');
     if (limited.includes('resolution')) lines.push('The picture is drawn at a lower resolution to fit this device’s graphics memory.');
+    if (effects?.sun === 'memory') lines.push('Glare is off and a distant Sun is a plain dot: there is no graphics memory left for them.');
+    else if (effects?.bloom === 'memory' || effects?.glare === 'memory') lines.push('Glare and bloom are off for now: there is no graphics memory left for them at this size.');
     return lines.join(' ');
   });
   const shadowStatusText = $derived.by(() => {
