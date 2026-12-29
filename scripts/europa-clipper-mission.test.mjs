@@ -341,7 +341,8 @@ describe('Europa Clipper kernel measurement', () => {
 
   it('loads kernels by time, and lists no other way to load them', () => {
     expect(catalog.kernelStreaming).toMatchObject({ manifest: 'europa-clipper.kernels.json', attitude: { framePrefixes: ['EUROPAM_', 'COSMOLABE_CLIPPER'] } });
-    expect([catalog.spiceKernels, catalog.require]).toEqual([undefined, undefined]);
+    expect(catalog.spiceKernels).toBeUndefined();
+    for (const path of catalog.require) expect(path).toMatch(/^places\//);
     // Attitude is only waited for on bodies the scene has, and the trail windows cover the trails.
     const names = catalog.items.flatMap(i => [i.name, ...(i.items ?? []).map(x => x.name)]);
     for (const name of catalog.kernelStreaming.attitude.bodies) expect(names).toContain(name);
@@ -547,6 +548,19 @@ describe('Europa Clipper kernel measurement', () => {
     const report = auditReport(audit, { kernels, selection: { source: 'test', listed: null }, tour, ephemerides }, utc);
     expect(report.encounters[0]).toMatchObject({ name: 'Europa flyby E01', status: 'predicted', publishedOffsetSeconds: 20 });
     expect(report.publishedTour).toMatchObject({ matched: { Europa: 1, Ganymede: 0, Callisto: 0 }, missing: [] });
+  });
+
+  it('keeps the place names and their position in the file, and drops base catalogs (#290)', () => {
+    const committed = JSON.parse(readFileSync(PATHS.catalog, 'utf8'));
+    expect(committed.require).toEqual(['europa', 'ganymede', 'callisto', 'io'].map(b => `places/${b}.json`));
+    const built = { audit, attitude, tour };
+    const rebuilt = applyAudit(committed, built, utc);
+    expect(rebuilt.require).toEqual(committed.require);
+    expect(rebuilt.defaultGeographicNames).toEqual(['Europa']);
+    // The build writes, and `check` compares, the text: key order counts.
+    expect(Object.keys(rebuilt)).toEqual(Object.keys(committed));
+    expect(applyAudit({ ...committed, require: ['base/naif.json', ...committed.require] }, built, utc).require).toEqual(committed.require);
+    expect(applyAudit({ ...committed, require: ['base/naif.json'] }, built, utc)).not.toHaveProperty('require');
   });
 
   it('says nothing about pointing when there is none', () => {

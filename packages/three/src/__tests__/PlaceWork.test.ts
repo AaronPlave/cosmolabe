@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { geodeticToBodyFixed, parseGeographicGeoJson, PlaceIndex } from '@cosmolabe/core';
-import { DoubleSide, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, Vector3 } from 'three';
+import { DoubleSide, Euler, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, Quaternion, SphereGeometry, Vector3 } from 'three';
+import { MeshBVH } from 'three-mesh-bvh';
 import type { BodyMesh } from '../BodyMesh.js';
 import { bodyFixedToGeodetic } from '../TerrainSampler.js';
 import { UniverseRenderer } from '../UniverseRenderer.js';
@@ -54,6 +55,97 @@ describe('cooperative rendered place placement', () => {
     expect(explicitStep.value!.anchor.offsetKm.distanceTo(explicit.offsetKm)).toBeLessThan(1e-9);
     expect(context.placeNames.metrics.raycasts).toBe(3);
     expect(analyticalCalls).toBe(0);
+  });
+
+  it.each([['Dsk', true], ['Dsk', false], ['Globe', false]])('seats a heightless name on the drawn %s surface (search tree: %s), outside its reference sphere', (kind, tree) => {
+    const layer = parseGeographicGeoJson(JSON.stringify({ type: 'FeatureCollection', features: [
+      { type: 'Feature', id: 'site', properties: { name: 'Site' }, geometry: { type: 'Point', coordinates: [40, 25] } },
+    ] }), { id: 'sites', body: 'Rhea', name: 'Sites', source: 'sites.geojson',
+      coordinates: { latitude: 'planetocentric', longitudeDirection: 'east', longitudeDomain: '-180..180',
+        referenceShape: { kind: 'sphere', radiusKm: 10 } } }, { kind: 'local-file', identity: 'sites.geojson' });
+    const place = new PlaceIndex([layer]).places[0];
+    const bodyToWorld = new Quaternion().setFromEuler(new Euler(.4, 1.1, -.7));
+    const lon = 40 * Math.PI / 180, lat = 25 * Math.PI / 180;
+    const outward = new Vector3(Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat)).applyQuaternion(bodyToWorld);
+    const body = new Group() as unknown as BodyMesh;
+    const surface = new Mesh(new SphereGeometry(12, 128, 64), new MeshBasicMaterial());
+    if (tree) surface.geometry.boundsTree = new MeshBVH(surface.geometry, { indirect: true });
+    surface.quaternion.copy(bodyToWorld);
+    if (kind === 'Globe') surface.quaternion.multiply(new Quaternion(Math.SQRT1_2, 0, 0, Math.SQRT1_2));
+    body.add(surface);
+    Object.assign(body, { body: { name: 'Rhea', geometryType: kind, radii: [12, 12, 12] }, hasTerrain: false, displayRadius: 12,
+      mesh: kind === 'Globe' ? surface : Object.assign(new Mesh(), { visible: false }), getDskMeshes: () => kind === 'Dsk' ? [surface] : [],
+      bodyToWorldQuaternion: (out: Quaternion) => out.copy(bodyToWorld), terrainBodyFixedToGeodetic: () => null, sampleTerrainBodyFixed: () => null });
+    body.updateMatrixWorld(true);
+    const run = (camera: Vector3) => {
+      const context = Object.setPrototypeOf({ bodyMeshes: new Map([['Rhea', body]]), scaleFactor: 1, camera: new PerspectiveCamera(),
+        placeNames: { metrics: { raycasts: 0, revalidations: 0 } } }, UniverseRenderer.prototype);
+      context.camera.position.copy(camera);
+      const work = (UniverseRenderer.prototype as unknown as { _placeWork: (...args: unknown[]) => Generator<void, PlaceWorkResult | null> })._placeWork.call(context, place, body, undefined, true);
+      // A name cannot be shown before its first answer, so scanning every
+      // triangle for it (190 steps on a real globe) is too slow.
+      let steps = 0;
+      let step = work.next(); while (!step.done) { step = work.next(); steps++; }
+      if (kind === 'Globe' || tree) expect(steps).toBeLessThan(20);
+      return step.value!;
+    };
+    // A jump moves the scene origin; matrices still describe the last drawn frame.
+    body.position.set(500, -300, 40);
+    const near = run(outward.clone().multiplyScalar(30).add(body.position));
+    expect(near.anchor.source).toBe('rendered-surface');
+    expect(near.hidden).toBe(false);
+    expect(near.anchor.offsetKm.length()).toBeCloseTo(12, 1);
+    // Offsets stay in globe mesh axes (x, z, -y) for both kinds.
+    expect(near.anchor.offsetKm.clone().normalize().distanceTo(new Vector3(Math.cos(lat) * Math.cos(lon), Math.sin(lat), -Math.cos(lat) * Math.sin(lon)))).toBeLessThan(1e-6);
+    expect(run(outward.clone().multiplyScalar(-30).add(body.position)).hidden).toBe(true);
+  });
+
+  it('follows the shape that is drawn: detail tiles, the native shape, then nothing', () => {
+    const layer = parseGeographicGeoJson(JSON.stringify({ type: 'FeatureCollection', features: [
+      { type: 'Feature', id: 'site', properties: { name: 'Site' }, geometry: { type: 'Point', coordinates: [40, 25] } },
+    ] }), { id: 'sites', body: 'Rhea', name: 'Sites', source: 'sites.geojson',
+      coordinates: { latitude: 'planetocentric', longitudeDirection: 'east', longitudeDomain: '-180..180',
+        referenceShape: { kind: 'sphere', radiusKm: 10 } } }, { kind: 'local-file', identity: 'sites.geojson' });
+    const place = new PlaceIndex([layer]).places[0];
+    const sphere = (radius: number) => new Mesh(new SphereGeometry(radius, 64, 32), new MeshBasicMaterial());
+    const body = new Group() as unknown as BodyMesh;
+    const native = sphere(12), tiles = new Group(), tile = sphere(11.6), cached = sphere(12.4);
+    cached.visible = false; // A loaded tile outside the drawn cover.
+    tiles.add(tile, cached); body.add(native, tiles);
+    let nativeLoaded = true;
+    Object.assign(body, { body: { name: 'Rhea', geometryType: 'Dsk' }, hasTerrain: false, displayRadius: 12,
+      mesh: Object.assign(new Mesh(), { visible: false }), getDskMeshes: () => nativeLoaded ? [native] : [],
+      bodyToWorldQuaternion: (out: Quaternion) => out.identity(), terrainBodyFixedToGeodetic: () => null, sampleTerrainBodyFixed: () => null });
+    Object.defineProperty(body, 'drawnDskRefinement', { get: () => tiles.visible ? tiles : null });
+    body.updateMatrixWorld(true);
+    const context = Object.setPrototypeOf({ bodyMeshes: new Map([['Rhea', body]]), scaleFactor: 1, camera: new PerspectiveCamera(),
+      placeNames: { metrics: { raycasts: 0, revalidations: 0 } } }, UniverseRenderer.prototype);
+    context.camera.position.set(Math.cos(.436) * Math.cos(.698), Math.cos(.436) * Math.sin(.698), Math.sin(.436)).multiplyScalar(30);
+    const run = (previous?: PlaceWorkResult['anchor']) => {
+      const work = (UniverseRenderer.prototype as unknown as { _placeWork: (...args: unknown[]) => Generator<void, PlaceWorkResult | null> })._placeWork.call(context, place, body, previous, true);
+      let step = work.next(); while (!step.done) step = work.next();
+      return step.value!;
+    };
+    // The native shape encloses the tile here. It is not drawn, so it must not hide the name.
+    const fine = run();
+    expect(fine.anchor.source).toBe('rendered-surface');
+    expect(fine.anchor.offsetKm.length()).toBeCloseTo(11.6, 1);
+    expect(fine.hidden).toBe(false);
+    tiles.visible = false;
+    const coarse = run(fine.anchor);
+    expect(coarse.anchor.source).toBe('rendered-surface');
+    expect(coarse.anchor.offsetKm.length()).toBeCloseTo(12, 1);
+    // With no surface left, the label holds its place but stops claiming one.
+    nativeLoaded = false;
+    const lost = run(coarse.anchor);
+    expect(lost.anchor.source).toBe('last-surface');
+    expect(lost.anchor.offsetKm.distanceTo(coarse.anchor.offsetKm)).toBeLessThan(1e-9);
+    expect(run(lost.anchor).anchor.source).toBe('last-surface');
+    expect(run().anchor.source).toBe('reference-shape');
+    tiles.visible = true;
+    const back = run(lost.anchor);
+    expect(back.anchor.source).toBe('rendered-surface');
+    expect(back.anchor.offsetKm.length()).toBeCloseTo(11.6, 1);
   });
 
   /** One heightless place over a flat rendered terrain tile, facing +Z. */

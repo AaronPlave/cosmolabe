@@ -1,0 +1,31 @@
+{
+  "name": "Mercury nomenclature (MERCURY_nomenclature_center_pts)",
+  "geographicCoordinates": {
+    "latitude": "planetocentric",
+    "longitudeDirection": "east",
+    "longitudeDomain": "-180..180",
+    "referenceShape": {
+      "kind": "sphere",
+      "radiusKm": 2439.7
+    }
+  },
+  "geographicLayers": [
+    {
+      "id": "mercury:usgs:places:001",
+      "name": "Mercury places (1/1)",
+      "body": "Mercury",
+      "source": "mercury-001.geojson",
+      "display": {
+        "visible": false
+      },
+      "provenance": {
+        "attribution": "USGS/IAU Gazetteer of Planetary Nomenclature",
+        "sourceUrl": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/MERCURY_nomenclature_center_pts.kmz",
+        "sourceFile": "MERCURY_nomenclature_center_pts.kmz",
+        "sourceSha256": "86976e9975e3d098280fa579653d33dd7b1de155006613aed42dfb8f3f8a4b58",
+        "converter": "cosmolabe:191:v2",
+        "geometrySemantics": "point-anchor-not-feature-boundary"
+      }
+    }
+  ]
+}

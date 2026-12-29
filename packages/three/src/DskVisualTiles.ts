@@ -93,6 +93,7 @@ export class DskVisualTiles {
   private readonly boundMaterials = new WeakSet<THREE.Material>();
   private readonly ownedMaterials = new WeakSet<THREE.Material>();
   private readonly fallback = new THREE.Group();
+  private readonly tileMeshes = new WeakMap<THREE.BufferGeometry, THREE.Mesh>();
   private readonly committed: Tile[] = [];
   private readonly navigationMeshes = new WeakMap<THREE.Mesh, {
     bodyToMesh: THREE.Matrix4; meshToBody: THREE.Matrix4; bounds: THREE.Box3; tree?: MeshBVH | Promise<MeshBVH>;
@@ -239,6 +240,7 @@ export class DskVisualTiles {
         const meshToBody = mesh.matrixWorld.clone();
         if (solarShadow) casters.push({ geometry: mesh.geometry, meshToBody, tileId, coverageKey, errorMeters: tile.geometricError });
         mesh.geometry.computeBoundingBox();
+        this.tileMeshes.set(mesh.geometry, mesh);
         this.navigationMeshes.set(mesh, {
           bodyToMesh: meshToBody.clone().invert(), meshToBody, bounds: mesh.geometry.boundingBox!,
         });
@@ -442,6 +444,13 @@ export class DskVisualTiles {
     }
     ray.at(distance, this.shadowReceiver);
     return distance;
+  }
+
+  /** Search tree of a drawn tile, or undefined while a worker builds it. It is
+   * shared with navigation, and by the standby copies of a tile. */
+  surfaceTree(geometry: THREE.BufferGeometry): MeshBVH | undefined {
+    const source = this.tileMeshes.get(geometry), nav = source && this.navigationMeshes.get(source);
+    return nav ? this.navigationTree(source, nav) : undefined;
   }
 
   /** A tile's tree, or none while a worker builds it (the caller then uses other tiles or the physical shape). */

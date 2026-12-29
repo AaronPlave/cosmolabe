@@ -304,7 +304,8 @@ async function settle(allow: GapKind[], budgetMs: number) {
     if (refused.length) throw new CaptureFailure('unavailable', `Something the view needs is missing: ${refused[0].message}`, refused.map(plain));
     const waiting = gaps.filter(g => !lasting.includes(g));
     if (!waiting.length) {
-      completeSince ||= now;
+      // Names answered for an earlier picture, or on ground still loading, are asked again.
+      if (!completeSince) { completeSince = now; scene().placeNames.restart(); }
       // Shadows are built on the finished ground, for this view alone: they would otherwise keep where an earlier view put them.
       if (!restarted) { restarted = true; scene().restartTerrainShadows(); quietFrames = 0; continue; }
       if (!scene().terrainShadowsSettled(plan.mode === 'instrument') && now < deadline) { quietFrames = 0; continue; }

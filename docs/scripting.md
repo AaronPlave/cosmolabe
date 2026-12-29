@@ -624,7 +624,7 @@ from the legacy `FixedSpherical` trajectory's declared radial position.
 ## Places and imagery
 
 A **place** is a point feature of one of the scene's geographic layers (#191):
-a Gazetteer name or a mission/user site. It is not an object: `listObjects()`
+a Gazetteer name, a city or a mission/user site. It is not an object: `listObjects()`
 is the drawn bodies, and a crater is not one of them.
 
 ```js
