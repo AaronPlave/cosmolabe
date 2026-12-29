@@ -25,7 +25,7 @@ const record = { viewer: base, scenes: [], errors: [] };
 const save = () => writeFile(`${out}/readouts.json`, JSON.stringify(record, null, 2) + '\n');
 
 async function open(catalog, viewport) {
-  const page = await browser.newPage({ viewport, deviceScaleFactor: 2 });
+  const page = await browser.newPage({ viewport, deviceScaleFactor: 1.5 });
   page.setDefaultTimeout(180_000);
   page.on('pageerror', (e) => record.errors.push(`${catalog}: ${e.message}`));
   // The viewer takes the catalog by path without its .json, as the smoke checks do.
@@ -85,8 +85,22 @@ async function setDisclosures(page, open) {
   await page.waitForTimeout(300);
 }
 
+// Software WebGL on a shared runner is sometimes too slow for a step's
+// timeout; a group that fails is tried once more from a fresh page, and its
+// partial pictures are replaced. A group that fails twice fails the job.
+const failedGroups = [];
 async function run(name, fn) {
-  try { await fn(); } catch (e) { record.errors.push(`${name}: ${e instanceof Error ? e.message : String(e)}`); await save(); }
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const before = record.scenes.length;
+    try { await fn(); return; } catch (e) {
+      record.scenes.splice(before);
+      // A page left open keeps rendering and slows every later step.
+      for (const context of browser.contexts()) await context.close().catch(() => {});
+      record.errors.push(`${name} (try ${attempt}): ${e instanceof Error ? e.message.split('\n')[0] : String(e)}`);
+      await save();
+    }
+  }
+  failedGroups.push(name);
 }
 
 // LRO in lunar orbit, inside the bundled reconstructed SPK.
@@ -152,4 +166,7 @@ for (const scene of record.scenes) {
   for (const r of scene.sources) console.log(`   source ${r.id}: ${r.text}`);
 }
 for (const e of record.errors) console.log(`error: ${e}`);
-if (!record.scenes.length) process.exit(1);
+if (!record.scenes.length || failedGroups.length) {
+  console.log(`incomplete: ${failedGroups.join(', ') || 'no pictures'}`);
+  process.exit(1);
+}
