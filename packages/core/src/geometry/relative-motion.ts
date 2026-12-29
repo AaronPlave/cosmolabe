@@ -112,28 +112,15 @@ function spiceSupplied(universe: ContinuityUniverse, name: string, owner: Body |
 }
 
 /**
- * For a SPICE-supplied frame, whether the same product supplies it at both
- * epochs. Positive evidence only: a SPICE-backed rotation model whose one
- * covering C-kernel is the same file at both (no overlap where SPICE's pick
- * is not visible). A frame SPICE resolves with no such model shows no
- * supplying product here, so its continuity is not established.
- */
-function spiceSupplyContinues(owner: Body | undefined, et: number, t: number): boolean {
-  if (!(owner?.rotation instanceof SpiceRotation)) return false;
-  const kernel = owner.rotation.soleKernelAt(et);
-  return kernel !== undefined && kernel === owner.rotation.soleKernelAt(t);
-}
-
-/**
  * Whether `frame`'s rotation at `t` continues the one at `et`, following its
  * actual dependencies: a declared frame through the frame it is defined
  * against, a body-fixed frame through its owner's attitude (same product and
  * coverage interval) and that rotation's source frame. Both epochs must be
  * evaluable. Static inertial frames always continue. A rotation SPICE
- * supplies continues only where the same C-kernel is shown to supply both
- * epochs ({@link spiceSupplyContinues}); an evaluable transform alone is not
- * evidence. Analytic and declared frames are deterministic and continue
- * where their inputs do.
+ * supplies is never shown to continue: neither an evaluable transform nor a
+ * single file establishes that one segment supplies both epochs (a C-kernel
+ * can hold several ordered segments). Analytic and declared frames are
+ * deterministic and continue where their inputs do.
  */
 export function frameContinuous(universe: ContinuityUniverse, frame: string, et: number, t: number, seen = new Set<string>()): boolean {
   if (t === et) return true;
@@ -145,9 +132,10 @@ export function frameContinuous(universe: ContinuityUniverse, frame: string, et:
   if (!universe.frames.toICRF(name, et) || !universe.frames.toICRF(name, t)) return false;
   const lo = Math.min(et, t), hi = Math.max(et, t);
   const owner = frameOwner(universe, name);
-  if (spiceSupplied(universe, name, owner, et) || spiceSupplied(universe, name, owner, t)) {
-    if (!spiceSupplyContinues(owner, et, t)) return false;
-  }
+  // SPICE can switch supplying segment between two epochs (another file, or
+  // another segment of the same file) with nothing visible here, so a
+  // SPICE-supplied rotation is never shown to continue.
+  if (spiceSupplied(universe, name, owner, et) || spiceSupplied(universe, name, owner, t)) return false;
   if (owner) {
     if (!sameProduct(universe.stateAvailability(owner.name, et).attitude, universe.stateAvailability(owner.name, t).attitude, lo, hi)) return false;
     if (owner.rotation && !frameContinuous(universe, owner.rotation.sourceFrame, et, t, seen)) return false;
@@ -168,10 +156,10 @@ export interface FrameRate {
  * `frame`'s rotation to ICRF at `et` and its rate of change, from the most
  * direct reliable source: zero for a static frame; for a declared frame, its
  * base's rate; for a SPICE-supplied frame, SPICE's own derivative (`sxform`)
- * where the engine offers it, else a difference of rotations only between
- * epochs the same C-kernel is shown to supply; for an analytic or rotation-
- * model frame, a difference between epochs that {@link frameContinuous
- * continue}. A difference with one usable side is marked one-sided. Null
+ * where the engine offers it and its rotation matches the evaluated one, and
+ * otherwise none, since no difference of SPICE rotations can be shown not to
+ * span a segment change; for an analytic or rotation-model frame, a
+ * difference between epochs that {@link frameContinuous continue}. A difference with one usable side is marked one-sided. Null
  * when no rate can be established: the caller keeps position and reports no
  * velocity.
  */
@@ -189,13 +177,16 @@ export function frameRate(universe: ContinuityUniverse, frame: string, et: numbe
     return { rotation, rate: mat3Mul(b.rate, mat3Mul(mat3Transpose(b.rotation), rotation)), oneSided: b.oneSided };
   }
   const owner = frameOwner(universe, name);
-  let continues = (t: number) => frameContinuous(universe, name, et, t);
+  const continues = (t: number) => frameContinuous(universe, name, et, t);
   if (spiceSupplied(universe, name, owner, et)) {
+    // Only SPICE's own derivative, and only when its rotation is the one the
+    // registry evaluated: where a higher-priority segment has no angular
+    // rates, sxform can answer from a lower-priority one with other pointing.
     const spiceName = owner?.rotation instanceof SpiceRotation ? owner.rotation.bodyFixedFrame : frames.spiceName(name) ?? name;
     const native = frames.spiceRateToJ2000(spiceName, et);
+    const consistent = native && native.rotation.every((v, i) => Math.abs(v - rotation[i]) <= 1e-9);
     // J2000 and ICRF coincide in this registry, as in SPICE.
-    if (native) return { rotation, rate: native.rate, oneSided: false };
-    continues = (t: number) => spiceSupplyContinues(owner, et, t) && frameContinuous(universe, name, et, t);
+    return consistent ? { rotation, rate: native.rate, oneSided: false } : null;
   }
   const before = continues(et - h) ? frames.toICRF(name, et - h) : undefined;
   const after = continues(et + h) ? frames.toICRF(name, et + h) : undefined;

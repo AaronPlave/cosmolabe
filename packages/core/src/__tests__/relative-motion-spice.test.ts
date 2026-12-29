@@ -18,7 +18,7 @@ const OMEGA = Math.PI / 600;
 const EXPECTED = OMEGA * 100;
 const ROTATING = new Set(['P_FIXED', 'CK_PART']);
 
-function mockSpice(opts: { sxform: boolean; kernels: () => { kernel: string; coverage: { start: number; end: number }[] }[]; switchAt?: () => number | null }) {
+function mockSpice(opts: { sxform: boolean; kernels: () => { kernel: string; coverage: { start: number; end: number }[] }[]; switchAt?: () => number | null; sxformPhase?: number }) {
   const angle = (et: number) => {
     const at = opts.switchAt ? opts.switchAt() : 100;
     return OMEGA * et + (at != null && et >= at ? 1 : 0);
@@ -37,7 +37,7 @@ function mockSpice(opts: { sxform: boolean; kernels: () => { kernel: string; cov
     ...(opts.sxform ? {
       sxform(from: string, to: string, et: number) {
         if (!ROTATING.has(from) || to !== 'J2000') throw new Error('SPICE(UNKNOWNFRAME)');
-        const t = angle(et), c = Math.cos(t), s = Math.sin(t);
+        const t = angle(et) + (opts.sxformPhase ?? 0), c = Math.cos(t), s = Math.sin(t);
         const r = [c, -s, 0, s, c, 0, 0, 0, 1], d = [-s, -c, 0, c, -s, 0, 0, 0, 0].map(v => v * OMEGA);
         const m: number[] = [];
         for (let row = 0; row < 3; row++) m.push(...r.slice(row * 3, row * 3 + 3), 0, 0, 0);
@@ -82,34 +82,38 @@ describe('relativeMotion in SPICE-supplied frames', () => {
     }
   });
 
-  it('differences an owned SPICE frame only within one supplying C-kernel, never across an overlap', () => {
-    const at = scene(mockSpice({ sxform: false, kernels: overlapping }), 'P_FIXED');
-    // One kernel on both sides: a valid central rate.
-    expect(at(50).velocitySource).toBe('state');
-    expect(speed(at(50).velocity)!).toBeCloseTo(EXPECTED, 5);
-    // Next to the overlap: from the side the same kernel supplies.
-    expect(at(99.5).velocitySource).toBe('one-sided');
-    expect(speed(at(99.5).velocity)!).toBeCloseTo(EXPECTED, 3);
-    // Inside the overlap SPICE's pick is not visible: no velocity, position kept.
-    expect(at(100.5).velocity).toBeNull();
-    expect(Math.hypot(...at(100.5).position)).toBeCloseTo(100, 9);
-    expect(at(150).velocitySource).toBe('state');
+  it('reports no velocity for a SPICE-backed rotation without a native rate, across files or within one', () => {
+    // Two files overlapping, and one file holding two segments with a phase
+    // jump at ET 100 (its merged coverage stays continuous): neither shows
+    // that one segment supplies both samples, so no rate is differenced.
+    const oneFile = () => [{ kernel: 'pointing.bc', coverage: [{ start: 0, end: 200 }] }];
+    for (const kernels of [overlapping, oneFile]) {
+      const at = scene(mockSpice({ sxform: false, kernels }), 'P_FIXED');
+      for (const et of [50, 99.5, 100.5, 150]) {
+        const m = at(et);
+        expect(m.velocity, `${kernels === oneFile ? 'one file' : 'overlap'} at ${et}`).toBeNull();
+        expect(Math.hypot(...m.position)).toBeCloseTo(100, 9);
+      }
+    }
   });
 
-  it('follows a streamed kernel that arrives and opens a product transition', () => {
-    let loaded = [{ kernel: 'recon.bc', coverage: [{ start: 0, end: 110 }] }];
+  it('uses SPICE\'s rate only when its rotation is the one evaluated', () => {
+    // sxform answering from other pointing (a lower-priority segment with
+    // angular rates under one without): the rate is refused, not mixed in.
+    const at = scene(mockSpice({ sxform: true, kernels: overlapping, sxformPhase: 0.3 }), 'P_FIXED');
+    expect(at(50).velocity).toBeNull();
+  });
+
+  it('keeps SPICE\'s own rate valid as a streamed kernel arrives and opens a transition', () => {
     let switchAt: number | null = null;
-    const spice = mockSpice({ sxform: false, kernels: () => loaded, switchAt: () => switchAt });
+    const spice = mockSpice({ sxform: true, kernels: overlapping, switchAt: () => switchAt });
     const at = scene(spice, 'P_FIXED');
-    // Only the first kernel loaded: continuous through ET 100.
-    expect(at(100.5).velocitySource).toBe('state');
-    expect(speed(at(100.5).velocity)!).toBeCloseTo(EXPECTED, 5);
-    // The second arrives (the pool changes) and wins from ET 100.
-    loaded = overlapping();
+    expect(speed(at(100.5).velocity)!).toBeCloseTo(EXPECTED, 9);
     switchAt = 100;
     invalidateSpiceFrames(spice);
-    expect(at(99.5).velocitySource).toBe('one-sided');
-    expect(speed(at(99.5).velocity)!).toBeCloseTo(EXPECTED, 3);
-    expect(at(100.5).velocity).toBeNull();
+    for (const et of [99.5, 100.5]) {
+      expect(at(et).velocitySource).toBe('state');
+      expect(speed(at(et).velocity)!).toBeCloseTo(EXPECTED, 9);
+    }
   });
 });

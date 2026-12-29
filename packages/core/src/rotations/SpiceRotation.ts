@@ -231,20 +231,6 @@ export class SpiceRotation implements RotationModel {
     return this.evaluate(et).q;
   }
 
-  /**
-   * The one loaded C-kernel whose coverage holds `et`, when exactly one does
-   * and the attitude there is the primary one. Undefined where windows of two
-   * kernels overlap (SPICE's choice between them is not visible here), where
-   * none covers, without kernel lists, or in the fallback frame. Two epochs
-   * with the same sole kernel are supplied by the same product.
-   */
-  soleKernelAt(et: number): string | undefined {
-    try { if (this.evaluate(et).fallback) return undefined; } catch { return undefined; }
-    this.queryCk();
-    const covering = (this.ckKernels ?? []).filter(k => k.coverage.some(c => c.start <= et && et <= c.end));
-    return covering.length === 1 ? covering[0].kernel : undefined;
-  }
-
   /** The attitude at `et`, and whether it came from the fallback frame. */
   private evaluate(et: number): { q: Quaternion; fallback: boolean } {
     const declared = this.coverage !== undefined;
