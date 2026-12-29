@@ -23,3 +23,14 @@ describe('speedStep', () => {
     expect(speedStep(-30, 1, tiers)).toBe(-60);
   });
 });
+
+describe('pointer timestamps (#344 Dec 29)', () => {
+  it('drops precision a pixel cannot carry', async () => {
+    const { pointerTimestamp } = await import('../timeline.svelte');
+    const { etFromCalendarString } = await import('@cosmolabe/core');
+    const et = etFromCalendarString('2004-07-01T02:48:31Z');
+    expect(pointerTimestamp(et, 0.5)).toBe('2004-07-01 02:48:31 UTC');
+    expect(pointerTimestamp(et, 60)).toBe('2004-07-01 02:48 UTC');
+    expect(pointerTimestamp(et, 86400)).toBe('2004-07-01 UTC');
+  });
+});

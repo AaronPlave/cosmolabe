@@ -675,6 +675,7 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
     // at the pointer against the new window (and the marks it now draws)
     // once the rows have re-rendered (#344 Dec 29), never a stale record.
     setTimelineHover(null);
+    if (typeof requestAnimationFrame !== 'function') return;
     if (wheelFrame) cancelAnimationFrame(wheelFrame);
     wheelFrame = requestAnimationFrame(() => { wheelFrame = 0; if (!drag && !pending) previewAt(e as unknown as PointerEvent); });
   };
@@ -778,4 +779,20 @@ export function chooseTimelineRecord(trackId: string, recordId: string): boolean
  */
 export function timelineTimestamp(et: number): string {
   return etToUtcString(et);
+}
+
+/**
+ * The time at an arbitrary pointer position, to the precision one pixel of
+ * the axis can mean (#344 Dec 29): seconds are noise at mission scale. Same
+ * UTC format as every other timestamp, cut short: a date when a pixel spans
+ * hours, minutes when it spans more than a second. An exact epoch (a
+ * milestone, an event's start) uses `timelineTimestamp` instead.
+ */
+export function pointerTimestamp(et: number, secondsPerPixel: number): string {
+  const full = etToUtcString(et);
+  if (!full.endsWith(' UTC') || !(secondsPerPixel > 0)) return full;
+  const date = full.slice(0, 10), clock = full.slice(11, 19);
+  if (secondsPerPixel >= 3 * 3600) return `${date} UTC`;
+  if (secondsPerPixel >= 2) return `${date} ${clock.slice(0, 5)} UTC`;
+  return full;
 }

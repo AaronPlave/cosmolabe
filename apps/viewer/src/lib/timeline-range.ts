@@ -100,3 +100,37 @@ export function extentText(startUtc: string, endUtc: string, spanSeconds: number
   if (ya === yb && da === db) return `${ya}-${da} ${timeA} – ${timeB}`;
   return `${ya}-${da} ${timeA} – ${ya === yb ? '' : `${yb}-`}${db} ${timeB}`;
 }
+
+/**
+ * A typed UTC time for the range picker's Custom range (#344 Dec 29), in the
+ * timeline's own format ("2004-07-01 02:48:00 UTC") or ISO 8601, with or
+ * without seconds, "UTC" or "Z". A time with no zone is read as UTC. NaN
+ * when it can't be read.
+ */
+export function parseRangeTime(text: string, toEt: (iso: string) => number): number {
+  let t = text.trim().replace(/\s*UTC$/i, '').replace(/Z$/i, '');
+  if (!/^\d{4}-\d{2}-\d{2}([ T]\d{1,2}:\d{2}(:\d{2}(\.\d+)?)?)?$/.test(t)) return NaN;
+  t = t.replace(' ', 'T');
+  if (!t.includes('T')) t += 'T00:00:00';
+  return toEt(`${t}Z`);
+}
+
+/**
+ * Checks a Custom range against what the timeline can show. Never swaps or
+ * clamps: an error names what's wrong, so the window shown is always the
+ * one typed.
+ */
+export function checkCustomRange(
+  startText: string, endText: string,
+  bounds: { min: number; max: number; minSpan: number },
+  toEt: (iso: string) => number,
+): { start: number; end: number } | { error: string } {
+  const start = parseRangeTime(startText, toEt), end = parseRangeTime(endText, toEt);
+  if (!Number.isFinite(start)) return { error: 'Start isn\'t a date and time like 2004-07-01 02:48:00 UTC' };
+  if (!Number.isFinite(end)) return { error: 'End isn\'t a date and time like 2004-07-01 02:48:00 UTC' };
+  if (!(end > start)) return { error: 'End must be after start' };
+  const tol = 0.5;
+  if (start < bounds.min - tol || end > bounds.max + tol) return { error: 'This range goes past the times the timeline covers' };
+  if (end - start < bounds.minSpan - tol) return { error: `The range must be at least ${bounds.minSpan} seconds long` };
+  return { start: Math.max(bounds.min, start), end: Math.min(bounds.max, end) };
+}

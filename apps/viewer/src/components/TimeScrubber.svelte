@@ -24,8 +24,6 @@
      * track only draws it.
      */
     hoverFraction?: number | null;
-    /** Timestamp shown over the ghost playhead. */
-    hoverLabel?: string;
     /**
      * Draw the ghost line on the track. Off when the dock draws one line
      * through the track and every lane below it.
@@ -104,7 +102,7 @@
     startLabel, endLabel,
     buffer = null, requestedFraction = null, nowFraction = null, ruler = null, onReadinessTip,
     range, trackHeight = 12, markers = [],
-    hoverFraction = null, hoverLabel = '', ghostLine = true, layout = 'inline',
+    hoverFraction = null, ghostLine = true, layout = 'inline',
     trackEl = $bindable(),
   }: Props = $props();
 
@@ -288,9 +286,6 @@
           {/each}
         </div>
       {/if}
-      {#if hoverLabel && hoverFraction != null && !dragMode && hoverFraction >= 0 && hoverFraction <= 1}
-        <div class="ghost-label" style="left: {hoverFraction * 100}%">{hoverLabel}</div>
-      {/if}
     </div>
 
     {#if layout === 'inline'}
@@ -431,23 +426,6 @@
     pointer-events: none;
   }
 
-  .ghost-label {
-    position: absolute;
-    bottom: calc(100% + 3px);
-    transform: translateX(-50%);
-    padding: 1px 4px;
-    border-radius: 3px;
-    background: var(--color-panel);
-    border: 1px solid var(--color-chrome-divider);
-    color: var(--color-text-secondary);
-    font-family: var(--font-mono);
-    font-size: var(--text-section);
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-    pointer-events: none;
-    /* A transient label: above every structural piece of timeline chrome. */
-    z-index: var(--tl-z-label, 10);
-  }
 
   /* ── Event finder results ── */
 

@@ -21,6 +21,15 @@
     onRecenter?: () => void;
     onSetZoom?: (seconds: number) => void;
     onResetZoom?: () => void;
+    /** Zoom in or out a step, about the playhead if it's in view, else the window's centre. */
+    onZoom?: (direction: 'in' | 'out') => void;
+    canZoomIn?: boolean;
+    canZoomOut?: boolean;
+    /** The window's exact start and end, UTC, for the Custom range fields. */
+    windowStart?: string;
+    windowEnd?: string;
+    /** Shows exactly the typed range; returns why it can't, or null once applied. */
+    onApplyRange?: (start: string, end: string) => string | null;
   }
 </script>
 
@@ -32,7 +41,7 @@
    * named ranges, the fit options and the overview toggle. Beside the track
    * when collapsed, in the axis caption when expanded.
    */
-  import { CalendarRange, Check, ChevronDown } from 'lucide-svelte';
+  import { CalendarRange, Check, ChevronDown, ZoomIn, ZoomOut } from 'lucide-svelte';
   import * as Popover from '$lib/components/ui/popover';
   import { activeRange, availablePresets, rangeName } from '../lib/timeline-range';
 
@@ -44,7 +53,22 @@
   let {
     span, baseSpan, extent = '', chosen = null, baseIsMission = true, variant = 'inline', fitOptions = [],
     overview, onOverviewChange, follow, onFollowChange, onRecenter, onSetZoom, onResetZoom,
+    onZoom, canZoomIn = true, canZoomOut = true, windowStart = '', windowEnd = '', onApplyRange,
   }: Props = $props();
+
+  // Custom range: the fields open on the window shown and keep what's typed
+  // until it's applied or the menu closes (#344 Dec 29).
+  let customStart = $state(''), customEnd = $state(''), customError = $state<string | null>(null);
+  $effect(() => {
+    if (!open) return;
+    customStart = windowStart; customEnd = windowEnd; customError = null;
+  });
+  function applyCustom(e: SubmitEvent) {
+    e.preventDefault();
+    const error = onApplyRange?.(customStart, customEnd) ?? null;
+    customError = error;
+    if (!error) open = false;
+  }
 
   let open = $state(false);
   const name = $derived(rangeName(span, baseSpan, chosen, baseIsMission));
@@ -70,7 +94,13 @@
     <Popover.Content side="top" sideOffset={8} class="w-max min-w-40 max-w-[calc(100cqw-16px)] p-1">
       <div class="flex flex-col gap-0.5" role="menu" aria-label="Time range">
         {#if extent}<p class="range-heading">{extent}</p>{/if}
-        <p class="range-hint">Pinch or Ctrl/⌘+scroll over the timeline to zoom</p>
+        {#if onZoom}
+          <div class="range-zoom">
+            <button class="zoom-step" disabled={!canZoomOut} onclick={() => onZoom?.('out')}><ZoomOut size={13} /><span>Zoom out</span></button>
+            <button class="zoom-step" disabled={!canZoomIn} onclick={() => onZoom?.('in')}><ZoomIn size={13} /><span>Zoom in</span></button>
+          </div>
+        {/if}
+        <p class="range-hint">Or pinch, or Ctrl/⌘+scroll over the timeline</p>
         {#each presets as preset (preset.id)}
           <button class="zoom-preset" role="menuitemradio" aria-checked={active === preset.id}
             onclick={() => choose(() => onSetZoom?.(preset.seconds))}>
@@ -80,6 +110,15 @@
         <button class="zoom-preset" role="menuitemradio" aria-checked={active === 'mission'} onclick={() => choose(onResetZoom)}>
           <span>{baseIsMission ? 'Mission' : 'Full range'}</span>{#if active === 'mission'}<Check size={12} />{/if}
         </button>
+        {#if onApplyRange}
+          <form class="range-custom border-t border-border mt-0.5 pt-1" onsubmit={applyCustom} aria-label="Custom range">
+            <p class="range-subhead">Custom range</p>
+            <label><span>Start</span><input class="range-input" bind:value={customStart} spellcheck="false" aria-invalid={customError ? 'true' : undefined} /></label>
+            <label><span>End</span><input class="range-input" bind:value={customEnd} spellcheck="false" aria-invalid={customError ? 'true' : undefined} /></label>
+            {#if customError}<p class="range-error" role="alert">{customError}</p>{/if}
+            <button class="range-apply" type="submit">Apply</button>
+          </form>
+        {/if}
         {#if fitOptions.length}
           <div class="border-t border-border mt-0.5 pt-0.5">
             {#each fitOptions as option}
@@ -205,4 +244,27 @@
     background: var(--color-surface-3);
     color: var(--color-text-primary);
   }
+  .range-zoom { display: flex; gap: 2px; padding: 2px 4px 0; }
+  .zoom-step {
+    display: inline-flex; flex: 1; align-items: center; justify-content: center; gap: 4px;
+    padding: 3px 8px; border: 1px solid var(--color-border); border-radius: 3px; background: none;
+    color: var(--color-text-secondary); font-size: var(--text-interface); white-space: nowrap; cursor: pointer;
+  }
+  .zoom-step:hover:not(:disabled) { background: var(--color-surface-3); color: var(--color-text-primary); }
+  .zoom-step:disabled { opacity: 0.4; cursor: default; }
+  .range-custom { display: flex; flex-direction: column; gap: 3px; padding: 0 8px 4px; }
+  .range-subhead { margin: 0; color: var(--color-text-muted); font-size: var(--text-metadata); }
+  .range-custom label { display: grid; grid-template-columns: 4ch 1fr; align-items: center; gap: 6px; color: var(--color-text-secondary); font-size: var(--text-metadata); }
+  .range-input {
+    width: 24ch; padding: 2px 4px; border: 1px solid var(--color-border); border-radius: 3px;
+    background: var(--color-surface-2, transparent); color: var(--color-text-primary);
+    font-family: var(--font-mono); font-size: var(--text-metadata); font-variant-numeric: tabular-nums;
+  }
+  .range-input[aria-invalid='true'] { border-color: var(--color-danger, #e5484d); }
+  .range-error { margin: 0; max-width: 32ch; color: var(--color-danger, #e5484d); font-size: var(--text-metadata); white-space: normal; }
+  .range-apply {
+    align-self: flex-end; padding: 2px 10px; border: 1px solid var(--color-border); border-radius: 3px;
+    background: none; color: var(--color-text-primary); font-size: var(--text-interface); cursor: pointer;
+  }
+  .range-apply:hover { background: var(--color-surface-3); }
 </style>

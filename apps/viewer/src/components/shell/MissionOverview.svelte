@@ -33,7 +33,7 @@
   import { bandPaint } from '../../lib/label-contrast';
   import { missionOverviewModel, overviewWindow, type OverviewInput } from '../../lib/mission-overview';
   import { etToUtcString } from '../../lib/viewer-state.svelte';
-  import { timelineTimestamp } from '../../lib/timeline.svelte';
+  import { timelineTimestamp, pointerTimestamp } from '../../lib/timeline.svelte';
   import { setTimelineHover, wheelGesture } from '../../lib/timeline.svelte';
 
   interface Props {
@@ -269,7 +269,14 @@
   }
 
   // ── Hover: band-aware, in the timeline's shared callout ──
-  function tip(t: OverviewTip | null) { onTip?.(t); }
+  function tip(t: OverviewTip | null) {
+    onTip?.(t);
+    // A quiet hover line of the overview's own, at the time its tooltip
+    // names (snapped to a milestone's exact epoch), so the detail axis
+    // keeps no second ghost for it (#344 Dec 29).
+    hoverLineX = t && plot ? (t.x - plot.getBoundingClientRect().left) : null;
+  }
+  let hoverLineX = $state<number | null>(null);
   const fullDay = (t: number) => etToUtcString(t).slice(0, 10);
   const minute = (t: number) => etToUtcString(t).slice(0, 16);
   /** Dates at the granularity a span needs: a day, else to the minute. */
@@ -302,20 +309,24 @@
       const p = model.phases.find(q => f >= q.left && f <= q.right);
       if (p) {
         const a = input.start + p.left * span, b = input.start + p.right * span;
-        tip({ title: p.label, lines: [`Phase · ${range(a, b, b - a)}`, 'Click twice to fit'], ...anchor });
+        tip({ title: p.label, lines: [range(a, b, b - a), 'Phase', 'Click twice to fit it'], ...anchor });
         return;
       }
     }
     // Axis row: the time at the pointer.
-    if (y >= L.axis.top) { tip({ title: timelineTimestamp(input.start + f * span), lines: [], timestamp: true, ...anchor }); return; }
+    const spp = span / Math.max(1, r.width);
+    if (y >= L.axis.top) { tip({ title: pointerTimestamp(input.start + f * span, spp), lines: [], timestamp: true, ...anchor }); return; }
     // Marks and labels: the record whose rendered pin or label is under the
     // pointer, the same one a click would go to.
     const near = at.kind === 'event' ? model.encounters.find(t => t.id === at.id) ?? null : null;
     if (near) {
       // Every record at that pixel, not only the one that stands for it.
+      // The mark stands for its first member; the rest are listed, short.
       const others = near.members.slice(1);
-      const more = others.length ? [`and ${others.length} more: ${others.slice(0, 4).join(', ')}${others.length > 4 ? ', …' : ''}`] : [];
-      tip({ title: near.label, lines: [timelineTimestamp(near.et), ...more], timestamp: true, x: r.left + near.x * r.width, y: anchor.y });
+      const more = others.length
+        ? [`${others.length} more nearby:`, ...others.slice(0, 3).map(m => `· ${m}`), ...(others.length > 3 ? [`· and ${others.length - 3} more`] : [])]
+        : [];
+      tip({ title: near.label, lines: [timelineTimestamp(near.et), ...more, 'Click to go there'], x: r.left + near.x * r.width, y: anchor.y });
       return;
     }
     // Density: the bin's interval and what it counts, only where it counts
@@ -328,7 +339,7 @@
     const a = model.activityCounts[bin] ?? 0, o = model.observationCounts[bin] ?? 0;
     const inAct = !!L.act && y >= L.act.top && y <= L.act.top + L.act.h;
     const inObs = !!L.obs && y >= L.obs.top && y <= L.obs.top + L.obs.h;
-    if (a && !inObs) lines.push(counted(a, 'activity or event start', 'activity and event starts'));
+    if (a && !inObs) lines.push(counted(a, 'other activity start', 'other activity starts'));
     const unqueried = model.notQueried.find(q => f >= q.left && f <= q.right);
     if (unqueried && !inAct) {
       if (unqueried.failed.length) lines.push(`Couldn't load ${unqueried.failed.join(', ')} here, so unknown`);
@@ -336,7 +347,7 @@
       if (notAsked.length) lines.push(unqueried.all && !unqueried.failed.length ? 'Observations not queried here, so unknown' : `Not queried by ${notAsked.join(', ')}`);
     }
     else if (o && !inAct) lines.push(counted(o, 'observation loaded', 'observations loaded'));
-    if (!lines.length) { tip({ title: timelineTimestamp(input.start + f * span), lines: [], timestamp: true, ...anchor }); return; }
+    if (!lines.length) { tip({ title: pointerTimestamp(input.start + f * span, spp), lines: [], timestamp: true, ...anchor }); return; }
     tip({ title: range(from, to, (to - from) * 2), lines, ...anchor });
   }
 
@@ -350,6 +361,7 @@
     onpointercancel={cancel} onlostpointercapture={cancel}
     onwheel={wheel}
     onpointerleave={() => { if (!drag) { tip(null); pick = 'empty'; } }}>
+    {#if hoverLineX != null && !drag}<div class="mo-hover-line" style="left:{hoverLineX}px" aria-hidden="true"></div>{/if}
     {#if layout.phase}
       <div class="mo-phases" style="top:{layout.phase.top}px; height:{layout.phase.h}px">
         {#each model.phases as p, i (p.id)}
@@ -487,4 +499,8 @@
   .mo-plot:has(.mo-brush-hit:hover, .mo-brush-hit:focus-visible, .mo-edge:hover) .mo-edge::after, .mo-plot.dragging:not(.seeking) .mo-edge::after { opacity: 1; }
   .mo-edge.whole::after { opacity: 0 !important; }
   .mo-requested { position: absolute; top: 0; width: 0; border-left: 2px dashed rgba(170, 190, 255, 0.9); transform: translateX(-1px); pointer-events: none; z-index: 4; }
+  .mo-hover-line {
+    position: absolute; top: 0; bottom: 0; width: 1px; margin-left: -0.5px;
+    background: rgb(255 255 255 / 28%); pointer-events: none; z-index: 3;
+  }
 </style>

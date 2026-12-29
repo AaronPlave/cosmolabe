@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { activeRange, availablePresets, extentText, rangeName, spanWords } from '../timeline-range';
+import { activeRange, availablePresets, checkCustomRange, extentText, parseRangeTime, rangeName, spanWords } from '../timeline-range';
 
 const YEAR = 31556952;
 
@@ -39,5 +39,31 @@ describe('timeline range control', () => {
     expect(extentText('2005-01-13 22:13:00.000 UTC', '2005-01-14 22:13:00.000 UTC', 86400)).toBe('2005-01-13 22:13 – 01-14 22:13');
     expect(extentText('2005-12-31 22:00:00.000 UTC', '2006-01-01 02:00:00.000 UTC', 4 * 3600)).toBe('2005-12-31 22:00 – 2006-01-01 02:00');
     expect(extentText('t0', 't1', 10)).toBe('t0 – t1');
+  });
+});
+
+describe('custom range (#344 Dec 29)', () => {
+  // A plain UTC-to-seconds stand-in: the checks, not the time scale, are under test.
+  const toEt = (iso: string) => Date.parse(iso) / 1000;
+  const day = toEt('2004-07-01T00:00:00Z');
+  const bounds = { min: day, max: day + 10 * 86400, minSpan: 2 };
+
+  it('reads the timeline format, ISO, and a bare date as UTC', () => {
+    expect(parseRangeTime('2004-07-01 02:48:00 UTC', toEt)).toBe(day + 2 * 3600 + 48 * 60);
+    expect(parseRangeTime('2004-07-01T02:48Z', toEt)).toBe(day + 2 * 3600 + 48 * 60);
+    expect(parseRangeTime('2004-07-01', toEt)).toBe(day);
+    expect(parseRangeTime('July 1', toEt)).toBeNaN();
+  });
+
+  it('applies exactly the typed window', () => {
+    expect(checkCustomRange('2004-07-02 00:00:00 UTC', '2004-07-03 12:00:00 UTC', bounds, toEt))
+      .toEqual({ start: day + 86400, end: day + 2.5 * 86400 });
+  });
+
+  it('never swaps, clamps or guesses: it says what is wrong', () => {
+    expect(checkCustomRange('2004-07-03', '2004-07-02', bounds, toEt)).toEqual({ error: 'End must be after start' });
+    expect(checkCustomRange('nope', '2004-07-02', bounds, toEt)).toHaveProperty('error');
+    expect(checkCustomRange('2004-06-01', '2004-07-02', bounds, toEt)).toHaveProperty('error');
+    expect(checkCustomRange('2004-07-02 00:00:00', '2004-07-02 00:00:01', bounds, toEt)).toHaveProperty('error');
   });
 });

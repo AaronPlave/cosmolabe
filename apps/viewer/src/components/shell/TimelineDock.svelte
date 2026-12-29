@@ -26,7 +26,7 @@
   } from '../../lib/viewer-state.svelte';
   import { navigatorPosition, nearestAcrossTracks } from '../../lib/timeline-navigator';
   import {
-    timeline, rowHover, isClusterId, publishRowHover, timelineSurface, ghostEt, timelineFraction, clockLines, timelineTimestamp,
+    timeline, rowHover, isClusterId, publishRowHover, timelineSurface, ghostEt, timelineFraction, clockLines, timelineTimestamp, pointerTimestamp,
     eventKey, eventHoverTargets, focusTrack, registerTimelineNavigator, registerRecordChooser, chooseTimelineRecord, profileRowHeight, selectTimelineInterval,
     type ProfileEventTick, type TimelineGestureOptions,
   } from '../../lib/timeline.svelte';
@@ -59,10 +59,10 @@
   import { sourceTrackId, FOLLOW_TRACKED, coverageCache } from '../../lib/source-coverage';
   import { getUniverse } from '../../lib/loader';
   import { coverageRevision } from '../../lib/scene-buffer.svelte';
-  import { etFromDate, etToDate, type GeometryEvent, type MissionActivity } from '@cosmolabe/core';
+  import { etFromDate, etToDate, etFromCalendarString, type GeometryEvent, type MissionActivity } from '@cosmolabe/core';
   import ClusterChoice from './ClusterChoice.svelte';
   import { aggregateSpans, clusterClick, clusterZoomWindow, clusterHint, type AggregatedMark } from '../../lib/timeline-aggregate';
-  import { extentText } from '../../lib/timeline-range';
+  import { extentText, checkCustomRange } from '../../lib/timeline-range';
   import { catalogs } from '../../lib/catalogs.svelte';
   import { profileQuantity, eventRelevantToProfile } from '../../lib/profile-sampling';
   import SelectedEventInspector from './SelectedEventInspector.svelte';
@@ -911,7 +911,22 @@
         y, kind: null, state: undefined, timestamp: !!hoverTip.timestamp,
       };
     }
-    return callout;
+    if (callout) return callout;
+    // Bare time under the pointer on the ruler or a row: the same tooltip,
+    // in the same place above the dock, never a label of its own on the
+    // ruler (#344 Dec 29), so the date doesn't jump when it meets a mark.
+    if (timeline.hoverEt != null && timeline.anchor) {
+      const half = (calloutSize.w || 160) / 2;
+      const at = toWorkspace(timeline.anchor.x, timeline.anchor.y);
+      const { y, below } = calloutY(at.y, calloutSize.h || 28);
+      const spp = currentRange / Math.max(1, trackEl?.clientWidth ?? 1);
+      return {
+        title: pointerTimestamp(timeline.hoverEt, spp), lines: [], below,
+        x: Math.max(half + 8, Math.min(workspaceSize().width - half - 8, at.x)),
+        y, kind: null, state: undefined, timestamp: true,
+      };
+    }
+    return null;
   });
   /**
    * Where a callout sits (#344 re-review): above the whole dock when there is
@@ -974,9 +989,6 @@
   const hoverFraction = $derived(ghost == null || !(currentRange > 0) ? null : timelineFraction(ghost));
   // The tooltip carries the time when it shows; the bare timestamp would
   // only collide with it.
-  const hoverLabel = $derived(
-    ghost == null || tooltip ? '' : timelineTimestamp(ghost),
-  );
 
   // ── Framing presets ──
   //
@@ -1179,8 +1191,13 @@
     // `overviewMilestone` (catalog priority, then authored, then computed).
     const phases = activities.filter(isOverviewPhase).map(a => ({ id: a.id, label: a.name, start: a.start, end: a.end }));
     const events = visibleTimelineEvents().filter(e => e.kind !== 'mission-activity');
+    // One representation per record (#344 Dec 29): a phase is a band, a
+    // milestone a tick (merged ticks keep every member), and only what
+    // neither shows counts toward the density.
+    const span = vs.scrubBaseMax - vs.scrubBaseMin;
+    const milestones = activities.map(a => [a, overviewMilestone(a, span)] as const);
     const encounters = [
-      ...activities.map(a => overviewMilestone(a, vs.scrubBaseMax - vs.scrubBaseMin)).filter(m => m != null),
+      ...milestones.flatMap(([, m]) => m ? [m] : []),
       ...events.map(e => ({ id: `event:${eventKey(e)}`, label: e.label, et: eventStart(e), weight: OVERVIEW_WEIGHT.event })),
     ];
     const bounded = pluginTracks.filter(t => t.track.bounded);
@@ -1193,7 +1210,7 @@
     const recordExtent = recordSpan(activities, observationRows, events);
     return {
       start: vs.scrubBaseMin, end: vs.scrubBaseMax, phases, encounters, recordExtent,
-      activityEts: [...activities.filter(a => a.kind !== 'phase').map(a => a.start), ...events.map(eventStart)],
+      activityEts: milestones.filter(([a, m]) => !m && a.kind !== 'phase').map(([a]) => a.start),
       observationEts: observationRows.map(r => r.record.acquisitionEt ?? r.record.startEt),
       providers: bounded.length ? bounded.map(t => ({ id: t.track.id, label: t.track.label, queried: t.loaded ? [t.loaded] : [], known: t.known ?? null, failed: !!t.failed })) : null,
     };
@@ -1218,7 +1235,7 @@
     const unixOffset = etToDate(start).getTime() / 1000 - start;
     return Number.isFinite(unixOffset) ? { start, end, unixOffset } : null;
   });
-  const overviewHasContent = $derived(baseRange > 3 * 86400 && (overviewInput.phases.length > 0 || overviewInput.activityEts.length > 0
+  const overviewHasContent = $derived(baseRange > 3 * 86400 && (overviewInput.phases.length > 0 || overviewInput.activityEts.length > 0 || overviewInput.encounters.length > 0
     || overviewInput.observationEts.length > 0 || overviewInput.providers != null));
   const overviewOn = $derived(trackLayout.layout.overview ?? overviewHasContent);
   // The overview's grip seeks through the transport's own scrub path: the
@@ -1232,6 +1249,21 @@
   function onOverviewSeekCancel() { cancelScrub(overviewSeek); overviewSeek = undefined; }
   // Its wheel zooms and pans the same window as the ruler, by the same rule.
   function onOverviewZoom(factor: number, anchorEt: number) { if (zoomScrubberBy(factor, anchorEt)) detachTimelineFollow(); }
+  /** The range menu's zoom steps: the same zoom as the wheel, a factor of 2, about the playhead if it's in view. */
+  function zoomStep(direction: 'in' | 'out') {
+    const inView = vs.et >= vs.scrubMin && vs.et <= vs.scrubMax;
+    const anchor = inView ? vs.et : (vs.scrubMin + vs.scrubMax) / 2;
+    if (zoomScrubberBy(direction === 'in' ? 0.5 : 2, anchor) && !inView) detachTimelineFollow();
+  }
+  /** Custom range: exactly the typed window, or why not. Moves the view only, never the time. */
+  function applyCustomRange(start: string, end: string): string | null {
+    const checked = checkCustomRange(start, end, { min: vs.scrubBaseMin, max: vs.scrubBaseMax, minSpan: MIN_WINDOW_SECONDS }, etFromCalendarString);
+    if ('error' in checked) return checked.error;
+    setScrubberWindow(checked.start, checked.end);
+    vs.rangeChoice = null;
+    if (!(vs.et >= checked.start && vs.et <= checked.end)) detachTimelineFollow();
+    return null;
+  }
   function onOverviewPan(seconds: number) { detachTimelineFollow(); panScrubberBy(seconds); }
   let hoverTip = $state<OverviewTip | null>(null);
   function onOverviewWindow(start: number, end: number) {
@@ -1253,6 +1285,12 @@
     onRecenter: recenterOnPlayhead,
     onSetZoom: setZoomDuration,
     onResetZoom: resetScrubberZoom,
+    onZoom: zoomStep,
+    canZoomIn: currentRange > MIN_WINDOW_SECONDS * 1.001,
+    canZoomOut: currentRange < baseRange * 0.999,
+    windowStart: currentRange > 0 ? etToUtcString(vs.scrubMin) : '',
+    windowEnd: currentRange > 0 ? etToUtcString(vs.scrubMax) : '',
+    onApplyRange: applyCustomRange,
   });
 
   // ── Current time ──
@@ -1393,7 +1431,9 @@
         {tooltip.title}
       </div>
       {#each tooltip.lines as line}
-        <div class="callout-line">{line}</div>
+        <!-- Dates, times and values in mono; words in the UI face, quieter
+             still when they say what a click does (#344 Dec 29). -->
+        <div class="callout-line" class:prose={!/^[\d−+-]/.test(line)} class:hint={/^(Click|Double|Drag)\b/.test(line)}>{line}</div>
       {/each}
     </div>
   {/if}
@@ -1491,7 +1531,6 @@
         onScrub={(fraction) => { scrubTo(fraction); }}
         dragMode={timeline.dragMode}
         {hoverFraction}
-        {hoverLabel}
         ghostLine={!lines}
         layout={expanded ? 'stacked' : 'inline'}
         bind:trackEl
@@ -1815,6 +1854,8 @@
     font-size: var(--text-metadata);
     font-variant-numeric: tabular-nums;
   }
+  .callout-line.prose { font-family: var(--font-sans); }
+  .callout-line.hint { color: var(--color-text-muted, var(--color-text-secondary)); opacity: 0.8; }
   .callout-glyph {
     flex-shrink: 0;
     width: 7px;
