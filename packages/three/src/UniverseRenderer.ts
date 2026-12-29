@@ -586,6 +586,7 @@ export class UniverseRenderer {
   private instrumentObservedPointing: import('./InstrumentView.js').InstrumentPointing = 'none';
   private instrumentComparison: { sensor: string; projection: ImageProjection } | null = null;
   /** A frozen detector camera, and the main camera as it was before being held at the same pose. */
+  private _mainViewUnseen = false;
   private frozenCamera: (FrozenInstrumentCamera & { readonly restore: THREE.PerspectiveCamera }) | null = null;
   private instrumentObservedUnavailable: string | null = null;
   private instrumentRenderError: string | null = null;
@@ -1430,11 +1431,13 @@ export class UniverseRenderer {
       // the frame again in one that has. At most once; a frame that is left short is replaced by the next.
       if (this.sceneBuffer.outgrown) {
         this.annotationPass.end();
+        if (this._mainViewUnseen || this.frozenCamera) this.renderer.setScissorTest(false);
         this.drawFrame();
       }
       if (this.sceneBuffer.endFrame()) this.sceneBufferPixels = Infinity;
     } finally {
       this.annotationPass.end();
+      if (this._mainViewUnseen || this.frozenCamera) this.renderer.setScissorTest(false);
     }
   }
 
@@ -2067,6 +2070,14 @@ export class UniverseRenderer {
       drawSolarOptics = this.sunGlareEffect!.beginFrame(this.camera, this.solarSources, solarHaloStrength);
     }
 
+    // Nobody sees the main view of a capture's detector picture, or of its frames before the picture.
+    // It still runs, since streaming, shadows and readiness follow it, but fills one pixel.
+    const mainUnseen = this._mainViewUnseen || !!this.frozenCamera && instrument?.pointing === 'acquisition' && !instrument.fullScreen;
+    if (mainUnseen) {
+      this.renderer.setScissor(0, 0, 1, 1);
+      this.renderer.setScissorTest(true);
+    }
+
     // Pass 1: Bodies and atmosphere (layer 0) — log depth for cosmic scale.
     // Everything up to `present` is scene light. Annotations draw after it, on the canvas.
     this.sceneBuffer.bind();
@@ -2245,7 +2256,7 @@ export class UniverseRenderer {
     this._eventObservedView = this.viewObservationSignature();
 
     // The unresolved photosphere is visible with or without the optional halo.
-    if (showOptics) this.bloomEffect?.render();
+    if (showOptics && !mainUnseen) this.bloomEffect?.render();
     if (drawSolarOptics) {
       this.sunGlareEffect?.render(this.scene, this.camera, this.solarSources, solarHaloStrength, this.bodyMeshes.values());
     }
@@ -2343,6 +2354,15 @@ export class UniverseRenderer {
       console.warn('[Cosmolabe] Instrument view pose error:', err);
       return null;
     }
+  }
+
+  /**
+   * Keep running frames without filling the main view: loading, streaming and
+   * shadows go on, and one pixel is drawn. For a host that shows only its last
+   * frame, such as a capture, which turns it off before that frame.
+   */
+  setMainViewUnseen(unseen: boolean): void {
+    this._mainViewUnseen = unseen;
   }
 
   private renderInstrumentFeed(et: number, iv: InstrumentView): void {

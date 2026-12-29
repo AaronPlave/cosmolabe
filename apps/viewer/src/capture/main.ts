@@ -220,6 +220,8 @@ async function load({ catalogUrl, chrome, timeoutMs }: SceneChoice) {
 
 async function place(next: CapturePlan) {
   plan = next;
+  // Only the frame `draw` makes is looked at.
+  scene().setMainViewUnseen(true);
   progress('placing the clock and the camera');
   await seek(plan.time, performance.now() + plan.timeoutMs);
   // Trails are sampled around the epoch they were built at, which must be this one and not the clock's last.
@@ -360,6 +362,7 @@ async function draw() {
   const r = scene();
   const started = performance.now();
   holdClock();
+  r.setMainViewUnseen(false);
   r.renderFrame();
   if (!atEpoch()) throw new CaptureFailure('draw-failed', 'The clock is not at the requested time.');
   if (r.renderer.getContext().isContextLost()) throw new CaptureFailure('draw-failed', 'The graphics context was lost.');

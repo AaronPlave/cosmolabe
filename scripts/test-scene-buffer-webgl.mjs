@@ -19,7 +19,8 @@
  *   5. Whole scenes with authored colour, in the main and the instrument view: a
  *      photograph behind a real atmosphere, a ring, a half as-is surface, against
  *      what the light buffer itself holds. Every shader drawn into it has the
- *      second output. The target comes and goes without a trace.
+ *      second output. The target comes and goes without a trace. Frames nobody
+ *      sees fill one pixel and do not change the next one shown.
  *   6. Memory that runs out after a good start: fewer pixels, then a pause
  *      without errors, then the same picture back, without a reload.
  *   7. No half floats, or no memory for the glare: no such target is attached,
@@ -692,6 +693,21 @@ const sections = {
       assert.ok(l.changed > 50, `${name}: the photograph is not seen`);
       assert.deepEqual([l.gone.Framebuffer, l.gone.Renderbuffer], [l.objects.Framebuffer, l.objects.Renderbuffer], `${name}: objects left behind`);
     }
+    // A host that shows only its last frame draws the others at one pixel, and the last one is as it always was.
+    const unseen = await inPage(async () => {
+      const T = await import('/current.js'), v = makeViewer(T, globe({ atmosphere: 'Earth' }));
+      look(v, [9000, 3000, 12000]);
+      const shown = () => { v.renderFrame(); return grab(v.renderer); }, lit = p => p.reduce((n, x, i) => n + (i % 4 < 3 && x > 0), 0);
+      shown();
+      const before = shown();
+      v.setMainViewUnseen(true);
+      v.renderer.setRenderTarget(null); v.renderer.setClearColor(0, 1); v.renderer.clear(); // or the last picture stays
+      const hidden = lit(shown()), scissor = v.renderer.getScissorTest();
+      v.setMainViewUnseen(false);
+      const after = shown();
+      return { lit: lit(before), hidden, scissor, differs: after.reduce((n, x, i) => n + (x !== before[i]), 0) };
+    });
+    assert.ok(unseen.lit > 1000 && unseen.hidden <= 3 && !unseen.scissor && unseen.differs === 0, `unseen frames: ${JSON.stringify(unseen)}`);
     return result;
   },
   6: async () => {

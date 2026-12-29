@@ -177,7 +177,10 @@ export class SceneBuffer {
         ${DISPLAY_FINAL_GLSL}
         void main() {
           ivec2 pixel = ivec2(gl_FragCoord.xy);
-          gl_FragColor = vec4(cosmolabeDisplay(texelFetch(sceneLight, pixel, 0).rgb), 1.0);
+          vec3 light = texelFetch(sceneLight, pixel, 0).rgb;
+          // Empty space comes out as exactly 0; in software that is over half of this pass.
+          if (max(light.r, max(light.g, light.b)) <= 0.0) gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+          else gl_FragColor = vec4(cosmolabeDisplay(light), 1.0);
           gl_FragDepth = texelFetch(sceneDepth, pixel, 0).r;
         }
       `,
@@ -187,7 +190,7 @@ export class SceneBuffer {
     this.finalAuthored.uniforms = { ...this.final.uniforms, sceneAuthored: { value: null } };
     this.finalAuthored.fragmentShader = this.final.fragmentShader
       .replace('void main() {', 'uniform highp sampler2D sceneAuthored;\nvoid main() {')
-      .replace('cosmolabeDisplay(texelFetch(sceneLight', 'cosmolabeDisplay(texelFetch(sceneAuthored, pixel, 0).rgb, texelFetch(sceneLight');
+      .replace(/if \(max\(light\.r.*;\s*else gl_FragColor = .*;/, 'gl_FragColor = vec4(cosmolabeDisplay(texelFetch(sceneAuthored, pixel, 0).rgb, light), 1.0);');
     // Writes alpha only. No pass reads the buffer's alpha, so it carries the foreground mask to `present`.
     this.cover = new THREE.ShaderMaterial({
       uniforms: { covered: { value: 0 } },
@@ -396,7 +399,7 @@ export class SceneBuffer {
         }
       }
       if (this.authoring && this.multisampled) this.blit(this.authored!, 'authored', true, this.authoredIn);
-      if (this.multisampled) this.blit(this.resolved!, depth && !this.depthKept ? 'both' : 'color');
+      if (this.multisampled) this.blit(this.resolved!, depth && !this.depthKept ? 'both' : 'color', false, this.shownPart());
       if (this.authoring) final.uniforms.sceneAuthored.value = this.authored!.texture;
       final.uniforms.sceneLight.value = this.resolved!.texture;
       final.uniforms.sceneDepth.value = this.depthKept && !this.multisampled ? this.depthCopy!.depthTexture : this.resolved!.depthTexture;
@@ -419,6 +422,11 @@ export class SceneBuffer {
       else if (renderer.getRenderTarget()) this.bindCanvas();
       renderer.autoClear = autoClear;
     }
+  }
+
+  /** The part of the picture this view draws, as given to `setScissor`; null for all of it. */
+  private shownPart(): THREE.Vector4 | null {
+    return this.renderer.getScissorTest() ? this.renderer.getScissor(new THREE.Vector4()) : null;
   }
 
   /** Three rounds a viewport it is given but floors it on a change of target: a view with a fractional edge would shift by a pixel. */
