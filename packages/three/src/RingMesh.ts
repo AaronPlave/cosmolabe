@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { DDSLoader } from 'three/examples/jsm/loaders/DDSLoader.js';
 import { DISPLAY_BACKDROP_GLSL } from './DisplayResponse.js';
-import { backdropUniforms, readBackdrop } from './SceneBuffer.js';
+import { backdropUniforms, doneWithBackdrop, readBackdrop } from './SceneBuffer.js';
 import {
   injectShadowIntoShader,
   makeShadowUniforms,
@@ -85,7 +85,8 @@ export class RingMesh extends THREE.Object3D {
 
     this.ringMesh = new THREE.Mesh(geometry, material);
     this.ringMesh.frustumCulled = false;
-    this.ringMesh.onBeforeRender = renderer => readBackdrop(renderer, this.backdrop);
+    this.ringMesh.onBeforeRender = renderer => readBackdrop(renderer, this.backdrop, null, true);
+    this.ringMesh.onAfterRender = renderer => doneWithBackdrop(renderer);
     this.add(this.ringMesh);
   }
 

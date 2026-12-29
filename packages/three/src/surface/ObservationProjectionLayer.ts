@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { DISPLAY_BACKDROP_GLSL } from '../DisplayResponse.js';
-import { backdropUniforms, readBackdrop } from '../SceneBuffer.js';
+import { backdropUniforms, doneWithBackdrop, readBackdrop } from '../SceneBuffer.js';
 import { rectilinearPaddingPx, type ImageProjection } from '@cosmolabe/core';
 import { SURFACE_DRAPE_VERTEX, SURFACE_DRAPE_FADE } from '../geographic/SurfaceDrapeShader.js';
 import { tileFade } from '../geographic/TileFade.js';
@@ -983,7 +983,7 @@ export class ObservationProjectionLayer {
     if (item.opacity <= 0 || !draws.length) return true;
     const scissorTest = renderer.getScissorTest();
     const material = modelPass ? this.modelDrape(gpu) : gpu.drape;
-    readBackdrop(renderer, gpu.drape.uniforms);
+    readBackdrop(renderer, gpu.drape.uniforms, null, true);
     if (!instrument) renderer.setScissorTest(false);
     try {
       this.scene.clear();
@@ -993,6 +993,7 @@ export class ObservationProjectionLayer {
         this.scene.add(proxy.mesh);
       }
       renderer.render(this.scene, camera);
+      doneWithBackdrop(renderer);
       this.drawCalls += draws.length;
     } finally {
       this.scene.clear();

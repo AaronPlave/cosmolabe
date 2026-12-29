@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { DISPLAY_BACKDROP_GLSL } from '../DisplayResponse.js';
-import { backdropUniforms, drawsView, readBackdrop } from '../SceneBuffer.js';
+import { backdropUniforms, doneWithBackdrop, drawsView, readBackdrop } from '../SceneBuffer.js';
 import type { SurfaceRasterDefinition, Universe } from '@cosmolabe/core';
 import type { BodyMesh } from '../BodyMesh.js';
 import { SURFACE_DRAPE_VERTEX, SURFACE_DRAPE_FADE } from '../geographic/SurfaceDrapeShader.js';
@@ -250,10 +250,11 @@ export class SouthPolarRasterLayer {
           material.uniforms.vectorAnchor.value.copy(anchor);
           material.uniforms.layerOpacity.value = p.opacity;
           for (const proxy of draws) proxy.mesh.material = material;
-          readBackdrop(renderer, material.uniforms, rect);
+          readBackdrop(renderer, material.uniforms, rect, true);
           renderer.setScissor(rect ?? scissor);
           renderer.setScissorTest(rect !== null || scissorTest);
           renderer.render(this.scene, camera);
+          doneWithBackdrop(renderer);
         }
       } finally {
         renderer.setScissor(scissor);

@@ -429,6 +429,40 @@ const sections = {
     for (const { stops, name, scene, shown, apart, off } of rows) if (process.env.CL_VERBOSE || off > 1) console.log(`+${stops} ${name.padEnd(9)} ${scene.padEnd(20)} shown ${String(shown).padEnd(12)} kept apart ${String(apart.map(Math.round)).padEnd(12)} off ${off.toFixed(1)}`);
     for (const { stops, name, scene, off } of rows) assert.ok(off <= 1, `+${stops} ${name} ${scene}: ${off}`);
     assert.equal(rows.length, 2 * 3 * (4 * 6 + 2) + 3 * 4 * 3, 'an edge had no partly covered pixels');
+    // Layers that say where on screen they draw are copied and shown from there only. Same pixels as copying everything,
+    // with patches apart, overlapping or followed by a photograph elsewhere, after a frame that filled the target.
+    const patches = await inPage(async () => {
+      const T = await import('/current.js'), { THREE } = T, S = 128, out = [];
+      const renderer = window.makeRenderer(T, S), camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -10, 10), gl = renderer.getContext();
+      const scene = material => { const x = new THREE.Scene(), m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material); m.rotation.z = 0.1; x.add(m); return x; };
+      const uniforms = { ...T.backdropUniforms(), shown: { value: new THREE.Vector3() } };
+      const drape = scene(new THREE.ShaderMaterial({ uniforms, transparent: true, depthTest: false, depthWrite: false, toneMapped: false, premultipliedAlpha: true,
+        vertexShader: 'void main(){ gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }', fragmentShader: `${T.DISPLAY_BACKDROP_GLSL}\nuniform vec3 shown; void main(){ gl_FragColor = cosmolabeBlendOverScene(shown, 0.6); }`,
+        blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor }));
+      const asIs = c => { const m = new THREE.MeshBasicMaterial({ color: c, depthTest: false }); T.showAsIs(m); return scene(m); };
+      const ground = scene(new THREE.MeshBasicMaterial({ color: 0x8899aa })), white = asIs(0xffffff), red = asIs(0xff2800);
+      const dim = new THREE.MeshBasicMaterial({ color: 0x808080, toneMapped: false, transparent: true, depthTest: false, blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor });
+      dim.onBeforeCompile = shader => { shader.fragmentShader = shader.fragmentShader.replace(/}\s*$/, 'cosmolabeAuthored = gl_FragColor; }'); }; // As the atmosphere shell does.
+      const haze = scene(dim);
+      const layouts = { apart: [[5, 9, 30, 20], [80, 70, 33, 41]], overlapping: [[20, 20, 50, 50], [40, 45, 60, 30]], one: [[33, 17, 21, 60]] };
+      for (const samples of [4, 0]) for (const [name, rects] of Object.entries(layouts)) for (const photo of [false, true]) {
+        const buffer = new T.SceneBuffer(renderer, { samples });
+        const shots = [true, false].map(told => {
+          const draw = (x, rect) => { renderer.setScissorTest(!!rect); if (rect) renderer.setScissor(rect); renderer.render(x, camera); renderer.setScissorTest(false); };
+          renderer.autoClear = false;
+          buffer.bind(); renderer.clear(true, true, true); draw(white); buffer.present(); // Leaves white in every copy.
+          buffer.bind(); renderer.setClearColor(0, 1); renderer.clear(true, true, true); draw(ground);
+          rects.forEach((r, i) => { const rect = new THREE.Vector4(...r); uniforms.shown.value.set(i, 0.8, 0.1); T.readBackdrop(renderer, uniforms, told ? rect : null, true); draw(drape, rect); T.doneWithBackdrop(renderer); });
+          if (photo) draw(red, new THREE.Vector4(100, 3, 20, 25));
+          draw(haze); buffer.present(); return window.grab(renderer);
+        });
+        let drawn = 0; for (let i = 0; i < shots[0].length; i += 4) if (shots[0][i + 1] - shots[0][i + 2] > 30) drawn++;
+        out.push({ samples, name, photo, drawn, differs: shots[0].reduce((n, x, i) => Math.max(n, Math.abs(x - shots[1][i])), 0), error: gl.getError() }); buffer.dispose();
+      }
+      return out;
+    });
+    for (const row of patches) assert.ok(row.differs === 0 && row.drawn > 100 && row.error === 0, `layers with a known place: ${JSON.stringify(row)}`);
+    assert.equal(patches.length, 12);
     return rows;
   },
   4: async () => {
@@ -560,6 +594,18 @@ const sections = {
         rings.push({ stops, behind: under.map(Math.round), solid: solid.shown, shown: seen.shown, differs: off(solid.shown, under), off: off(seen.shown, solid.shown.map((x, k) => 0.6 * x + 0.4 * under[k])) });
       }
       errors.push(v.renderer.getContext().getError()); v.dispose();
+      // The first layer over nothing authored is written, not blended. With edges, haze and a photograph behind or in front, that changes no pixel.
+      const written = [], get = WebGL2RenderingContext.prototype.getExtension;
+      for (const photo of [false, true]) {
+        const v = window.makeViewer(T, ringed, { antialias: true }), gl = v.renderer.getContext(); window.look(v, [3000, 7600, 17000], [0, 0, 0]);
+        if (photo) { const m = new THREE.MeshBasicMaterial({ color: 0xff2800 }); T.showAsIs(m); const card = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), m); card.position.set(8, 0, 6); card.rotation.set(0.3, 0.2, 0.4); v.scene.add(card); }
+        const separate = gl.getExtension('OES_draw_buffers_indexed'); let off = 0;
+        if (separate) { const f = separate.disableiOES; separate.disableiOES = (...a) => { off++; return f.apply(separate, a); }; }
+        const shots = [false, true].map(without => { WebGL2RenderingContext.prototype.getExtension = function (n) { return without && n === 'OES_draw_buffers_indexed' ? null : get.call(this, n); }; const before = off; v.renderFrame(); v.renderFrame(); return [window.grab(v.renderer), off - before]; });
+        WebGL2RenderingContext.prototype.getExtension = get;
+        written.push({ photo, supported: !!separate, used: shots.map(s => s[1]), differs: shots[0][0].reduce((n, x, i) => Math.max(n, Math.abs(x - shots[1][0][i])), 0) });
+        errors.push(gl.getError()); v.dispose();
+      }
       // The Moon with 0.55 of its colour shown as-is and the rest lit.
       const moon = [{ ...window.globe()[0], name: 'Moon' }, window.globe()[1]], m = window.makeViewer(T, moon, { antialias: false }), body = m.getBodyMesh('Moon'), share = body.lunarGlobeLighting.surfaceAsIs;
       window.look(m, [9000, 0, 14000]);
@@ -595,7 +641,7 @@ const sections = {
         life[antialias ? 'msaa' : 'single'] = { first: differ(first, second), changed: differ(first, before), unchanged: [differ(before, after), differ(before, late)], bytes, held: held.bytes, authored: held.authored, idle, released: released.bytes,
           stays: sizes.every(o => JSON.stringify(o) === JSON.stringify(sizes[0])), resized, objects, gone, restored, error };
       }
-      return { rows, rings, halves, life, errors, unwritten: [...unwritten] };
+      return { rows, rings, written, halves, life, errors, unwritten: [...unwritten] };
     });
     if (process.env.CL_VERBOSE) console.log(JSON.stringify(result, null, 1));
     for (const row of result.rows) assert.ok(row.off <= 1 && row.authored, `photograph behind air: ${JSON.stringify(row)}`);
@@ -617,8 +663,10 @@ const sections = {
     assert.ok(result.rows[0].through.every(t => t > 0.05 && t < 0.98), `the patch is not behind the air: ${result.rows[0].through}`);
     for (const row of result.rings) assert.ok(row.off <= 1 && row.differs > 20, `ring: ${JSON.stringify(row)}`);
     for (const row of result.halves) assert.ok(row.off <= 1 && row.authored && Math.min(...row.lit) > 0.02, `half as-is: ${JSON.stringify(row)}`);
+    for (const row of result.written) assert.ok(row.differs === 0 && row.used[1] === 0 && (!row.supported || row.photo || row.used[0] > 0), `written instead of blended: ${JSON.stringify(row)}`);
+    console.log(JSON.stringify(result.written));
     assert.equal(result.halves[0].before, false, 'a lit Moon made the authored target');
-    assert.deepEqual([...result.errors, ...result.unwritten], [0, 0, 0, 0], 'GL errors, or shaders without the second output');
+    assert.deepEqual([...result.errors, ...result.unwritten], [0, 0, 0, 0, 0, 0], 'GL errors, or shaders without the second output');
     for (const [name, l] of Object.entries(result.life)) {
       const all = name === 'msaa' ? [60, 80] : [17, 21]; // With the depth copy for annotations where there is one.
       assert.ok(l.authored && l.held - l.bytes === 200 * 200 * (all[1] - all[0]) && l.idle === l.held && l.released === l.bytes, `${name} bytes: ${JSON.stringify(l)}`);

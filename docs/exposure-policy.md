@@ -128,6 +128,11 @@ Every fragment shader drawn into the buffer writes `A`, or 0 with its own alpha:
 surface that shows part of itself as-is sets `cosmolabeAuthored` through
 `cosmolabeAuthor`. WebGL refuses to draw a shader without the output.
 
+The first drape or ring over nothing authored replaces `A` instead of blending with it
+(`OES_draw_buffers_indexed`, where the browser has it), and a layer that knows its place
+on screen has `A` copied from there only. Neither changes a pixel. Both matter to
+software renderers, which convert sRGB for every sample they blend or resolve.
+
 Grids and contours painted inside a surface shader over plain light still store the light
 that the response turns into their colour. That is exact, but as light: haze over a line
 brighter than level 231 is too bright. Eight-bit storage keeps one shown colour and needs

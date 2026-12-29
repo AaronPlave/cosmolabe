@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { drawsView, readBackdrop } from '../SceneBuffer.js';
+import { doneWithBackdrop, drawsView, readBackdrop } from '../SceneBuffer.js';
 import { bodyFixedToGeodetic, geodeticToBodyFixed, isSupportedGeodeticDatum, resolveGeographicStyle, wrapLon, GEOGRAPHIC_STYLE_LIMITS,
   type GeographicLayer, type GeographicLayerStyle, type BodyFixedPosition, type Universe } from '@cosmolabe/core';
 import type { BodyMesh } from '../BodyMesh.js';
@@ -398,10 +398,11 @@ export class GeographicVectorLayer {
           if (proxy.mesh.visible) { proxy.mesh.material = material; meshes++; }
         }
         if (!meshes) continue;
-        readBackdrop(renderer, material.uniforms, rect);
+        readBackdrop(renderer, material.uniforms, rect, true);
         if (rect) { renderer.setScissorTest(true); renderer.setScissor(rect); } else { renderer.setScissorTest(scissorTest); renderer.setScissor(scissor); }
         material.uniforms.vectorPixelRatio.value = renderer.getPixelRatio();
         renderer.render(this.scene, camera);
+        doneWithBackdrop(renderer);
         this.drawCalls += meshes;
         this.shaded += rect ? rect.z * rect.w : this.viewportArea(renderer);
       }

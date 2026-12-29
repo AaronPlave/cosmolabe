@@ -89,13 +89,20 @@ export const backdropUniforms = () => ({ sceneBackdrop: { value: null as THREE.T
  * Let a drape read the light and authored colour drawn so far. Call it before each of its passes and
  * before setting that pass's scissor, which this resets; `rect` (as given to
  * `setScissor`) bounds what is copied.
+ * With `finishes`, the caller calls `doneWithBackdrop` right after the draw, which allows a cheaper one.
  */
-export function readBackdrop(renderer: THREE.WebGLRenderer, uniforms: Record<string, THREE.IUniform>, rect: THREE.Vector4 | null = null): void {
+export function readBackdrop(renderer: THREE.WebGLRenderer, uniforms: Record<string, THREE.IUniform>, rect: THREE.Vector4 | null = null, finishes = false): void {
   const target = renderer.getRenderTarget() as Marked | null;
   const behind = target?.owner?.backdrop(rect) ?? null;
   uniforms.sceneBackdrop.value = behind?.light ?? null;
   uniforms.sceneBackdropAuthored.value = behind?.authored ?? null;
   uniforms.sceneBackdropRead.value = behind ? 1 : target?.owner ? 0.5 : 0;
+  if (finishes && behind?.empty) target!.owner!.blendAuthored(false);
+}
+
+/** Call after the draw that `readBackdrop` prepared with `finishes`. */
+export function doneWithBackdrop(renderer: THREE.WebGLRenderer): void {
+  (renderer.getRenderTarget() as Marked | null)?.owner?.blendAuthored(true);
 }
 
 /**
@@ -128,6 +135,8 @@ export class SceneBuffer {
   private authoredCopy: THREE.WebGLRenderTarget | null = null;
   /** Passes draw to it now. */
   private authoring = false;
+  /** Where authored colour may be in this frame, as given to `setScissor`; null anywhere. The rest is 0. */
+  private authoredIn: THREE.Vector4 | null = null;
   /** The next allocation must have room for it. */
   private wantAuthored = false;
   private authoredIdle = 0;
@@ -150,9 +159,12 @@ export class SceneBuffer {
   private readonly finalAuthored: THREE.ShaderMaterial;
   private readonly cover: THREE.ShaderMaterial;
   private readonly mask: THREE.ShaderMaterial;
+  /** Never drawn: it tells Three.js that blending is on. */
+  private readonly blended = new THREE.MeshBasicMaterial({ transparent: true, premultipliedAlpha: true });
   /** Undoes `attach`; null while disposed. */
   private detach: (() => void) | null = null;
-  private readonly onRestored = () => { this.forget(); this.stored = null; };
+  private authoredBlends = true;
+  private readonly onRestored = () => { this.authoredBlends = true; this.forget(); this.stored = null; };
 
   constructor(private readonly renderer: THREE.WebGLRenderer, private readonly options: SceneBufferOptions) {
     const vertexShader = 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }';
@@ -266,6 +278,7 @@ export class SceneBuffer {
    * frame authors is lost, `outgrown` says so, and the next `fit` makes room.
    */
   author(): boolean {
+    this.authoredIn = null;
     if (this.authoring) return true;
     if (!this.half || !this.drawing || this.renderer.getRenderTarget() !== this.drawing) return false;
     this.wantAuthored = true;
@@ -300,6 +313,7 @@ export class SceneBuffer {
 
   private stopAuthoring(): void {
     if (!this.authoring || !this.drawing) return;
+    this.blendAuthored(true);
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
     this.renderer.state.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer(this.drawing));
     gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
@@ -307,9 +321,16 @@ export class SceneBuffer {
   }
 
   /** The light and authored colour drawn so far, one sample per pixel, for a drape's shader. */
-  backdrop(rect: THREE.Vector4 | null = null): { light: THREE.Texture; authored: THREE.Texture | null } | null {
+  backdrop(rect: THREE.Vector4 | null = null): { light: THREE.Texture; authored: THREE.Texture | null; empty: boolean } | null {
     if (!this.drawing) return null;
+    const empty = !this.authoring, before = this.authoredIn; // Empty: nothing authored is in this frame yet.
     this.author();
+    // Only within `rect` can this pass add any. Outside it the copy, cleared below, already is what a resolve would give.
+    if (rect && empty) this.authoredIn = rect.clone();
+    else if (rect && before) {
+      const x = Math.min(rect.x, before.x), y = Math.min(rect.y, before.y);
+      this.authoredIn = new THREE.Vector4(x, y, Math.max(rect.x + rect.z, before.x + before.z) - x, Math.max(rect.y + rect.w, before.y + before.w) - y);
+    }
     if (!this.multisampled) this.lightCopy ??= this.copy(new THREE.WebGLRenderTarget(this.resolved!.width, this.resolved!.height, {
       type: this.half ? THREE.HalfFloatType : THREE.UnsignedByteType,
       colorSpace: this.half ? THREE.LinearSRGBColorSpace : THREE.SRGBColorSpace,
@@ -319,8 +340,11 @@ export class SceneBuffer {
     const to = this.multisampled ? this.resolved! : this.lightCopy, authored = this.multisampled ? this.authored : this.authoredCopy;
     if (!to || (this.authoring && !authored)) return null;
     this.blit(to, 'color', true, rect);
-    if (this.authoring) this.blit(authored!, 'authored', true, rect);
-    return { light: to.texture, authored: this.authoring ? authored!.texture : null };
+    if (this.authoring) {
+      if (empty) this.clearCopy(authored!);
+      else this.blit(authored!, 'authored', true, rect);
+    }
+    return { light: to.texture, authored: this.authoring ? authored!.texture : null, empty: empty && this.authoring };
   }
 
   /** Draw something that covers annotations wherever it is visible: it has its own depth range. */
@@ -371,7 +395,7 @@ export class SceneBuffer {
           renderer.render(this.scene, this.camera);
         }
       }
-      if (this.authoring && this.multisampled) this.blit(this.authored!, 'authored', true);
+      if (this.authoring && this.multisampled) this.blit(this.authored!, 'authored', true, this.authoredIn);
       if (this.multisampled) this.blit(this.resolved!, depth && !this.depthKept ? 'both' : 'color');
       if (this.authoring) final.uniforms.sceneAuthored.value = this.authored!.texture;
       final.uniforms.sceneLight.value = this.resolved!.texture;
@@ -421,6 +445,33 @@ export class SceneBuffer {
     this.finalAuthored.dispose();
     this.cover.dispose();
     this.mask.dispose();
+    this.blended.dispose();
+  }
+
+  /**
+   * Blending into the authored target, which a layer over nothing authored does not need: over 0,
+   * `cosmolabeBlendOverScene` returns the whole result. Software renderers convert sRGB for every
+   * sample they blend, which costs more than the layer's own shading.
+   */
+  blendAuthored(on: boolean): void {
+    if (on === this.authoredBlends) return;
+    const gl = this.renderer.getContext(), separate = gl.getExtension('OES_draw_buffers_indexed');
+    if (!separate) return;
+    // Every layer that reads the backdrop blends like this. Three.js turns blending on for all targets at once, but only when it was off.
+    this.renderer.state.setMaterial(this.blended, false, 0);
+    if (on) separate.enableiOES(gl.BLEND, 1); else separate.disableiOES(gl.BLEND, 1);
+    this.authoredBlends = on;
+  }
+
+  /** What copying an empty authored target gives, without reading its samples. */
+  private clearCopy(to: THREE.WebGLRenderTarget): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    this.renderer.initRenderTarget(to);
+    this.renderer.setRenderTarget(to);
+    this.renderer.state.setScissorTest(false);
+    this.renderer.state.buffers.color.setMask(true);
+    gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]);
+    this.renderer.setRenderTarget(this.drawing);
   }
 
   private blit(to: THREE.WebGLRenderTarget, what: 'color' | 'depth' | 'both' | 'authored', keep = false, rect: THREE.Vector4 | null = null): void {
