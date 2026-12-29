@@ -25,6 +25,7 @@ function setup(records: ArchiveObservation[], options: {
   const scene = new Set(options.scene);
   const kept: [string, boolean][] = [];
   let images = true;
+  let view: AutoInterval | null = null;
   let inUse = '';
   const peak = { placed: 0, images: 0 };
   const search = vi.fn(async (q: ObservationArchiveQuery, _signal: AbortSignal): ReturnType<ObservationArchiveProvider['search']> => {
@@ -43,11 +44,11 @@ function setup(records: ArchiveObservation[], options: {
     clock: () => ({ ...clock }), now: () => now, utc: String,
     window: r => ({ startEt: Number(r.startTime), endEt: Number(r.stopTime) }),
     target: () => 'Rhea', unplaceable: r => [r.target, ...r.surfaceTargets ?? []].some(name => name === 'Rhea' || name === 'Dione') ? undefined : `${r.target} is not in this scene.`,
-    sceneProducts: () => new Set(scene), imagesAllowed: () => images, inUse: name => name === inUse,
+    visible: () => view, sceneProducts: () => new Set(scene), imagesAllowed: () => images, inUse: name => name === inUse,
     async place(r, details) {
       const surface = details.availability?.surface === 'image' ? 'image' as const : 'footprint' as const;
       placed.set(`auto:${r.id}`, { id: r.id, surface, pixels: false, window: { startEt: 1, endEt: 0 }, shutter: { startEt: 0, endEt: 0 } });
-      return { name: `auto:${r.id}`, surface };
+      return { name: `auto:${r.id}`, surface, epochEt: Number(r.startTime) + 0.5 };
     },
     release: (r, name) => { log.push(`release ${r.id}`); placed.delete(name); },
     keep: (r, name, show) => { kept.push([r.id, show]); scene.add(r.id); placed.delete(name); return true; },
@@ -87,6 +88,7 @@ function setup(records: ArchiveObservation[], options: {
     return snapshot;
   };
   return { clock, log, signals, placed, broken, user, scene, kept, peak, search, inspect, discovery, provider, visible, run, update,
+    look: (startEt: number, endEt: number) => { view = { startEt, endEt }; },
     images: (on: boolean) => { images = on; }, use: (name: string) => { inUse = name; }, wait: (ms: number) => { now += ms; } };
 }
 
@@ -210,7 +212,8 @@ describe('automatic archive discovery', () => {
     // The half hour, its halves, then the three quarters within reach at four pages each.
     expect(t.search.mock.calls.length).toBe(counted ? 1 + 2 + 12 : 4 + 8 + 12);
     expect(snapshot).toMatchObject({ truncated: false, status: 'ready' });
-    expect(snapshot.rows.map(r => Math.abs(r.startEt - 900)).every(d => d <= 35)).toBe(true);
+    // The latest few still held, those open, what comes next in order, then what has passed.
+    expect(snapshot.rows.map(r => r.startEt - 900)).toEqual([-15, -10, -5, ...Array.from({ length: 45 }, (_, i) => i * 5), ...Array.from({ length: 12 }, (_, i) => -20 - i * 5)]);
   });
 
   it('says so when even the shortest window holds more than it will read', async () => {
@@ -483,5 +486,136 @@ describe('automatic archive discovery', () => {
     expect(t.search.mock.calls[0]![0]).toMatchObject({ target: 'Rhea' });
     expect(t.search.mock.calls[0]![0].allTargets).toBeUndefined();
     expect(supportsAutoDiscovery({ ...t.provider, needsRegion: true })).toBe(false);
+  });
+
+  describe('what is known, apart from what is placed', () => {
+    const ids = (events: readonly { id: string }[]) => events.map(e => e.id);
+
+    it('puts an exposure on the timeline with the search that finds it, with its own shutter times, and keeps it there', async () => {
+      const crowd = Array.from({ length: 40 }, (_, i) => shot(`c${i}`, 300 + i * 30));
+      const t = setup(crowd, { rate: 60, pageSize: 50, inspect: r => r.id === 'c3' ? Promise.reject(new Error('No label')) : Promise.resolve({ availability: { surface: 'image', replay: 'none' } }) });
+      let snapshot = await t.run(0.5);
+      expect(t.inspect.mock.calls.length).toBeLessThanOrEqual(1);
+      expect(ids(snapshot.track.events)).toEqual(crowd.map(r => r.id));
+      expect(snapshot.track.events[5]).toMatchObject({ startEt: 450, endEt: 451, epochEt: 450, target: 'Rhea', result: 'pending' });
+      // Through placement, eviction, failure and the hold: the same marks at the same times, on every tick.
+      const marks = JSON.stringify(snapshot.track.events.map(({ id, startEt, endEt }) => [id, startEt, endEt]));
+      const placed = new Set<number>();
+      snapshot = await t.run(40, () => placed.add(t.placed.size));
+      expect(placed.size).toBeGreaterThan(3);
+      expect(JSON.stringify(snapshot.track.events.map(({ id, startEt, endEt }) => [id, startEt, endEt]))).toBe(marks);
+      expect(snapshot.track.events.filter(e => e.result === 'image').length).toBeGreaterThan(AUTO_LIMITS.geometry);
+      // Once checked, a jump goes to the verified epoch, also after its record has gone from the scene.
+      const gone = snapshot.track.events.find(e => e.result === 'image' && !t.placed.has(`auto:${e.id}`))!;
+      expect(gone.epochEt).toBe(gone.startEt + 0.5);
+    });
+
+    it('says what has been searched, and where more exist than were read', async () => {
+      const t = setup([shot('a', 100)], { playing: false, et: 100 });
+      let { track } = await t.run(4);
+      expect(track).toMatchObject({ searched: [{ startEt: -1800, endEt: 1800 }], capped: [] });
+      t.clock.et = 50_000;
+      ({ track } = await t.run(4));
+      expect(track.searched).toEqual([{ startEt: -1800, endEt: 1800 }, { startEt: 48_600, endEt: 50_400 }]);
+      expect(ids(track.events)).toEqual(['a']);
+      const dense = setup(Array.from({ length: 1800 }, (_, i) => shot(`p${i}`, i / 4)), { playing: false, et: 50 });
+      expect((await dense.run(30)).track.capped).toEqual([{ startEt: 0, endEt: 225 }]);
+    });
+
+    it.each([['forward', 1], ['in reverse', -1]])('looks further along the visible timeline %s, once done near the clock, and then stops', async (_, way) => {
+      const t = setup([shot('far', way * 9000), shot('beyond', way * 40_000)], { playing: false, et: 60, rate: 60 * way });
+      t.look(-1e6, 1e6); // years, as far as this scene goes
+      let snapshot = await t.run(1);
+      expect(snapshot.status).not.toBe('ready');
+      snapshot = await t.run(60);
+      expect(snapshot.status).toBe('ready');
+      expect(ids(snapshot.track.events)).toEqual(['far']);
+      expect(snapshot.rows.map(r => [r.id, r.phase, r.result])).toEqual([['far', 'upcoming', 'pending']]);
+      const size = AUTO_LIMITS.bucketSeconds;
+      const [ahead, behind] = [AUTO_LIMITS.aheadBuckets * size, AUTO_LIMITS.behindBuckets * size];
+      expect(snapshot.track.searched).toEqual([way > 0 ? { startEt: -behind, endEt: size + ahead } : { startEt: -ahead, endEt: size + behind }]);
+      const calls = t.search.mock.calls.length;
+      expect(calls).toBe(1 + AUTO_LIMITS.aheadBuckets + AUTO_LIMITS.behindBuckets);
+      // One step at a time in playback order, then the other way.
+      const starts = t.search.mock.calls.map(([q]) => Number(q.start) / size);
+      expect(starts.slice(-3)).toEqual([2, 3, 4].map(n => -way * n));
+      await t.run(60);
+      expect(t.search).toHaveBeenCalledTimes(calls);
+      expect(t.inspect).not.toHaveBeenCalled();
+    });
+
+    it('searches a short visible range whole, on or off the clock, and nothing outside it', async () => {
+      const t = setup([shot('seen', 30_000), shot('unseen', 45_000)], { playing: false, et: 0 });
+      t.look(27_000, 36_000);
+      const { track } = await t.run(40);
+      expect(ids(track.events)).toEqual(['seen']);
+      expect(track.searched.at(-1)).toEqual({ startEt: 27_000, endEt: 37_800 });
+    });
+
+    it('stops short of listing a dense stretch to its end', async () => {
+      const t = setup(Array.from({ length: 3000 }, (_, i) => shot(`d${i}`, i * 10)), { playing: false, et: 0 });
+      t.look(-1e6, 1e6);
+      const snapshot = await t.run(120);
+      expect(snapshot.status).toBe('ready');
+      expect(snapshot.track.events.length).toBeGreaterThan(AUTO_LIMITS.furtherRecords);
+      expect(snapshot.track.events.length).toBeLessThan(AUTO_LIMITS.furtherRecords * 3);
+      expect(snapshot.rows.length).toBe(AUTO_LIMITS.listed);
+      expect(t.peak.placed).toBeLessThanOrEqual(AUTO_LIMITS.geometry);
+    });
+
+    it('puts what is near the clock before what is further along', async () => {
+      const t = setup([], { playing: false });
+      t.look(-1e6, 1e6);
+      await t.run(3);
+      t.clock.et = 500_000;
+      const before = t.search.mock.calls.length;
+      await t.run(2.5);
+      expect(Number(t.search.mock.calls[before]![0].start)).toBe(Math.floor(500_000 / 1800) * 1800);
+    });
+
+    it('takes off what is hidden or the user’s own, and brings back what is restored', async () => {
+      const t = setup([shot('a', 10), shot('b', 20), shot('c', 30)], { playing: false });
+      await t.run(5);
+      t.discovery.dismiss('a');
+      t.discovery.keep('b');
+      expect(ids((await t.run(1)).track.events)).toEqual(['c']);
+      t.discovery.restoreDismissed();
+      expect(ids((await t.run(1)).track.events)).toEqual(['a', 'c']);
+    });
+
+    it('publishes nothing new while nothing changes, and only the rows that do', async () => {
+      const t = setup([shot('a', 10), shot('b', 60)], { playing: false });
+      const settled = await t.run(6);
+      const seen = new Set([settled]);
+      for (let i = 0; i < 60; i++) seen.add(await t.run(0.25));
+      expect(seen.size).toBe(1);
+      t.clock.et = 10.5;
+      const next = await t.run(1);
+      expect(next).not.toBe(settled);
+      expect(next.track).toBe(settled.track);
+      expect(next.rows.find(r => r.id === 'a')).not.toBe(settled.rows.find(r => r.id === 'a'));
+      expect(next.rows.find(r => r.id === 'b')).toBe(settled.rows.find(r => r.id === 'b'));
+    });
+
+    it('keeps the one the user picked out listed wherever the clock goes', async () => {
+      const t = setup([shot('a', 10), shot('b', 90_000)], { playing: false });
+      await t.run(4);
+      t.discovery.focus = 'a';
+      t.clock.et = 90_000;
+      expect((await t.run(4)).rows.map(r => r.id)).toEqual(['b', 'a']);
+      t.discovery.focus = null;
+      expect((await t.run(1)).rows.map(r => r.id)).toEqual(['b']);
+    });
+
+    it('renews lapsed availability answers a few at a time', async () => {
+      const availability = vi.fn(() => ({ surface: 'unverified' as const, replay: 'none' as const }));
+      const t = setup(Array.from({ length: 40 }, (_, i) => shot(`p${i}`, 10 + i)), { playing: false, provider: { availability }, inspect: () => new Promise(() => {}) });
+      await t.run(5);
+      let most = 0;
+      let last = availability.mock.calls.length;
+      await t.run(30, () => { const n = availability.mock.calls.length; most = Math.max(most, n - last); last = n; });
+      expect(most).toBeGreaterThan(0);
+      expect(most).toBeLessThanOrEqual(AUTO_LIMITS.availabilityRenewals);
+    });
   });
 });

@@ -2,7 +2,7 @@ import { archiveTimeToEt, resolveSurfaceMethod, mat3Mul, mat3ToQuat, mat3Vec, qu
 import type { ArchiveObservation } from '@cosmolabe/interop';
 import type { UniverseRenderer } from '@cosmolabe/three';
 import type { ObservationArchiveAvailability, ObservationArchiveDetails, ObservationArchiveProvider } from '../../embed-api';
-import { cassiniVicarLabelSize, cassiniVicarLayout, decodeCassiniVicar, MAX_VICAR_LABEL_BYTES } from '../cassini-vicar';
+import { cassiniVicarLabelSize, cassiniVicarLayout, decodeCassiniVicarInWorker, MAX_VICAR_LABEL_BYTES } from '../cassini-vicar';
 import { archiveEpoch, normalizeArchiveRecord } from '../observation-archives';
 import { acquisitionGeometry, acquisitionPose, querySceneAcquisitionGeometry, type AcquisitionGeometryRequest } from '../observation-geometry';
 import type { ObservationProviderOptions } from './builtins';
@@ -118,7 +118,7 @@ async function calibratedPixels(url: string, sizePx: number, signal: AbortSignal
     await reader.cancel().catch(() => undefined);
   }
   signal.throwIfAborted();
-  return decodeCassiniVicar(buffer.buffer.slice(0, length), sizePx);
+  return decodeCassiniVicarInWorker(buffer.buffer.slice(0, length), sizePx, signal);
 }
 
 async function calibratedDetector(url: string, labelId: 'ISSNA' | 'ISSWA', signal: AbortSignal) {

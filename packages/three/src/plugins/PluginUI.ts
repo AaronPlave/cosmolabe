@@ -65,6 +65,12 @@ export interface TimeInterval {
   observationAlternatives?: import('./ObservationsVisualizer.js').ObservationSelection[];
   /** Override the track's default color for this interval */
   color?: string;
+  /** The archive product this interval stands for, when no observation record in the scene does. */
+  recordId?: string;
+  /** Where a jump to this interval goes, when that is not its start. */
+  epochEt?: number;
+  /** What a tooltip adds to `label`: a state that can change while the label does not. */
+  detail?: string;
 }
 
 /** A command — appears in the command palette and can have a keyboard shortcut */

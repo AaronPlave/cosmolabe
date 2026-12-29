@@ -6,8 +6,9 @@ import { ObservationProjectionLayer, ObservationsVisualizer, TimeController, Uni
 import type { ObservationArchiveProvider } from '../../embed-api';
 import { archiveObservationSource, archiveSceneRow, automaticObservationSource, isAutomaticSource, materializeArchiveObservation } from '../observation-archives';
 import {
-  autoDiscovery, autoDiscoveryHost, autoDiscoverySnapshot, dismissAutoObservation, keepAutoObservation, removeArchiveObservation, restoreAutoObservations, setAutoDiscovery, updateAutoDiscovery,
+  autoDiscovery, autoDiscoveryHost, autoDiscoverySnapshot, autoDiscoverySource, autoObservationFocus, dismissAutoObservation, jumpToAutoObservation, keepAutoObservation, removeArchiveObservation, restoreAutoObservations, setAutoDiscovery, updateAutoDiscovery,
 } from '../observation-auto.svelte';
+import { automaticTrack, unsearched, withoutAutomaticRecords } from '../observation-auto-track';
 import { observationProjectionControl } from '../observation-projection-control';
 import { emit, vs } from '../viewer-state.svelte';
 
@@ -16,6 +17,7 @@ vi.mock('../viewer-state.svelte', () => {
   const listeners = new Map<string, () => void>();
   return {
     getRenderer: () => state.renderer, sceneId: () => state.scene,
+    setTime: (et: number) => (state.renderer as UniverseRenderer).timeController.setTime(et),
     vs: { sceneLoaded: true, observationImageMode: 'auto', showObservations: true, trackedBodyName: null, selectedObservation: null },
     onViewerEvent: (name: string, handler: () => void) => { listeners.set(name, handler); return () => {}; },
     emit: (name: string) => listeners.get(name)?.(),
@@ -265,6 +267,66 @@ describe('automatic discovery in a scene', () => {
     expect(name('shot-1')).toBeDefined();
   });
 
+  it('jumps to any exposure it knows of: by the shutter start until it is checked, then by its verified epoch', async () => {
+    active.provider.inspect = () => new Promise(() => {});
+    setAutoDiscovery(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(row('shot-2')).toMatchObject({ result: 'pending', epochEt: T0 + 60 });
+    const selected = vs.selectedObservation;
+    expect(jumpToAutoObservation('shot-2')).toBe(true);
+    expect(renderer.timeController.et).toBe(T0 + 60);
+    expect(autoObservationFocus()).toBe('shot-2');
+    expect(vs.selectedObservation).toBe(selected);
+    expect(jumpToAutoObservation('no such product')).toBe(false);
+    // The fixture's epoch is given 0.4 s into the exposure.
+    setAutoDiscovery(false);
+    const { load } = active.provider;
+    active.provider.inspect = async () => ({ availability: { surface: 'image', replay: 'none' } });
+    active.provider.load = async (...args) => {
+      const loaded = await load!(...args);
+      return { ...loaded, observation: { ...loaded.observation, groups: loaded.observation.groups.map(g => ({ ...g, exposureEt: g.startEt + 0.4 })) } };
+    };
+    setAutoDiscovery(true);
+    await seek(50, 6000);
+    expect(row('shot-2').result).toBe('image');
+    jumpToAutoObservation('shot-2');
+    expect(renderer.timeController.et).toBeCloseTo(T0 + 60.4, 6);
+  });
+
+  it('gives the timeline every exposure from the first search, on one track that its records never touch', async () => {
+    active.provider.inspect = () => new Promise(() => {});
+    setAutoDiscovery(true);
+    await vi.advanceTimersByTimeAsync(500);
+    const lane = () => automaticTrack(autoDiscoverySource()!, autoDiscoverySnapshot()!.track, T0 - 100, T0 + 100);
+    expect(lane().intervals.map(i => [i.recordId, i.startEt - T0, i.endEt - T0, i.detail])).toEqual([
+      ['outline', 20, 30, 'Not checked'], ['shot-1', 20, 21, 'Not checked'], ['shot-2', 60, 61, 'Not checked']]);
+    expect(lane().intervals.every(i => !i.observation)).toBe(true);
+    setAutoDiscovery(false);
+    expect([autoDiscoverySource(), autoDiscoverySnapshot()]).toEqual([null, null]);
+    active.provider.inspect = async r => ({ availability: { surface: r.id === 'outline' ? 'footprint' : 'image', replay: 'none' } });
+    setAutoDiscovery(true);
+    await seek(20.5, 6000);
+    const before = lane().intervals.map(i => i.label);
+    const mark = (n: string) => ({ startEt: T0, endEt: T0 + 1, observation: { name: n } }) as never;
+    const scene = [{ track: { id: 'observation-windows', label: 'Observations', color: '#fff', getIntervals: () => [] }, intervals: [mark(name('shot-1')!)] }];
+    expect(withoutAutomaticRecords(scene, n => renderer.runtimeObservationSource(n))).toEqual([]);
+    // Kept, it is on the scene's own track and no longer on this one.
+    const kept = keepAutoObservation('shot-1')!;
+    expect(withoutAutomaticRecords([{ ...scene[0]!, intervals: [mark(kept)] }], n => renderer.runtimeObservationSource(n))).toHaveLength(1);
+    expect(before).toContain('shot-1 · Rhea');
+    expect(lane().intervals.map(i => i.recordId)).toEqual(['outline', 'shot-2']);
+  });
+
+  it('asks nothing of the image layer, and publishes the same snapshot, while a paused scene stays as it is', async () => {
+    setAutoDiscovery(true);
+    await seek(20.5, 8000);
+    const snapshot = autoDiscoverySnapshot();
+    const set = vi.spyOn(renderer.observationProjections, 'setDisplayWindow');
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(autoDiscoverySnapshot()).toBe(snapshot);
+    expect(set).not.toHaveBeenCalled();
+  });
+
   it('goes by the bodies the archive finds in view, not by what an exposure was aimed at', () => {
     const { unplaceable } = autoDiscoveryHost(renderer, active.provider);
     const aimed = (target: string, surfaceTargets?: string[]) => unplaceable({ ...records[0]!, target, surfaceTargets });
@@ -323,5 +385,13 @@ describe('automatic discovery in a scene', () => {
     expect(renderer.adoptObservationSource('none', 'three')).toBe(false);
     expect(renderer.adoptObservationSource('one', 'three')).toBe(true);
     expect([renderer.runtimeObservationSource(first!), renderer.runtimeObservationLabel(first!)]).toEqual(['three', 'a']);
+  });
+
+  it('finds the parts of a range that no search has covered', () => {
+    const part = (startEt: number, endEt: number) => ({ startEt, endEt });
+    expect(unsearched([], 0, 10)).toEqual([part(0, 10)]);
+    expect(unsearched([part(-5, 2), part(4, 6)], 0, 10)).toEqual([part(2, 4), part(6, 10)]);
+    expect(unsearched([part(-5, 20)], 0, 10)).toEqual([]);
+    expect(unsearched([part(20, 30)], 0, 10)).toEqual([part(0, 10)]);
   });
 });

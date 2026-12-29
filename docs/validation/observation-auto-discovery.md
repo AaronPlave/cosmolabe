@@ -2,7 +2,19 @@
 
 `scripts/test-observation-auto-discovery.mjs` plays three real encounters in the Cassini Full Mission scene with live OPUS metadata, calibrated images and streamed kernels. No acquisition is authored in advance. Each scenario plays forward, plays back, seeks, hides, keeps an image and turns discovery off. "Drawn" is what the renderer reports it drew in a frame.
 
+Two more scripts cover the list and the frame rate. `scripts/test-observation-auto-list.mjs` holds the clock still over LROC and Cassini products and watches the list for changes, then jumps from the list and the timeline and plays on. `scripts/profile-observation-auto-discovery.mjs` plays the Iapetus flyby at 30x with discovery off and on, and reports frame times, long tasks and CPU time by function. Both measure from outside the app, so they also run on older commits.
+
+## Playback while images are prepared
+
+Playing the Iapetus flyby of 10 September 2007 was uneven while images were prepared. Decoding was the largest cost found outside a browser. Turning one full-frame calibrated VICAR product into pixels took 480 to 530 ms in Node 22 on a four-core cloud machine, and it ran on the main thread, once for each image loaded. It sorted a million boxed numbers to find the brightness stretch. The same result now takes 24 to 38 ms, and in the browser it runs in a worker. Checking whether a product can be placed took about 0.2 ms, but a whole search's worth was asked for in one update every ten seconds, 10 ms for 60 products. At most four are now renewed per update.
+
+The LRO thumbnails restarted on every 250 ms update, because each update handed the list new row objects. A thumbnail now starts again only for another product, and an update that changes nothing publishes nothing.
+
+These are measurements of the code outside a browser. The browser comparison, with discovery on and off, has not been run yet.
+
 ## Final run, 25 December 2026, commit `23214cd1`
+
+This run came before the changes above.
 
 All three scenarios passed on the first attempt with the script as committed.
 

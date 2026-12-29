@@ -20,7 +20,7 @@ import {
 import { imageDisplayLabel } from './observation-image-display';
 import { loadedObservations, observationUtc } from './observation-control.svelte';
 import { resettable } from './session.svelte';
-import { getRenderer, onViewerEvent, vs } from './viewer-state.svelte';
+import { getRenderer, onViewerEvent, setTime, vs } from './viewer-state.svelte';
 import { workspace } from './workspace.svelte';
 
 const TICK_MS = 250;
@@ -35,6 +35,12 @@ export const autoDiscovery = $state({
 resettable(autoDiscovery);
 let snapshot = $state.raw<AutoSnapshot | null>(null);
 export const autoDiscoverySnapshot = (): AutoSnapshot | null => snapshot;
+/** The provider automatic discovery is reading, while it is on. */
+let source = $state.raw<ObservationArchiveProvider | null>(null);
+export const autoDiscoverySource = (): ObservationArchiveProvider | null => source;
+/** The exposure the user last jumped to or chose in the list or on the timeline, by archive ID. */
+let focus = $state<string | null>(null);
+export const autoObservationFocus = (): string | null => focus;
 
 /** Products the user hid or took out of this scene, by provider. They stay away until restored or the scene goes. */
 const dismissals = new Map<string, Set<string>>();
@@ -62,9 +68,12 @@ export function autoDiscoveryHost(renderer: UniverseRenderer, provider: Observat
     const group = renderer.getObservation(name)?.groups[0];
     return group?.image && group.recordId ? observationProjectionId(name, group.recordId) : undefined;
   };
+  /** The scene's bodies, read once per update: every exposure near the clock is held against them. */
+  let bodies: Set<string> | null = null;
   const unplaceable = ({ target, surfaceTargets }: ArchiveObservation) => {
-    const bodies = new Set(renderer.getContext().universe.getAllBodies().map(body => body.name.toUpperCase()));
-    if ([target, ...surfaceTargets ?? []].some(name => name && bodies.has(name.toUpperCase()))) return;
+    bodies ??= new Set(renderer.getContext().universe.getAllBodies().map(body => body.name.toUpperCase()));
+    const inScene = bodies;
+    if ([target, ...surfaceTargets ?? []].some(name => name && inScene.has(name.toUpperCase()))) return;
     // What it was aimed at says nothing about what it shows, so it is a reason only when the archive says no more.
     if (surfaceTargets && !surfaceTargets.length) return `${provider.archiveName ?? provider.name} lists no body’s surface in view.`;
     const names = surfaceTargets ?? [target ?? 'Its target'];
@@ -75,6 +84,7 @@ export function autoDiscoveryHost(renderer: UniverseRenderer, provider: Observat
 
   return {
     clock: () => {
+      bodies = null;
       const { et, rate, playing, minEt, maxEt } = renderer.timeController;
       return { et, rate, playing, minEt, maxEt };
     },
@@ -87,6 +97,7 @@ export function autoDiscoveryHost(renderer: UniverseRenderer, provider: Observat
     },
     target: () => provider.targets.find(name => name === vs.trackedBodyName) ?? provider.defaults.target ?? provider.targets[0] ?? '',
     unplaceable,
+    visible: () => Number.isFinite(vs.scrubMin) && vs.scrubMax > vs.scrubMin ? { startEt: vs.scrubMin, endEt: vs.scrubMax } : null,
     sceneProducts: () => new Set(loadedObservations().flatMap(({ record }) =>
       record.productId && !isAutomaticSource(record.runtimeSource) ? [record.productId] : [])),
     imagesAllowed: () => vs.observationImageMode !== 'off',
@@ -95,7 +106,8 @@ export function autoDiscoveryHost(renderer: UniverseRenderer, provider: Observat
       const name = await materializeArchiveObservation(renderer, provider, record, details, signal, undefined,
         automaticObservationSource(provider, record));
       const coverage = renderer.getObservation(name)?.coverage.kind;
-      return { name, surface: imageId(name) ? 'image' : coverage && coverage !== 'unavailable' ? 'footprint' : 'none' };
+      const epochEt = renderer.getObservation(name)?.groups[0]?.exposureEt;
+      return { name, ...(epochEt !== undefined ? { epochEt } : {}), surface: imageId(name) ? 'image' : coverage && coverage !== 'unavailable' ? 'footprint' : 'none' };
     },
     release(record, name) {
       settle(name);
@@ -144,7 +156,9 @@ export function autoDiscoveryHost(renderer: UniverseRenderer, provider: Observat
         return;
       }
       try {
-        if (projections.status(id)) projections.setDisplayWindow(id, window);
+        const now = projections.status(id)?.displayWindow;
+        // Setting it re-decides every projection, so only when it moves.
+        if (now) { if (now.startEt !== window.startEt || now.endEt !== window.endEt) projections.setDisplayWindow(id, window); }
         else {
           renderer.projectObservationImage({ observation: name, recordId: renderer.getObservation(name)!.groups[0]!.recordId!, display: window, transient: shutter });
           mine.add(name);
@@ -170,6 +184,8 @@ function stop(scene: boolean) {
   run = null;
   current?.discovery.stop(scene && getRenderer() === current.renderer);
   snapshot = null;
+  source = null;
+  focus = null;
 }
 
 /** One step, normally on a timer. Also called after a change that should show at once. */
@@ -182,6 +198,9 @@ export function updateAutoDiscovery(): void {
   if (!renderer || !provider) return;
   run ??= { renderer, discovery: new AutoDiscovery(provider, autoDiscoveryHost(renderer, provider), dismissedFrom(provider.id)) };
   run.discovery.hold = autoDiscovery.hold;
+  run.discovery.focus = focus;
+  source = provider;
+  // The same object while nothing it says has changed, so a paused scene redraws nothing.
   snapshot = run.discovery.update();
 }
 
@@ -191,6 +210,25 @@ export function setAutoDiscovery(enabled: boolean): void {
   if (!enabled) { stop(true); return; }
   timer = setInterval(updateAutoDiscovery, TICK_MS);
   updateAutoDiscovery();
+}
+
+/** Mark an exposure as the one the user is on, in the list and on the timeline. */
+export function focusAutoObservation(id: string): void {
+  focus = id;
+  if (run) run.discovery.focus = id;
+}
+
+/**
+ * Move the clock to an exposure: its verified epoch if it has been checked, else the archive's shutter
+ * start. It needs nothing else of it, and leaves the camera, the instrument view and the selection alone.
+ */
+export function jumpToAutoObservation(id: string): boolean {
+  const event = snapshot?.track.events.find(e => e.id === id);
+  if (!event) return false;
+  focusAutoObservation(id);
+  setTime(event.epochEt);
+  updateAutoDiscovery();
+  return true;
 }
 
 export function dismissAutoObservation(id: string): void { run?.discovery.dismiss(id); updateAutoDiscovery(); }

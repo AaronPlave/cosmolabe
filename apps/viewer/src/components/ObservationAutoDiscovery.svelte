@@ -1,11 +1,13 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { EyeOff, Image, Pin } from 'lucide-svelte';
   import Button from '$lib/components/ui/button/button.svelte';
   import ObservationThumbnail from './ObservationThumbnail.svelte';
   import type { ObservationArchiveProvider } from '../embed-api';
   import { AUTO_LIMITS, type AutoRow, type AutoSnapshot } from '../lib/observation-auto-discovery';
   import {
-    autoDiscovery, autoDiscoverySnapshot, dismissAutoObservation, keepAutoObservation, restoreAutoObservations, setAutoDiscovery, updateAutoDiscovery,
+    autoDiscovery, autoDiscoverySnapshot, autoObservationFocus, dismissAutoObservation, focusAutoObservation, jumpToAutoObservation, keepAutoObservation,
+    restoreAutoObservations, setAutoDiscovery, updateAutoDiscovery,
   } from '../lib/observation-auto.svelte';
   import { loadedObservations, observationControl, observationUtc } from '../lib/observation-control.svelte';
   import { formatArchiveTime } from '../lib/observation-format';
@@ -22,6 +24,7 @@
       case 'outside': return 'The clock is outside the times this scene can search.';
       case 'searching': return 'Searching near the clock…';
       case 'checking': return 'Checking exposures near the clock…';
+      case 'ahead': return 'Up to date near the clock. Searching more of the timeline…';
       default: return s.rows.length ? 'Up to date near the clock.' : 'No archived exposures near the clock.';
     }
   }
@@ -33,7 +36,7 @@
     footprint: 'Footprint only', photo: 'Photo only', checking: 'Checking…', pending: 'Not checked', failed: 'Check failed',
   };
   /** What is on screen comes from the renderer; until then, what the archive has. */
-  function state(row: AutoRow): string {
+  function stateOf(row: AutoRow): string {
     if (row.result === 'image') return row.shown ? 'Visible' : row.label ?? 'Image available';
     return row.result === 'footprint' && row.shown ? 'Footprint visible' : results[row.result];
   }
@@ -43,9 +46,18 @@
   }
 
   function choose(row: AutoRow) {
+    focusAutoObservation(row.id);
     const loaded = row.name && loadedObservations().find(entry => entry.record.ref.observation === row.name);
     if (loaded) observationControl.selectObservation(loaded.record.ref);
     else showPhoto(row);
+  }
+
+  let list = $state<HTMLUListElement>();
+  /** Its row moves as its place in the sequence does, so bring it back into view. Nothing else scrolls the list. */
+  async function jump(id: string) {
+    if (!jumpToAutoObservation(id)) return;
+    await tick();
+    list?.querySelector(`[data-auto-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
   }
 
   const targetOf = ({ record, surfaceTarget }: AutoRow) => surfaceTarget
@@ -82,18 +94,21 @@
 {:else if snapshot}
   <p class="ui-helper shrink-0 text-text-secondary" class:text-warning={snapshot.status === 'backoff'} role="status" data-auto-status={snapshot.status}>{statusText(snapshot)}</p>
   {#if snapshot.truncated}<p class="ui-helper shrink-0 text-text-secondary">More exposures exist here than are listed. Use Discover to see them all.</p>{/if}
-  <ul class="rows" aria-label="Automatic observations">
-    {#each snapshot.rows as row (row.id)}
+  <ul class="rows" aria-label="Automatic observations" bind:this={list}>
+    {#each snapshot.rows as row, i (row.id)}
       {@const selected = !!row.name && vs.selectedObservation?.name === row.name}
-      <li class="entry" class:selected data-auto-phase={row.phase} data-auto-result={row.result} data-auto-shown={row.shown} data-auto-image={row.image}>
+      <li class="entry" class:selected class:focused={row.id === autoObservationFocus()} class:first-past={row.phase !== 'upcoming' && snapshot.rows[i - 1]?.phase === 'upcoming'}
+        data-auto-id={row.id} data-auto-phase={row.phase} data-auto-result={row.result} data-auto-shown={row.shown} data-auto-image={row.image}>
         <button class="record ui-body" aria-pressed={selected} title={row.name ? row.id : `View photo of ${row.id}`} onclick={() => choose(row)}>
           <ObservationThumbnail url={row.thumbnail} productId={row.id} photo={photoOf(row)} />
           <span class="min-w-0 flex-1">
             <span class="label font-medium" class:drawn={row.shown}>{row.id}</span>
-            <span class="label ui-helper text-text-secondary">{targetOf(row)} · {observationUtc(row.startEt).slice(11, 19)} · {phases[row.phase]}</span>
-            <span class="label ui-helper text-text-secondary" title={row.reason}>{state(row)}{row.reason ? ` · ${row.reason}` : ''}</span>
+            <span class="label ui-helper text-text-secondary">{targetOf(row)} · {phases[row.phase]}</span>
+            <span class="label ui-helper text-text-secondary" title={row.reason}>{stateOf(row)}{row.reason ? ` · ${row.reason}` : ''}</span>
           </span>
         </button>
+        <button class="jump ui-helper" aria-label={`Jump to ${row.id} at ${observationUtc(row.epochEt)}`} title={`Jump to ${observationUtc(row.epochEt)}`}
+          onclick={() => jump(row.id)}>{observationUtc(row.epochEt).slice(11, 19)}</button>
         {#if row.name}
           <button class="icon-action" aria-label={`Keep ${row.id} in scene`} title="Keep in scene" onclick={() => keepAutoObservation(row.id)}><Pin size={16} /></button>
         {:else}
@@ -115,7 +130,11 @@
   .entry { display: flex; align-items: center; border-radius: 4px; }
   .entry + .entry { border-top: 1px solid var(--color-border); }
   .entry:hover { background: var(--color-surface-2); }
-  .entry.selected { background: var(--color-surface-3); }
+  .entry.selected, .entry.focused { background: var(--color-surface-3); }
+  .entry.focused { box-shadow: inset 2px 0 0 var(--color-accent); }
+  .entry.first-past { border-top: 2px solid var(--color-text-secondary); }
+  .jump { flex: none; padding: 4px; border-radius: 4px; color: var(--color-accent); font-variant-numeric: tabular-nums; }
+  .jump:hover { text-decoration: underline; background: var(--color-surface-3); }
   .record { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 4px; text-align: left; border-radius: 4px; }
   .label { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .drawn { color: var(--color-accent); }

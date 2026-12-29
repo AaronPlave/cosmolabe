@@ -10,6 +10,11 @@
  * or a rate change needs no special case: work that is no longer wanted is aborted, and nothing
  * chases exposures that will have passed before they could be ready.
  *
+ * What is known is kept apart from what is placed. Once the searches near the clock are done, more of
+ * the visible timeline is searched for metadata, and `AutoSnapshot.track` holds every exposure found
+ * and the time searched, whether or not anything was ever checked, placed or drawn. A snapshot that
+ * says nothing new is the same object as the last, and so is each of its rows.
+ *
  * Records it adds are transient. The host keeps them under a source of their own, apart from the
  * user's records, and a hide, removal or keep by the user always wins over this scheduler.
  */
@@ -24,6 +29,17 @@ export const AUTO_LIMITS = {
   buckets: 5,
   pagesPerBucket: 4,
   cachedBuckets: 96,
+  /**
+   * Metadata beyond that, searched when nothing nearer is wanted: this many windows on each side of the
+   * clock, as far as the timeline shows them. A visible range no longer than all of them is searched whole.
+   * Neither side goes on past `furtherRecords` exposures, so a dense encounter is not listed to its end.
+   */
+  aheadBuckets: 8,
+  behindBuckets: 4,
+  furtherRecords: 200,
+  /** Rows in the list, and how many of them may be exposures that have passed. */
+  listed: 60,
+  listedPast: 12,
   /** Fastest playback that one search per bucket can keep ahead of. */
   maxRate: 1200,
   /** Least wall time between the starts of two searches, or two inspections. One of each runs at a time. */
@@ -40,6 +56,8 @@ export const AUTO_LIMITS = {
   cachedDetails: 200,
   /** How long a provider's own availability answer is reused. */
   availabilityMs: 10_000,
+  /** Answers renewed in one update. Each can cost several SPICE calls, and those of one search all lapse together. */
+  availabilityRenewals: 4,
   /** Playback look-ahead in wall seconds, and its bounds in mission seconds. */
   leadSeconds: 45,
   minLeadSeconds: 120,
@@ -60,7 +78,7 @@ export const AUTO_LIMITS = {
 export interface AutoClock { et: number; rate: number; playing: boolean; minEt: number; maxEt: number }
 
 /** What a placed record offers, and what the user has done to it since. */
-export interface AutoPlacement { name: string; surface: 'image' | 'footprint' | 'none' }
+export interface AutoPlacement { name: string; surface: 'image' | 'footprint' | 'none'; /** The verified acquisition epoch, when the product gives one. */ epochEt?: number }
 export type AutoUserAction = 'hidden' | 'kept' | 'removed' | null;
 
 /** `pending`: no pixels asked for. `refused`: the layer's memory is full. */
@@ -83,6 +101,8 @@ export interface AutoDiscoveryHost {
   target(): string;
   /** Why no body the archive names for this record, as its target or in view, is in the scene; undefined when one is. */
   unplaceable(record: ArchiveObservation): string | undefined;
+  /** The mission time the user can see, for metadata beyond the clock's own surroundings. Without it, none is searched. */
+  visible?(): AutoInterval | null;
   /** Product IDs the scene already has from its catalog, a host or the user. */
   sceneProducts(): ReadonlySet<string>;
   /** False when the user has turned surface images off for the scene. */
@@ -115,6 +135,8 @@ export interface AutoRow {
   surfaceTarget?: string;
   startEt: number;
   endEt: number;
+  /** Where a jump to it goes: the verified acquisition epoch once known, else the archive's shutter start. */
+  epochEt: number;
   phase: AutoPhase;
   result: AutoResult;
   /** The renderer drew it in its last frame. */
@@ -128,7 +150,28 @@ export interface AutoRow {
   name?: string;
 }
 
-export type AutoStatus = 'searching' | 'checking' | 'ready' | 'too-fast' | 'backoff' | 'outside';
+/** An exposure the archive lists, for the timeline. It outlives its record in the scene. */
+export interface AutoEvent {
+  id: string;
+  /** The shutter's own times. The display hold is not part of them. */
+  startEt: number;
+  endEt: number;
+  epochEt: number;
+  target?: string;
+  /** What checking it found. `checking` and what is on screen are the list's to say. */
+  result: Exclude<AutoResult, 'checking'>;
+}
+
+export interface AutoTrack {
+  events: readonly AutoEvent[];
+  /** Time whose search is complete, merged. Nothing is known about the rest. */
+  searched: readonly AutoInterval[];
+  /** The parts of it that hold more exposures than were read. */
+  capped: readonly AutoInterval[];
+}
+
+/** `ahead`: done near the clock, and searching more of the visible timeline. */
+export type AutoStatus = 'searching' | 'checking' | 'ahead' | 'ready' | 'too-fast' | 'backoff' | 'outside';
 
 export interface AutoMetrics {
   searches: number; inspections: number; aborted: number; failures: number;
@@ -142,7 +185,9 @@ export interface AutoSnapshot {
   /** Some bucket near the playhead holds more exposures than were listed. */
   truncated: boolean;
   dismissed: number;
+  /** On now and next in playback order, then those that have passed, latest first. */
   rows: readonly AutoRow[];
+  track: AutoTrack;
   metrics: Readonly<AutoMetrics>;
 }
 
@@ -150,14 +195,31 @@ interface Exposure { id: string; record: ArchiveObservation; startEt: number; en
   /** The provider's own answer on availability, which can cost a geometry lookup, and when it was asked. */
   known?: { at: number; reason: string | undefined } }
 interface Bucket {
+  target: string; start: number; end: number;
   exposures: Exposure[]; offset: number; pages: number; used: number;
   /** `split`: too many for its pages, so its halves are searched instead. `truncated`: too short to halve again. */
   state: 'open' | 'done' | 'split' | 'truncated';
 }
-interface Search { key: string; start: number; end: number; order: number }
-interface Inspection { details?: ObservationArchiveDetails; surface?: 'image' | 'footprint' | 'none'; reason?: string; attempts: number }
+interface Search { key: string; start: number; end: number }
+interface Inspection { epochEt?: number; details?: ObservationArchiveDetails; surface?: 'image' | 'footprint' | 'none'; reason?: string; attempts: number }
 interface Placed extends AutoPlacement { exposure: Exposure; /** Why its image could not be shown. */ failed?: string }
 interface Work { controller: AbortController; key: string; since: number }
+
+/** Overlapping and touching intervals as one, in order. */
+export function mergeAutoIntervals(intervals: readonly AutoInterval[]): AutoInterval[] {
+  const out: AutoInterval[] = [];
+  for (const { startEt, endEt } of [...intervals].sort((a, b) => a.startEt - b.startEt)) {
+    const last = out.at(-1);
+    if (last && startEt <= last.endEt) last.endEt = Math.max(last.endEt, endEt);
+    else out.push({ startEt, endEt });
+  }
+  return out;
+}
+
+const sameFields = <T extends object>(a: T, b: T) => {
+  const keys = Object.keys(a) as (keyof T)[];
+  return keys.length === Object.keys(b).length && keys.every(key => Object.is(a[key], b[key]));
+};
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -186,6 +248,14 @@ export class AutoDiscovery {
   private last: { et: number; at: number } | null = null;
   private stopped = false;
   private useCount = 0;
+  private renewals = 0;
+  /** Changes when what is known about any exposure does. */
+  private knowledge = 0;
+  private known: { key: string; exposures: readonly Exposure[]; track: AutoTrack } | null = null;
+  private listed = new Map<string, AutoRow>();
+  private snapshot: AutoSnapshot | null = null;
+  /** An exposure the user picked out. It stays listed wherever the clock goes, while its search is remembered. */
+  focus: string | null = null;
 
   /** `dismissed` is the caller's, so that it outlives this scheduler for as long as the scene does. */
   constructor(readonly provider: ObservationArchiveProvider, private readonly host: AutoDiscoveryHost,
@@ -195,6 +265,7 @@ export class AutoDiscovery {
   update(): AutoSnapshot {
     const clock = this.host.clock();
     const now = this.host.now();
+    this.renewals = AUTO_LIMITS.availabilityRenewals;
     this.followClock(clock, now);
     this.followUser();
 
@@ -208,10 +279,11 @@ export class AutoDiscovery {
 
     const target = this.provider.supportsAllTargets ? '' : this.host.target();
     const { wanted, exposures } = this.near(clock, lead, behind, target);
+    const further = this.further(clock, target);
     const plan = this.plan(exposures, clock, { hold, lead, behind });
     const waiting = tooFast || now < this.settleUntil || now < this.retryAt;
 
-    if (this.searching && (tooFast || !wanted.some(w => w.key === this.searching!.key))) this.abort('searching');
+    if (this.searching && (tooFast || ![...wanted, ...further].some(w => w.key === this.searching!.key))) this.abort('searching');
     if (this.inspecting && !plan.reachable.has(this.inspecting.key)) this.abort('inspecting');
     for (const kind of ['searching', 'inspecting'] as const) {
       const work = this[kind];
@@ -223,31 +295,37 @@ export class AutoDiscovery {
     }
     this.applyPlan(plan.wanted, hold);
     if (!waiting && now >= this.retryAt) {
-      this.search(wanted, target, now);
+      this.search(wanted.some(w => this.open(w)) ? wanted : further, target, now);
       this.inspect(plan.wanted, now);
     }
     this.trim();
 
-    const pending = !!this.searching || wanted.some(w => this.open(w));
     const status: AutoStatus = tooFast ? 'too-fast' : now < this.retryAt ? 'backoff'
-      : !wanted.length ? 'outside' : pending ? 'searching' : this.inspecting || plan.wanted.some(e => !this.placed.has(e.id)) ? 'checking' : 'ready';
+      : !wanted.length ? 'outside' : wanted.some(w => this.open(w)) ? 'searching'
+      : this.inspecting || plan.wanted.some(e => !this.placed.has(e.id)) ? 'checking' : further.some(w => this.open(w)) ? 'ahead' : 'ready';
     const displays = [...this.placed.values()].map(p => this.host.display(p.name));
-    return {
+    const known = this.knownFor(target);
+    const next: AutoSnapshot = {
       status, message: status === 'backoff' ? this.lastError : undefined,
-      truncated: wanted.some(w => this.buckets.get(w.key)?.state === 'truncated'), dismissed: this.dismissed.size,
-      rows: this.rows(exposures, clock, hold),
+      truncated: [...this.visited].some(key => this.buckets.get(key)?.state === 'truncated'), dismissed: this.dismissed.size,
+      rows: this.rows(known.exposures, clock, hold), track: known.track,
       metrics: { ...this.metrics, placed: displays.length, resident: displays.filter(d => d.image === 'resident').length, drawn: displays.filter(d => d.shown).length },
     };
+    const last = this.snapshot;
+    if (last && sameFields(last.metrics, next.metrics) && last.rows.length === next.rows.length && last.rows.every((row, i) => row === next.rows[i]) &&
+      sameFields({ ...last, rows: 0, metrics: 0 }, { ...next, rows: 0, metrics: 0 })) return last;
+    return this.snapshot = next;
   }
 
   /** Keep an exposure out of automatic display in this scene. */
   dismiss(id: string): void {
+    this.knowledge++;
     this.dismissed.add(id);
     if (this.inspecting?.key === id) this.abort('inspecting');
     this.release(id);
   }
 
-  restoreDismissed(): void { this.dismissed.clear(); }
+  restoreDismissed(): void { this.dismissed.clear(); this.knowledge++; }
 
   /** Give a placed exposure to the user: it outlives discovery. */
   keep(id: string, show = true): string | null {
@@ -287,6 +365,7 @@ export class AutoDiscovery {
     }
     const products = this.host.sceneProducts();
     for (const id of this.userProducts) if (!products.has(id)) this.dismissed.add(id);
+    if (products.size !== this.userProducts.size || [...products].some(id => !this.userProducts.has(id))) this.knowledge++;
     this.userProducts = products;
     for (const id of [...this.placed.keys()]) if (products.has(id)) this.release(id);
   }
@@ -318,26 +397,83 @@ export class AutoDiscovery {
     const left = tops.filter(start => order(start, start + size) > past).slice(0, 1);
     const chosen = [...tops.filter(start => !left.includes(start)).slice(0, AUTO_LIMITS.buckets - left.length), ...left];
 
-    const wanted: Search[] = [];
     const found = new Map<string, Exposure>();
-    const visit = (start: number, length: number) => {
-      const end = start + length;
-      const key = `${target}|${start}|${length}`;
-      const bucket = this.buckets.get(key);
-      this.visited.add(key);
-      if (bucket) {
-        bucket.used = ++this.useCount;
-        for (const exposure of bucket.exposures) if (!found.has(exposure.id)) found.set(exposure.id, exposure);
-      }
-      if (bucket?.state !== 'split') { wanted.push({ key, start, end, order: order(start, end) }); return; }
-      for (const half of [start, start + length / 2]) if (half <= to && half + length / 2 >= from) visit(half, length / 2);
-    };
-    for (const start of chosen) visit(start, size);
+    const wanted = chosen.flatMap(start => this.leaves(target, start, size, from, to, found))
+      .map(leaf => ({ ...leaf, order: order(leaf.start, leaf.end) }));
     return {
       wanted: wanted.sort((a, b) => a.order - b.order),
       exposures: [...found.values()].sort((a, b) => a.startEt - b.startEt || a.id.localeCompare(b.id)),
     };
   }
+
+  /** The searches that cover a window, which are its halves once it is split, adding what they have found to `found`. */
+  private leaves(target: string, start: number, length: number, from: number, to: number, found?: Map<string, Exposure>): Search[] {
+    const end = start + length;
+    const key = `${target}|${start}|${length}`;
+    const bucket = this.buckets.get(key);
+    this.visited.add(key);
+    if (bucket) {
+      bucket.used = ++this.useCount;
+      if (found) for (const exposure of bucket.exposures) if (!found.has(exposure.id)) found.set(exposure.id, exposure);
+    }
+    if (bucket?.state !== 'split') return [{ key, start, end }];
+    return [start, start + length / 2].flatMap(half => half <= to && half + length / 2 >= from
+      ? this.leaves(target, half, length / 2, from, to, found) : []);
+  }
+
+  /** Searches of the visible timeline beyond the clock's surroundings, in the order to make them: ahead in playback order, then behind. */
+  private further(clock: AutoClock, target: string): Search[] {
+    const view = this.host.visible?.();
+    if (!view || (!target && !this.provider.supportsAllTargets)) return [];
+    const size = AUTO_LIMITS.bucketSeconds;
+    const from = Math.max(clock.minEt, view.startEt);
+    const to = Math.min(clock.maxEt, view.endEt);
+    if (!(from < to)) return [];
+    const first = Math.floor(from / size), last = Math.floor(to / size), here = Math.floor(clock.et / size);
+    const whole = last - first < AUTO_LIMITS.aheadBuckets + AUTO_LIMITS.behindBuckets;
+    const out: Search[] = [];
+    for (const [step, count] of [[this.direction, AUTO_LIMITS.aheadBuckets], [-this.direction, AUTO_LIMITS.behindBuckets]] as const) {
+      const found = new Map<string, Exposure>();
+      // From the clock, or from the edge of a range that does not reach it.
+      const origin = step > 0 ? Math.max(here, first - 1) : Math.min(here, last + 1);
+      if (origin !== here && !whole) continue;
+      const side = whole ? last - first + 1 : count;
+      for (let i = origin + step, n = 0; n < side && i >= first && i <= last && found.size < AUTO_LIMITS.furtherRecords; i += step, n++) {
+        const leaves = this.leaves(target, i * size, size, from, to, found);
+        out.push(...step > 0 ? leaves : leaves.reverse());
+      }
+    }
+    return out;
+  }
+
+  /** Every exposure known for a target, and the timeline's account of them. Rebuilt only when either changes. */
+  private knownFor(target: string) {
+    const key = `${this.knowledge}|${this.dismissed.size}|${target}`;
+    if (this.known?.key === key) return this.known;
+    const found = new Map<string, Exposure>();
+    const searched: AutoInterval[] = [];
+    const capped: AutoInterval[] = [];
+    for (const bucket of this.buckets.values()) {
+      if (bucket.target !== target) continue;
+      for (const e of bucket.exposures) if (!this.dismissed.has(e.id) && !this.userProducts.has(e.id)) found.set(e.id, e);
+      const span = { startEt: bucket.start, endEt: bucket.end };
+      if (bucket.state === 'done' || bucket.state === 'truncated') searched.push(span);
+      if (bucket.state === 'truncated') capped.push(span);
+    }
+    const exposures = [...found.values()].sort((a, b) => a.startEt - b.startEt || a.id.localeCompare(b.id));
+    return this.known = { key, exposures, track: {
+      events: exposures.map(e => {
+        const seen = this.inspections.get(e.id);
+        return { id: e.id, startEt: e.startEt, endEt: e.endEt, epochEt: seen?.epochEt ?? e.startEt, target: e.record.target,
+          result: seen?.surface ? seen.surface === 'none' ? 'photo' as const : seen.surface
+            : e.known?.reason !== undefined ? 'photo' as const : this.gaveUp(seen) ? 'failed' as const : 'pending' as const };
+      }),
+      searched: mergeAutoIntervals(searched), capped: mergeAutoIntervals(capped),
+    } };
+  }
+
+  /** A product whose check failed as often as it is tried. */
+  private gaveUp(seen?: Inspection): boolean { return !seen?.details && (seen?.attempts ?? 0) >= AUTO_LIMITS.attempts; }
 
   /** Mission seconds until the shutter opens in the playback direction; negative once it has closed. */
   private until(e: { startEt: number; endEt: number }, et: number): number {
@@ -394,17 +530,18 @@ export class AutoDiscovery {
     if (this.dismissed.has(e.id) || this.userProducts.has(e.id) || this.host.unplaceable(e.record) !== undefined) return false;
     const seen = this.inspections.get(e.id);
     if (seen?.surface === 'none') return false;
-    if (!seen?.details && (seen?.attempts ?? 0) >= AUTO_LIMITS.attempts) return false;
+    if (this.gaveUp(seen)) return false;
     return !!seen?.details || this.unavailable(e) === undefined;
   }
 
   /** Why the provider already knows, without a request, that nothing can be placed. */
   private unavailable(e: Exposure): string | undefined {
     const now = this.host.now();
-    if (!e.known || now - e.known.at > AUTO_LIMITS.availabilityMs) {
+    if (!e.known || (now - e.known.at > AUTO_LIMITS.availabilityMs && this.renewals-- > 0)) {
       const known = this.provider.availability?.(e.record);
-      e.known = { at: now, reason: known?.surface === 'none'
-        ? known.projectionReason ?? known.message ?? 'No surface projection is available.' : undefined };
+      const reason = known?.surface === 'none' ? known.projectionReason ?? known.message ?? 'No surface projection is available.' : undefined;
+      if (reason !== e.known?.reason) this.knowledge++;
+      e.known = { at: now, reason };
     }
     return e.known.reason;
   }
@@ -438,7 +575,7 @@ export class AutoDiscovery {
     if (!next) return;
     const work: Work = { controller: new AbortController(), key: next.key, since: now };
     const { signal } = work.controller;
-    const bucket: Bucket = this.buckets.get(next.key) ?? { exposures: [], offset: 0, pages: 0, used: ++this.useCount, state: 'open' as const };
+    const bucket: Bucket = this.buckets.get(next.key) ?? { target, start: next.start, end: next.end, exposures: [], offset: 0, pages: 0, used: ++this.useCount, state: 'open' as const };
     this.searching = work;
     this.nextSearch = now + AUTO_LIMITS.searchIntervalMs;
     this.metrics.searches++;
@@ -466,6 +603,7 @@ export class AutoDiscovery {
       const divisible = (next.end - next.start) / 2 >= AUTO_LIMITS.minBucketSeconds;
       bucket.state = !more ? 'done' : over && divisible ? 'split' : bucket.pages >= AUTO_LIMITS.pagesPerBucket ? 'truncated' : 'open';
       this.buckets.set(next.key, bucket);
+      this.knowledge++;
       this.failures = 0;
     })().catch((error: unknown) => { if (!signal.aborted) this.fail(error); })
       .finally(() => { if (this.searching === work) this.searching = null; });
@@ -498,6 +636,7 @@ export class AutoDiscovery {
       const placement = await this.host.place(next.record, seen.details, signal);
       if (signal.aborted || this.stopped) { this.host.release(next.record, placement.name); return; }
       seen.surface = placement.surface;
+      seen.epochEt = placement.epochEt;
       if (placement.surface === 'none') { this.host.release(next.record, placement.name); return; }
       this.placed.set(next.id, { ...placement, exposure: next });
       this.failures = 0;
@@ -507,7 +646,10 @@ export class AutoDiscovery {
       seen.details = undefined;
       seen.reason = message(error);
       this.fail(error);
-    }).finally(() => { if (this.inspecting === work) this.inspecting = null; });
+    }).finally(() => {
+      this.knowledge++;
+      if (this.inspecting === work) this.inspecting = null;
+    });
   }
 
   private fail(error: unknown) {
@@ -535,6 +677,7 @@ export class AutoDiscovery {
     if (this.buckets.size > AUTO_LIMITS.cachedBuckets) {
       const old = [...this.buckets].filter(([key]) => !this.visited.has(key)).sort(([, a], [, b]) => a.used - b.used);
       for (const [key] of old.slice(0, this.buckets.size - AUTO_LIMITS.cachedBuckets)) this.buckets.delete(key);
+      this.knowledge++;
     }
     for (const id of this.inspections.keys()) {
       if (this.inspections.size <= AUTO_LIMITS.cachedDetails) break;
@@ -542,28 +685,51 @@ export class AutoDiscovery {
     }
   }
 
+  /** What is on, what comes next in playback order, then the latest to have passed. A row that has not changed is the same object. */
   private rows(exposures: readonly Exposure[], clock: AutoClock, hold: number): AutoRow[] {
-    const near = exposures.filter(e => !this.dismissed.has(e.id) && !this.userProducts.has(e.id))
-      .map(e => ({ e, until: this.until(e, clock.et) }))
-      .sort((a, b) => Math.abs(a.until) - Math.abs(b.until)).slice(0, AUTO_LIMITS.geometry);
-    return near.sort((a, b) => a.e.startEt - b.e.startEt || a.e.id.localeCompare(b.e.id)).map(({ e, until }) => {
-      const placed = this.placed.get(e.id);
-      const display = placed && this.host.display(placed.name);
-      const seen = this.inspections.get(e.id);
-      const on = seen?.details?.surfaceTarget;
-      const refused = seen?.surface === 'none' ? seen.reason ?? 'No verified geometry for this product.'
-        : this.host.unplaceable(e.record) ?? (seen?.details ? undefined : this.unavailable(e));
-      const failed = !seen?.details && (seen?.attempts ?? 0) >= AUTO_LIMITS.attempts;
-      return {
-        id: e.id, record: e.record, startEt: e.startEt, endEt: e.endEt, thumbnail: e.thumbnail,
-        phase: until === 0 ? 'open' : until > 0 ? 'upcoming' : -until <= this.extension(e, hold) ? 'held' : 'past',
-        result: placed ? placed.surface as 'image' | 'footprint' : refused !== undefined ? 'photo' : failed ? 'failed'
-          : this.inspecting?.key === e.id ? 'checking' : 'pending',
-        shown: display?.shown ?? false, name: placed?.name,
-        ...(on && on.toUpperCase() !== e.record.target?.toUpperCase() ? { surfaceTarget: on } : {}),
-        ...(placed?.surface === 'image' ? { image: placed.failed ? 'failed' as const : display!.image, label: placed.failed ? 'Image failed' : display!.label } : {}),
-        ...(refused !== undefined ? { reason: refused } : failed ? { reason: seen?.reason } : placed?.failed ? { reason: placed.failed } : {}),
-      };
-    });
+    const reach = AUTO_LIMITS.aheadBuckets * AUTO_LIMITS.bucketSeconds;
+    const at = exposures.map(e => ({ e, until: this.until(e, clock.et) }));
+    const near = at.filter(({ e, until }) => Math.abs(until) <= reach || e.id === this.focus);
+    const byNearest = (a: { e: Exposure; until: number }, b: { e: Exposure; until: number }) =>
+      Math.abs(a.until) - Math.abs(b.until) || this.direction * (a.e.startEt - b.e.startEt) || a.e.id.localeCompare(b.e.id);
+    const held = ({ e, until }: { e: Exposure; until: number }) => until < 0 && -until <= this.extension(e, hold);
+    // Fast playback holds many at once and draws a few. Those come before what is next; the others have passed.
+    const kept = new Set(near.filter(held).sort(byNearest).slice(0, AUTO_LIMITS.drawn));
+    const now = near.filter(item => item.until === 0 || kept.has(item)).sort((a, b) => this.direction * (a.e.startEt - b.e.startEt) || a.e.id.localeCompare(b.e.id));
+    const next = near.filter(({ until }) => until > 0).sort(byNearest);
+    const past = near.filter(item => item.until < 0 && !kept.has(item)).sort(byNearest);
+    const passed = past.slice(0, AUTO_LIMITS.listedPast);
+    const coming = [...now, ...next].slice(0, AUTO_LIMITS.listed - passed.length);
+    const focus = near.find(({ e }) => e.id === this.focus);
+    if (focus && ![...coming, ...passed].includes(focus)) (focus.until < 0 ? passed : coming).push(focus);
+    const listed = new Map<string, AutoRow>();
+    for (const { e, until } of [...coming, ...passed]) {
+      const row = this.row(e, until, hold);
+      const last = this.listed.get(e.id);
+      listed.set(e.id, last && sameFields(last, row) ? last : row);
+    }
+    this.listed = listed;
+    return [...listed.values()];
+  }
+
+  private row(e: Exposure, until: number, hold: number): AutoRow {
+    const placed = this.placed.get(e.id);
+    const display = placed && this.host.display(placed.name);
+    const seen = this.inspections.get(e.id);
+    const on = seen?.details?.surfaceTarget;
+    // Whether the provider can place one still far from the clock has not been asked, and is not asked here.
+    const refused = seen?.surface === 'none' ? seen.reason ?? 'No verified geometry for this product.'
+      : this.host.unplaceable(e.record) ?? (seen?.details ? undefined : e.known?.reason);
+    const failed = this.gaveUp(seen);
+    return {
+      id: e.id, record: e.record, startEt: e.startEt, endEt: e.endEt, epochEt: seen?.epochEt ?? e.startEt, thumbnail: e.thumbnail,
+      phase: until === 0 ? 'open' : until > 0 ? 'upcoming' : -until <= this.extension(e, hold) ? 'held' : 'past',
+      result: placed ? placed.surface as 'image' | 'footprint' : refused !== undefined ? 'photo' : failed ? 'failed'
+        : this.inspecting?.key === e.id ? 'checking' : 'pending',
+      shown: display?.shown ?? false, name: placed?.name,
+      ...(on && on.toUpperCase() !== e.record.target?.toUpperCase() ? { surfaceTarget: on } : {}),
+      ...(placed?.surface === 'image' ? { image: placed.failed ? 'failed' as const : display!.image, label: placed.failed ? 'Image failed' : display!.label } : {}),
+      ...(refused !== undefined ? { reason: refused } : failed ? { reason: seen?.reason } : placed?.failed ? { reason: placed.failed } : {}),
+    };
   }
 }

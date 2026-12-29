@@ -11,6 +11,8 @@
   import { vs, previewObservationSelection, inspectObservationInterval } from '../../lib/viewer-state.svelte';
   import { timeline, ghostEt, TL_HEAD_PX } from '../../lib/timeline.svelte';
   import { observationUtc } from '../../lib/observation-control.svelte';
+  import { autoObservationFocus, jumpToAutoObservation } from '../../lib/observation-auto.svelte';
+  import { AUTOMATIC_TRACK, unsearched } from '../../lib/observation-auto-track';
   import PlotCursor from './PlotCursor.svelte';
 
   interface Props {
@@ -26,6 +28,14 @@
   const bars = $derived(observationTrackMarks(resolved, vs.scrubMin, vs.scrubMax, vs.selectedObservation));
   const preview = $derived(vs.observationPreview ?? vs.observationHover?.observation ?? null);
 
+  const automatic = $derived(resolved.track.id === AUTOMATIC_TRACK);
+  /** Where the archive has not been searched, so that an empty stretch is not taken for no observations. */
+  const gaps = $derived(resolved.coverage ? unsearched(resolved.coverage.searched, vs.scrubMin, vs.scrubMax) : []);
+  const place = (part: { startEt: number; endEt: number }) => {
+    const at = (et: number) => 100 * (Math.min(vs.scrubMax, Math.max(vs.scrubMin, et)) - vs.scrubMin) / (vs.scrubMax - vs.scrubMin);
+    return `left: ${at(part.startEt)}%; width: ${at(part.endEt) - at(part.startEt)}%`;
+  };
+
   const inspected = $derived(ghostEt());
   const readout = $derived.by(() => {
     const selected = resolved.intervals.find(iv => sameExposure(iv.observation, vs.selectedObservation));
@@ -35,6 +45,9 @@
       : here[0]!.observation?.campaign ? 'Campaign span' : here[0]!.label ?? 'Active', value: true };
     if (here.length > 1) return { text: `${here.length} in window`, value: true };
     const n = resolved.intervals.length;
+    if (resolved.coverage) {
+      return { text: `${n} found${resolved.coverage.capped.length ? ', more exist' : gaps.length ? ', part searched' : ''}`, value: false };
+    }
     return { text: `${n} ${n === 1 ? 'interval' : 'intervals'}`, value: false };
   });
 </script>
@@ -54,10 +67,13 @@
   </div>
 
   <div class="tl-plot lane-plot" data-tl-plot role="group" aria-label="{resolved.track.label} intervals">
-    {#each bars as bar (bar.id)}
+    {#each gaps as gap (gap.startEt)}<span class="lane-gap" style={place(gap)} title="Not searched"></span>{/each}
+    {#each resolved.coverage?.capped ?? [] as part (part.startEt)}<span class="lane-capped" style={place(part)} title="More observations exist here than are listed"></span>{/each}
+    {#each bars as bar (bar.interval.recordId ?? bar.id)}
       {@const selected = sameExposure(bar.interval.observation, vs.selectedObservation) ||
         (!!bar.interval.observation && !bar.interval.observation.exposure && (bar.interval.observation.campaign ? bar.interval.observation.campaign === vs.selectedObservation?.campaign
-          : bar.interval.observation.name === vs.selectedObservation?.name))}
+          : bar.interval.observation.name === vs.selectedObservation?.name)) ||
+        (automatic && (bar.interval.recordId === autoObservationFocus() || bar.interval.recordId === vs.selectedObservation?.exposure?.recordId))}
       <button
         type="button"
         class="lane-bar"
@@ -65,13 +81,14 @@
         class:previewed={timeline.previewEventId === bar.id || sameExposure(bar.interval.observation, preview)}
         class:campaign={bar.interval.observation?.campaign && !bar.interval.observation.exposure}
         class:instant={bar.interval.startEt === bar.interval.endEt}
-        aria-pressed={bar.interval.observation ? selected : undefined}
+        aria-pressed={bar.interval.observation || automatic ? selected : undefined}
         class:active={vs.et >= bar.interval.startEt && vs.et <= bar.interval.endEt}
         style="left: {bar.fraction * 100}%; width: {Math.max(0, bar.endFraction - bar.fraction) * 100}%; --bar: {bar.interval.color ?? resolved.track.color}"
-        title={bar.interval.observation ? undefined : bar.interval.label ?? resolved.track.label}
-        aria-label={bar.interval.label ?? resolved.track.label}
+        title={bar.interval.observation ? undefined : automatic
+          ? `Jump to ${observationUtc(bar.interval.epochEt ?? bar.interval.startEt)}\n${bar.interval.label} · ${bar.interval.detail}` : bar.interval.label ?? resolved.track.label}
+        aria-label={automatic ? `Jump to ${bar.interval.label}` : bar.interval.label ?? resolved.track.label}
         data-tl-event-mark
-        onclick={() => inspectObservationInterval(bar.interval)}
+        onclick={() => { if (!automatic || !jumpToAutoObservation(bar.interval.recordId!)) inspectObservationInterval(bar.interval); }}
         onfocus={() => previewObservationSelection(bar.interval.observation ?? null)}
         onblur={() => previewObservationSelection(null)}
       ></button>
@@ -92,6 +109,16 @@
   .lane-plot {
     margin-block: 3px;
     border-radius: 2px;
+  }
+  .lane-gap, .lane-capped {
+    position: absolute;
+    inset-block: 0;
+  }
+  .lane-gap {
+    background: repeating-linear-gradient(135deg, transparent 0 4px, color-mix(in srgb, var(--color-text-secondary) 16%, transparent) 4px 5px);
+  }
+  .lane-capped {
+    border-bottom: 2px dotted var(--color-text-secondary);
   }
   .lane-bar {
     position: absolute;
