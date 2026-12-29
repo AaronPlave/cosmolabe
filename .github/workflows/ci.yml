@@ -125,6 +125,7 @@ jobs:
       embed: ${{ steps.filter.outputs.embed }}
       sitestream: ${{ steps.filter.outputs.sitestream }}
       capture: ${{ steps.filter.outputs.capture }}
+      inspector: ${{ steps.filter.outputs.inspector }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -236,6 +237,15 @@ jobs:
               - 'packages/control/**'
               - 'examples/embed-host/**'
               - 'scripts/test-embed-*.mjs'
+            # Selected Body inspector evidence (#349): its panel, model and script.
+            inspector:
+              - 'apps/viewer/src/components/BodyInfoPanel.svelte'
+              - 'apps/viewer/src/components/shell/CollapsibleSection.svelte'
+              - 'apps/viewer/src/lib/body-inspector.ts'
+              - 'apps/viewer/src/lib/surface-clearance.ts'
+              - 'packages/core/src/geometry/relative-motion.ts'
+              - 'scripts/capture-inspector-evidence.mjs'
+              - 'scripts/ci/run-inspector-evidence.sh'
             # Command-line capture (docs/capture.md), beside the shared renderer fallback.
             capture:
               - 'apps/viewer/capture.html'
@@ -385,6 +395,36 @@ jobs:
         with:
           name: capture-pictures
           path: /tmp/capture-pictures/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  inspector:
+    name: Selected Body inspector evidence
+    needs: changes
+    if: needs.changes.outputs.inspector == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      - uses: ./.github/actions/ci-setup
+        with:
+          test-kernels: 'true'
+      - name: Build packages
+        run: npm run build
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Panel screenshots and readouts (LRO, Ingenuity, narrow layout)
+        run: bash scripts/ci/run-inspector-evidence.sh
+      - name: Upload the inspector evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: inspector-evidence
+          path: |
+            /tmp/inspector-evidence/
+            /tmp/inspector-evidence-vite.log
           if-no-files-found: ignore
           retention-days: 14
 
