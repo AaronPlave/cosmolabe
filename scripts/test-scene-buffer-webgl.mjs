@@ -607,9 +607,13 @@ const sections = {
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.RawShaderMaterial({ vertexShader: 'attribute vec3 position; void main() { gl_Position = vec4(position, 1.0); }', fragmentShader: 'precision highp float; void main() { gl_FragColor = vec4(1.0); }' }));
       mesh.frustumCulled = false; buffer.bind(); renderer.clear(true, true, true); buffer.author(); renderer.render(mesh, new THREE.Camera());
       const at = gl.getFragDataLocation(gl.getParameter(gl.CURRENT_PROGRAM), T.AUTHORED_OUTPUT), error = gl.getError() === gl.INVALID_OPERATION; buffer.present();
-      return { at, error, said: said.filter(m => /GLSL ES 1.00/.test(m)).length };
+      // Disposed and used again, with a shader first compiled after that.
+      buffer.dispose(); buffer.bind(); renderer.clear(true, true, true); buffer.author();
+      const photo = new THREE.MeshBasicMaterial({ color: 0xff2800 }); T.showAsIs(photo); renderer.render(new THREE.Mesh(mesh.geometry, photo), new THREE.Camera()); buffer.present();
+      const again = new Uint8Array(4); gl.readPixels(8, 8, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, again);
+      return { at, error, again: [...again].slice(0, 3), later: gl.getError(), said: said.filter(m => /GLSL ES 1.00/.test(m)).length };
     }, { refusals: true });
-    assert.deepEqual(old, { at: -1, error: true, said: 1 });
+    assert.deepEqual(old, { at: -1, error: true, again: [255, 40, 0], later: 0, said: 1 });
     assert.ok(result.rows[0].through.every(t => t > 0.05 && t < 0.98), `the patch is not behind the air: ${result.rows[0].through}`);
     for (const row of result.rings) assert.ok(row.off <= 1 && row.differs > 20, `ring: ${JSON.stringify(row)}`);
     for (const row of result.halves) assert.ok(row.off <= 1 && row.authored && Math.min(...row.lit) > 0.02, `half as-is: ${JSON.stringify(row)}`);

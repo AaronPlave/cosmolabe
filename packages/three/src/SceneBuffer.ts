@@ -150,7 +150,8 @@ export class SceneBuffer {
   private readonly finalAuthored: THREE.ShaderMaterial;
   private readonly cover: THREE.ShaderMaterial;
   private readonly mask: THREE.ShaderMaterial;
-  private readonly unhook: () => void;
+  /** Undoes `attach`; null while disposed. */
+  private detach: (() => void) | null = null;
   private readonly onRestored = () => { this.forget(); this.stored = null; };
 
   constructor(private readonly renderer: THREE.WebGLRenderer, private readonly options: SceneBufferOptions) {
@@ -199,8 +200,13 @@ export class SceneBuffer {
     this.quad = new THREE.Mesh(triangle, this.final);
     this.quad.frustumCulled = false;
     this.scene.add(this.quad);
-    renderer.domElement.addEventListener?.('webglcontextrestored', this.onRestored);
-    this.unhook = this.hookShaders();
+    this.attach();
+  }
+
+  private attach(): void {
+    const canvas = this.renderer.domElement, unhook = this.hookShaders();
+    canvas.addEventListener?.('webglcontextrestored', this.onRestored);
+    this.detach = () => { unhook(); canvas.removeEventListener?.('webglcontextrestored', this.onRestored); };
   }
 
   /** False while no buffer of any size fits: there is nothing to draw into, and passes must not run. */
@@ -228,6 +234,7 @@ export class SceneBuffer {
    */
   bind(): void {
     const canvas = this.renderer.domElement;
+    if (!this.detach) this.attach(); // Used again after `dispose`.
     if (!this.fit(canvas.width, canvas.height)) this.fit(canvas.width, canvas.height, true);
     const target = this.drawing;
     if (!target) return; // The context is lost, or nothing fits: nothing draws until that changes.
@@ -404,10 +411,11 @@ export class SceneBuffer {
     this.renderer.setClearColor(this.renderer.getClearColor(new THREE.Color()), this.renderer.getClearAlpha());
   }
 
+  /** Frees everything. A later `bind` makes it again. */
   dispose(): void {
-    this.renderer.domElement.removeEventListener?.('webglcontextrestored', this.onRestored);
     this.release();
-    this.unhook();
+    this.detach?.();
+    this.detach = null;
     this.quad.geometry.dispose();
     this.final.dispose();
     this.finalAuthored.dispose();
