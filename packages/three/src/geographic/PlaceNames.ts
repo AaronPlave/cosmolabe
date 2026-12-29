@@ -4,7 +4,7 @@ import type { BodyMesh } from '../BodyMesh.js';
 import type { ScreenRect } from '../EventCallout.js';
 import { AnnotationBudget, PersistentLabels, type LabelCandidate } from '../annotations/PersistentLabels.js';
 import type { GeographicFeatureRef } from './GeographicIndex.js';
-import { placeAnchor, type PlaceAnchor } from './PlaceSurface.js';
+import { hasDrawnSurface, placeAnchor, placeToWorldQuaternion, seatOnGlobe, type PlaceAnchor } from './PlaceSurface.js';
 
 export function placeLabelBox(x: number, y: number, textWidth: number, fontSize = 12): ScreenRect {
   // Centered on the geographic anchor, with a consistent text baseline.
@@ -52,7 +52,7 @@ export class PlaceNames {
    */
   set instantFades(on: boolean) { this.layout.instantFades = on; }
   get instantFades(): boolean { return this.layout.instantFades; }
-  /** Whether every name the last frame considered had a surface query's answer for that very view. */
+  /** Whether every name the last frame considered had a surface query's answer for that very view and position. */
   settled = true;
   metrics = { scanned: 0, candidates: 0, drawn: 0, terrain: 0, rendered: 0, reference: 0, cpuMs: 0, enters: 0, exits: 0, losChecks: 0, losDeferred: 0, handoffs: 0, raycasts: 0, revalidations: 0 };
   indexBuildMs = 0;
@@ -62,13 +62,18 @@ export class PlaceNames {
   private readonly text = document.createElement('canvas').getContext('2d');
   private readonly widths = new Map<string, number>();
   private readonly visibility = new Map<string, Visibility>();
-  private readonly anchors = new Map<string, { offset: Vector3; normal: Vector3 }>();
+  /** Fixed facts per name. The per-frame loop runs over thousands of names, so it
+   * reads these and not the source feature. */
+  private readonly anchors = new Map<string, { offset: Vector3; normal: Vector3; heightless: boolean; seated: Vector3; seatedFor: BodyMesh | null }>();
   private readonly advancedAt = new Map<string, number>();
   /** When each still-unanswered candidate first waited for its surface query. */
   private readonly waitingSince = new Map<string, number>();
   private readonly pending = new Map<string, { body: BodyMesh; takenAt: number; steps: Generator<void, Visibility | null> }>();
   /** Last view of each body (camera in its body-fixed frame) and when it last jumped. */
   private readonly views = new Map<BodyMesh, { eye: Vector3; jumpedAt: number }>();
+  /** Per body: the most any name's size can exceed its own threshold (km per
+   * required pixel), and the least threshold of names without a size. */
+  private readonly reach = new Map<string, { sized: number; unsized: number }>();
   private readonly unsubscribe: () => void;
 
   constructor(universe: Universe, private readonly container: HTMLElement) {
@@ -77,25 +82,55 @@ export class PlaceNames {
       const start = performance.now();
       this.index = new PlaceIndex(universe.geographicLayers.layers);
       for (const pending of this.pending.values()) pending.steps.return(null); this.pending.clear();
-      this.advancedAt.clear(); this.waitingSince.clear(); this.widths.clear(); this.visibility.clear(); this.anchors.clear(); this.layout.clear();
+      this.advancedAt.clear(); this.waitingSince.clear(); this.widths.clear(); this.visibility.clear(); this.anchors.clear(); this.layout.clear(); this.reach.clear();
       for (const place of this.index.places) {
+        const reach = this.reach.get(place.layer.body) ?? { sized: 0, unsized: Infinity };
+        if (place.diameterKm === undefined) reach.unsized = Math.min(reach.unsized, place.label.minPixels);
+        else reach.sized = Math.max(reach.sized, place.diameterKm / place.label.minPixels);
+        this.reach.set(place.layer.body, reach);
         if (place.feature.geometry.type !== 'Point') continue;
         const pos = place.feature.geometry.coordinates, p = geodeticToBodyFixed(pos, place.layer.datum);
         const lat = pos.latDeg * Math.PI / 180, lon = pos.lonDeg * Math.PI / 180;
-        this.anchors.set(place.ref, { offset: new Vector3(p.xKm, p.zKm, -p.yKm), normal: new Vector3(Math.cos(lat) * Math.cos(lon), Math.sin(lat), -Math.cos(lat) * Math.sin(lon)) });
+        const offset = new Vector3(p.xKm, p.zKm, -p.yKm);
+        this.anchors.set(place.ref, { offset, seated: offset, seatedFor: null, heightless: place.feature.geometry.coordinates.heightKm === undefined, normal: new Vector3(Math.cos(lat) * Math.cos(lon), Math.sin(lat), -Math.cos(lat) * Math.sin(lon)) });
       }
       this.indexBuildMs = performance.now() - start;
       if (this.selectedRef && !this.index.byRef.has(this.selectedRef)) this.selectedRef = null;
     };
     rebuild(); this.unsubscribe = universe.events.on('geographic:changed', rebuild);
   }
+  /** For still pictures, when the ground is loaded: ask anew where each name sits and whether it is hidden. */
+  restart(): void {
+    for (const { steps } of this.pending.values()) steps.return(null);
+    this.pending.clear(); this.visibility.clear(); this.advancedAt.clear(); this.waitingSince.clear(); this.layout.clear();
+    this.settled = false;
+  }
   setBodyVisible(body: string, visible: boolean): void { if (visible) this.bodies.add(body); else this.bodies.delete(body); }
+  /** What a name's position rests on now, or null before its first surface query. */
+  anchorSource(ref: string): PlaceAnchor['source'] | null { return this.visibility.get(ref)?.anchor.source ?? null; }
   pick(x: number, y: number): GeographicFeatureRef | null {
     const hit = this.drawn.find(({ box }) => x >= box.x0 && x <= box.x1 && y >= box.y0 && y <= box.y1);
     return hit ? { layerId: hit.place.layer.id, featureId: hit.place.feature.id, bodyName: hit.place.layer.body } : null;
   }
+  /** Slot the selected name needs on screen, whether or not it has it yet, or
+   * null when it is out of view or behind a surface. Ordinary labels yield it. */
+  selectedRect: ScreenRect | null = null;
   getScreenRects(): ScreenRect[] { return this.drawn.map(d => d.box); }
 
+  /** Whether no name of a body can be large enough to show from here, so its
+   * names need no scan. A body with names still on screen or fading never is. */
+  private tooFar(name: string, body: BodyMesh, distanceKm: number, focalPixels: number, camera: PerspectiveCamera): boolean {
+    const reach = this.reach.get(name);
+    if (!reach) return true;
+    // Least depth of any on-screen point of the body, with room for relief and triaxial shapes.
+    const tan = Math.tan(camera.fov * Math.PI / 360);
+    const depthKm = (distanceKm - body.displayRadius * 1.5) / Math.hypot(1, tan, tan * camera.aspect);
+    if (depthKm <= 0) return false;
+    const largest = Math.max(reach.sized, body.displayRadius * .005 / reach.unsized);
+    if (largest * focalPixels / depthKm >= .75) return false;
+    for (const id of this.layout.states.keys()) if (this.index.byRef.get(id)?.layer.body === name) return false;
+    return true;
+  }
   update(camera: PerspectiveCamera, meshes: ReadonlyMap<string, BodyMesh>, scale: number, width: number, height: number,
     obstacles: readonly ScreenRect[], occluded: (world: Vector3) => boolean,
     renderedAnchor?: (place: Place, body: BodyMesh, anchor: PlaceAnchor) => PlaceAnchor | null,
@@ -113,7 +148,8 @@ export class PlaceNames {
     for (const name of [...names].sort()) {
       const body = meshes.get(name);
       if (!body?.visible) continue;
-      const eye = camera.position.clone().sub(body.position).applyQuaternion(body.mesh.quaternion.clone().invert());
+      const toWorld = placeToWorldQuaternion(body);
+      const eye = camera.position.clone().sub(body.position).applyQuaternion(toWorld.clone().invert());
       const view = this.views.get(body);
       if (!view) this.views.set(body, { eye: eye.clone(), jumpedAt: -Infinity });
       else {
@@ -125,12 +161,17 @@ export class PlaceNames {
         }
         view.eye.copy(eye);
       }
+      if (selected?.layer.body !== name && this.tooFar(name, body, eye.length() / scale, focalPixels, camera)) continue;
       const lat = Math.atan2(eye.y, Math.hypot(eye.x, eye.z)) * 180 / Math.PI;
       const lon = Math.atan2(-eye.z, eye.x) * 180 / Math.PI;
       // A camera can be below the reference ellipsoid in a terrain basin.
       // Use a conservative relief envelope for admission; rendered LOS still
       // decides visibility, without treating areoid heights as ellipsoid ones.
-      const relief = body.hasTerrain ? body.displayRadius * .01 + 30 : 0;
+      // A plain globe's triangles also sag below its own shape, by under 0.1%.
+      // Until a shape model has loaded nothing occludes its names, so they get
+      // the plain globe's horizon test.
+      const rugged = body.hasTerrain || (body.body.geometryType === 'Dsk' && (!!body.drawnDskRefinement || body.getDskMeshes().length > 0));
+      const relief = rugged ? body.displayRadius * .01 + 30 : hasDrawnSurface(body) ? body.displayRadius * .001 : 0;
       const ratio = eye.length() / (Math.max(body.displayRadius * .5, body.displayRadius - relief) * scale);
       const angle = Math.min(100, Math.max(.1, Math.acos(Math.min(1, 1 / Math.max(1, ratio))) * 180 / Math.PI * 1.5));
       const region = this.bodies.has(name) ? this.index.nearby(name, lon, lat, angle, PLACE_LIMIT) : [];
@@ -147,15 +188,15 @@ export class PlaceNames {
         considered.add(place.ref);
         const cached = this.anchors.get(place.ref);
         if (!cached) continue;
-        const normal = cached.normal.clone().applyQuaternion(body.mesh.quaternion);
+        const normal = cached.normal.clone().applyQuaternion(toWorld);
         const sampled = this.visibility.get(place.ref)?.anchor;
-        const world = (sampled?.offsetKm ?? cached.offset).clone().multiplyScalar(scale).applyQuaternion(body.mesh.quaternion).add(body.position);
+        if (cached.seatedFor !== body) { cached.seated = cached.heightless ? seatOnGlobe(cached.offset, body) : cached.offset; cached.seatedFor = body; }
+        const world = (sampled?.offsetKm ?? cached.seated).clone().multiplyScalar(scale).applyQuaternion(toWorld).add(body.position);
         const view = camera.position.clone().sub(world);
-        const provisional = body.hasTerrain && place.feature.geometry.type === 'Point' && place.feature.geometry.coordinates.heightKm === undefined
-          && view.length() < relief * scale * 2;
+        const provisional = cached.heightless && view.length() < relief * scale * 2;
         // Full physical disk, independent of Sun lighting. Ellipsoid normals
         // are geodetic, not radial. Hide immediately on a proven backside.
-        if (normal.dot(body.hasTerrain ? camera.position.clone().sub(body.position) : view) <= 0) { invalidated.add(place.ref); continue; }
+        if (normal.dot(rugged || provisional ? camera.position.clone().sub(body.position) : view) <= 0) { invalidated.add(place.ref); continue; }
         const p = world.clone().project(camera);
         if (!provisional && (p.z < -1 || p.z > 1)) { invalidated.add(place.ref); continue; }
         const inViewport = Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1;
@@ -219,7 +260,7 @@ export class PlaceNames {
             const steps = (function* (): Generator<void, Visibility | null> {
               const value = yield* query;
               if (!value) return null;
-              const point = value.point ?? value.anchor.offsetKm.clone().multiplyScalar(scale).applyQuaternion(body.mesh.quaternion).add(body.position);
+              const point = value.point ?? value.anchor.offsetKm.clone().multiplyScalar(scale).applyQuaternion(placeToWorldQuaternion(body)).add(body.position);
               return { ...value, point, eye: value.eye ?? eye, at: performance.now(), takenAt: start, anchoredAt: refresh || value.anchor !== los?.anchor ? performance.now() : los!.anchoredAt, revision, body };
             })();
             pending = { body, takenAt: start, steps };
@@ -240,7 +281,7 @@ export class PlaceNames {
           let anchor = refreshAnchor ? placeAnchor(p.place, body, 'resident') : los.anchor;
           if (refreshAnchor && anchor && renderedAnchor && anchor.source !== 'source-height') anchor = renderedAnchor(p.place, body, anchor) ?? anchor;
           if (!anchor) return null;
-          const world = anchor.offsetKm.clone().multiplyScalar(scale).applyQuaternion(body.mesh.quaternion).add(body.position);
+          const world = anchor.offsetKm.clone().multiplyScalar(scale).applyQuaternion(placeToWorldQuaternion(body)).add(body.position);
           return { anchor, eye: camera.position.clone(), point: world, hidden: occluded(world), at: start, takenAt: start, anchoredAt: refreshAnchor ? start : los!.anchoredAt, revision: body.terrainRevision, body };
         });
         if (result) {
@@ -252,7 +293,7 @@ export class PlaceNames {
       const checked = this.visibility.get(p.id);
       if (!checked) continue;
       p.source = checked.anchor.source;
-      p.world.copy(checked.anchor.offsetKm).multiplyScalar(scale).applyQuaternion(body.mesh.quaternion).add(body.position);
+      p.world.copy(checked.anchor.offsetKm).multiplyScalar(scale).applyQuaternion(placeToWorldQuaternion(body)).add(body.position);
       // The surface anchor is body-fixed and survives any view change, but
       // `hidden` holds only for the view the query started from. Judge it by
       // that frame, never by when it finished: a result taken before the
@@ -274,13 +315,17 @@ export class PlaceNames {
     // name: a cold one waits for a query from the new view. A name already on
     // screen holds its place until that query answers (incumbents are queried
     // first), so a jump that still sees it does not make it flash out and back.
-    this.settled = projected.every(p => {
+    const current = (p: Projection) => {
       const los = this.visibility.get(p.id);
       const body = meshes.get(p.place.layer.body)!;
-      return los ? !obsolete.has(p.id) && los.body === body && los.revision === body.terrainRevision
-        && los.eye.distanceTo(camera.position) <= Math.max(1e-10, camera.position.distanceTo(p.world) * .002) : invalidated.has(p.id);
-    });
-    const unproven = (id: string) => obsolete.has(id) && !this.layout.states.has(id);
+      if (!los || obsolete.has(p.id) || los.body !== body || los.revision !== body.terrainRevision) return false;
+      const tolerance = Math.max(1e-10, camera.position.distanceTo(p.world) * .002);
+      return los.eye.distanceTo(camera.position) <= tolerance && los.point.distanceTo(p.world) <= tolerance * .1;
+    };
+    const answered = new Set(projected.filter(current).map(p => p.id));
+    this.settled = projected.every(p => answered.has(p.id) || (!this.visibility.has(p.id) && invalidated.has(p.id)));
+    // A still picture shows no name on an answer for another view or place.
+    const unproven = (id: string) => this.instantFades ? !answered.has(id) : obsolete.has(id) && !this.layout.states.has(id);
     for (const p of projected) {
       if (this.visibility.get(p.id)?.hidden) invalidated.add(p.id);
     }
@@ -322,6 +367,10 @@ export class PlaceNames {
       return { ...p, renderBox: p.box, eligibility: enteringAtEdge && !p.selected ? 0 : p.eligibility, entryBox,
         box: { x0: p.box.x0-spacing, x1:p.box.x1+spacing, y0:p.box.y0-spacing*.45, y1:p.box.y1+spacing*.45 } };
     });
+    const wanted = layoutCandidates.find(p => p.selected && p.eligibility > 0);
+    // Wider than the layout needs, because body labels answer a frame later
+    // and must stay clear while the camera moves.
+    this.selectedRect = wanted ? { x0: wanted.box.x0 - 8, x1: wanted.box.x1 + 8, y0: wanted.box.y0 - 3, y1: wanted.box.y1 + 3 } : null;
     const states = this.layout.update(layoutCandidates, obstacles, start, invalidated);
     this.drawn = [];
     const alive = new Set<string>();
@@ -333,9 +382,12 @@ export class PlaceNames {
       if (!el) {
         el = document.createElement('div'); el.className = 'cl-place-name';
         el.style.cssText = 'position:absolute;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:280px;font-family:system-ui,sans-serif;line-height:1;letter-spacing:.02em;pointer-events:none;text-shadow:-1px -1px 1px #10151bed,1px -1px 1px #10151bed,-1px 1px 1px #10151bed,1px 1px 1px #10151bed,0 0 3px #000';
-        el.textContent = p.place.name; el.dataset.placeRef = p.id;
+        el.dataset.placeRef = p.id;
         this.container.appendChild(el); this.labels.set(p.id, el);
       }
+      // No drawn surface is under this name now: say that its position is approximate.
+      const label = p.source === 'reference-shape' || p.source === 'last-surface' ? `≈ ${p.place.name}` : p.place.name;
+      if (el.textContent !== label) el.textContent = label;
       el.style.display = 'block'; el.style.left = `${p.box.x0 + 3}px`; el.style.top = `${p.box.y0 + 3}px`;
       el.style.fontSize = `${p.font}px`; el.style.fontWeight = p.selected ? '600' : '400';
       el.style.color = p.selected ? '#ffe2a6' : p.place.label.class === 'major' ? '#e4e5df' : '#cbd0d0';

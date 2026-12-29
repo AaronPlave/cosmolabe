@@ -27,6 +27,7 @@
             "meanAnomaly": 0,
             "epoch": "2000-01-01T12:00:00Z"
           },
+          "rotationModel": { "type": "Builtin" },
           "geometry": { "type": "Globe", "radius": 606, "baseMap": "../textures/charon.jpg" },
           "label": { "color": [0.7, 0.65, 0.6] }
         }

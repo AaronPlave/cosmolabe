@@ -364,7 +364,7 @@ export interface ScriptPlace {
   readonly layer: { readonly id: string; readonly name: string };
   readonly feature: string;
   readonly kind: string;
-  readonly origin: 'nomenclature' | 'mission/user';
+  readonly origin: 'nomenclature' | 'geography' | 'mission/user';
   readonly latitude: number;
   readonly longitude: number;
   /** The source's indicative extent; absent when the source does not say. */

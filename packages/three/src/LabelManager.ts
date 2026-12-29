@@ -334,7 +334,11 @@ export class LabelManager {
 
   /** Contextual annotations yield to the same reservations and body-label boxes. */
   beginContextAnnotations(obstacles: readonly LabelScreenRect[] = []): void { this._contextRects = [...this._reserved, ...this.getScreenRects(), ...obstacles]; }
-  getContextAnnotationRects(): readonly LabelScreenRect[] { return this._contextRects; }
+  /** `exceptSource` leaves out one owner's reservation, for that owner's own layout. */
+  getContextAnnotationRects(exceptSource?: string): readonly LabelScreenRect[] {
+    const own = exceptSource === undefined ? undefined : this._reservationSources.get(exceptSource);
+    return own?.length ? this._contextRects.filter(rect => !own.includes(rect)) : this._contextRects;
+  }
   canReserveContextRect(rect: LabelScreenRect): boolean {
     return !this._contextRects.some(p => labelOverlaps(rect, p));
   }

@@ -1551,6 +1551,8 @@ export class CatalogLoader {
             bodyFixedFrameName(item.name),
           );
         }
+        // No constant-rate model is invented for a body outside the table.
+        console.log(`[Cosmolabe] ${item.name}: no rotation available. ${normalized} needs a SPICE orientation kernel (PCK) that is not loaded, so the body is drawn unrotated and has no body-fixed coordinates`);
         return undefined;
       }
 

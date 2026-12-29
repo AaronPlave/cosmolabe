@@ -39,7 +39,7 @@ const curiosityCatalog = readCatalog('msl-dingo-gap');
 // ── A renderer with no WebGL behind it ──
 
 interface FakeBodyMesh {
-  body: { name: string; classification?: string; parentName?: string; geometryType?: string; geometryData?: Record<string, unknown> };
+  body: { name: string; classification?: string; parentName?: string; geometryType?: string; geometryData?: Record<string, unknown>; rotation?: { bodyFixedFrame?: string } };
   displayRadius: number;
   position: { x: number; y: number; z: number; clone(): FakeVec; sub(v: FakeVec): FakeVec };
   visible: boolean;
@@ -88,7 +88,7 @@ function makeFakeRenderer(objects: string[]) {
     objects.map((name) => [
       name,
       {
-        body: { name, classification: name === 'Cassini' ? 'spacecraft' : 'planet', parentName: 'Saturn' },
+        body: { name, classification: name === 'Cassini' ? 'spacecraft' : 'planet', parentName: 'Saturn', rotation: {} },
         displayRadius: 2575,
         position: { ...vec(), clone: () => vec(), sub: () => vec() } as unknown as FakeBodyMesh['position'],
         visible: true,
@@ -1338,6 +1338,13 @@ describe('scene identity, places, imagery and flight ends (#297)', () => {
     expect(control.searchPlaces('krak', { body: 'Saturn' })).toEqual([]);
     expect(control.getPlace('["names","string:a"]')?.name).toBe('Kraken a');
     expect(control.getPlace('Kraken a')).toBeUndefined();
+  });
+
+  it('says why a place on a body without a known orientation cannot be reached', () => {
+    vs.places = new PlaceIndex([sites(['a'])]);
+    const control = createViewerControl();
+    delete renderer.getBodyMesh('Titan')!.body.rotation;
+    expect(control.searchPlaces('krak')[0].unavailable).toMatch(/^Titan's orientation is not available .*SPICE orientation kernel/);
   });
 
   it('resolves exact body/layer/feature identity, reports ambiguity and unlinked sources without navigation', () => {

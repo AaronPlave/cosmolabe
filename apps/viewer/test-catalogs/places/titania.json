@@ -1,0 +1,31 @@
+{
+  "name": "Titania nomenclature (TITANIA_nomenclature_center_pts)",
+  "geographicCoordinates": {
+    "latitude": "planetocentric",
+    "longitudeDirection": "east",
+    "longitudeDomain": "-180..180",
+    "referenceShape": {
+      "kind": "sphere",
+      "radiusKm": 788.9
+    }
+  },
+  "geographicLayers": [
+    {
+      "id": "titania:usgs:places:001",
+      "name": "Titania places (1/1)",
+      "body": "Titania",
+      "source": "titania-001.geojson",
+      "display": {
+        "visible": false
+      },
+      "provenance": {
+        "attribution": "USGS/IAU Gazetteer of Planetary Nomenclature",
+        "sourceUrl": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/TITANIA_nomenclature_center_pts.kmz",
+        "sourceFile": "TITANIA_nomenclature_center_pts.kmz",
+        "sourceSha256": "4f60eb1f43bc8d8b95a1de5942edc9d9d30532cd168bec5c939992a3abb3e43d",
+        "converter": "cosmolabe:191:v2",
+        "geometrySemantics": "point-anchor-not-feature-boundary"
+      }
+    }
+  ]
+}

@@ -195,6 +195,23 @@ describe('repeated captures', { timeout: 900_000 }, () => {
         pose: { source: 'explicit', frame: 'J2000', center: 'Moon', positionKm: [0, 0, -3000], cameraToFrame: [1, 0, 0, 0] } };
       return sequence(t, 'terrain', [low, far, grid, below, low, below, far].map((request, i) => ({ request, expect: i ? 'reused' : 'loaded' })));
     });
+    it('of place names on a turning body: seen, behind it, and moved a little', async t => {
+      const at = utc => scene(`${FIXTURES}/names.json`, utc, 'Front', 640, 480);
+      const noon = at('2026-03-20T12:00:00.000Z');
+      const steps = [noon, at('2026-03-21T00:00:00.000Z'), noon, at('2026-03-20T12:05:00.000Z'), at('2026-03-20T13:36:00.000Z'), noon];
+      const lines = await sequence(t, 'names', steps.map((request, i) => ({ request, expect: i ? 'reused' : 'loaded' })));
+      // Near-white pixels are text: the ball is red, and nothing else has a label.
+      const text = await Promise.all(lines.map(async line => {
+        const { data } = await pixels(readFileSync(line.image.path));
+        let count = 0;
+        for (let i = 0; i < data.length; i += 4) if (Math.min(data[i], data[i + 1], data[i + 2]) > 140) count++;
+        return count;
+      }));
+      t.diagnostic(`text pixels: ${text.join(', ')}`);
+      assert.ok([0, 2, 3, 4, 5].every(i => text[i] > 40), `names are missing: ${text}`);
+      assert.equal(text[1], 0, 'names behind the ball are drawn');
+      for (const line of lines) assert.deepEqual(line.limitations.filter(l => /names/.test(l)), []);
+    });
     it('of the streamed Cassini mission, across years of kernels', t => {
       const cassini = (utc, viewpoint) => scene(`${CATALOGS}/cassini-mission.json`, utc, viewpoint, 320, 200, { allowMissing: ['assets'] });
       const titan = cassini('2004-10-26T15:30:00Z', 'Titan T-A flyby (2004-10-26)');
