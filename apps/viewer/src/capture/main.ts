@@ -385,7 +385,7 @@ async function draw() {
       tracked: viewer.control.getTracked() };
   }
   return { et: r.timeController.et, utc: utcOf(r.timeController.et), drawMs: performance.now() - started, png, camera,
-    exposure: r.getSolarExposureMetadata(), graphics: graphics(), limitations: limitations(),
+    exposure: r.getSolarExposureMetadata(plan.mode === 'instrument' ? 'instrument' : 'main'), graphics: graphics(), limitations: limitations(),
     sources: drawnSources(r, plan.mode) };
 }
 

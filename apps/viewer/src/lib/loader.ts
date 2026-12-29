@@ -75,7 +75,7 @@ import { stopHero, resizeHero } from './hero';
 import { prepareGeographicCatalogs, type PreparedGeographicCatalog } from './geographic-loading';
 import { categorizeFiles, resolveCatalogOrder, rememberLocalFilePath } from './local-files';
 import { workspace } from './workspace.svelte';
-import type { MissionPluginRegistration } from '@cosmolabe/three';
+import type { MissionPluginRegistration, SolarExposurePolicy } from '@cosmolabe/three';
 import { installScenePlugins } from './mission-plugins';
 import { gateStreamedViewpoints, guardStreamedAttitude, pointedCraft, pointingStructure, viewpointReadiness } from './streamed-attitude';
 import { KernelStreaming, TRAIL_CACHE_MARGIN, fetchManifest, readStreamingConfig } from './kernel-streaming';
@@ -1061,11 +1061,11 @@ function initScene(
       : (source: string) => new URL(source, location.href).href,
     bloom: { enabled: !TEST_MODE },
     // ?solarExposure=fixed gives surfaces, sky, Sun and stars one 1 AU exposure,
-    // so bodies dim with their distance from the Sun. The default lights each
-    // body as at its own distance. See docs/exposure-policy.md.
-    solarExposure: new URLSearchParams(location.search).get('solarExposure') === 'fixed'
-      ? { mode: 'fixed-reference' }
-      : undefined,
+    // so bodies dim with their distance from the Sun; =normalized exposes every
+    // view the same. The default exposes for the light at the camera.
+    // See docs/exposure-policy.md.
+    solarExposure: ({ fixed: { mode: 'fixed-reference' }, normalized: { mode: 'normalized' } } as Record<string, SolarExposurePolicy>)[
+      new URLSearchParams(location.search).get('solarExposure') ?? ''],
   });
   const acquisitionGeometry = hooks.acquisitionGeometry?.(renderer) ?? (streaming && streamPlan && analysisWorker
     ? streamedAcquisitionGeometry(renderer, streaming, streamPlan, analysisWorker)
