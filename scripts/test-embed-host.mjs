@@ -1080,7 +1080,17 @@ try {
       control.setPlaying(true);
     });
     /** Wait for playback to get there, or say how far it got. */
-    const statuses = []; const poll = setInterval(() => { page.locator('[data-auto-status]').first().textContent({ timeout: 500 }).then((t) => { if (statuses.at(-1)?.[1] !== t) statuses.push([Date.now() % 1e6, t]); }, () => {}); }, 200); setTimeout(() => { clearInterval(poll); console.log(`DIAG ${JSON.stringify(statuses)}`); }, 45_000);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 1000 }); await cdp.send('Profiler.start');
+    setTimeout(async () => {
+      const { profile } = await cdp.send('Profiler.stop');
+      const nodes = new Map(profile.nodes.map((n) => [n.id, n])); const parent = new Map(); for (const n of profile.nodes) for (const c of n.children ?? []) parent.set(c, n.id);
+      const nm = (n) => `${n.callFrame.functionName || 'anon'}:${n.callFrame.lineNumber}:${n.callFrame.columnNumber}`;
+      const self = new Map();
+      profile.samples.forEach((id, k) => { const ms = profile.timeDeltas[k] / 1000; const stack = []; for (let at = id; at; at = parent.get(at)) stack.push(nm(nodes.get(at))); const key = stack.slice(0, 9).join(' < '); self.set(key, (self.get(key) ?? 0) + ms); });
+      for (const [k, ms] of [...self].sort((a, b) => b[1] - a[1]).slice(0, 14)) console.log(`DIAG ${Math.round(ms)} ms ${k}`);
+      console.log(`DIAG programs ${JSON.stringify(await page.evaluate(() => window.autoViewer.renderer?.renderer?.info?.programs?.length ?? null))}`);
+    }, 18_000);
     const played = (done) => page.waitForFunction(done, null, { timeout: 60_000 }).catch(async () => {
       const state = await inPage(() => {
         const { control } = window.autoViewer;
