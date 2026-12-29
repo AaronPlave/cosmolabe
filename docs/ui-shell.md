@@ -107,12 +107,15 @@ height and which track has focus; the components only draw what it returns.
   and scrolls at short heights. Choosing a speed or a direction, from the
   menu or a key, never starts or stops playback, and the keys step the rate
   within its direction.
-- **Toolbar controls.** Speed, Tracks, the range control and the date
-  display share one control style (`.tl-control`): height, spacing, hover,
-  focus and open state, no persistent outline, UI sans with tabular digits
-  (monospace stays for timestamps). Playback (step, play, step, speed) is
-  one group; Tracks ends the label gutter apart from it, icon-only when the
-  gutter is narrow.
+- **Toolbar controls.** Every timeline control is a shared primitive (see
+  `AGENTS.md`): the shared `Button` in its `toolbar` and `icon-toolbar` sizes
+  for the transport, speed, range and Tracks, `icon-row` for a row's menu
+  and legend, `Input`, `InputGroup`, `Separator`, `SegmentedControl`, `Kbd`
+  and the popover's header, title and description inside the menus. Only the
+  marks, the ruler and the resize handles draw their own geometry. Playback
+  (step, play, step, speed) is one group; Tracks follows it after a thin
+  rule, icon-only when the dock is narrow, and a quiet rule runs under the
+  toolbar line above the ruler.
 - **One playhead.** Expanded, the dock draws one playhead through the ruler
   and every row, with a forgiving grab target along its whole length:
   grabbing it anywhere scrubs, with data ready or a seek pending. The ruler
@@ -126,25 +129,29 @@ height and which track has focus; the components only draw what it returns.
   or expanded, the ruler is the same. A cancelled or interrupted scrub
   withdraws the seek it was holding for (a streamed seek not yet shown); a
   seek already shown stays, the window never moves on cancel, and Follow
-  is left as the scrub set it. The readiness strip is chrome with its own
-  handling and never previews an event. Collapsed, the ruler leads with its
+  is left as the scrub set it. The readiness strip is part of the same axis:
+  hover, seek and scrub work there as on the ruler, and the time tooltip
+  adds what the strip says at that time (or that it doesn't know). A press
+  resolves to the same target as the hover there: on the collapsed ruler,
+  one record under the pointer is chosen (selected, the clock at its
+  start), a cluster or empty time seeks to the pointer's time, and a drag
+  still pans or scrubs; a record at the playhead is chosen by a click and
+  scrubbed by a drag. Collapsed, the ruler leads with its
   dates and a quiet row of marks: no minimap (the expanded overview and the
   range menu give the mission context) and no mission-phase fills. Every
-  instant is a tick on one baseline and every duration a thin bar in a lane
-  of its own along the bottom; colour gives the family, and hover, current
-  and selection change brightness or outline, never a mark's height or
-  place, so nothing moves as families enter or leave the window. A wheel
-  zoom or pan clears the hover and reads it again at the pointer. It is a
-  compact time navigator, not a small expanded timeline: a lone event is a
-  thin tick that hovers and clicks to its exact time; overlapping events are
-  a quiet density mark with no count badge and no target of its own, so a
-  press there scrubs, and a hover says how many and over what range.
-  Numbered, interactive clusters belong to the expanded lanes.
+  mark sits in one band with one baseline and height at every zoom: an
+  instant is a thin tick, an interval its true width, and overlapping
+  records a quiet density mark drawn where its members actually fall
+  (`unionSpans`), never a badge-sized box. Colour gives the family, and
+  hover, current and selection change brightness or outline, never a mark's
+  height or place, so marks only move with time as the window pans or
+  zooms. A wheel zoom or pan clears the hover and reads it again at the
+  pointer. No count badges: numbered clusters belong to the expanded lanes.
 - **Snapping.** A hover snaps to the marks its own row draws, with their
   identity and geometry (each row publishes them): a point to its exact
-  epoch, an interval to its start or end (the callout says which) and,
-  inside it, the time at the cursor; a cluster previews as its count, range
-  and members, never as one event at a synthetic date. Plot targets carry no
+  epoch, an interval to its start or end and, inside it, the time at the
+  cursor; a cluster previews as its count, range and members, never as one
+  event at a synthetic date. Plot targets carry no
   browser tooltip; the one callout names them.
 - **One tooltip.** Every transient hover (an event, observation or cluster
   on a lane or the ruler, the overview, the readiness strip) shows in one
@@ -153,9 +160,13 @@ height and which track has focus; the components only draw what it returns.
   (to the precision a pixel carries there). Never two at once, nothing
   while a drag pans or scrubs, always a small gap above the dock, expanded
   or collapsed, following the time across and clamped to the window's
-  edges. Titles are in the UI face, times and values in monospace, and
-  what a click does is quieter. The overview draws its own faint hover
-  line. The selected-event inspector is persistent and separate.
+  edges. Its content has one model everywhere (`timeline-tooltip.ts`): a
+  title with a glyph in the record's own colour (an activity in its lane's
+  colour), then when (one epoch, or start – end with UTC once and both dates
+  only when they differ), then a few facts such as a metric or Duration, and
+  for a cluster its first few members, each in its colour, then "and N
+  more". No line about what a click does. The overview draws its own faint
+  hover line. The selected-event inspector is persistent and separate.
 - **Transport.** The local window's scrubber and its time ruler: UTC ticks
   aligned to whole hours, days, months or years (`time-ruler.ts`), labelled
   throughout (quieter where marks share the track). The scene's readiness
@@ -163,12 +174,19 @@ height and which track has focus; the components only draw what it returns.
   data) has its own thin strip under the ruler with a hover readout in the
   shared callout, and is never attributed to one body. Play and step stay
   direct; speed and reverse are one menu with a chevron, the same collapsed
-  and expanded. The range menu gives the exact extent, Zoom out and Zoom in
-  (by two, about the playhead when it's in view, else the window's centre;
-  off at the limits), the named ranges, and a Custom range: Start and End
-  in UTC, opened on the window shown, that apply exactly or say what's
-  wrong (never swapped or clamped). Both change the window only, never the
-  time. The local playhead runs as one line from the ruler through every
+  and expanded. The range popover (about 300 px) has a Time range header
+  with the exact extent, Zoom out and Zoom in icon buttons, the named ranges
+  in a three-column grid, a Custom range in UTC (Start and End fields over
+  Apply range; a draft taken when the popover opens, which the window
+  moving never resets; it applies exactly or says what's wrong, never
+  swapped or clamped, and leaves Follow off so playback can't move the
+  typed dates), the fit options and the view settings. The − and + (or =)
+  keys zoom while the pointer is over the dock or focus is in it, never in a
+  text field or with Ctrl, ⌘ or Alt. Every zoom (wheel, pinch, keys, the
+  menu, the overview) goes through `zoomTimeline`: a step of two, about the
+  pointer's time when it's on the timeline, else the playhead in view, else
+  the window's centre, and a zoom that changes the window turns Follow off.
+  None of them moves the time. The local playhead runs as one line from the ruler through every
   row. Marks that the screen can't separate become clusters laid out with
   the renderer's own budget (`timeline-aggregate.ts`): a count capsule sized
   for its digits only where it fits between its neighbours, else a
