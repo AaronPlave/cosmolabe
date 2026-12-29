@@ -5,6 +5,7 @@ import { normalizeAtmosphere, type AtmosphereModel } from './AtmosphereModel.js'
 import { ATMOSPHERE_PROFILES_GLSL, makeAtmosphereProfileUniforms } from './AtmosphereProfiles.js';
 import { buildTransmittanceLUT } from './TransmittanceLUT.js';
 import { buildSkyIrradianceLUT } from './SkyIrradianceLUT.js';
+import { SkyMeter } from './ExposureMeter.js';
 import { AtmosphereLUTAtlas } from './AtmosphereLUTAtlas.js';
 import { SkyViewLUT, SKY_VIEW_BASIS_GLSL } from './SkyViewLUT.js';
 import { SCENE_SOLAR_IRRADIANCE, solarIlluminance, type ResolvedSolarExposure } from './SolarRadiometry.js';
@@ -656,6 +657,9 @@ export class AtmosphereMesh extends THREE.Mesh {
   /** Multi-scattering LUT texture (or null if no renderer was passed at construction). */
   private _lutTexture: THREE.Texture | null = null;
   private _transmittanceTarget: THREE.WebGLRenderTarget | null = null;
+  private _skyMeter: SkyMeter | null = null;
+  /** The light under this atmosphere on the CPU, for the exposure meter. */
+  get skyMeter(): SkyMeter { return this._skyMeter ??= new SkyMeter(this.model, this.planetRadius); }
   /** Expose the LUT so AerialPerspective uniforms on the same body share it. */
   get multiScatterLUT(): THREE.Texture | null { return this._lutTexture; }
   get transmittanceLUT(): THREE.Texture | null { return this._transmittanceTarget?.texture ?? null; }

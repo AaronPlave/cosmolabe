@@ -87,7 +87,7 @@ describe('imagery illumination provenance (#204)', () => {
     expect(shader.fragmentShader).toContain('#include <emissivemap_fragment>\ntotalEmissiveRadiance += surfaceEmission;');
     // An ordinary layer above covers the light beneath it by its own alpha.
     expect(shader.fragmentShader).toContain('surfaceEmission *= 1.0 - alpha;');
-    expect(shader.fragmentShader).toContain('surfaceEmission += premul * surfaceNightShown();');
+    expect(shader.fragmentShader).toContain('surfaceEmission += premul * surfaceNightShown() * uEmissionShown;');
   });
 
   it('refuses a night base or night terrain, but not a night overlay', () => {

@@ -396,6 +396,13 @@ void surfaceAsIsLayer(vec3 under, vec3 premul, float asIs, float alpha) {
 `;
 
 /**
+ * Factor on the light of night layers, set before each view is drawn: city
+ * lights are a picture, not a measured brightness, so `automatic` exposure takes
+ * back here what it adds to the whole view, and they look the same all night.
+ */
+export const emissionShown = { value: 1 };
+
+/**
  * Emitted light of a night layer: `premul` (colour × alpha × opacity, linear)
  * added where the Sun is down on the reference sphere, fading in over about 6°
  * across the terminator. The terminator is geometric, so it holds in every
@@ -403,7 +410,8 @@ void surfaceAsIsLayer(vec3 under, vec3 premul, float asIs, float alpha) {
  * direction. Without a Sun there is no night side, and nothing is added.
  * Placed just before `main`, after the lights are declared.
  */
-const NIGHT_EMISSION = `float surfaceNightShown() {
+const NIGHT_EMISSION = `uniform float uEmissionShown;
+float surfaceNightShown() {
 #if NUM_DIR_LIGHTS > 0
   float sunUp = dot(normalize(-vViewPosition - uSurfaceCenterView), directionalLights[0].direction);
   return 1.0 - smoothstep(-${NIGHT_FADE_HALF_WIDTH.toFixed(4)}, ${NIGHT_FADE_HALF_WIDTH.toFixed(4)}, sunUp);
@@ -411,7 +419,7 @@ const NIGHT_EMISSION = `float surfaceNightShown() {
   return 0.0;
 #endif
 }
-void surfaceEmissionLayer(vec3 premul) { surfaceEmission += premul * surfaceNightShown(); }
+void surfaceEmissionLayer(vec3 premul) { surfaceEmission += premul * surfaceNightShown() * uEmissionShown; }
 `;
 
 /**
@@ -424,7 +432,8 @@ void surfaceEmissionLayer(vec3 premul) { surfaceEmission += premul * surfaceNigh
  * skips the blend. The emission is added to the material's emissive radiance,
  * so a lit material shows it without the display hook as well.
  */
-export function declareSurfaceAsIs(shader: { fragmentShader: string }): void {
+export function declareSurfaceAsIs(shader: { fragmentShader: string; uniforms?: Record<string, unknown> }): void {
+  if (shader.uniforms) shader.uniforms.uEmissionShown = emissionShown;
   if (shader.fragmentShader.includes('float surfaceAsIs;')) return;
   const main = /void main\(\s*\)\s*\{/;
   if (!main.test(shader.fragmentShader)) throw new Error('Baked-imagery display: fragment shader has no main().');

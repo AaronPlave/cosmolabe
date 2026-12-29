@@ -111,6 +111,24 @@ export function makeShadowUniforms(): ShadowUniforms {
   };
 }
 
+/** `computeEclipseVisibility` on the CPU: the share of the Sun left at a point. */
+export function eclipseVisibilityAt(
+  x: number, y: number, z: number, sun: THREE.Vector3, sunRadius: number, occluders: readonly ShadowOccluder[],
+): number {
+  let dx = sun.x - x, dy = sun.y - y, dz = sun.z - z;
+  const distance = Math.hypot(dx, dy, dz);
+  if (distance < 1e-20) return 1;
+  dx /= distance; dy /= distance; dz /= distance;
+  let left = 1;
+  for (const { pos, radius } of occluders) {
+    const ox = pos.x - x, oy = pos.y - y, oz = pos.z - z, t = ox * dx + oy * dy + oz * dz;
+    if (t < 1e-10 || t > distance - sunRadius) continue;
+    const miss = Math.hypot(ox - dx * t, oy - dy * t, oz - dz * t), penumbra = sunRadius * t / distance;
+    left *= THREE.MathUtils.smoothstep(miss, Math.max(0, radius - penumbra), radius + penumbra);
+  }
+  return left;
+}
+
 /** One occluder as the shader consumes it: scene-space center + scene-space radius. */
 export type ShadowOccluder = { pos: THREE.Vector3; radius: number };
 

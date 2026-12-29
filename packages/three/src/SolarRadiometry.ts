@@ -20,7 +20,11 @@ export const SCENE_SOLAR_IRRADIANCE = 2;
  * Presentation exposure for everything the scene lights or emits: surfaces,
  * models, rings, sky, haze, the Sun and, in fixed mode, stars.
  *
- * - `normalized` (default): each body and its atmosphere are lit as at their own
+ * - `automatic` (default): lit as in `normalized`, and exposed as a camera on the
+ *   spot would be, from the sunlight and skylight that reach it (`ExposureMeter`):
+ *   more as the Sun sinks or haze thickens, about as `normalized` in open space.
+ *   It follows from the camera, the Sun and the bodies of that frame alone.
+ * - `normalized`: each body and its atmosphere are lit as at their own
  *   distance from the Sun, so Titan and Earth are equally bright. Nothing
  *   depends on where the camera is. The multiplier is 1.
  * - `fixed-reference`: one multiplier for the whole scene. Surfaces, sky and the
@@ -37,17 +41,18 @@ export const SCENE_SOLAR_IRRADIANCE = 2;
  * callers and cannot be combined with `multiplier` or `stops`.
  */
 export type SolarExposurePolicy =
+  | { mode: 'automatic' }
   | { mode: 'normalized' }
   | { mode: 'legacy-observer-adapted' }
   | { mode: 'fixed-reference'; multiplier?: number; stops?: number; /** @deprecated Use `multiplier` or `stops`. */ exposure?: number };
 
-export const DEFAULT_SOLAR_EXPOSURE_POLICY: SolarExposurePolicy = { mode: 'normalized' };
+export const DEFAULT_SOLAR_EXPOSURE_POLICY: SolarExposurePolicy = { mode: 'automatic' };
 
 /** The deprecated fixed-mode `exposure` value that equals a multiplier of 1. */
 export const FIXED_REFERENCE_SOLAR_EXPOSURE = 1 / solarIrradiance(SOLAR_REFERENCE_DISTANCE_KM)[0];
 
 export interface ResolvedSolarExposure {
-  policy: 'normalized' | 'fixed-reference';
+  policy: 'automatic' | 'normalized' | 'fixed-reference';
   /** Factor applied to scene-linear light before the display response. */
   multiplier: number;
   /** The same factor as photographic stops, log2(multiplier). */
@@ -56,6 +61,8 @@ export interface ResolvedSolarExposure {
 
 /** Validate a policy and reduce it to one multiplier. Throws rather than letting a bad number reach a shader. */
 export function resolveSolarExposure(policy: SolarExposurePolicy): ResolvedSolarExposure {
+  // The renderer meters each view; until then, and in open space, there is nothing to add.
+  if (policy.mode === 'automatic') return { policy: 'automatic', multiplier: 1, stops: 0 };
   if (policy.mode === 'normalized' || policy.mode === 'legacy-observer-adapted') {
     return { policy: 'normalized', multiplier: 1, stops: 0 };
   }
@@ -75,7 +82,7 @@ export function resolveSolarExposure(policy: SolarExposurePolicy): ResolvedSolar
 
 /**
  * Sunlight on a body relative to 1 AU, as the scene draws it: 1 for every body
- * in `normalized`, (1 AU / d)² in `fixed-reference`.
+ * in `automatic` and `normalized`, (1 AU / d)² in `fixed-reference`.
  */
 export function solarIlluminance(policy: ResolvedSolarExposure['policy'], distanceKm: number): number {
   return policy === 'fixed-reference'
@@ -102,8 +109,9 @@ export function stellarIrradiance(v: number): number {
 
 export interface SolarExposureMetadata {
   /** Effective policy. The `legacy-observer-adapted` alias reads `normalized`. */
-  mode: 'normalized' | 'fixed-reference';
-  policy: 'normalized' | 'fixed-reference';
+  mode: 'automatic' | 'normalized' | 'fixed-reference';
+  policy: 'automatic' | 'normalized' | 'fixed-reference';
+  /** In `automatic`, what the view was metered at. */
   multiplier: number;
   stops: number;
   response: typeof DISPLAY_RESPONSE_NAME;
@@ -111,16 +119,17 @@ export interface SolarExposureMetadata {
   unit: 'white-lambertian-normal-incidence=2/pi';
   /** `display-boost`: today's legible stars, not physical. `physical-flux`: V magnitudes against the Sun, times the multiplier. */
   starPolicy: 'display-boost' | 'physical-flux';
-  /** The multiplier in the old relative-solar-centre units; null in `normalized`. */
+  /** The multiplier in the old relative-solar-centre units; null outside `fixed-reference`. */
   exposure: number | null;
   referenceDistanceKm: number;
   /** Always `display`: pixels are a rendering for the eye, not simulated sensor counts, in every view. */
   rendering: 'display';
 }
 
-/** Data to attach to a screenshot or export. It never depends on the camera or the time. */
-export function solarExposureMetadata(policy: SolarExposurePolicy): SolarExposureMetadata {
-  const resolved = resolveSolarExposure(policy);
+/** Data to attach to a screenshot or export. Only `automatic` depends on the camera and the time: `metered` is its stops there. */
+export function solarExposureMetadata(policy: SolarExposurePolicy, metered = 0): SolarExposureMetadata {
+  let resolved = resolveSolarExposure(policy);
+  if (resolved.policy === 'automatic') resolved = { ...resolved, multiplier: 2 ** metered, stops: metered };
   const fixed = resolved.policy === 'fixed-reference';
   return {
     mode: resolved.policy,

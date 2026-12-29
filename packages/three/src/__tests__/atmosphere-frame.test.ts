@@ -84,7 +84,7 @@ describe('atmosphere planet frame', () => {
     const state = { solarExposure, scaleFactor, bodyMeshes: new Map([['Saturn', body]]),
       atmosphereMeshes: new Map([['Saturn', { atm: atmosphere, parentName: 'Saturn' }]]),
       aerialPerspectiveUniforms: new Map([['Saturn', ap]]),
-      _shadowOccluderCache: new Map(), _sunRadiusKm: 695000 };
+      exposeFor: () => {}, _shadowOccluderCache: new Map(), _sunRadiusKm: 695000 };
     const refresh = (UniverseRenderer.prototype as unknown as {
       updateAtmospheres: (camera: THREE.Camera) => number;
     }).updateAtmospheres;

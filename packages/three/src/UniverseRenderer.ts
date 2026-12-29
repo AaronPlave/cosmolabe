@@ -4,7 +4,7 @@ import { datumRadiusAtLat } from './TerrainSampler.js';
 import { DEFAULT_GRID_SETTINGS, gridBodyState, normalizeGridSettings, type GridSettings } from '@cosmolabe/control';
 import * as THREE from 'three';
 import type { SolarShadowDebugMode, SolarShadowQuality, SolarShadowStatus } from './SolarShadowClipmap.js';
-import { LIGHTING_MODES, aimSunLight, applyLightingMode, pickIlluminationReceiver, solarGeometryAt, type SolarGeometry, type ImageryLightingMode } from './SurfaceIllumination.js';
+import { LIGHTING_MODES, aimSunLight, emissionShown, applyLightingMode, pickIlluminationReceiver, solarGeometryAt, type SolarGeometry, type ImageryLightingMode } from './SurfaceIllumination.js';
 import { seatOnDrawnGlobe, PlaceRayQuery, type PlaceRayHit } from './geographic/PlaceRaycast.js';
 import { placeAnchor, hasDrawnSurface, placeToWorldQuaternion } from './geographic/PlaceSurface.js';
 import { ContourOcclusion } from './ContourOcclusion.js';
@@ -67,9 +67,10 @@ import {
   DEFAULT_SOLAR_EXPOSURE_POLICY,
   resolveSolarExposure, solarExposureMetadata, solarIlluminance, type ResolvedSolarExposure, type SolarExposurePolicy,
 } from './SolarRadiometry.js';
+import { meteredStops, type MeteredBody, type SunVisibilityAt } from './ExposureMeter.js';
 import { RingMesh } from './RingMesh.js';
 import { RING_TEXTURE_PENDING } from './RingShadow.js';
-import { selectShadowOccluders } from './EclipseShadow.js';
+import { eclipseVisibilityAt, selectShadowOccluders } from './EclipseShadow.js';
 import {
   AssetLoadTracker,
   DEFAULT_INITIAL_ASSET_TIMEOUT_MS,
@@ -289,6 +290,9 @@ const OVERLAY_LAYER = 2;
 const SCENE_ANNOTATION_LAYER = 6;
 /** See `UniverseRenderer.opticalEffects`. */
 export type OpticalEffectState = 'on' | 'off' | 'unsupported' | 'memory';
+
+/** Worlds with ground or air that can set the exposure around them. A spacecraft does not. */
+const METERED_CLASSES: ReadonlySet<string> = new Set(['planet', 'moon', 'dwarfPlanet', 'dwarf-planet', 'asteroid', 'comet']);
 
 /** Resolution steps of 0.7 the light buffer may take before eight bits are tried: down to a sixth of the pixels. */
 const SCENE_BUFFER_STEPS = 5;
@@ -2522,7 +2526,64 @@ export class UniverseRenderer {
         }
       }
     }
+    this.exposeFor(camera);
     return maxSkyBrightness;
+  }
+
+  /**
+   * Set the exposure of the view about to be drawn. In `automatic` each view has
+   * its own, metered at its own camera: an orbiter's instrument and a main view
+   * on the ground stand in different light. Fill light and city lights are not
+   * measured light, so they take back what the exposure adds.
+   */
+  private exposeFor(camera: THREE.Camera): void {
+    const automatic = this.solarExposure.policy === 'automatic';
+    // The other lighting modes replace sunlight by a light of their own, which is the same day and night.
+    const stops = automatic && this._lightingMode === 'natural' ? meteredStops(this.meteredBodies(camera)) : this.solarExposure.stops;
+    if (automatic) this._meteredStops[camera === this.camera ? 'main' : 'instrument'] = stops;
+    const multiplier = automatic ? 2 ** stops : this.solarExposure.multiplier;
+    this.renderer.toneMappingExposure = multiplier;
+    this.solarExposure.multiplier = multiplier;
+    const shown = automatic ? 1 / multiplier : 1;
+    if (this.ambientLight) this.ambientLight.intensity = shown;
+    emissionShown.value = shown;
+  }
+
+  private readonly _meteredStops = { main: 0, instrument: 0 };
+
+  /** Every world whose ground or air could light the camera. */
+  private *meteredBodies(camera: THREE.Camera): Iterable<MeteredBody> {
+    const sun = this.bodyMeshes.get('Sun');
+    if (!sun) return;
+    const sf = this.scaleFactor, sunRadius = this._sunRadiusKm * sf;
+    for (const [name, bm] of this.bodyMeshes) {
+      if (!METERED_CLASSES.has(bm.body.classification ?? '') || !bm.hasMeasuredRadius || !bm.present || !bm.visible) continue;
+      const atm = this.atmosphereMeshes.get(name)?.atm;
+      const reach = Math.max((atm?.shellRadius ?? 0), bm.displayRadius * 1.3) * sf;
+      if (camera.position.distanceTo(bm.position) > reach) continue;
+      // The frame of the atmosphere's shaders: the ellipsoid as a sphere of its largest radius.
+      const [ex, ey, ez] = bm.ellipsoidRatios, k = 1 / sf;
+      const turn = bm.mesh.quaternion.clone().invert();
+      const local = (v: THREE.Vector3) => v.applyQuaternion(turn).multiply(new THREE.Vector3(k / ex, k / ey, k / ez));
+      const at = local(camera.position.clone().sub(bm.position)), r = at.length();
+      if (r === 0) continue;
+      const toSun = local(sun.position.clone().sub(bm.position)).normalize();
+      const occluders = atm?.visible ? this._shadowOccluderCache.get(name) : undefined;
+      let visible: SunVisibilityAt | null = null;
+      if (occluders?.length) {
+        const up = camera.position.clone().sub(bm.position).normalize(), eye = camera.position, sunAt = sun.position;
+        const along = sunAt.clone().sub(eye).normalize().addScaledVector(up, -sunAt.clone().sub(eye).normalize().dot(up));
+        if (along.lengthSq() < 1e-12) along.set(up.y, up.z, up.x).cross(up);
+        along.normalize();
+        const across = along.clone().cross(up);
+        visible = (x, y, z) => eclipseVisibilityAt(
+          eye.x + (along.x * x + up.x * y + across.x * z) * sf,
+          eye.y + (along.y * x + up.y * y + across.y * z) * sf,
+          eye.z + (along.z * x + up.z * y + across.z * z) * sf, sunAt, sunRadius, occluders);
+      }
+      yield { radiusKm: bm.displayRadius, altitudeKm: r - bm.displayRadius, sunUp: at.dot(toSun) / r,
+        sunRadius: sunRadius / camera.position.distanceTo(sun.position), sky: atm?.visible ? atm.skyMeter : null, visible };
+    }
   }
 
   /**
@@ -2624,22 +2685,23 @@ export class UniverseRenderer {
   }
 
   /**
-   * How bright scene light is shown (see `SolarExposurePolicy`): `normalized`,
-   * the default, or `fixed-reference` with one multiplier for surfaces, sky,
-   * Sun and stars. Applies to the main and instrument views from the next
+   * How bright scene light is shown (see `SolarExposurePolicy`): `automatic`,
+   * the default, metered at each view's camera; `normalized`, always the same;
+   * or `fixed-reference` with one multiplier for surfaces, sky, Sun and stars. Applies to the main and instrument views from the next
    * frame. Annotations and photographs displayed as-is never change.
    */
   setSolarExposurePolicy(policy: SolarExposurePolicy): void {
     // Validate before mutating, so a bad external configuration cannot poison a frame.
     this.solarExposure = resolveSolarExposure(policy);
+    this._meteredStops.main = this._meteredStops.instrument = 0;
     this.renderer.toneMappingExposure = this.solarExposure.multiplier;
     this.starField?.setPhysicalExposure(this.physicalStarExposure());
   }
 
-  /** The exposure contract of the current frame, for screenshots and exports. */
-  getSolarExposureMetadata(): ReturnType<typeof solarExposureMetadata> {
+  /** The exposure contract of a view's last frame, for screenshots and exports. */
+  getSolarExposureMetadata(view: 'main' | 'instrument' = 'main'): ReturnType<typeof solarExposureMetadata> {
     const { policy, multiplier } = this.solarExposure;
-    return solarExposureMetadata(policy === 'fixed-reference' ? { mode: policy, multiplier } : { mode: policy });
+    return solarExposureMetadata(policy === 'fixed-reference' ? { mode: policy, multiplier } : { mode: policy }, this._meteredStops[view]);
   }
 
   /** Stars are physical only in fixed mode; the default keeps the display boost. */
@@ -2647,7 +2709,7 @@ export class UniverseRenderer {
     return this.solarExposure.policy === 'fixed-reference' ? this.solarExposure.multiplier : null;
   }
 
-  /** Sunlight per body: 1 everywhere in `normalized`, (1 AU / d)² in `fixed-reference`. */
+  /** Sunlight per body: 1 everywhere in `automatic` and `normalized`, (1 AU / d)² in `fixed-reference`. */
   private updateSolarIlluminance(): void {
     const sun = this.bodyMeshes.get('Sun');
     const { policy } = this.solarExposure;
