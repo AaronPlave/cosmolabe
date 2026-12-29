@@ -38,7 +38,7 @@
 
 <div class="flyout" use:ownKeys={onKeys}>
   <h2>{label}</h2>
-  {#each entries as e (e.id)}<ToolRow entry={e} onChoose={onDone} />{:else}<p>Nothing is open.</p>{/each}
+  {#each entries as e (e.id)}<ToolRow entry={e} openList={category === 'open'} onChoose={onDone} />{:else}<p>Nothing is open.</p>{/each}
   {#if category === 'more'}
     <div class="rule"></div>
     <ResetPins />

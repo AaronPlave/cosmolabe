@@ -19,9 +19,11 @@
     entry: ToolEntry;
     /** One line, for the list that shows every tool at once. What a flyout says under the name is its tooltip there. */
     dense?: boolean;
+    /** In the list of what is open, where being open is not worth a fill or a word. */
+    openList?: boolean;
     onChoose?: (entry: ToolEntry) => void;
   }
-  let { entry: e, dense = false, onChoose }: Props = $props();
+  let { entry: e, dense = false, openList = false, onChoose }: Props = $props();
 
   const uid = $props.id();
   const Icon = $derived(e.icon);
@@ -30,8 +32,20 @@
   const shortcut = $derived(shortcutOf(e));
   const faulted = $derived(isFaulted(e));
   const pinned = $derived(isPinned(e.id));
-  /** No tooltip reaches a finger, so what is wrong is written out for it. */
-  const noted = $derived(!dense || (shell.coarsePointer && (!!reason || faulted)));
+  /** A mode, such as the probe, is on or off. It has no window to close. */
+  const mode = $derived(!!e.showingText);
+  const closeText = $derived(mode ? 'Turn off' : 'Close');
+  /**
+   * What is written under the name: why not, what is wrong, or what the tool does.
+   * Its row or its mark already shows that it is open. No tooltip reaches a finger,
+   * so in one line what is wrong is still written out for it.
+   */
+  const note = $derived.by(() => {
+    if (reason || faulted) return !dense || shell.coarsePointer ? statusOf(e) : '';
+    if (dense) return '';
+    if (openList) return state === 'minimized' || mode ? statusOf(e) : '';
+    return state === 'showing' && !mode ? e.description : statusOf(e);
+  });
 
   function choose() {
     if (e.availability().state !== 'ready') return;
@@ -55,7 +69,7 @@
   }
 </script>
 
-<div class="row" class:dense class:touch={shell.coarsePointer} class:showing={state === 'showing'} class:faulted>
+<div class="row" class:dense class:touch={shell.coarsePointer} class:list={openList} class:showing={state === 'showing' && !openList} class:faulted>
   <Tip name={statusOf(e)} disabled={!dense}>
     {#snippet children(tip)}
       <!-- `aria-disabled`, not `disabled`: the reason has to be reachable. -->
@@ -71,17 +85,18 @@
       >
         <Icon size={dense ? 15 : 16} aria-hidden="true" />
         <span class="text">
-          <span class="name">{e.label}{#if state === 'minimized'}<ToolMark {state} />{/if}</span>
-          <span class="note" class:unseen={!noted} id="{uid}-note">{statusOf(e)}</span>
+          <span class="name">{e.label}{#if state === 'minimized' || openList}<ToolMark {state} />{/if}</span>
+          {#if note}<span class="note" aria-hidden="true">{note}</span>{/if}
+          <span class="unseen" id="{uid}-note">{statusOf(e)}</span>
         </span>
         {#if shortcut}<kbd>{shortcut}</kbd>{/if}
       </button>
     {/snippet}
   </Tip>
   {#if state !== 'closed' && e.close}
-    <Tip name="Close" side="bottom">
+    <Tip name={closeText} side="bottom">
       {#snippet children(tip)}
-        <button {...mergeProps(tip, { onclick: (ev: MouseEvent) => close(ev.currentTarget as HTMLElement) })} class="side" aria-label="Close {e.label}"><X size={13} /></button>
+        <button {...mergeProps(tip, { onclick: (ev: MouseEvent) => close(ev.currentTarget as HTMLElement) })} class="side" aria-label="{closeText} {e.label}"><X size={13} /></button>
       {/snippet}
     </Tip>
   {/if}
@@ -107,6 +122,7 @@
     border-radius: 5px;
   }
   .row.dense { --row: 28px; --side: 22px; padding-right: 3px; }
+  .row.list { --row: 36px; }
   .row.touch { --row: 48px; --side: 44px; }
   .row.dense.touch { --row: 44px; }
   .row:hover, .row:focus-within { background: var(--color-control-hover); }
@@ -138,7 +154,7 @@
   .dense .name { font-size: 12.5px; font-weight: 400; }
   .note { font-size: 11px; line-height: 15px; color: var(--color-text-secondary); }
   /* Still the row's description, for whoever cannot hover for it. */
-  .note.unseen {
+  .unseen {
     position: absolute;
     width: 1px;
     height: 1px;

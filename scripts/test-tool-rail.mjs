@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { viewerBrowserOptions } from './lib/viewer-browser.mjs';
-import { findTool, showTool, toggleTool, toolNav, toolsReady } from './lib/viewer-tools.mjs';
+import { findTool, panelSeen, showTool, toggleTool, toolNav, toolsReady } from './lib/viewer-tools.mjs';
 
 const base = process.argv[2] ?? process.env.CL_VIEWER_URL ?? 'http://localhost:5173/';
 const catalog = process.env.CL_CATALOG ?? 'test-catalogs/cassini-soi';
@@ -241,6 +241,120 @@ try {
       assert.ok(await list.isVisible());
       await page.keyboard.press('Escape');
       await list.waitFor({ state: 'hidden' });
+    });
+    await check('every way in opens a panel that can be seen and used', async () => {
+      const seen = { header: true, body: true, heading: true };
+      const there = async (title, how) => {
+        await panel(page, title).first().waitFor();
+        await settled(panel(page, title).first());
+        assert.deepEqual(await panelSeen(page, title), [seen], `${title}, from ${how}`);
+      };
+      const search = async (name) => {
+        await page.keyboard.press('ControlOrMeta+k');
+        await page.getByPlaceholder('Search places, bodies, commands...').fill(name);
+        await page.getByRole('option', { name }).first().click();
+      };
+      await page.evaluate(() => document.activeElement?.blur());
+      await showTool(page, 'Navigate');
+      await there('Navigate', 'a flyout');
+      await nav.getByRole('button', { name: 'Bodies', exact: true }).click();
+      await there('Bodies', 'a pin');
+      await search('Diagnostics');
+      await there('Diagnostics', 'search');
+      await page.evaluate(() => document.activeElement?.blur());
+      await page.keyboard.press('i');
+      // The window is named for its instrument, so it is found by its tool.
+      const instrument = await page.waitForFunction(() => {
+        const window = document.querySelector('section.instrument select[aria-label="Instrument"]')?.closest('section');
+        const { title } = window?.querySelector('h2') ?? {};
+        return title && title !== 'Instrument view' ? title : null;
+      }).then((handle) => handle.jsonValue());
+      await there(instrument, 'its shortcut');
+      await toggleTool(page, 'Instrument view');
+      await nav.getByRole('button', { name: 'Expand the tool rail' }).click();
+      await showTool(page, 'Camera');
+      await there('Camera', 'the expanded rail');
+      // Put away, brought back from the list, closed and opened again.
+      await panel(page, 'Camera').getByRole('button', { name: /^Minimize/ }).click();
+      assert.deepEqual(await panelSeen(page, 'Camera'), [{ ...seen, body: 'minimized' }]);
+      await nav.getByRole('button', { name: 'Open tools', exact: true }).click();
+      await page.getByRole('dialog', { name: 'Open tools', exact: true }).locator('[data-tool-row="camera"]').click();
+      await there('Camera', 'Open tools');
+      await nav.getByRole('button', { name: 'Collapse the tool rail' }).click();
+      await there('Camera', 'the rail closing');
+      await panel(page, 'Camera').getByRole('button', { name: 'Close Camera', exact: true }).click();
+      await panel(page, 'Camera').waitFor({ state: 'detached' });
+      await showTool(page, 'Camera');
+      await there('Camera', 'opening it again');
+      // One buried under another comes to the front when it is chosen.
+      for (const name of ['Camera', 'Navigate']) {
+        await page.getByRole('button', { name: `Float ${name}`, exact: true }).click();
+        const header = await panel(page, name).locator('header').boundingBox();
+        await page.mouse.move(header.x + 90, header.y + 12);
+        await page.mouse.down();
+        await page.mouse.move(700, 200, { steps: 5 });
+        await page.mouse.up();
+      }
+      assert.equal((await panelSeen(page, 'Camera'))[0].header, false, 'Navigate should be over Camera');
+      await showTool(page, 'Camera');
+      await there('Camera', 'raising it');
+      await shot(page, 'every-way-in');
+      for (const name of ['Camera', 'Navigate', 'Bodies', 'Diagnostics']) await toggleTool(page, name);
+      assert.equal(await page.locator('section.instrument:visible').count(), 0);
+    });
+    await check('the expanded rail starts short, scrolls without covering anything, and keeps its list beside its button', async () => {
+      await nav.getByRole('button', { name: 'Expand the tool rail' }).click();
+      const group = (name) => nav.getByRole('button', { name, exact: true });
+      const open = async () => { const all = []; for (const name of ['Explore', 'Analyze', 'Observe', 'Surface', 'Views', 'More']) if (await group(name).getAttribute('aria-expanded') === 'true') all.push(name); return all; };
+      assert.deepEqual(await open(), ['Explore']);
+      await page.mouse.move(900, 600);
+      await shot(page, 'expanded-first-time');
+      await group('Analyze').click();
+      assert.deepEqual(await open(), ['Explore', 'Analyze'], 'opening one group closed another');
+      for (const name of ['Observe', 'Surface', 'Views', 'More']) await group(name).click();
+      await page.setViewportSize({ width: 1280, height: 480 });
+      const list = nav.locator('[data-tool-list]');
+      await page.waitForFunction(() => { const el = document.querySelector('[data-tool-list]'); return el.scrollHeight > el.clientHeight + 100; });
+      const bar = await list.evaluate((el) => {
+        const right = el.getBoundingClientRect().left + el.clientLeft + el.clientWidth;
+        return { width: el.offsetWidth - el.clientWidth, scheme: getComputedStyle(el).colorScheme, own: getComputedStyle(el).scrollbarColor + getComputedStyle(el).scrollbarWidth,
+          covered: [...el.querySelectorAll('kbd, .name, .count')].filter((n) => n.getBoundingClientRect().right > right).map((n) => n.textContent) };
+      });
+      assert.ok(bar.width <= 6, `the scrollbar is ${bar.width} px wide`);
+      assert.deepEqual([bar.scheme, bar.own, bar.covered], ['dark', 'autoauto', []]);
+      await shot(page, 'expanded-short');
+      await showTool(page, 'Bodies');
+      await list.evaluate((el) => { el.scrollTop = 0; });
+      await nav.getByRole('button', { name: 'Open tools', exact: true }).click();
+      const flyout = page.getByRole('dialog', { name: 'Open tools', exact: true });
+      await settled(flyout);
+      const gap = async () => (await flyout.boundingBox()).y - (await nav.getByRole('button', { name: 'Open tools', exact: true }).boundingBox()).y;
+      const before = await gap();
+      await list.evaluate((el) => { el.scrollTop = 24; });
+      await settled(flyout);
+      assert.ok(Math.abs(await gap() - before) < 1.5, `the list came away from its button: ${await gap()} against ${before}`);
+      await list.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      await flyout.waitFor({ state: 'hidden' });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await sceneReady(page);
+      assert.deepEqual(await open(), ['Explore', 'Analyze', 'Observe', 'Surface', 'Views', 'More'], 'having every group open was not remembered');
+      await nav.getByRole('button', { name: 'Collapse the tool rail' }).click();
+    });
+    await check('hiding a panel closes its own menu, and only its own', async () => {
+      const menu = page.locator('[data-popover-content], [data-dropdown-menu-content], [data-select-content]');
+      await showTool(page, 'Events');
+      await showTool(page, 'Bodies');
+      const trigger = panel(page, 'Event finder').locator('[data-select-trigger], [data-popover-trigger], [data-dropdown-menu-trigger]').first();
+      await trigger.click();
+      await menu.first().waitFor();
+      // Another panel going away leaves it, and so does one opening.
+      await page.evaluate(() => [...document.querySelectorAll('section.instrument button')].find((b) => b.getAttribute('aria-label') === 'Minimize Bodies').click());
+      await page.waitForTimeout(300);
+      assert.ok(await menu.count() > 0, 'hiding Bodies closed a menu of the event finder');
+      await page.evaluate(() => [...document.querySelectorAll('section.instrument button')].find((b) => b.getAttribute('aria-label') === 'Minimize Event finder').click());
+      await menu.first().waitFor({ state: 'detached' });
+      for (const name of ['Events', 'Bodies']) { await showTool(page, name); await toggleTool(page, name); }
     });
     await check('the expanded rail shows every name in full, and gives floating panels their place back', async () => {
       await showTool(page, 'Events');

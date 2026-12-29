@@ -25,7 +25,7 @@
   import { tick } from 'svelte';
   import { prefersReducedMotion } from 'svelte/motion';
   import { mergeProps } from 'bits-ui';
-  import { ChevronsRight, FolderOpen, Layers2, Search } from 'lucide-svelte';
+  import { ChevronsRight, FolderOpen, PanelsTopLeft, Search } from 'lucide-svelte';
   import * as Tooltip from '$lib/components/ui/tooltip';
   import { shell } from '../../lib/shell.svelte';
   import { shortcutFor } from '../../lib/keymap';
@@ -68,10 +68,24 @@
   let category = $state<LauncherId>('explore');
   $effect.pre(() => { if (shell.launcher) category = shell.launcher as LauncherId; });
 
+  /** Counts the expanded list's scrolling, which moves the launcher under its flyout. */
+  let scrolled = $state(0);
+  function onScroll() {
+    scrolled++;
+    const at = shell.launcher && launcherOf(shell.launcher);
+    const list = at && at.closest('[data-tool-list]');
+    if (!list) return;
+    // Beside nothing, it would belong to nothing.
+    const middle = at.getBoundingClientRect().top + at.offsetHeight / 2;
+    const { top, bottom } = list.getBoundingClientRect();
+    if (middle < top || middle > bottom) shell.launcher = null;
+  }
+
   /** Beside its launcher, and moved up as far as it takes to end above the timeline. */
   const top = $derived.by(() => {
     if (!isOpen) return null;
     void button;
+    void scrolled;
     const launcher = launcherOf(category);
     if (!launcher) return null;
     const at = toWorkspace(0, launcher.getBoundingClientRect().top).y - 6;
@@ -250,6 +264,7 @@
   class="rail pointer-events-auto"
   class:expanded={rail.expanded}
   style="--rail-button: {button}px; --rail-gap: {RAIL_GAP}px; --rail-pad: {RAIL_PADDING}px"
+  onscrollcapture={onScroll}
   onpointermove={onRailMove}
   onpointerleave={onLeave}
 >
@@ -282,7 +297,7 @@
       {/snippet}
     </Tip>
     {#each direct as e (e.id)}{@render tool(e)}{/each}
-    {#if workspace.ui.analysisPanels}{@render launcher('open', 'Open tools', Layers2, opened)}{/if}
+    {#if workspace.ui.analysisPanels}{@render launcher('open', 'Open tools', PanelsTopLeft, opened)}{/if}
 
     <div class="rail-divider"></div>
     {#each categories as c (c.id)}{@render launcher(c.id, c.label, c.icon, entriesIn(c.id))}{/each}

@@ -25,8 +25,8 @@ export interface ViewerPrefs {
   pinnedTools: string[] | null;
   /** The rail lists its tools by name instead of opening flyouts. */
   railExpanded: boolean;
-  /** Groups folded in that list, by category id. */
-  railFolded: string[];
+  /** Groups folded in that list, by category id. Null until the user folds or opens one. */
+  railFoldedGroups: string[] | null;
 }
 
 const DEFAULTS: ViewerPrefs = {
@@ -45,7 +45,7 @@ const DEFAULTS: ViewerPrefs = {
   fov: 60,
   pinnedTools: null,
   railExpanded: false,
-  railFolded: [],
+  railFoldedGroups: null,
 };
 
 export function loadPrefs(): ViewerPrefs {

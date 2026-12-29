@@ -17,7 +17,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { chromium } from 'playwright';
-import { findTool, showTool, toggleTool, toolNav } from './lib/viewer-tools.mjs';
+import { findTool, panelSeen, showTool, toggleTool, toolNav } from './lib/viewer-tools.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOST = path.join(ROOT, 'examples/embed-host');
@@ -224,6 +224,11 @@ try {
     await showTool(page, 'Navigate');
     const panel = page.getByRole('button', { name: 'Minimize Navigate', exact: true });
     assert((await panel.count()) === 1, 'choosing an open tool must leave it open, once');
+    deepEqual(await panelSeen(page, 'Navigate'), [{ header: true, body: true, heading: true }]);
+    await panel.click();
+    deepEqual(await panelSeen(page, 'Navigate'), [{ header: true, body: 'minimized', heading: true }]);
+    await showTool(page, 'Navigate');
+    deepEqual(await panelSeen(page, 'Navigate'), [{ header: true, body: true, heading: true }]);
     const { list, row } = await findTool(page, 'Navigate');
     assert((await row.getAttribute('data-state')) === 'showing', 'the flyout does not show it open');
     await list.getByRole('button', { name: 'Close Navigate', exact: true }).click();

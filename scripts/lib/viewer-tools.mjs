@@ -33,6 +33,8 @@ export async function findTool(page, label) {
   // Expanded, the rail lists every tool itself.
   if (await toolNav(page).getByRole('button', { name: 'Collapse the tool rail' }).count()) {
     const nav = toolNav(page);
+    const group = CATEGORY[label] && nav.getByRole('button', { name: CATEGORY[label], exact: true });
+    if (group && await group.getAttribute('aria-expanded') === 'false') await group.click();
     return { list: nav, row: nav.locator('[data-tool-row]').and(nav.getByRole('button', { name: label, exact: true })) };
   }
   const category = CATEGORY[label];
@@ -66,8 +68,30 @@ export async function toggleTool(page, label) {
   if (await row.getAttribute('data-state') !== 'showing') { await showTool(page, label); return; }
   // A row's buttons are there while it is pointed at.
   await row.hover();
-  await list.getByRole('button', { name: `Close ${label}`, exact: true }).click();
+  await list.getByRole('button', { name: new RegExp(`^(Close|Turn off) ${label}$`) }).click();
   if (await list.getAttribute('role') !== 'dialog') return;
   await page.keyboard.press('Escape');
   await list.waitFor({ state: 'hidden' });
+}
+
+/**
+ * Whether the panel with this title is there for someone to use: its header and its
+ * contents are on screen, nothing covers them, and a screen reader can find its
+ * heading. A registry or an element count says neither.
+ */
+export function panelSeen(page, title) {
+  return page.locator('section.instrument', { has: page.locator(`h2[title="${title}"]`) }).evaluateAll((all) => all.map((section) => {
+    const onTop = (el) => {
+      const r = el?.getBoundingClientRect();
+      if (!r?.width || !r.height) return false;
+      const x = r.left + Math.min(r.width / 2, 60), y = r.top + Math.min(r.height / 2, 20);
+      return x >= 0 && y >= 0 && x < innerWidth && y < innerHeight && section.contains(section.getRootNode().elementFromPoint(x, y));
+    };
+    const body = section.querySelector('.instrument-body');
+    return {
+      header: onTop(section.querySelector('header')),
+      body: body.hidden ? 'minimized' : onTop(body) && body.innerText.trim().length + body.querySelectorAll('input, select, canvas, button').length > 0,
+      heading: !section.querySelector('h2').closest('[hidden], [inert], [aria-hidden="true"]') && section.querySelector('h2').textContent.trim() !== '',
+    };
+  }));
 }

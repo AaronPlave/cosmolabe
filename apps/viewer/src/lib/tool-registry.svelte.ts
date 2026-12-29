@@ -266,24 +266,28 @@ export function toggleEntry(e: ToolEntry): void {
 
 export const DEFAULT_PINS: readonly string[] = ['catalog', 'events', 'measure'];
 
+/** The expanded rail starts as a short list of groups, with the first one open. */
+export const DEFAULT_FOLDED: readonly string[] = CATEGORIES.map((c) => c.id).filter((id) => id !== 'explore');
+
 export const rail = $state({
   /** Ids as stored: one this build or catalog does not have is kept, not shown. */
   pins: [...DEFAULT_PINS] as string[],
   /** Names and groups beside the icons, instead of flyouts. */
   expanded: false,
-  /** Groups the user has folded in the expanded rail. */
+  /** Groups folded in the expanded rail: `DEFAULT_FOLDED` until the user folds or opens one. */
   folded: [] as string[],
 });
 resettable(rail);
 
 /** Read the stored rail. Called as the workspace mounts, so a remount sees the last choice. */
 export function loadRail(): void {
-  const { pinnedTools, railExpanded, railFolded } = loadPrefs();
+  const { pinnedTools, railExpanded, railFoldedGroups } = loadPrefs();
   rail.pins = Array.isArray(pinnedTools)
     ? [...new Set(pinnedTools.filter((id) => typeof id === 'string'))]
     : [...DEFAULT_PINS];
   rail.expanded = railExpanded === true;
-  rail.folded = Array.isArray(railFolded) ? railFolded.filter((id) => typeof id === 'string') : [];
+  // An empty list is a choice too: every group open.
+  rail.folded = Array.isArray(railFoldedGroups) ? railFoldedGroups.filter((id) => typeof id === 'string') : [...DEFAULT_FOLDED];
 }
 
 export function isPinned(id: string): boolean {
@@ -319,7 +323,7 @@ export function setRailExpanded(on: boolean): void {
 
 export function toggleGroup(id: string): void {
   rail.folded = rail.folded.includes(id) ? rail.folded.filter((g) => g !== id) : [...rail.folded, id];
-  savePrefs({ railFolded: [...rail.folded] });
+  savePrefs({ railFoldedGroups: [...rail.folded] });
 }
 
 /** Every open tool, showing or put away, in registry order. */

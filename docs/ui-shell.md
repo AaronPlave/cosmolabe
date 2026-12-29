@@ -114,13 +114,18 @@ it. There is one flyout, so changing category does not animate it again. Touch a
 the keyboard open it by pressing.
 
 **Open tools** counts the tools that are open and lists them, whichever category
-each is from: choosing one restores or raises it, and × closes it. That is where a
+each is from: choosing one restores or raises it, and × closes it. Every row there is
+open, so none is filled in: a dot or a ring says which are showing, and words are kept
+for one that is minimized or a mode, such as the probe, that is on. That is where a
 panel that was put away is always found. When a row goes, focus moves to its
 neighbor, and to the list when it was the last.
 
 **Expanded**, the rail lists every tool by name with its shortcut, in groups that
 fold (`ToolDirectory`). It is optional and remembered, in the compact rail's order,
-and can do everything that can. A row's pin and close buttons take the shortcut's
+and can do everything that can. Only Explore is open to begin with. Each group opens
+and folds on its own, and every choice is remembered, having all of them open
+included; a folded group still shows whether one of its tools is open. A flyout
+follows its button when the list scrolls, and closes when the button goes out of view. A row's pin and close buttons take the shortcut's
 place while the row is in use, so a name is never cut short; what a flyout says under
 a name is its tooltip there. Docked panels move over through `--size-rail`. A
 floating panel the rail would cover is moved clear, and goes back when the rail
@@ -217,7 +222,9 @@ mounted, so it keeps its search, its draft and its running script. It should not
 keep working out readouts nobody can see. A panel that follows the clock or the frame
 reads them through `panelView(key)` instead of `vs`: while the panel is out of sight
 they no longer wake it, and it catches up when it is next on screen. A menu or popover
-it had open is closed, because those are drawn outside the panel.
+it had open closes, because those are drawn outside the panel. The shared popover,
+menu and select each do that for the panel they are in (`panel-overlays.svelte.ts`),
+so hiding one panel touches no other's, nor a host page's.
 
 ## Measurements
 

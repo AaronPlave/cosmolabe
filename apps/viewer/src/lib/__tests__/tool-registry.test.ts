@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  CATEGORIES, DEFAULT_PINS, ENTRIES, RAIL_GAP, RAIL_PADDING, RAIL_RULE, entriesIn, entry, isPinned, loadRail, openEntry, pinnedEntries,
+  CATEGORIES, DEFAULT_FOLDED, DEFAULT_PINS, ENTRIES, RAIL_GAP, RAIL_PADDING, RAIL_RULE, entriesIn, entry, isPinned, loadRail, openEntry, pinnedEntries,
   pinsAreDefault, pinsThatFit, openEntries, rail, railButton, railWidth, resetPins, setRailExpanded, toggleGroup, shortcutOf, stateOf, statusOf, toggleEntry, togglePin,
 } from '../tool-registry.svelte';
 import {
@@ -252,10 +252,27 @@ describe('pins', () => {
   });
 
   it('falls back to the defaults for anything stored that is not a list', () => {
-    stored.set('cosmolabe-viewer-prefs', JSON.stringify({ pinnedTools: 'events', railExpanded: 'yes', railFolded: 7 }));
+    stored.set('cosmolabe-viewer-prefs', JSON.stringify({ pinnedTools: 'events', railExpanded: 'yes', railFoldedGroups: 7 }));
     loadRail();
     expect(pinsAreDefault()).toBe(true);
     expect(rail.expanded).toBe(false);
+    expect(rail.folded).toEqual([...DEFAULT_FOLDED]);
+  });
+
+  it('starts with only Explore open, and keeps every later choice, all of them open included', () => {
+    const others = ['analyze', 'observe', 'surface', 'views', 'more'];
+    loadRail();
+    expect(rail.folded).toEqual(others);
+    // Saving something else is not a choice about the groups.
+    savePrefs({ fov: 42 });
+    loadRail();
+    expect(rail.folded).toEqual(others);
+    // Each group on its own: opening one closes no other.
+    toggleGroup('surface');
+    expect(rail.folded).toEqual(['analyze', 'observe', 'views', 'more']);
+    for (const id of ['analyze', 'observe', 'views', 'more']) toggleGroup(id);
+    rail.folded = ['explore'];
+    loadRail();
     expect(rail.folded).toEqual([]);
   });
 
@@ -268,7 +285,7 @@ describe('pins', () => {
     rail.folded = [];
     loadRail();
     expect(rail.expanded).toBe(true);
-    expect(rail.folded).toEqual(['views']);
+    expect(rail.folded).toEqual(DEFAULT_FOLDED.filter((id) => id !== 'views'));
     expect(loadPrefs().fov).toBe(42);
   });
 });

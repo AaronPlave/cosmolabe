@@ -202,6 +202,22 @@ describe('a flyout', () => {
     expect(button(list(), 'Camera').inner).toContain('Minimized');
   });
 
+  it('fills no row of the open list, and writes a state only where it says something', () => {
+    openTool('layers');
+    openTool('camera');
+    minimizePanel('camera');
+    vs.probeActive = true;
+    const markup = flyoutHtml('open');
+    expect(markup).not.toMatch(/class="row[^"]* showing/);
+    const written = (label: string) => /<span class="note[^"]*"[^>]*>([^<]*)</.exec(button(markup, label).inner)?.[1];
+    expect(written('Surface layers')).toBeUndefined();
+    expect(written('Camera')).toBe('Minimized');
+    // A mode is on or off, not open or closed.
+    expect(written('Probe point')).toBe('On: click a surface');
+    expect(buttons(markup).map((b) => b.label)).toContain('Turn off Probe point');
+    for (const [label, state] of [['Surface layers', 'Showing'], ['Camera', 'Minimized']]) expect(button(markup, label).inner).toMatch(new RegExp(`class="unseen[^"]*"[^>]*>${state}<`));
+  });
+
   it('has the rail’s own options under More', () => {
     const markup = flyoutHtml('more');
     expect(markup).toContain('Reset pinned tools');

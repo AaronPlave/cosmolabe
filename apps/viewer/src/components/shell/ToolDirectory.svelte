@@ -8,7 +8,7 @@
    * for the categories. A tool that opens only fills in its row, so nothing moves
    * under the pointer. Each group folds, and the whole list folds back to icons.
    */
-  import { ChevronDown, ChevronRight, ChevronsLeft, FolderOpen, Layers2, Search } from 'lucide-svelte';
+  import { ChevronDown, ChevronRight, ChevronsLeft, FolderOpen, PanelsTopLeft, Search } from 'lucide-svelte';
   import { mergeProps } from 'bits-ui';
   import { shell } from '../../lib/shell.svelte';
   import { shortcutFor } from '../../lib/keymap';
@@ -35,7 +35,7 @@
     {/snippet}
   </Tip>
 </header>
-<div class="list" class:touch={shell.coarsePointer}>
+<div class="list" data-tool-list class:touch={shell.coarsePointer}>
   {#if workspace.ui.catalogBrowser}
     <Tip name={vs.catalogName ? `Current: ${vs.catalogName}` : 'Choose what to look at'}>
       {#snippet children(tip)}
@@ -51,7 +51,7 @@
   {#each entriesIn('direct') as e (e.id)}<ToolRow entry={e} dense />{/each}
   {#if workspace.ui.analysisPanels}
     <button class="line" data-launcher="open" aria-label="Open tools" aria-describedby="{uid}-open" aria-haspopup="dialog" aria-expanded={shell.launcher === 'open'} onclick={onOpenTools}>
-      <Layers2 size={15} aria-hidden="true" /><span class="name">Open tools</span><span class="count" id="{uid}-open">{openCount || 'None'}</span>
+      <PanelsTopLeft size={15} aria-hidden="true" /><span class="name">Open tools</span><span class="count" id="{uid}-open">{openCount || 'None'}</span>
     </button>
   {/if}
 
@@ -77,7 +77,7 @@
 <style>
   header { display: flex; flex-shrink: 0; align-items: center; height: 34px; padding: 0 4px 0 14px; border-bottom: 1px solid var(--color-chrome-divider); }
   .title { flex: 1 1 0; font-size: 12.5px; font-weight: 500; color: var(--color-text-primary); }
-  .list { display: flex; flex-direction: column; min-height: 0; padding: 5px 6px 8px; overflow-y: auto; scrollbar-width: thin; font-family: var(--font-sans); color: var(--color-text-primary); }
+  .list { display: flex; flex-direction: column; min-height: 0; padding: 5px 3px 8px 6px; overflow-y: auto; scrollbar-gutter: stable; font-family: var(--font-sans); color: var(--color-text-primary); }
   .group { --row-indent: 22px; display: flex; flex-direction: column; gap: 1px; flex-shrink: 0; }
   .group[hidden] { display: none; }
   button { border: none; border-radius: 5px; background: none; color: inherit; cursor: pointer; }
