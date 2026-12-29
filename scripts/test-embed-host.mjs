@@ -953,13 +953,15 @@ try {
         observationArchives: [{
           id: 'survey', name: 'Survey', targets: ['Earth'], defaults: { target: 'Earth' }, supportsAllTargets: true,
           // Thumbnails one at a time, as an archive that lists none with its results gives them.
-          photo: { matches: (id) => id.startsWith('auto-'), resolve: async (id) => { requests.photos++; return image(Number(id.slice(5))).toDataURL(); } },
+          photo: { matches: (id) => id.startsWith('auto-'), resolve: async (id) => { requests.photos++;
+            // Not read back from a canvas: that waits for the GPU, seconds at a time on a software one.
+            return `data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='36' height='36'><title>${id}</title><rect width='36' height='36' fill='teal'/></svg>`; } },
           search: (query) => counted(() => {
             requests.searches.push({ allTargets: query.allTargets, start: query.start, end: query.end });
             const found = records.filter((r) => r.stopTime >= query.start && r.startTime <= query.end);
             return { records: found.slice(query.offset, query.offset + 24), total: found.length, more: query.offset + 24 < found.length };
           }),
-          inspect: (record) => counted(() => { requests.inspected.push(record.id); (window.autoTimes ??= []).push(`${record.id.slice(5)}@${Math.round(performance.now())}`);
+          inspect: (record) => counted(() => { requests.inspected.push(record.id);
             return { availability: { surface: 'image', replay: 'none' }, surfaceTarget: 'Earth' }; }),
           async load(record) {
             const n = Number(record.id.slice(5));
@@ -1047,16 +1049,9 @@ try {
     await page.waitForTimeout(500);
     await page.locator('[data-auto-status="ready"]').waitFor();
 
-    if (await page.getByRole('button', { name: 'Collapse timeline', exact: true }).count()) await page.getByRole('button', { name: 'Collapse timeline', exact: true }).first().click();
-    await inPage((et) => window.autoViewer.control.setTime({ kind: 'et', et }), start.et);
-    await page.waitForTimeout(500);
-    await page.locator('[data-auto-status="ready"]').waitFor();
-
     // Play 60x: every exposure lasts one second, a sixtieth of a second of playback, and is held for 6 s of it.
     // Every frame is sampled, not only the scheduler's own updates four times a second.
     await inPage(() => {
-      window.autoTicks = []; let last = performance.now(); setInterval(() => { const n = performance.now(); window.autoTicks.push(Math.round(n - last)); last = n; }, 250);
-      window.autoTimes?.push(`play@${Math.round(performance.now())}`); window.autoStatus = [];
       const { control } = window.autoViewer;
       const seen = window.autoSeen = { drawn: [], frames: 0, held: 0, records: 0, together: 0, early: [], late: [] };
       const watch = () => {
@@ -1080,22 +1075,11 @@ try {
       control.setPlaying(true);
     });
     /** Wait for playback to get there, or say how far it got. */
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 1000 }); await cdp.send('Profiler.start');
-    setTimeout(async () => {
-      const { profile } = await cdp.send('Profiler.stop');
-      const nodes = new Map(profile.nodes.map((n) => [n.id, n])); const parent = new Map(); for (const n of profile.nodes) for (const c of n.children ?? []) parent.set(c, n.id);
-      const nm = (n) => `${n.callFrame.functionName || 'anon'}:${n.callFrame.lineNumber}:${n.callFrame.columnNumber}`;
-      const self = new Map();
-      profile.samples.forEach((id, k) => { const ms = profile.timeDeltas[k] / 1000; const stack = []; for (let at = id; at; at = parent.get(at)) stack.push(nm(nodes.get(at))); const key = stack.slice(0, 9).join(' < '); self.set(key, (self.get(key) ?? 0) + ms); });
-      for (const [k, ms] of [...self].sort((a, b) => b[1] - a[1]).slice(0, 14)) console.log(`DIAG ${Math.round(ms)} ms ${k}`);
-      console.log(`DIAG programs ${JSON.stringify(await page.evaluate(() => window.autoViewer.renderer?.renderer?.info?.programs?.length ?? null))}`);
-    }, 18_000);
     const played = (done) => page.waitForFunction(done, null, { timeout: 60_000 }).catch(async () => {
       const state = await inPage(() => {
         const { control } = window.autoViewer;
         return { clock: control.getTime() - window.host.T0, playing: control.isPlaying(), rate: control.getRate?.(), seen: window.autoSeen,
-          times: window.autoTimes, ticks: window.autoTicks.slice(0, 120), requests: { ...window.autoRequests, searches: window.autoRequests.searches.length },
+          requests: { ...window.autoRequests, searches: window.autoRequests.searches.length },
           images: control.listObservationProjections().map((p) => `${p.recordId} ${p.state} ${p.display}`) };
       });
       throw new Error(`Playback did not get there: ${JSON.stringify(state)}`);
@@ -1113,7 +1097,6 @@ try {
     assert(r.requests.searches.every((q) => q.allTargets), 'The provider can search all targets, so it should be asked to');
     assert(new Set(r.requests.inspected).size === r.requests.inspected.length && !r.requests.inspected.some((id) => id === 'auto-1' || id === 'auto-3'), `Repeated or needless checks: ${r.requests.inspected}`);
     await marked(3);
-    if (await page.getByRole('button', { name: 'Expand timeline', exact: true }).count()) await page.getByRole('button', { name: 'Expand timeline', exact: true }).first().click();
     const kept = await marks();
     assert(listed.every((mark) => kept.includes(mark)), `Left the timeline during playback: ${listed.filter((mark) => !kept.includes(mark))}`);
     assert((await lane.boundingBox()).height === height, 'The timeline track changed height');
