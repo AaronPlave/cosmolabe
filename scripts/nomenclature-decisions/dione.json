@@ -1,0 +1,8 @@
+{
+  "note": "The feature pages list both positions of these features under control network \"Unknown\" without saying which is current. Neither is shipped. Read 2026-12-24.",
+  "sourceSha256": "cb82869ba58764f47726ba09cb7bdf52013b629a174f26b08dce33386bf129b8",
+  "omit": {
+    "gazetteer:14380": "Arpi Fossae: 47.47 N 130.8 W, or 52 N 119 W",
+    "gazetteer:14378": "Eurotas Chasmata: 4.94 N 58.65 E, or 18 N 90 E"
+  }
+}

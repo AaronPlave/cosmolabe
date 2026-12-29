@@ -71,6 +71,14 @@ function failure(raw: unknown, source: GeographicSource, error: unknown): Geogra
     diagnostics: [{ severity: 'error', code: 'layer-load', message: error instanceof Error ? error.message : String(error) }] };
 }
 
+/** A source whose features were all rejected holds nothing to draw or search, so
+ * it is a failure, not an empty layer. A collection with no features stays valid. */
+function requireFeatures(layer: GeographicLayer): GeographicLayer {
+  if (layer.features.length > 0 || layer.skippedFeatures === 0) return layer;
+  const reason = layer.diagnostics.find(d => d.code === 'skipped-feature')?.message;
+  throw new Error(`No valid features: all ${layer.skippedFeatures} were rejected${reason ? `. First reason: ${reason}` : ''}`);
+}
+
 /** Independent sources fail independently. Sequential reads bound peak memory; a catalog also has a total byte budget. */
 export async function loadGeographicLayers(catalog: CatalogJson, options: GeographicLoadOptions = {}): Promise<GeographicLayerLoad[]> {
   const results: GeographicLayerLoad[] = [];
@@ -95,7 +103,7 @@ export async function loadGeographicLayers(catalog: CatalogJson, options: Geogra
         const text = await (options.readText ?? fetchGeographicText)(source.identity, limits.maxBytes, signal);
         signal.throwIfAborted();
         checkGeographicText(text, limits);
-        const layer = await (options.parse ?? parseGeographicGeoJson)(text, spec, source, undefined, limits);
+        const layer = requireFeatures(await (options.parse ?? parseGeographicGeoJson)(text, spec, source, undefined, limits));
         signal.throwIfAborted();
         const bytes = new TextEncoder().encode(text).byteLength;
         if (bytes > remaining) throw new Error('GeoJSON catalog byte budget exhausted');
@@ -139,7 +147,7 @@ export function geographicLayersFromFiles(
       if (remaining <= 0) throw new Error('GeoJSON catalog byte budget exhausted');
       const maxBytes = Math.min(remaining, geographicLimits().maxBytes);
       remaining -= new TextEncoder().encode(text).byteLength;
-      const layer = parseGeographicGeoJson(text, spec, source, undefined, { maxBytes });
+      const layer = requireFeatures(parseGeographicGeoJson(text, spec, source, undefined, { maxBytes }));
       return { id: spec.id, source, status: 'ready', layer, diagnostics: layer.diagnostics };
     } catch (error) { return failure(raw, source, error); }
   });

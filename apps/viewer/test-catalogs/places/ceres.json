@@ -1,0 +1,31 @@
+{
+  "name": "Ceres nomenclature (CERES_nomenclature_center_pts)",
+  "geographicCoordinates": {
+    "latitude": "planetocentric",
+    "longitudeDirection": "east",
+    "longitudeDomain": "-180..180",
+    "referenceShape": {
+      "kind": "sphere",
+      "radiusKm": 470.0
+    }
+  },
+  "geographicLayers": [
+    {
+      "id": "ceres:usgs:places:001",
+      "name": "Ceres places (1/1)",
+      "body": "Ceres",
+      "source": "ceres-001.geojson",
+      "display": {
+        "visible": false
+      },
+      "provenance": {
+        "attribution": "USGS/IAU Gazetteer of Planetary Nomenclature",
+        "sourceUrl": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/CERES_nomenclature_center_pts.kmz",
+        "sourceFile": "CERES_nomenclature_center_pts.kmz",
+        "sourceSha256": "e90f5207c3d8a9a42845ea8531d1a0e48085c846fb31cd2f145333b5922975c6",
+        "converter": "cosmolabe:191:v2",
+        "geometrySemantics": "point-anchor-not-feature-boundary"
+      }
+    }
+  ]
+}
