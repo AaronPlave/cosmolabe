@@ -48,7 +48,7 @@ export function setPlaceSourceEnabled(layerIds: readonly string[], enabled: bool
  */
 export function viewportPlace(ref: { layerId: string; featureId: string; bodyName: string }): Place | undefined {
   const place = vs.places?.places.find(p => p.layer.id === ref.layerId && p.feature.id === ref.featureId && p.layer.body === ref.bodyName);
-  return place?.origin === 'nomenclature' && isPlaceAvailable(place) ? place : undefined;
+  return place && place.origin !== 'mission/user' && isPlaceAvailable(place) ? place : undefined;
 }
 
 /** `reveal: false` selects without opening the Navigate panel — a script or host selecting a place has not asked for chrome. */
@@ -76,7 +76,9 @@ export function showPlaceDataset(layerId: string, visible: boolean): void {
 }
 
 export function placeFrameUnavailable(place: Place): string | null {
-  const frame = getRenderer()?.getBodyMesh(place.layer.body)?.body.rotation?.bodyFixedFrame;
+  const mesh = getRenderer()?.getBodyMesh(place.layer.body);
+  if (mesh && !mesh.body.rotation) return `${place.layer.body}'s orientation is not available in this scene, because no rotation model or SPICE orientation kernel covers it. Navigation is unavailable.`;
+  const frame = mesh?.body.rotation?.bodyFixedFrame;
   return frame && frame !== place.layer.frame
     ? `Place frame ${place.layer.frame} differs from the rendered surface frame ${frame}. Navigation is unavailable.` : null;
 }
@@ -148,6 +150,7 @@ export function placeCoordinates(place: Place, decimals = 8): string {
 
 /** Human-facing category; original Gazetteer taxonomy remains in details. */
 export function placeCategory(place: Place): string {
+  if (place.origin === 'geography') return place.kind;
   if (place.origin !== 'nomenclature') return 'Mission / user site';
   const kind = place.kind.toLowerCase();
   if (/vallis|valles/.test(kind)) return 'Valley';

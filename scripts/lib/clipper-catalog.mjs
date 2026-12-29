@@ -238,8 +238,12 @@ export function applyAudit(catalog, { audit, attitude = null, tour = null }, utc
   const aim = pointing(audit, attitude);
   const illustrativeFrom = Math.max(arrival, aim.end > arrival ? nextAfter(aim.end, 1) : arrival);
   const opening = encounters.find(e => e.body === 'Europa' && e.listed);
-  // The manifest is the only list of kernels.
-  const { spiceKernels: _kernels, require: _base, items: _items, activities: _activities, ...head } = catalog;
+  // The manifest is the only list of kernels, so base catalogs (which furnish their own) are dropped.
+  // Place-name catalogs carry no kernels and stay, where they were: `check` compares the text (#290).
+  const { spiceKernels: _kernels, items: _items, activities: _activities, ...head } = catalog;
+  const places = (head.require ?? []).filter(path => path.startsWith('places/'));
+  if (places.length) head.require = places;
+  else delete head.require;
   return {
     ...head,
     ...(opening ? { defaultTime: utc(opening.et), defaultViewpoint: views.at.get(opening.id) } : {}),

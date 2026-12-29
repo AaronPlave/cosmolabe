@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { PlaceIndex, PLACE_LIMIT, placeLabelStyle, parseGeographicGeoJson, type GeographicLayerDefinition, type GeographicLayer } from '../geographic/index.js';
+import { PlaceIndex, placeRegistration, PLACE_LIMIT, placeLabelStyle, parseGeographicGeoJson, type GeographicLayerDefinition, type GeographicLayer } from '../geographic/index.js';
 
 const spec: GeographicLayerDefinition = { id: 'sites', name: 'User sites', body: 'Moon', source: 'sites.geojson',
   coordinates: { latitude: 'planetographic', longitudeDirection: 'east', longitudeDomain: '-180..180', referenceShape: { kind: 'sphere', radiusKm: 1737.4 } },
@@ -146,5 +146,20 @@ describe('shared place index', () => {
     if (shackleton.feature.geometry.type !== 'Point') throw new Error('Expected point');
     expect(shackleton.feature.geometry.coordinates.lonDeg).toBeCloseTo(129.78, 10);
     expect(shackleton.feature.geometry.coordinates.latDeg).toBeCloseTo(-89.67, 10);
+  });
+
+  it('keeps cities apart from official names and mission sites', () => {
+    const layer = parseGeographicGeoJson(JSON.stringify({ type: 'FeatureCollection', features: [
+      { type: 'Feature', id: 'a', properties: { name: 'Suva', placeKind: 'geography', featureClass: 'Capital city' }, geometry: { type: 'Point', coordinates: [178.4, -18.1] } },
+      { type: 'Feature', id: 'b', properties: { name: 'Pad' }, geometry: { type: 'Point', coordinates: [0, 0] } },
+    ] }), { id: 'cities', body: 'Earth', name: 'Cities', source: 'c.geojson', coordinates: { latitude: 'planetographic', longitudeDirection: 'east',
+      longitudeDomain: '-180..180', referenceShape: { kind: 'ellipsoid', radiiKm: [6378.137, 6378.137, 6356.752] } } }, { kind: 'local-file', identity: 'c' });
+    expect(new PlaceIndex([layer]).places.map(p => [p.name, p.origin]).sort()).toEqual([['Pad', 'mission/user'], ['Suva', 'geography']]);
+  });
+  it('reads a declared map offset, and ignores an incomplete one', () => {
+    const layer = (registration: unknown) => ({ definition: { provenance: { registration } } }) as never;
+    const full = { controlNetwork: 'Unknown', comparedWith: 'a map', samples: 20, rmsKm: 2.1, maxKm: 6.5 };
+    expect(placeRegistration(layer({ ...full, note: 'x' }))).toEqual(full);
+    for (const bad of [undefined, 'text', [], { ...full, rmsKm: -1 }, { ...full, maxKm: '6' }, { ...full, comparedWith: '' }]) expect(placeRegistration(layer(bad))).toBeNull();
   });
 });

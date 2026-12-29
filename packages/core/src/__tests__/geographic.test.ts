@@ -225,6 +225,36 @@ describe('geographic asset loading and lifecycle', () => {
     warn.mockRestore();
   });
 
+  it('reports a source whose features are all invalid as failed, on every load path', async () => {
+    const outside = collection(feature(point([999, 0]), 'a', { name: 'Nowhere' }));
+    const mixed = collection(feature(point([999, 0]), 'a'), feature(point(), 'b'));
+    const catalog = (display?: object): CatalogJson => ({ name: 'Mars', geographicLayers: [{ ...spec, ...display }] });
+    const loadOne = async (body: string) => (await loadGeographicLayers(catalog(), { readText: async () => body }))[0];
+
+    const failed = await loadOne(outside);
+    expect(failed).toMatchObject({ id: spec.id, status: 'error', diagnostics: [{ severity: 'error', code: 'layer-load' }] });
+    expect(failed.layer).toBeUndefined();
+    const reason = parse(outside).diagnostics[0].message;
+    expect(failed.diagnostics[0].message).toContain('No valid features');
+    expect(failed.diagnostics[0].message).toContain(reason);
+
+    const [deferred] = await loadGeographicLayers(catalog({ loadOnDemand: true, display: { visible: false } }),
+      { deferHidden: true, readText: async () => outside });
+    await expect(deferred.deferred!.load()).rejects.toThrow('No valid features');
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const universe = new Universe(undefined, { resolveFile: () => outside });
+    universe.loadCatalog(catalog());
+    expect(universe.geographicLayers.loads.map(x => x.status)).toEqual(['error']);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('No valid features'));
+    universe.dispose();
+    warn.mockRestore();
+
+    // Partly valid sources keep their valid features; an empty collection is not a failure.
+    expect(await loadOne(mixed)).toMatchObject({ status: 'ready', layer: { skippedFeatures: 1, features: [{ sourceId: 'b' }] } });
+    expect(await loadOne(collection())).toMatchObject({ status: 'ready', layer: { skippedFeatures: 0, features: [] } });
+  });
+
   it('loads local files through resolveFile, removes replaced definitions, supports lookup and clears on disposal', () => {
     const universe = new Universe(undefined, { resolveFile: path => path === spec.source ? text : undefined });
     const changed = vi.fn();

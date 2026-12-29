@@ -1,0 +1,31 @@
+{
+  "name": "Callisto nomenclature (CALLISTO_nomenclature_center_pts)",
+  "geographicCoordinates": {
+    "latitude": "planetocentric",
+    "longitudeDirection": "east",
+    "longitudeDomain": "-180..180",
+    "referenceShape": {
+      "kind": "sphere",
+      "radiusKm": 2409.3
+    }
+  },
+  "geographicLayers": [
+    {
+      "id": "callisto:usgs:places:001",
+      "name": "Callisto places (1/1)",
+      "body": "Callisto",
+      "source": "callisto-001.geojson",
+      "display": {
+        "visible": false
+      },
+      "provenance": {
+        "attribution": "USGS/IAU Gazetteer of Planetary Nomenclature",
+        "sourceUrl": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/CALLISTO_nomenclature_center_pts.kmz",
+        "sourceFile": "CALLISTO_nomenclature_center_pts.kmz",
+        "sourceSha256": "31e9002911d0c5345580c05ad44d7ec85e4c252ff809cd9c340a224df7c486aa",
+        "converter": "cosmolabe:191:v2",
+        "geometrySemantics": "point-anchor-not-feature-boundary"
+      }
+    }
+  ]
+}

@@ -4,6 +4,7 @@
   "description": "Real daily VIIRS true-colour imagery of Earth over a static Blue Marble backdrop, with the ISS as orbital context. The imagery comes from the NOAA-20 weather satellite, not from the ISS. The ISS is drawn from one CelesTrak NORAD TLE (epoch 2026-11-05 20:28 UTC, retrieved 2026-11-06) and only within 3 days of it. The imagery day follows the simulation clock; open Surface layers in the left rail to fix a day, compare days or toggle the layer.",
   "defaultTime": "2026-11-04T11:30:00Z",
   "defaultViewpoint": "Earth from orbit",
+  "require": ["places/earth-cities.json"],
   "items": [
     {
       "name": "Earth from orbit",

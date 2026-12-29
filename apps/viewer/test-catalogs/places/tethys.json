@@ -1,0 +1,31 @@
+{
+  "name": "Tethys nomenclature (TETHYS_nomenclature_center_pts)",
+  "geographicCoordinates": {
+    "latitude": "planetocentric",
+    "longitudeDirection": "east",
+    "longitudeDomain": "-180..180",
+    "referenceShape": {
+      "kind": "sphere",
+      "radiusKm": 533.0
+    }
+  },
+  "geographicLayers": [
+    {
+      "id": "tethys:usgs:places:001",
+      "name": "Tethys places (1/1)",
+      "body": "Tethys",
+      "source": "tethys-001.geojson",
+      "display": {
+        "visible": false
+      },
+      "provenance": {
+        "attribution": "USGS/IAU Gazetteer of Planetary Nomenclature",
+        "sourceUrl": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/TETHYS_nomenclature_center_pts.kmz",
+        "sourceFile": "TETHYS_nomenclature_center_pts.kmz",
+        "sourceSha256": "a9daade951e0d7ce3bce01318b72030d8161cc3d1a5bf2ee06a4c69d7f890a6d",
+        "converter": "cosmolabe:191:v2",
+        "geometrySemantics": "point-anchor-not-feature-boundary"
+      }
+    }
+  ]
+}

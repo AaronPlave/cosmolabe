@@ -98,6 +98,28 @@ class NomenclatureTests(unittest.TestCase):
         self.assertEqual(good[0]['geometry']['coordinates'], [360, 90])
         self.assertEqual(skipped, {'unnamed': 1, 'non_point_or_invalid_coordinate': 0, 'duplicate': 0, 'longitude_domain_mismatch': 1})
 
+    def test_repeated_ids_need_a_reviewed_choice_whatever_their_order(self):
+        def point(identity, lon, name='Site'):
+            return (f'<Placemark><name>{name}</name><ExtendedData><Data name="link"><value>http://planetarynames.wr.usgs.gov/Feature/{identity}</value></Data></ExtendedData>'
+                    f'<Point><coordinates>{lon},5</coordinates></Point></Placemark>')
+        def kml(*points):
+            return ('<kml>' + ''.join(points) + '</kml>').encode()
+        old, new = point(7, 10), point(7, 11)
+        with self.assertRaisesRegex(ValueError, 'gazetteer:7'):
+            converter.to_features(kml(old, new), '-180..180')
+        same, skipped = converter.to_features(kml(old, old), '-180..180')
+        self.assertEqual((len(same), skipped['duplicate']), (1, 1))
+        keep = {'keep': {'gazetteer:7': {'coordinates': [11, 5]}}}
+        for order in ((old, new), (new, old)):
+            features, skipped = converter.to_features(kml(*order), '-180..180', keep)
+            self.assertEqual([f['geometry']['coordinates'] for f in features], [[11, 5]])
+            self.assertEqual(skipped['duplicate'], 1)
+        features, skipped = converter.to_features(kml(old, new, point(8, 1)), '-180..180', {'omit': {'gazetteer:7': 'unsettled'}})
+        self.assertEqual(([f['id'] for f in features], skipped['omitted_by_decision']), (['gazetteer:8'], 2))
+        for stale in ({'omit': {'gazetteer:9': 'gone'}}, {'keep': {'gazetteer:7': {'coordinates': [12, 5]}}}):
+            with self.assertRaisesRegex(ValueError, 'does not hold'):
+                converter.to_features(kml(old), '-180..180', stale)
+
     def test_encoded_declarations_rejected_at_parser_boundary(self):
         for encoding in ('utf-8', 'utf-16', 'utf-16-le', 'utf-16-be'):
             with self.subTest(encoding=encoding), tempfile.TemporaryDirectory() as tmp:
