@@ -71,7 +71,7 @@
   let open = $state(false);
   let view = $state<View>('manage');
   let query = $state('');
-  let searchEl = $state<HTMLInputElement>();
+  let searchEl = $state<HTMLInputElement | null>(null);
   const groupings: { id: TrackGrouping; label: string }[] = [
     { id: 'entity', label: 'By body' },
     { id: 'type', label: 'By type' },
