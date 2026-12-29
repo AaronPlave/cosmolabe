@@ -74,6 +74,10 @@
         (!!bar.interval.observation && !bar.interval.observation.exposure && (bar.interval.observation.campaign ? bar.interval.observation.campaign === vs.selectedObservation?.campaign
           : bar.interval.observation.name === vs.selectedObservation?.name)) ||
         (automatic && (bar.interval.recordId === autoObservationFocus() || bar.interval.recordId === vs.selectedObservation?.exposure?.recordId))}
+      <!-- Constants of their own: the clock moves every frame, and a mark is redone only when it becomes active or stops. -->
+      {@const active = vs.et >= bar.interval.startEt && vs.et <= bar.interval.endEt}
+      {@const title = bar.interval.observation ? undefined : automatic
+        ? `Jump to ${observationUtc(bar.interval.epochEt ?? bar.interval.startEt)}\n${bar.interval.label} · ${bar.interval.detail}` : bar.interval.label ?? resolved.track.label}
       <button
         type="button"
         class="lane-bar"
@@ -82,10 +86,9 @@
         class:campaign={bar.interval.observation?.campaign && !bar.interval.observation.exposure}
         class:instant={bar.interval.startEt === bar.interval.endEt}
         aria-pressed={bar.interval.observation || automatic ? selected : undefined}
-        class:active={vs.et >= bar.interval.startEt && vs.et <= bar.interval.endEt}
+        class:active
         style="left: {bar.fraction * 100}%; width: {Math.max(0, bar.endFraction - bar.fraction) * 100}%; --bar: {bar.interval.color ?? resolved.track.color}"
-        title={bar.interval.observation ? undefined : automatic
-          ? `Jump to ${observationUtc(bar.interval.epochEt ?? bar.interval.startEt)}\n${bar.interval.label} · ${bar.interval.detail}` : bar.interval.label ?? resolved.track.label}
+        {title}
         aria-label={automatic ? `Jump to ${bar.interval.label}` : bar.interval.label ?? resolved.track.label}
         data-tl-event-mark
         onclick={() => { if (!automatic || !jumpToAutoObservation(bar.interval.recordId!)) inspectObservationInterval(bar.interval); }}

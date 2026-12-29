@@ -1013,7 +1013,7 @@ try {
     // Stopped for longer than ten seconds, the list holds still: no row, picture or thumbnail state changes, and nothing is asked again.
     await page.locator('[data-auto-status="ready"]').waitFor();
     await rows.locator('[data-thumbnail="ready"]').first().waitFor();
-    await page.waitForFunction(() => !document.querySelector('[aria-label="Automatic observations"] [data-thumbnail="loading"]'));
+    await rows.locator('[data-thumbnail="loading"]').waitFor({ state: 'detached' });
     const photos = await inPage(() => window.autoRequests.photos);
     await rows.evaluate((list) => {
       window.autoChanges = [];
@@ -1047,12 +1047,35 @@ try {
     await page.waitForTimeout(500);
     await page.locator('[data-auto-status="ready"]').waitFor();
 
+    for (const label of ['open', 'closed', 'closed, off', 'open, off']) {
+      const shut = label.startsWith('closed');
+      const name = shut ? 'Collapse timeline' : 'Expand timeline';
+      if (await page.getByRole('button', { name, exact: true }).count()) await page.getByRole('button', { name, exact: true }).first().click();
+      if (label.endsWith('off')) await toggle.uncheck();
+      await page.waitForTimeout(500);
+      const fps = await inPage(async () => {
+        const { control } = window.autoViewer;
+        control.setTimeRate(0.001); control.setPlaying(true);
+        let n = 0, longest = 0, last = performance.now(); const until = last + 4000;
+        await new Promise((done) => { const f = (t) => { n++; longest = Math.max(longest, performance.now() - last); last = performance.now(); last < until ? requestAnimationFrame(f) : done(); }; requestAnimationFrame(f); });
+        control.setPlaying(false);
+        return { fps: n / 4, longest };
+      });
+      console.log(`DIAG timeline ${label}: ${JSON.stringify(fps)}`);
+    }
+    if (await page.getByRole('button', { name: 'Collapse timeline', exact: true }).count()) await page.getByRole('button', { name: 'Collapse timeline', exact: true }).first().click();
+    await toggle.check();
+    await inPage((et) => window.autoViewer.control.setTime({ kind: 'et', et }), start.et);
+    await page.waitForTimeout(500);
+    await page.locator('[data-auto-status="ready"]').waitFor();
+
     // Play 60x: every exposure lasts one second, a sixtieth of a second of playback, and is held for 6 s of it.
     // Every frame is sampled, not only the scheduler's own updates four times a second.
     await inPage(() => {
       const { control } = window.autoViewer;
-      const seen = window.autoSeen = { drawn: [], held: 0, records: 0, together: 0, early: [], late: [] };
+      const seen = window.autoSeen = { drawn: [], frames: 0, held: 0, records: 0, together: 0, early: [], late: [] };
       const watch = () => {
+        seen.frames++;
         const projections = control.listObservationProjections();
         const drawn = projections.filter((p) => p.display === 'drawn');
         const now = control.getTime() - window.host.T0;
@@ -1076,9 +1099,8 @@ try {
       const state = await inPage(() => {
         const { control } = window.autoViewer;
         return { clock: control.getTime() - window.host.T0, playing: control.isPlaying(), rate: control.getRate?.(), seen: window.autoSeen,
-          status: document.querySelector('[data-auto-status]')?.textContent, requests: { ...window.autoRequests, searches: window.autoRequests.searches.length },
-          images: control.listObservationProjections().map((p) => `${p.recordId} ${p.state} ${p.display}`),
-          rows: [...document.querySelectorAll('[data-auto-id]')].slice(0, 16).map((row) => `${row.dataset.autoId} ${row.dataset.autoPhase} ${row.dataset.autoResult} ${row.dataset.autoImage ?? ''}`) };
+          requests: { ...window.autoRequests, searches: window.autoRequests.searches.length },
+          images: control.listObservationProjections().map((p) => `${p.recordId} ${p.state} ${p.display}`) };
       });
       throw new Error(`Playback did not get there: ${JSON.stringify(state)}`);
     });
@@ -1095,6 +1117,7 @@ try {
     assert(r.requests.searches.every((q) => q.allTargets), 'The provider can search all targets, so it should be asked to');
     assert(new Set(r.requests.inspected).size === r.requests.inspected.length && !r.requests.inspected.some((id) => id === 'auto-1' || id === 'auto-3'), `Repeated or needless checks: ${r.requests.inspected}`);
     await marked(3);
+    if (await page.getByRole('button', { name: 'Expand timeline', exact: true }).count()) await page.getByRole('button', { name: 'Expand timeline', exact: true }).first().click();
     const kept = await marks();
     assert(listed.every((mark) => kept.includes(mark)), `Left the timeline during playback: ${listed.filter((mark) => !kept.includes(mark))}`);
     assert((await lane.boundingBox()).height === height, 'The timeline track changed height');
