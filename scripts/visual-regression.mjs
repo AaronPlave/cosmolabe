@@ -38,7 +38,7 @@
  *                             streams in later (terrain tiles) — NOT a stand-in for asset loading,
  *                             which is now awaited explicitly (default 500)
  *   VR_ASSET_TIMEOUT_MS       how long to wait for the initial models + textures (default 180000)
- *   VR_SOLAR_EXPOSURE=fixed|paired  opt-in reference suite, namespaced goldens; legacy suite unchanged
+ *   VR_SOLAR_EXPOSURE=fixed|paired  opt-in reference suite, namespaced goldens; the default suite is unchanged
  *   VR_CAPTURE_ONLY=1        save checked PNG/JSON smoke evidence without comparing/creating goldens
  *   VR_OUTPUT_DIR            capture evidence directory
  *   VR_HARDWARE=1            use native GPU instead of SwiftShader (recorded in metadata)
@@ -528,7 +528,7 @@ async function main() {
             return { png, times, metadata: window.__cosmolabe.getExposureMetadata(),
               gpu: debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) };
           }, [vp, PROFILE]);
-          checkExposureMetadata(result.metadata, mode);
+          checkExposureMetadata(result.metadata, mode === 'fixed' ? 'fixed' : 'automatic');
           if (EXPOSURE && (assetSummary?.failed > 0 || assetSummary?.timedOut)) {
             throw new Error('Reference capture requires all initial assets');
           }
