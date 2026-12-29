@@ -14,7 +14,9 @@
  * Read the renderer it prints first. SwiftShader or llvmpipe is software: its
  * times say nothing about a GPU. Each time is a whole frame, from the call to
  * the last pixel, which includes the CPU's share.
+ * The baseline may be older than the scene buffer: main, for one.
  */
+import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -32,7 +34,9 @@ const views = options.view ? [options.view] : ['sky', 'orbit', 'instrument', 'ph
 
 const bundle = async root => (await build({ stdin: { resolveDir: resolve(root), loader: 'js', contents: `
   export * as THREE from 'three';
-  export { showAsIs } from './packages/three/dist/DisplayResponse.js';
+  ${existsSync(resolve(root, 'packages/three/dist/DisplayResponse.js')) ? "import * as response from './packages/three/dist/DisplayResponse.js';" : 'const response = {};'}
+  // Before the second colour target, a photograph shown as-is was a material that skipped tone mapping.
+  export const showAsIs = response.showAsIs ?? (material => { material.toneMapped = false; });
   export { Universe } from './packages/core/dist/Universe.js';
   export { UniverseRenderer } from './packages/three/dist/UniverseRenderer.js';` },
   bundle: true, write: false, format: 'esm', platform: 'browser', external: ['@mapbox/vector-tile', 'pbf', 'pmtiles'] })).outputFiles[0].text;
