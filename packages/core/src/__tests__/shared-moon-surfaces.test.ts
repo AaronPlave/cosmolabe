@@ -55,3 +55,23 @@ describe('shared Saturnian moon surfaces', () => {
     expect(soi.spiceKernels).toContain('kernels/saturn-moon-shapes/enceladus_ssd_250728_v2.tpc');
   });
 });
+
+describe('built-in copies of the outer-system catalogs', () => {
+  const rotations = (items: (Item & { rotationModel?: unknown })[], out: Record<string, unknown> = {}) => {
+    for (const item of items) {
+      if (item.name && item.geometry) out[item.name] = item.rotationModel;
+      rotations(item.items ?? [], out);
+    }
+    return out;
+  };
+
+  // Places refuse Fly and Jump on a body with no rotation, so a copy without one loses them (#290).
+  it.each([
+    ['dwarf-planets', ['Ceres']], ['main-belt-named', ['Ceres']], ['neptune-system', ['Triton']], ['pluto-system', ['Charon']],
+    ['uranus-system', ['Miranda', 'Ariel', 'Umbriel', 'Titania', 'Oberon']],
+  ])('%s rotates its bodies as the viewer catalog does', (file, bodies) => {
+    const builtin = rotations(read(`packages/core/src/builtin-catalogs/${file}.json`).items);
+    expect(builtin).toEqual(rotations(read(`apps/viewer/test-catalogs/base/${file}.json`).items));
+    for (const body of bodies) expect(builtin[body], body).toEqual({ type: 'Builtin' });
+  });
+});

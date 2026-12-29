@@ -1,0 +1,34 @@
+{
+  "name": "Earth cities (Natural Earth 1:110m)",
+  "geographicCoordinates": {
+    "latitude": "planetographic",
+    "longitudeDirection": "east",
+    "longitudeDomain": "-180..180",
+    "referenceShape": {
+      "kind": "ellipsoid",
+      "radiiKm": [
+        6378.137,
+        6378.137,
+        6356.752314245
+      ]
+    }
+  },
+  "geographicLayers": [
+    {
+      "id": "earth:natural-earth:places",
+      "name": "Earth cities",
+      "body": "Earth",
+      "source": "earth-cities.geojson",
+      "display": {
+        "visible": false
+      },
+      "provenance": {
+        "attribution": "Made with Natural Earth 5.1.1 (public domain)",
+        "sourceUrl": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.1/geojson/ne_110m_populated_places_simple.geojson",
+        "sourceSha256": "0dbd25c9ad8bd797ddf164b067f563be5c16be2c002254eb594862377963f9dc",
+        "converter": "scripts/prepare-natural-earth-places.py",
+        "geometrySemantics": "point-anchor-not-feature-boundary"
+      }
+    }
+  ]
+}

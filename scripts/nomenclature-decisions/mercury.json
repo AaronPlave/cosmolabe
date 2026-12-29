@@ -1,0 +1,70 @@
+{
+  "note": "The archive holds two records for each of these IDs. The feature pages label one \"MESSENGER Team\", the control network USGS lists as current for Mercury, and the other \"Preliminary MESSENGER\". The MESSENGER Team record is kept. Read 2026-12-24.",
+  "sourceSha256": "86976e9975e3d098280fa579653d33dd7b1de155006613aed42dfb8f3f8a4b58",
+  "keep": {
+    "gazetteer:3923": {
+      "name": "Mirni Rupes",
+      "coordinates": [
+        -39.0077,
+        -38.5416
+      ],
+      "controlNetwork": "MESSENGER Team"
+    },
+    "gazetteer:14585": {
+      "name": "Kunisada",
+      "coordinates": [
+        113.0217,
+        1.3695
+      ],
+      "controlNetwork": "MESSENGER Team"
+    },
+    "gazetteer:14586": {
+      "name": "Lange",
+      "coordinates": [
+        100.4671,
+        6.2778
+      ],
+      "controlNetwork": "MESSENGER Team"
+    },
+    "gazetteer:14587": {
+      "name": "Matabei",
+      "coordinates": [
+        -13.8978,
+        -39.8707
+      ],
+      "controlNetwork": "MESSENGER Team"
+    },
+    "gazetteer:3750": {
+      "name": "Matisse",
+      "coordinates": [
+        -90.0502,
+        -23.8317
+      ],
+      "controlNetwork": "MESSENGER Team"
+    },
+    "gazetteer:3881": {
+      "name": "Michelangelo",
+      "coordinates": [
+        -109.7832,
+        -44.9182
+      ],
+      "controlNetwork": "MESSENGER Team"
+    },
+    "gazetteer:3906": {
+      "name": "Milton",
+      "coordinates": [
+        -175.0282,
+        -26.0983
+      ],
+      "controlNetwork": "MESSENGER Team"
+    },
+    "gazetteer:1548": {
+      "name": "Discovery Rupes",
+      "coordinates": [
+        -37.2413,
+        -54.7
+      ],
+      "controlNetwork": "MESSENGER Team"
+    }
+  }
+}
