@@ -59,7 +59,17 @@ export interface ClearanceFact {
   readonly convention?: 'radial' | 'datum-normal';
   /** Why there is no value, in a few words. */
   readonly reason?: string;
+  /** Wall-clock age of the reading behind the value, ms: how fresh a held reading is. */
+  readonly ageMs?: number | null;
 }
+
+/**
+ * A held clearance this fresh is the normal state of a moving subject (the
+ * surface is re-read on a bounded cadence, about every 200 ms), and is shown
+ * like a current one so playback does not flicker between two
+ * presentations. Older, it is marked as the last nearby reading.
+ */
+export const CLEARANCE_TRACKING_MS = 1000;
 
 export interface Conic {
   readonly a: number | null;
@@ -320,8 +330,17 @@ export function formatSpeedReadout(kms: number): string {
   return Math.abs(kms) < 1e-6 ? '0 m/s' : formatSpeed(kms);
 }
 
-function formatSigned(kms: number): string {
-  if (Math.abs(kms) < 1e-6) return '0 m/s';
+/**
+ * Vertical speed, signed. Below 1 m/s it is given to the centimetre per
+ * second: reconstructed surface paths (Ingenuity's estimated 3D playback)
+ * carry vertical noise of a few centimetres per second between samples, and
+ * millimetre digits would only show that noise flickering. Below 5 mm/s it
+ * reads 0 m/s.
+ */
+export function formatVerticalSpeed(kms: number): string {
+  const ms = kms * 1000;
+  if (Math.abs(ms) < 0.005) return '0 m/s';
+  if (Math.abs(ms) < 1) return `${ms > 0 ? '+' : '−'}${Math.abs(ms).toFixed(2)} m/s`;
   return `${kms > 0 ? '+' : '−'}${formatSpeed(Math.abs(kms))}`;
 }
 
@@ -405,10 +424,11 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
     const base = { height: true as const };
     if (!live) return readout('clearance', label, null, help, { ...base, qualifier: noPosition });
     const bound = c.uncertaintyKm != null && c.uncertaintyKm > 0 ? `±${formatKm(c.uncertaintyKm)}` : undefined;
+    const tracking = c.status === 'held' && c.ageMs != null && c.ageMs < CLEARANCE_TRACKING_MS;
     if (c.valueKm != null && (c.status === 'current' || c.status === 'held'))
       return readout('clearance', label, formatKm(c.valueKm), help, { ...base,
-        status: c.status === 'held' ? 'approximate' : 'ok',
-        qualifier: c.status === 'held' ? 'Last nearby reading' : bound });
+        status: c.status === 'current' || tracking ? 'ok' : 'approximate',
+        qualifier: c.status === 'current' || tracking ? bound : 'Last nearby reading' });
     if (c.status === 'pending') return readout('clearance', label, null, help, { ...base, status: 'pending', qualifier: c.reason ?? (c.surface === 'shape' ? 'Querying shape model' : 'Sampling terrain') });
     if (c.status === 'uncovered') return readout('clearance', label, null, help, { ...base, qualifier: c.reason ?? 'No surface data here' });
     return readout('clearance', label, null, help, { ...base, qualifier: c.surface === 'none' ? 'No surface model loaded' : c.reason ?? 'Unavailable' });
@@ -424,7 +444,7 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
   const height = (label: string) => readout('height', label, s ? formatKm(s.heightKm) : null,
     `Height above ${refName ?? 'the body'}'s ${s?.datumLabel ?? 'reference surface'} along its normal. Not height above the actual surface.`,
     { qualifier: s ? `above ${s.datumLabel}` : noPosition, height: true });
-  const verticalSpeed = () => readout('vertical-speed', 'Vertical speed', s?.verticalSpeedKmS != null ? formatSigned(s.verticalSpeedKmS) : null,
+  const verticalSpeed = () => readout('vertical-speed', 'Vertical speed', s?.verticalSpeedKmS != null ? formatVerticalSpeed(s.verticalSpeedKmS) : null,
     'Rate of change of height along the local vertical. Positive is climbing.', { qualifier: estimated(s?.velocitySource) });
   const heading = () => readout('heading', 'Heading', s?.headingDeg != null ? formatHeading(s.headingDeg) : null,
     'Direction of travel over the ground, clockwise from north. This is not where the vehicle points.',

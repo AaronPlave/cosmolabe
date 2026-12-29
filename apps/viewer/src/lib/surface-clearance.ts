@@ -113,7 +113,7 @@ export class ShapeClearance {
     if (near) {
       const status = separation <= SAME_DEG ? 'current' : 'held';
       if (near.surfaceKm == null) return { surface: 'shape', convention: 'radial', valueKm: null, status: 'uncovered', reason: 'No shape-model surface below', ...provenance };
-      return { surface: 'shape', convention: 'radial', valueKm: r - near.surfaceKm, status, uncertaintyKm: near.deviationKm, ...provenance };
+      return { surface: 'shape', convention: 'radial', valueKm: r - near.surfaceKm, status, uncertaintyKm: near.deviationKm, ageMs: now - near.at, ...provenance };
     }
     if (exhausted) return { surface: 'shape', convention: 'radial', valueKm: null, status: 'unavailable', reason: 'Shape model query failed', ...provenance };
     return { surface: 'shape', convention: 'radial', valueKm: null, status: 'pending', reason: this.failures ? 'Retrying shape model query' : 'Querying shape model', ...provenance };
@@ -212,7 +212,7 @@ export function terrainClearance(readout: ReadoutTerrain, bm: BodyMesh, position
   if (!geodetic || geodetic.heightKm == null) return { surface: 'terrain', valueKm: null, status: 'unavailable', convention, reason: 'Terrain cannot be queried here' };
   const r = readout.read(bm, { ...geodetic, heightKm: geodetic.heightKm }, undefined, subject);
   return {
-    surface: 'terrain', valueKm: r.altitudeKm, status: r.status, convention,
+    surface: 'terrain', valueKm: r.altitudeKm, status: r.status, convention, ageMs: r.ageMs,
     reason: r.status === 'uncovered' ? 'No terrain data here' : r.status === 'pending' ? 'Sampling terrain' : undefined,
     uncertaintyKm: r.sample?.uncertaintyKm ?? r.sample?.source.uncertaintyKm ?? null,
     sourceId: r.sample?.source.id ?? bm.terrainSourceId ?? undefined,

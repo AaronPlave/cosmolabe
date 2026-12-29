@@ -122,6 +122,20 @@ describe('inspector on ingenuity-jezero.json', () => {
     expect(inspect(u, 'Ingenuity', between).m.subtitle).toBe('Stationary near Mars');
   });
 
+  it('gives the same vertical and ground speed at an epoch whatever order playback visits it in', () => {
+    // Physical velocity is a function of the epoch alone: forward, reverse and
+    // repeated reads agree exactly (camera and terrain never enter it).
+    const f5 = flight(5);
+    const epochs = Array.from({ length: 41 }, (_, i) => f5.start + 10 + i * 0.37);
+    const read = (et: number) => { const s = inspectorMotionFacts(u, 'Ingenuity', et, { positionAvailable: true })!.surface!; return [s.verticalSpeedKmS, s.groundSpeedKmS]; };
+    const forward = epochs.map(read);
+    const reverse = [...epochs].reverse().map(read).reverse();
+    expect(reverse).toEqual(forward);
+    // The vertical wobble is in the reconstruction itself: tens of mm/s, far below the climb rate.
+    const vz = forward.map(([v]) => Math.abs(v!) * 1000);
+    expect(Math.max(...vz)).toBeLessThan(0.2);
+  });
+
   it('parks where the flight ended', () => {
     const f1 = flight(1);
     const end = u.stateIn('Ingenuity', f1.end + 5, { frame: u.frames.bodyFixedFrameFor('Mars'), center: 'Mars' }).position!;

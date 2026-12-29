@@ -43,6 +43,8 @@ export interface TerrainReadout {
   status: ReadoutStatus;
   /** The sample the altitude was measured from, with its source and uncertainty. */
   sample: TerrainSample | null;
+  /** Wall-clock age of that sample, ms (how fresh a held reading is); null without one. */
+  ageMs: number | null;
 }
 
 /** A live altitude readout. Cold preparation/intersection both yield; each
@@ -99,12 +101,12 @@ export class ReadoutTerrain {
     const cached = this.cached;
     const here = !!cached && cached.position.latDeg === position.latDeg && cached.position.lonDeg === position.lonDeg;
     if (!cached?.sample) {
-      return { altitudeKm: null, status: this.pending || !here ? 'pending' : 'uncovered', sample: null };
+      return { altitudeKm: null, status: this.pending || !here ? 'pending' : 'uncovered', sample: null, ageMs: cached ? now - cached.at : null };
     }
     // Vertical motion over the same subpoint needs no terrain query. During
     // horizontal motion hold the last complete reading: mixing a new height
     // with terrain from an old location would invent an altitude over slopes.
     if (here) cached.position.heightKm = position.heightKm;
-    return { altitudeKm: cached.position.heightKm - cached.sample.elevationKm, status: here ? 'current' : 'held', sample: cached.sample };
+    return { altitudeKm: cached.position.heightKm - cached.sample.elevationKm, status: here ? 'current' : 'held', sample: cached.sample, ageMs: now - cached.at };
   }
 }

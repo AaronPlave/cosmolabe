@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Body, FixedPointTrajectory, Universe, geodeticToBodyFixed, type MissionActivity } from '@cosmolabe/core';
 import {
-  buildInspector, classifyContext, formatHeading, formatKmPrecise, formatSpeedReadout, inspectorSubtitle, referenceBodyFor,
+  buildInspector, classifyContext, formatHeading, formatKmPrecise, formatSpeedReadout, formatVerticalSpeed, inspectorSubtitle, referenceBodyFor,
   referenceDatum, surfaceKinematics, surfaceState, windowMotion,
   type Conic, type InspectorFacts, type Readout,
 } from './body-inspector';
@@ -193,6 +193,7 @@ describe('buildInspector', () => {
   it('shows clearance quality honestly: held, pending, uncovered, none', () => {
     const clearance = (c: InspectorFacts['clearance']) => buildInspector(facts({ clearance: c })).primary[0];
     expect(clearance({ surface: 'terrain', valueKm: 0.2, status: 'held' })).toMatchObject({ status: 'approximate', qualifier: 'Last nearby reading' });
+    expect(clearance({ surface: 'terrain', valueKm: 0.2, status: 'held', ageMs: 5000 })).toMatchObject({ status: 'approximate', qualifier: 'Last nearby reading' });
     expect(clearance({ surface: 'terrain', valueKm: null, status: 'pending' })).toMatchObject({ status: 'pending', value: null });
     expect(clearance({ surface: 'terrain', valueKm: null, status: 'uncovered' })).toMatchObject({ value: null, qualifier: 'No surface data here' });
     expect(clearance({ surface: 'none', valueKm: null, status: 'unavailable' })).toMatchObject({ value: null, qualifier: 'No surface model loaded' });
@@ -216,6 +217,18 @@ describe('buildInspector', () => {
     expect(pending.primary[0]).toMatchObject({ id: 'clearance', status: 'pending' });
     const after = buildInspector(tag({ clearance: { surface: 'shape', valueKm: 0.0022, status: 'current', convention: 'radial' } }), pending.context);
     expect(after.primary[0]).toMatchObject({ id: 'clearance', value: '2.2 m' });
+  });
+
+  it('shows a moving subject\'s clearance one way through playback, current or freshly held', () => {
+    // LRO over terrain: re-read about every 200 ms, so frames alternate between a
+    // sample at exactly this subpoint and one from just behind. Same presentation.
+    const shown = [
+      { status: 'current' as const, ageMs: 0 }, { status: 'held' as const, ageMs: 16 }, { status: 'held' as const, ageMs: 180 },
+      { status: 'current' as const, ageMs: 0 }, { status: 'held' as const, ageMs: 400 },
+    ].map(r => buildInspector(facts({ surfaceAsset: null, surfaceState: undefined, conic: conic({ ecc: 0.0045, periapsisKm: 1814.9 }),
+      clearance: { surface: 'terrain', valueKm: 81.85, ...r, uncertaintyKm: 1.7, convention: 'radial' } }), 'orbit').motion.find(x => x.id === 'clearance')!);
+    expect(new Set(shown.map(r => `${r.status}|${r.qualifier}`)).size).toBe(1);
+    expect(shown[0]).toMatchObject({ status: 'ok', qualifier: '±1.7 km' });
   });
 
   it('names each clearance convention: radial for a shape model, the datum normal for tiled terrain', () => {
@@ -379,5 +392,9 @@ describe('formatting', () => {
     expect(formatSpeedReadout(4e-5)).toBe('40.0 mm/s');
     expect(formatKmPrecise(1822.66)).toBe('1,822.7 km');
     expect(formatKmPrecise(0.2236)).toBe('223.6 m');
+    expect(formatVerticalSpeed(0.0000634)).toBe('+0.06 m/s');
+    expect(formatVerticalSpeed(-0.0000203)).toBe('−0.02 m/s');
+    expect(formatVerticalSpeed(0.000003)).toBe('0 m/s');
+    expect(formatVerticalSpeed(0.0025)).toBe('+2.5 m/s');
   });
 });
