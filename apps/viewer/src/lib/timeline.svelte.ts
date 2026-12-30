@@ -616,8 +616,13 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
         // clicked before (the speed or range button) would keep focus and
         // take the next key. A press on the plot leaves focus nowhere in
         // the dock instead (#344 Dec 30).
-        const active = (node.getRootNode() as Document | ShadowRoot).activeElement;
-        if (active instanceof HTMLElement && node.contains(active)) active.blur();
+        // Anything focused in the timeline (the surface's own region, or the
+        // node itself where it stands alone); a node without a DOM root,
+        // as in tests, has nothing to blur.
+        const root = typeof node.getRootNode === 'function' ? (node.getRootNode() as Document | ShadowRoot) : null;
+        const active = root?.activeElement;
+        const region = (typeof node.closest === 'function' ? node.closest('[role="region"][aria-label="Timeline"]') : null) ?? node;
+        if (typeof HTMLElement !== 'undefined' && active instanceof HTMLElement && region.contains(active)) active.blur();
       }
       holdSelection(true);
     }
