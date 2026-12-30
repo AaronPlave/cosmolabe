@@ -202,7 +202,7 @@ export class SkyMeter {
         const px = dx * a, py = r0 + y * a, pz = dz * a, r = Math.hypot(px, py, pz), up = (px * sin + py * mu) / r;
         this.bounce.read(up * 0.5 + 0.5, (r - this.radiusKm) / this.model.heightKm, many);
         // After the read, which may fill cells and use the same scratch.
-        const m = this.sample(r), lit = this.sunlight(r, up, sun), shown = visible ? visible(px, py - r0, pz) : 1;
+        const m = this.sample(r), lit = this.sunlight(r, up, sun), shown = visible ? 0.5 * (visible(px, py - r0, pz) + visible(px, py - r0, -pz)) : 1; // The sky mirrors in z; an eclipse need not.
         for (let i = 0; i < 3; i++) {
           const attenuated = Math.exp(-m[6 + i] * step), weight = m[6 + i] > 1e-12 ? (1 - attenuated) / m[6 + i] : step;
           out[i] += Math.exp(-depth[i]) * weight * shown * ((lit ? sun[i] * (rayleigh * m[i] + mie * m[3 + i]) : 0) + many[i] * (m[i] + m[3 + i]));

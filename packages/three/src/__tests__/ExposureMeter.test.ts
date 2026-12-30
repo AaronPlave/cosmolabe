@@ -55,3 +55,16 @@ it('reports the mode and what it was metered at', () => {
   expect(solarExposureMetadata({ mode: 'normalized' }, 3)).toMatchObject({ mode: 'normalized', stops: 0, multiplier: 1 });
   expect(solarIlluminance('automatic', 1e10)).toBe(1);
 });
+
+it('meters a shadow the same on either side of the Sun, with both sides of the sky counted', () => {
+  const sky = meter('Earth');
+  // Shadows whose edge is off to one side: everything beyond z = edge is dark.
+  for (const sun of [40, 5, -4]) for (const edge of [-60, -5, 0, 5, 60]) {
+    const left = meteredStops([stand('Earth', sky, sun, 0, (_x, _y, z) => (z > edge ? 0 : 1))]);
+    const right = meteredStops([stand('Earth', sky, sun, 0, (_x, _y, z) => (-z > edge ? 0 : 1))]);
+    expect(right).toBeCloseTo(left, 9);
+  }
+  // Half the sky dark is half the skylight, whichever half.
+  const h = 0, mu = Math.sin(0.5), open = sky!.skylight(h, mu);
+  for (const side of [1, -1]) expect(sky!.skylight(h, mu, (_x, _y, z) => (side * z > 0 ? 0 : 1)) / open).toBeCloseTo(0.5, 6);
+});

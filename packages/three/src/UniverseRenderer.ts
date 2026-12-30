@@ -2574,7 +2574,8 @@ export class UniverseRenderer {
       if (occluders?.length) {
         const up = camera.position.clone().sub(bm.position).normalize(), eye = camera.position, sunAt = sun.position;
         const along = sunAt.clone().sub(eye).normalize().addScaledVector(up, -sunAt.clone().sub(eye).normalize().dot(up));
-        if (along.lengthSq() < 1e-12) along.set(up.y, up.z, up.x).cross(up);
+        // With the Sun straight up or down any level direction will do: from the axis furthest from `up`.
+        if (along.lengthSq() < 1e-12) along.set(Math.abs(up.x) < 0.6 ? 1 : 0, Math.abs(up.x) < 0.6 ? 0 : 1, 0).cross(up);
         along.normalize();
         const across = along.clone().cross(up);
         visible = (x, y, z) => eclipseVisibilityAt(
