@@ -1,4 +1,4 @@
-/** Smoke-test the Cassini example served with the public Pages configuration. */
+/** Smoke-test the retained eager Cassini observation fixture on public Pages. */
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { viewerBrowserOptions } from './lib/viewer-browser.mjs';
@@ -18,11 +18,9 @@ const frustums = () => page.evaluate(() => {
 });
 
 try {
-  await page.goto(base);
-  await page.getByRole('button', { name: 'Browse examples', exact: true }).click();
-  const entry = page.locator('.catalog-list .row').filter({ hasText: 'Cassini at Saturn' });
-  assert.equal(await entry.count(), 1);
-  await entry.click();
+  // The normal picker now opens cassini-mission; this regression deliberately
+  // exercises the original 299-exposure eager fixture by its existing URL.
+  await page.goto(new URL('?catalog=test-catalogs/cassini-observations', base).href);
   await ready();
   assert.equal(new URL(page.url()).searchParams.get('catalog'), 'test-catalogs/cassini-observations');
   const initial = await page.evaluate(() => {
@@ -93,7 +91,7 @@ try {
   await page.evaluate(() => window.renderer.cameraController.focus(window.renderer.getBodyMesh('Cassini')));
   assert.ok((await frustums()).includes('ISS NAC'), 'tracking Cassini shows its pointing without observation records');
   assert.deepEqual(errors, []);
-  console.log('Public Cassini listing, campaign zoom, exposure, viewpoints, frustum preferences and original SOI link passed.');
+  console.log('Retained Cassini fixture, campaign zoom, exposure, viewpoints, frustum preferences and original SOI link passed.');
 } finally {
   await browser.close();
 }
