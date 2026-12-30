@@ -130,7 +130,9 @@ const sections = {
     const walk = await inPage(async () => {
       const T = await import('/three.js'), result = {};
       const sweep = (v, place, frames) => { let last = null, step = 0; const stops = []; for (let i = 0; i <= frames; i++) { place(i / frames); v.renderFrame(); const s = stopsOf(v); if (last !== null) step = Math.max(step, Math.abs(s - last)); last = s; stops.push(s); } return { step, from: stops[0], to: last, most: Math.max(...stops) }; };
-      const both = (v, place) => [60, 120, 240].map(n => sweep(v, place, n));
+      // The meter reads no pixels, so only the first sweep needs to be drawn. The finer two run the same frames without it.
+      const both = (v, place) => { const gl = v.renderer, render = gl.render, drawn = sweep(v, place, 60), again = [60, 120, 240].map(n => { gl.render = () => {}; try { return sweep(v, place, n); } finally { gl.render = render; } });
+        if (again[0].step !== drawn.step || again[0].to !== drawn.to) throw new Error('drawing changes the exposure'); return again; };
       const small = { minBodyPixels: 0 };
       for (const name of Object.keys(WORLDS)) {
         const v = makeViewer(T, world(name), small);
