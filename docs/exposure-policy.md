@@ -211,14 +211,17 @@ bodies or to bracket an exposure. `?solarExposure=fixed` selects it in the viewe
 
 ### Automatic exposure
 
-`ExposureMeter` works out how much light reaches a camera from the camera's position, the
+`ExposureMeter` works out how much light reaches a camera from where the camera is and looks, the
 Sun, the bodies, their atmospheres and eclipses. It reads no pixels and remembers no
 earlier frame. The same moment and camera give the same picture, whether played, sought
 or captured.
 
 ```text
-light = air x max(ground, (ground + sky around the horizon / 0.18) / 2)
+place = max(ground, (ground + sky around the horizon / 0.18) / 2)
+view  = max(ground, mean over the picture of: sky / 0.18, or ground below the skyline)
+light = air x place x (view / place)^0.75
       + (1 - air) x sunlight on the ground
+      + other sunlit worlds in the picture, by the share they fill
 stops = weight x min(10, log2(pi / 2) - 0.8 x log2(light))
 ```
 
@@ -226,6 +229,8 @@ stops = weight x min(10, log2(pi / 2) - 0.8 x log2(light))
 | --- | --- |
 | `light` | Relative to unshaded sunlight on a surface that faces the Sun |
 | `ground` | Sunlight, dimmed by the air, an eclipse and the horizon, plus skylight. Half the view is gray ground and half is sky, so a sky brighter than what it lights also counts |
+| `place` | The light where the camera stands, the same in every direction |
+| `view` | The light in the picture: 36 directions spread over it, the middle counting most. The skyline is 12° wide, so tilting has no step |
 | `air` | 0 without an atmosphere, 1 in one, changing smoothly where it gets thin |
 | `weight` | 1 on the ground, falling to 0 in open space, so those views stay as in `normalized` |
 | `log2(pi / 2)` | 0.65 stops at full sunlight |
@@ -241,22 +246,26 @@ stops = weight x min(10, log2(pi / 2) - 0.8 x log2(light))
   civil twilight about 3, or 15 stops. Making up for all of it would show noon and dusk
   alike. Photographers underexpose dusk for the same reason, and eyes adapt only in part.
   0.8 is a display choice within that practice, not a measured constant.
+- *View.* A level meter let the sky near a low Sun wash out, up to level 216 at Gale with the
+  Sun at 14°. With all of the view counted, the ground would change by over two stops in one
+  turn on Mars. 0.75 keeps the glow's shape and colour and the ground readable. A sky darker
+  than the ground never opens the exposure further.
 - *Limit.* Ten stops is about the end of civil twilight. Beyond it, night gets dark.
 
-An 18% card facing up, as sRGB levels read from rendered frames, `normalized` →
-`automatic`:
+An 18% card facing up, seen from straight above, as sRGB levels read from rendered frames,
+`normalized` → `automatic`:
 
 | Sun | Earth | Mars | Titan | Moon |
 | ---: | ---: | ---: | ---: | ---: |
-| 60° | 90 → 121 (+0.9 stops) | 87 → 115 (+0.9) | 84 → 113 (+0.9) | 89 → 116 (+0.8) |
-| 30° | 68 → 113 (+1.6) | 64 → 92 (+1.1) | 59 → 91 (+1.3) | 68 → 109 (+1.4) |
-| 10° | 35 → 80 (+2.3) | 32 → 60 (+1.7) | 28 → 61 (+2.0) | 39 → 90 (+2.3) |
-| 0° | 4 → 31 (+3.9) | 7 → 37 (+3.1) | 12 → 45 (+2.9) | 1 → 1 (+2.8) |
-| −6° | 1 → 16 (+9.4) | 1 → 27 (+5.6) | 5 → 42 (+4.0) | 1 → 1 (+2.8) |
+| 60° | 90 → 121 (+0.9 stops) | 87 → 116 (+0.9) | 84 → 117 (+1.0) | 89 → 116 (+0.8) |
+| 30° | 68 → 113 (+1.4) | 64 → 104 (+1.4) | 59 → 105 (+1.5) | 68 → 109 (+1.4) |
+| 10° | 35 → 90 (+1.9) | 32 → 83 (+2.3) | 28 → 84 (+2.3) | 39 → 90 (+2.3) |
+| 0° | 4 → 48 (+3.6) | 7 → 65 (+4.1) | 12 → 69 (+3.6) | 1 → 1 (+2.8) |
+| −6° | 1 → 22 (+10) | 1 → 54 (+7.3) | 5 → 67 (+5.0) | 1 → 1 (+2.8) |
 
-At a low Sun the card falls below 90 because the sky, not the ground, is then the bright
-half of the picture. Exposing for the card would burn out the sunset and make dusk look
-brighter than noon.
+Below 10° the card is darker because the sky, not the ground, is then the bright part of the
+place. Exposing for the card would make dusk look brighter than noon. Looking toward the
+Sun it is darker still, to keep the sky from burning out.
 
 **Without air** exposure opens by at most 2.8 stops. Nothing lights the ground in shadow
 there, so more would only burn out sunlit peaks and other bodies in the sky.
@@ -266,6 +275,10 @@ stand in different light, and an instrument picture must not change with where t
 looks from. The two can therefore show the same surface at different brightness. For the
 same exposure in both, use `normalized` or `fixed-reference`.
 
+**In the viewer**, Display settings has an Exposure control: Automatic, Constant (`normalized`) or
+Fixed, with stops. It shows the mode that is in effect, also when a view link set it, and offers a way back to
+Automatic. It is not a saved preference; view links carry it.
+
 **What does not get brighter.** Ambient fill light and city lights are divided by the
 multiplier, and boosted stars never had it, so all three look as in `normalized`.
 Annotations and as-is photographs keep their colours, so photographed ground can look
@@ -274,12 +287,15 @@ dark beside a brighter sky.
 **Limits.**
 
 - The meter does not know terrain shadows, clouds or relief at the camera.
-- It does not look where the camera points. With a low Sun in view, the sky around it can
-  come close to white, most of all on Mars.
+- The ground gets a little darker or brighter as the camera turns under a low Sun: by 0.3 stops
+  on Earth and 1.4 to 1.6 on Mars, with the Sun 14° up or lower. A turn has no steps.
+- The clear noon sky on Earth stays dim. That is the Earth air preset, not exposure: it
+  scatters about half as much blue light as measured clear air, and has almost no haze.
 - The Sun's disk follows the exposure with [its own curve](#exceptions-and-limits), so a
   low Sun looks whiter than in `normalized`.
 - `shadow` and `flood` lighting are not metered. They show as in `normalized`.
-- The first frame inside an atmosphere takes about 25 to 40 ms longer, once.
+- The first frame inside an atmosphere takes about 20 to 40 ms longer, once. A jump in time or
+  place can add up to 9 ms, playing through a sunset up to 3 ms, and a steady view 0.1 ms.
 - Metered bodies are planets, moons, dwarf planets, asteroids and comets with a radius.
 
 ### What each part does in fixed mode
@@ -417,7 +433,8 @@ appear about 10 stops up. Sky brightness still fades stars by one scalar
 npm run build
 export CHROMIUM_PATH=/usr/bin/chromium CL_CHROMIUM=/usr/bin/chromium
 node scripts/test-display-path-webgl.mjs         # response, dither, invariance, umbra, overlays, instrument
-node scripts/test-automatic-exposure-webgl.mjs   # gray card, no steps, seek and replay, unchanged parts, instrument view
+node scripts/test-automatic-exposure-webgl.mjs   # gray card, no steps, seek and replay, unchanged parts, instrument view, view directions
+node scripts/capture-exposure-scenes.mjs gale    # real scenes in both modes, with a dev server running
 node scripts/test-scene-buffer-webgl.mjs         # memory steps and recovery, 8-bit storage, authored colour, missing half floats
 node scripts/test-sky-irradiance-webgl.mjs       # displayed sky/ground equals the physical ratio
 node scripts/test-atmosphere-twilight-gpu.mjs    # gradients, contours, umbra
