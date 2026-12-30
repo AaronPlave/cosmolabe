@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ANGULAR_GRID_STEPS } from '@cosmolabe/control';
-  import { vs, setGridSettings, setDisplayOption, setSensorFrustumMode, setObservationDisplay, setImageryLighting, setLighting, setTerrainShadowMode } from '../lib/viewer-state.svelte';
+  import { vs, setGridSettings, setDisplayOption, setSensorFrustumMode, setObservationDisplay, setImageryLighting, setLighting, setExposure, setTerrainShadowMode } from '../lib/viewer-state.svelte';
 
   import { observationControl } from '../lib/observation-control.svelte';
   import { getRenderer } from '../lib/viewer-state.svelte';
@@ -89,6 +89,18 @@
     else if (effects?.bloom === 'memory' || effects?.glare === 'memory') lines.push('Glare and bloom are off for now: there is no graphics memory left for them at this size.');
     return lines.join(' ');
   });
+  // Read from the renderer, so a view link or a script that set it shows here too.
+  const exposureKey = $derived.by(() => {
+    void vs.frameTick;
+    const e = getRenderer()?.getSolarExposureMetadata();
+    return e ? `${e.mode}|${Math.round(e.stops * 10) / 10}` : '';
+  });
+  const exposure = $derived({ mode: exposureKey.split('|')[0] as 'automatic' | 'normalized' | 'fixed-reference', stops: Number(exposureKey.split('|')[1]) });
+  const stopsText = (stops: number) => `${stops > 0 ? '+' : stops < 0 ? '−' : ''}${Math.abs(stops).toFixed(1)} ${Math.abs(stops) === 1 ? 'stop' : 'stops'}`;
+  const exposureText = $derived(exposure.mode === 'automatic'
+    ? vs.lightingMode === 'natural' ? `Adjusts to the light in view, like a camera. Now ${stopsText(exposure.stops)}.` : 'Adjusts only with Natural lighting.'
+    : exposure.mode === 'normalized' ? 'Every world is lit as brightly as Earth, and nothing adjusts.'
+      : 'One exposure for everything, with true differences in sunlight. Distant worlds need more stops.');
   const shadowStatusText = $derived.by(() => {
     if (!shadow) return '';
     if (vs.lightingMode === 'flood') return 'Flood shows the imagery without simulated sunlight or terrain shadows.';
@@ -294,6 +306,34 @@
         <option value="flood">Flood</option>
       </select>
     </div>
+
+    {#if exposureKey}
+      <div class="ui-body flex items-center gap-2 px-3 py-1">
+        <span class="flex-1 text-text-primary">Exposure</span>
+        <select
+          class="ui-control bg-surface-3 text-text-primary border border-border rounded px-1.5 py-0.5 cursor-pointer outline-none"
+          aria-label="Exposure"
+          aria-describedby="exposure-help"
+          value={exposure.mode}
+          onchange={(e) => setExposure(e.currentTarget.value as typeof exposure.mode)}
+        >
+          <option value="automatic">Automatic</option>
+          <option value="normalized">Same everywhere</option>
+          <option value="fixed-reference">Fixed</option>
+        </select>
+      </div>
+      {#if exposure.mode === 'fixed-reference'}
+        <label class="ui-body flex items-center gap-2 px-3 py-1">
+          <span>Stops</span>
+          <input aria-label="Exposure stops" type="range" class="appearance-slider flex-1 min-w-0" min="-5" max="20" step="0.5"
+            style:--slider-fill={`${Math.min(100, Math.max(0, (exposure.stops + 5) * 4))}%`}
+            value={exposure.stops} oninput={e => setExposure('fixed-reference', e.currentTarget.valueAsNumber)} />
+          <span class="ui-readout min-w-8 text-right whitespace-nowrap">{stopsText(exposure.stops)}</span>
+        </label>
+      {/if}
+      <p class="ui-meta text-text-secondary px-3 pb-1" id="exposure-help" data-testid="exposure-status">{exposureText}
+        {#if exposure.mode !== 'automatic'}<button class="underline cursor-pointer text-text-primary" onclick={() => setExposure('automatic')}>Back to automatic</button>{/if}</p>
+    {/if}
 
     {#if hasAcquiredImagery}
       <label class="ui-body flex flex-wrap items-center gap-2 px-3 py-1">

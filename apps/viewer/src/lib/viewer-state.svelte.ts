@@ -2221,6 +2221,11 @@ export function setLighting(mode: 'natural' | 'shadow' | 'flood') {
   savePrefs({ lightingMode: mode });
 }
 
+/** Exposure of the open scene. Not a saved preference: a view link carries it, and the next scene starts in `automatic`. */
+export function setExposure(mode: 'automatic' | 'normalized' | 'fixed-reference', stops = 0) {
+  _renderer?.setSolarExposurePolicy(mode === 'fixed-reference' ? { mode, stops } : { mode });
+}
+
 /**
  * Switch camera mode on the controller's `modeSubject` — the same body the `M`
  * cycle uses, so the two agree after a free look lets go of the tracked body.
