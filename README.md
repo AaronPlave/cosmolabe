@@ -64,15 +64,15 @@ See [asset prerequisites](docs/viewer-overview.md#local-setup-and-assets) and
 | Example | Explore |
 | --- | --- |
 | [Europa Clipper](docs/europa-clipper.md) | Launch, gravity assists, cruise and the planned Jupiter tour, with flown pointing and every published flyby |
-| Cassini at Saturn | Saturn orbit insertion and 299 archived camera exposures |
+| [Cassini Full Mission](docs/kernel-residency.md) | Launch through the final plunge, with streamed ephemeris and pointing and archived ISS observations |
 | [OSIRIS-REx at Bennu](docs/osiris-rex.md) | Bennu mapping, Nightingale sampling and the Earth-return capsule |
-| LRO at the Moon | Lunar orbit, terrain and imagery |
+| [LRO Full Mission](docs/lro-mission.md) | Reconstructed lunar orbit, articulated instruments, terrain and LROC observations |
 | Earth from Orbit | NASA daily imagery with the ISS in orbit |
 | MoonFall at Shackleton | Fictional lunar surface operations and south-pole science |
 | Psyche | An interplanetary cruise trajectory |
 | Earth–Moon Scripted Tour | Scripted camera, time and display changes |
 
-Browse the [12 public experiences](apps/viewer/test-catalogs/index.json),
+Browse the [13 public experiences](apps/viewer/test-catalogs/index.json),
 [developer examples and regression fixtures](apps/viewer/test-catalogs/README.md), or
 [configure another catalog source](docs/catalog-sources.md).
 

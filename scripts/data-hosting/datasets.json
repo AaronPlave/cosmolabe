@@ -604,14 +604,7 @@
       "devManifests": [
         "cassini-mission.kernels.json",
         "cassini-mission.prepared.kernels.json"
-      ],
-      "discovery": {
-        "id": "cassini-mission",
-        "name": "Cassini Full Mission",
-        "catalog": "./cassini-mission.json",
-        "description": "Experimental Cassini mission replay from 1997 through 2017 with streamed ephemeris and pointing.",
-        "group": "Experimental"
-      }
+      ]
     },
     "streamed-kernels/lro-mission": {
       "kind": "streamed-kernels",
@@ -621,14 +614,7 @@
       "build": "lro-v1",
       "catalogs": [
         "lro-mission.json"
-      ],
-      "discovery": {
-        "id": "lro-mission",
-        "name": "LRO Full Mission",
-        "catalog": "./lro-mission.json",
-        "description": "Experimental LRO replay from 2009 lunar orbit insertion to 2026 with streamed ephemeris, attitude and articulation.",
-        "group": "Experimental"
-      }
+      ]
     },
     "streamed-kernels/europa-clipper": {
       "kind": "streamed-kernels",
