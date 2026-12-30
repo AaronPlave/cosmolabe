@@ -514,6 +514,14 @@ describe('timeline hover targets', () => {
     expect(hoverTarget(0.3, 1000, opts)).toEqual({ at: 0.3, id: null });
   });
 
+  it('maps a press on a row that draws no marks straight to the time under the pointer (#344 Dec 30)', () => {
+    const none = { snapTargets: [], spans: [] };
+    for (const f of [0, 0.001, 0.25, 0.5, 0.999, 1]) {
+      expect(pressTarget(f, 1200, none)).toEqual({ kind: 'seek', at: f });
+      expect(hoverTarget(f, 1200, none)).toEqual({ at: f, id: null });
+    }
+  });
+
   it('resolves a press to the same target as the hover (#344 Dec 29)', () => {
     expect(pressTarget(0.202, 1000, opts)).toEqual({ kind: 'choose', id: 'instant', at: 0.2 });
     expect(pressTarget(0.3, 1000, opts)).toEqual({ kind: 'seek', at: 0.3 });

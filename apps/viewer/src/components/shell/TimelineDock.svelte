@@ -658,6 +658,10 @@
           hint: 'Zoom in to tell them apart', kind: 'observation' };
       }),
     ];
+    // Expanded with grouped rows, the ruler draws no marks: it publishes
+    // none, so a click there maps straight to the time under the pointer
+    // and never snaps to or chooses a record it doesn't show (#344 Dec 30).
+    if (!rulerMarksShown) return untrack(() => publishRowHover('transport', [], []));
     return untrack(() => publishRowHover('transport', singles, clusters));
   });
   const familyCount = $derived(eventGeometry.families.length + (observationMarks.length ? 1 : 0));
@@ -715,9 +719,7 @@
     })),
   );
 
-  // What a hover snaps to and previews, by row: a lane its own results,
-  // anything else — the track, a profile — every visible result.
-  const allTargets = $derived(eventHoverTargets(overviewMarkers));
+  // What a hover snaps to and previews, by row: each row only what it draws.
   const laneTargets = $derived.by(() => {
     const byQuery = new Map<string, typeof eventMarkers>();
     for (const m of eventMarkers) byQuery.set(m.queryId, [...(byQuery.get(m.queryId) ?? []), m]);
@@ -739,6 +741,8 @@
       ? profileTicks.filter(t => eventRelevantToProfile(t.participants, { observer, target })) : [];
     return [`profile:${item.id}` as string, { snapTargets: eventHoverTargets(shown).snapTargets } as TimelineGestureOptions] as const;
   })));
+  /** Whether the ruler draws marks: collapsed, or expanded without grouped rows. */
+  const rulerMarksShown = $derived(!(expanded && arranged.groups.length));
   function targetsFor(row: string | null): TimelineGestureOptions {
     if (row?.startsWith('profile:')) return profileTargets.get(row) ?? NO_TARGETS;
     // A row that publishes what it draws snaps to exactly that (#344 Dec 27).
@@ -746,7 +750,10 @@
     if (own) return own;
     if (row?.startsWith('plugin:')) return pluginTargets.get(row) ?? NO_TARGETS;
     if (row?.startsWith('lane:')) return laneTargets.get(row.slice(5)) ?? NO_TARGETS;
-    return allTargets;
+    // Anywhere else (gaps between rows, a row that draws no marks): the
+    // exact time under the pointer. Nothing snaps to marks it can't see
+    // (#344 Dec 30).
+    return NO_TARGETS;
   }
 
   // ── Shared axis ──
@@ -899,7 +906,7 @@
    * expanded lanes' marks are their own buttons.
    */
   function chooseOnRuler(row: string | null, id: string): boolean {
-    if (row !== 'transport') return false;
+    if (row !== 'transport' || !rulerMarksShown) return false;
     const mark = overviewMarkers.find(m => m.id === id && !('count' in m && (m.count ?? 0) > 1));
     if (!mark?.onSelect) return false;
     mark.onSelect();
@@ -1593,7 +1600,7 @@
         endLabel=""
         range={rangeProps}
         trackHeight={20}
-        markers={expanded && arranged.groups.length ? [] : overviewMarkers}
+        markers={rulerMarksShown ? overviewMarkers : []}
         buffer={kernelBuffer}
         ruler={rulerWindow}
         onReadinessTip={l => { readinessLines = l; }}
