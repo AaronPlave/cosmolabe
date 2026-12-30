@@ -8,9 +8,10 @@
   const movesAvailable = $derived((vs.cameraMode, getRenderer()?.cameraController.acceptsOrbitMoves ?? false));
   const needsMoves = (id: string) => id.startsWith('camera:') || id.startsWith('cam:dolly-') || id.startsWith('cam:crane-');
 
-  const groups = $derived([...new Set(KEYMAP.map(binding => binding.category))].map(category => ({
+  const shown = KEYMAP.filter(binding => !binding.alias);
+  const groups = $derived([...new Set(shown.map(binding => binding.category))].map(category => ({
     category,
-    bindings: KEYMAP.filter(binding => binding.category === category).map(binding => ({
+    bindings: shown.filter(binding => binding.category === category).map(binding => ({
       ...binding,
       unavailable: needsMoves(binding.id) && !movesAvailable,
     })),

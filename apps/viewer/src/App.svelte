@@ -50,7 +50,7 @@
   import { cancelSitePick } from './lib/site-picking.svelte';
   import { escapeRegionPick } from './lib/observation-region-pick';
   import { heldCameraBindingForCode, matchKeyBinding } from './lib/keymap';
-  import { navigateTimeline } from './lib/timeline.svelte';
+  import { navigateTimeline, zoomTimeline, stepZoomAnchor, TIMELINE_ZOOM_STEP } from './lib/timeline.svelte';
   import { startHeldCameraMove, stopHeldCameraMove, stopAllHeldCameraMoves } from './lib/held-camera-moves';
   import FaultToast from './components/shell/FaultToast.svelte';
   import { isIncidentalRuntimeError, recordViewerFault, recordViewerLog } from './lib/viewer-log.svelte';
@@ -293,6 +293,10 @@
     }
 
     if (!binding) return;
+    // A control that reads these keys itself (a slider, a list, a menu's
+    // type-ahead) keeps them; the timeline's zoom doesn't take them there.
+    if (binding.id.startsWith('timeline:zoom-') && e.target instanceof Element
+      && e.target.closest('[role="slider"], [role="spinbutton"], [role="listbox"], [role="menu"], [role="combobox"], select')) return;
     if (binding.id.startsWith('cam:dolly-') || binding.id.startsWith('cam:crane-')) {
       e.preventDefault();
       if (!e.repeat) startHeldCameraMove(binding.id);
@@ -313,6 +317,8 @@
       case 'timeline:prev-seek': navigateTimeline(-1, true); return;
       case 'timeline:next-seek': navigateTimeline(1, true); return;
       case 'timeline:recenter': recenterOnPlayhead(); return;
+      case 'timeline:zoom-in': zoomTimeline(1 / TIMELINE_ZOOM_STEP, stepZoomAnchor()); return;
+      case 'timeline:zoom-out': zoomTimeline(TIMELINE_ZOOM_STEP, stepZoomAnchor()); return;
       case 'cam:fly-to': flyToTracked(); return;
       case 'cam:cycle': cycleCamera(); return;
       case 'disp:traj': setDisplayOption('trajectories', !vs.showTrajectories); return;

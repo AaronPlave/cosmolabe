@@ -35,16 +35,17 @@ describe('pointer timestamps (#344 Dec 29)', () => {
   });
 });
 
-describe('timeline zoom keys (#344 Dec 29)', () => {
-  it('reads + = and − as zoom, never in a field or with a browser modifier', async () => {
-    const { zoomKeyDirection } = await import('../timeline.svelte');
-    const k = (key: string, extra: Partial<KeyboardEvent> = {}) => zoomKeyDirection({ key, ctrlKey: false, metaKey: false, altKey: false, target: null, ...extra } as KeyboardEvent);
-    expect(k('+')).toBe('in');
-    expect(k('=')).toBe('in');
-    expect(k('-')).toBe('out');
-    expect(k('-', { ctrlKey: true })).toBeNull();
-    expect(k('=', { metaKey: true })).toBeNull();
-    expect(k('+', { target: { tagName: 'INPUT' } as unknown as EventTarget })).toBeNull();
-    expect(k('a')).toBeNull();
+describe('timeline zoom keys (#344 Dec 30)', () => {
+  it('are in the one key inventory: + (or =) in, − out, and never with a browser modifier', async () => {
+    const { matchKeyBinding, KEYMAP } = await import('../keymap');
+    const k = (key: string, extra: Partial<KeyboardEvent> = {}) =>
+      matchKeyBinding({ key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...extra })?.id;
+    expect(k('=')).toBe('timeline:zoom-in');
+    expect(k('+', { shiftKey: true })).toBe('timeline:zoom-in');
+    expect(k('-')).toBe('timeline:zoom-out');
+    expect(k('-', { ctrlKey: true })).toBeUndefined();
+    expect(k('=', { metaKey: true })).toBeUndefined();
+    // Help lists each zoom key once.
+    expect(KEYMAP.filter(b => b.id === 'timeline:zoom-in' && !b.alias)).toHaveLength(1);
   });
 });

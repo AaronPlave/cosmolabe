@@ -610,7 +610,15 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
     // Mouse and pen: no text selection from this press. Touch keeps its
     // default, so a vertical swipe still scrolls the rows.
     if (!touch) {
-      if (!mark) e.preventDefault();
+      if (!mark) {
+        e.preventDefault();
+        // The default focus change is cancelled with it, so a control
+        // clicked before (the speed or range button) would keep focus and
+        // take the next key. A press on the plot leaves focus nowhere in
+        // the dock instead (#344 Dec 30).
+        const active = (node.getRootNode() as Document | ShadowRoot).activeElement;
+        if (active instanceof HTMLElement && node.contains(active)) active.blur();
+      }
       holdSelection(true);
     }
     // Mouse and pen: capture now, so a release outside the plot still ends
@@ -836,20 +844,6 @@ export function stepZoomAnchor(): number {
   if (timeline.hoverEt != null) return timeline.hoverEt;
   if (vs.et >= vs.scrubMin && vs.et <= vs.scrubMax) return vs.et;
   return (vs.scrubMin + vs.scrubMax) / 2;
-}
-
-/**
- * The timeline's zoom keys: + or = zooms in, − (or _) out. Never in a text
- * field, and never with Ctrl, ⌘ or Alt, which belong to the browser's own
- * zoom. Shift is allowed, since + needs it on many keyboards.
- */
-export function zoomKeyDirection(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'target'>): 'in' | 'out' | null {
-  if (e.ctrlKey || e.metaKey || e.altKey) return null;
-  const t = e.target as { isContentEditable?: boolean; tagName?: string } | null;
-  if (t && (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return null;
-  if (e.key === '+' || e.key === '=') return 'in';
-  if (e.key === '-' || e.key === '_' || e.key === '\u2212') return 'out';
-  return null;
 }
 
 export function timelineTimestamp(et: number): string {
