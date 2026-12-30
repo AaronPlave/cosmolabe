@@ -49,6 +49,7 @@
   import { Input } from '$lib/components/ui/input';
   import { Separator } from '$lib/components/ui/separator';
   import { Kbd } from '$lib/components/ui/kbd';
+  import SegmentedControl from '$lib/components/ui/segmented-control.svelte';
   import { cn } from '$lib/utils.js';
   import { activeRange, availablePresets, rangeName } from '../lib/timeline-range';
 
@@ -88,6 +89,8 @@
     if (!draftError) open = false;
   }
 
+  /** "Fit results" under the Fit to heading reads "Results". */
+  const fitLabel = (label: string) => { const t = label.replace(/^Fit\s+/i, ''); return t.charAt(0).toUpperCase() + t.slice(1); };
   function choose(fn: (() => void) | undefined) {
     open = false;
     fn?.();
@@ -106,37 +109,42 @@
     <ChevronDown class="text-muted-foreground" />
   </Popover.Trigger>
   <Popover.Content side="top" sideOffset={8} collisionPadding={8}
-    class="range-popover w-[min(300px,calc(100vw-16px))] max-h-(--bits-popover-content-available-height) overflow-y-auto">
-    <Popover.Header>
+    class="range-popover w-[min(312px,calc(100vw-16px))] gap-3 p-3 max-h-(--bits-popover-content-available-height) overflow-y-auto">
+    <Popover.Header class="gap-1">
       <Popover.Title>Time range</Popover.Title>
-      {#if extent}<Popover.Description class="font-mono tabular-nums text-muted-foreground">{extent}</Popover.Description>{/if}
+      {#if extent}<Popover.Description class="ui-meta font-mono tabular-nums">{extent}</Popover.Description>{/if}
     </Popover.Header>
 
     {#if onZoom}
-      <div class="flex items-center gap-1">
-        <Button variant="outline" size="icon-sm" disabled={!canZoomOut} aria-label="Zoom out" title="Zoom out (−)" onclick={() => onZoom?.('out')}><Minus /></Button>
-        <Button variant="outline" size="icon-sm" disabled={!canZoomIn} aria-label="Zoom in" title="Zoom in (+)" onclick={() => onZoom?.('in')}><Plus /></Button>
-        <span class="ui-meta ml-auto">Keys <Kbd>−</Kbd> <Kbd>+</Kbd>, or pinch</span>
+      <div class="grid grid-cols-2 gap-2">
+        <Button variant="outline" size="sm" class="justify-between" disabled={!canZoomOut} onclick={() => onZoom?.('out')}>
+          <span class="inline-flex items-center gap-1.5"><Minus />Zoom out</span><Kbd muted>−</Kbd>
+        </Button>
+        <Button variant="outline" size="sm" class="justify-between" disabled={!canZoomIn} onclick={() => onZoom?.('in')}>
+          <span class="inline-flex items-center gap-1.5"><Plus />Zoom in</span><Kbd muted>+</Kbd>
+        </Button>
       </div>
     {/if}
 
-    <div class="grid grid-cols-3 gap-1" role="radiogroup" aria-label="Named ranges">
-      {#each presets as preset (preset.id)}
-        <Button variant="ghost" size="sm" role="radio" aria-checked={active === preset.id} onclick={() => choose(() => onSetZoom?.(preset.seconds))}>{preset.label}</Button>
-      {/each}
-      <Button variant="ghost" size="sm" role="radio" aria-checked={active === 'mission'} onclick={() => choose(onResetZoom)}>{baseIsMission ? 'Mission' : 'Full range'}</Button>
-    </div>
+    <SegmentedControl label="Named ranges" columns={3}
+      options={[...presets.map(p => ({ value: p.id, label: p.label })), { value: 'mission', label: baseIsMission ? 'Mission' : 'Full range' }]}
+      value={active ?? ''}
+      onValueChange={id => choose(() => { if (id === 'mission') onResetZoom?.(); else onSetZoom?.(presets.find(p => p.id === id)!.seconds); })} />
 
     {#if onApplyRange}
       <Separator />
-      <form class="flex flex-col gap-1.5" onsubmit={applyDraft} aria-labelledby="{uid}-custom" novalidate>
-        <p id="{uid}-custom" class="ui-label">Custom range · UTC</p>
-        <label class="flex flex-col gap-0.5 ui-meta" for="{uid}-start">Start</label>
-        <Input id="{uid}-start" class="font-mono tabular-nums" bind:value={draftStart} spellcheck={false} autocomplete="off"
-          placeholder="2004-07-01 00:00:00" aria-invalid={draftError ? true : undefined} aria-describedby={draftError ? `${uid}-error` : undefined} />
-        <label class="flex flex-col gap-0.5 ui-meta" for="{uid}-end">End</label>
-        <Input id="{uid}-end" class="font-mono tabular-nums" bind:value={draftEnd} spellcheck={false} autocomplete="off"
-          placeholder="2004-07-02 00:00:00" aria-invalid={draftError ? true : undefined} aria-describedby={draftError ? `${uid}-error` : undefined} />
+      <form class="flex flex-col gap-2" onsubmit={applyDraft} aria-labelledby="{uid}-custom" novalidate>
+        <p id="{uid}-custom" class="range-section">Custom range <span class="range-section-note">UTC</span></p>
+        <div class="flex flex-col gap-1">
+          <label class="ui-meta" for="{uid}-start">Start</label>
+          <Input id="{uid}-start" class="font-mono tabular-nums" bind:value={draftStart} spellcheck={false} autocomplete="off"
+            placeholder="2004-07-01 00:00:00" aria-invalid={draftError ? true : undefined} aria-describedby={draftError ? `${uid}-error` : undefined} />
+        </div>
+        <div class="flex flex-col gap-1">
+          <label class="ui-meta" for="{uid}-end">End</label>
+          <Input id="{uid}-end" class="font-mono tabular-nums" bind:value={draftEnd} spellcheck={false} autocomplete="off"
+            placeholder="2004-07-02 00:00:00" aria-invalid={draftError ? true : undefined} aria-describedby={draftError ? `${uid}-error` : undefined} />
+        </div>
         {#if draftError}<p id="{uid}-error" class="ui-meta text-destructive" role="alert">{draftError}</p>{/if}
         <Button type="submit" variant="secondary" size="sm" class="self-end">Apply range</Button>
       </form>
@@ -144,30 +152,31 @@
 
     {#if fitOptions.length}
       <Separator />
-      <div class="flex flex-col">
+      <div class="flex flex-col gap-0.5">
+        <p class="range-section">Fit to</p>
         {#each fitOptions as option}
-          <Button variant="ghost" size="sm" class="justify-start" onclick={() => choose(option.onSelect)}>{option.label}</Button>
+          <Button variant="ghost" class="justify-start font-normal" onclick={() => choose(option.onSelect)}>{fitLabel(option.label)}</Button>
         {/each}
       </div>
     {/if}
 
     {#if overview !== undefined || follow !== undefined}
       <Separator />
-      <div class="flex flex-col">
+      <div class="flex flex-col gap-0.5">
         {#if follow !== undefined}
-          <Button variant="ghost" size="sm" class="justify-between" aria-pressed={follow}
+          <Button variant="ghost" class="justify-between font-normal" aria-pressed={follow}
             title="While playing, the window slides to keep the playhead in view"
             onclick={() => choose(() => onFollowChange?.(!follow))}>
             Follow playhead<span class="range-check">{#if follow}<Check />{/if}</span>
           </Button>
           {#if !follow}
-            <Button variant="ghost" size="sm" class="justify-between" onclick={() => choose(onRecenter)}>
-              Recenter on playhead<Kbd>.</Kbd>
+            <Button variant="ghost" class="justify-between font-normal" onclick={() => choose(onRecenter)}>
+              Recenter on playhead<Kbd muted>.</Kbd>
             </Button>
           {/if}
         {/if}
         {#if overview !== undefined}
-          <Button variant="ghost" size="sm" class="justify-between" aria-pressed={overview}
+          <Button variant="ghost" class="justify-between font-normal" aria-pressed={overview}
             onclick={() => choose(() => onOverviewChange?.(!overview))}>
             Mission overview<span class="range-check">{#if overview}<Check />{/if}</span>
           </Button>
@@ -189,4 +198,6 @@
     :global(.range-btn.range-inline) .range-icon { display: inline-flex; }
   }
   .range-check { display: inline-flex; width: 14px; }
+  .range-section { margin: 0; color: var(--color-text-primary); font-size: var(--text-label); font-weight: 500; }
+  .range-section-note { margin-left: 4px; color: var(--color-text-muted); font-weight: 400; }
 </style>
