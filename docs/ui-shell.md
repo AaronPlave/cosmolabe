@@ -135,12 +135,15 @@ height and which track has focus; the components only draw what it returns.
   resolves to the same target as the hover there: on the collapsed ruler,
   one record under the pointer is chosen (selected, the clock at its
   start), a cluster or empty time seeks to the pointer's time, and a drag
-  still pans or scrubs; a record at the playhead is chosen by a click and
+  still pans or scrubs. Expanded with rows, the ruler draws no marks and
+  holds no hidden targets: a press seeks to exactly the time under the
+  pointer; a record at the playhead is chosen by a click and
   scrubbed by a drag. Collapsed, the ruler leads with its
   dates and a quiet row of marks: no minimap (the expanded overview and the
   range menu give the mission context) and no mission-phase fills. Every
-  mark sits in one band with one baseline and height at every zoom: an
-  instant is a thin tick, an interval its true width, and overlapping
+  mark sits in one band (about 9 px tall) with one baseline and height at
+  every zoom: an instant is a thin, high-contrast tick, an interval its true
+  width and at least 2 px, hover brightens only the mark it names, and overlapping
   records a quiet density mark drawn where its members actually fall
   (`unionSpans`), never a badge-sized box. Colour gives the family, and
   hover, current and selection change brightness or outline, never a mark's
@@ -174,15 +177,20 @@ height and which track has focus; the components only draw what it returns.
   data) has its own thin strip under the ruler with a hover readout in the
   shared callout, and is never attributed to one body. Play and step stay
   direct; speed and reverse are one menu with a chevron, the same collapsed
-  and expanded. The range popover (about 300 px) has a Time range header
-  with the exact extent, Zoom out and Zoom in icon buttons, the named ranges
-  in a three-column grid, a Custom range in UTC (Start and End fields over
-  Apply range; a draft taken when the popover opens, which the window
+  and expanded. The range popover (about 300 px) is built from the shared
+  UI parts: a Time range header with the exact extent in quieter tabular
+  type, labelled Zoom out and Zoom in buttons each with its keycap, the
+  named ranges as one grouped selection in a three-column grid, a Custom
+  range section (UTC as a secondary note; Start and End labels over
+  full-width fields, then Apply range; a draft taken when the popover opens, which the window
   moving never resets; it applies exactly or says what's wrong, never
   swapped or clamped, and leaves Follow off so playback can't move the
-  typed dates), the fit options and the view settings. The − and + (or =)
-  keys zoom while the pointer is over the dock or focus is in it, never in a
-  text field or with Ctrl, ⌘ or Alt. Every zoom (wheel, pinch, keys, the
+  typed dates), a Fit to section and the view settings with one check
+  style. The − and + (or =) keys zoom the timeline through the app's one
+  keyboard map (`keymap.ts`, dispatched in `App.svelte`, listed in the
+  keyboard help), never in a text field, slider, menu or list, or with
+  Ctrl, ⌘ or Alt; a press on the timeline leaves no focus on the speed or
+  range buttons. Every zoom (wheel, pinch, keys, the
   menu, the overview) goes through `zoomTimeline`: a step of two, about the
   pointer's time when it's on the timeline, else the playhead in view, else
   the window's centre, and a zoom that changes the window turns Follow off.
@@ -246,7 +254,10 @@ height and which track has focus; the components only draw what it returns.
   band.
 - **Overview events.** An event's tick and label on the mission overview
   have hover and focus, and a click or Enter seeks to the record's exact
-  time, inside the visible window or outside it; dragging its playhead
+  time, inside the visible window or outside it. A tick that is one record
+  also selects that record, as a mark on its own track does; a tick that
+  several records share only moves the view and the clock, and never picks
+  one of them; dragging its playhead
   shows the requested time while the clock waits for data. Hover, cursor,
   click and drag share one pick from what is under the pointer, in order:
   the playhead grip, a window edge, an event pin or label (a label names its

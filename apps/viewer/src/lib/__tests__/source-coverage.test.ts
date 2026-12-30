@@ -131,7 +131,7 @@ describe('readouts', () => {
     const ok = { available: true };
     expect(primaryText(ok, { available: false, reason: 'gap' })).toBe('Position only');
     expect(primaryText(ok, ok)).toBe('Position + attitude');
-    expect(primaryText(ok, undefined)).toBe('Position · no attitude model');
+    expect(primaryText(ok, undefined)).toBe('Position');
     expect(primaryText({ available: false, reason: 'pending' }, null)).toBe('Loading');
     // Nothing asked for: not loaded, never "loading".
     expect(primaryText({ available: false, reason: 'not-loaded' }, null)).toBe('Not loaded');

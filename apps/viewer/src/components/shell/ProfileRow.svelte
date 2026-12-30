@@ -412,7 +412,12 @@
       <!-- Exact samples still arriving: said in the rail, not over the
            trace, and never 100% until they are all in. -->
       {#if computing}<span class="tl-secondary tl-num computing" title="Computing exact SPICE samples for this window">Computing {computingPercent}%</span>{/if}
-      {#if wide && rangeText && !tall && PH >= 40}<span class="tl-secondary tl-num range">{rangeText}</span>{/if}
+      <!-- The range in view: max over min where the row has room for two
+           lines, else one line that ends in an ellipsis (#344 Dec 30). -->
+      {#if wide && rangeText && !tall && PH >= 40}
+        {#if PH >= 52 && series && spec}<span class="tl-secondary tl-num range">max {spec.format(series.max)}</span><span class="tl-secondary tl-num range">min {spec.format(series.min)}</span>
+        {:else}<span class="tl-secondary tl-num range">{rangeText}</span>{/if}
+      {/if}
     </div>
   {/if}
 </div>

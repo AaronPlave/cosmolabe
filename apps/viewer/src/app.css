@@ -105,6 +105,11 @@
   --color-panel-header: rgba(20, 22, 27, 0.62);
   --color-chrome-border: var(--color-border-default);
   --color-chrome-divider: var(--color-border-subtle);
+  /* Two divider roles for the timeline (#344 Dec 30): structural rules
+     between regions and sections, subtle rules between rows. */
+  --color-divider-structural: var(--color-border-default);
+  --color-divider-subtle: var(--color-border);
+  --color-chrome-inset: rgba(255, 255, 255, 0.02);
   --color-chrome-highlight: rgba(220, 230, 247, 0.035);
   --color-chrome-active: #d5d7dc;
   --color-chrome-active-bg: rgba(220, 224, 232, 0.09);
@@ -203,7 +208,7 @@
     background:
       linear-gradient(180deg, var(--color-chrome-highlight), transparent 18px),
       var(--color-panel);
-    box-shadow: inset 0 1px rgba(255, 255, 255, 0.02);
+    box-shadow: inset 0 1px var(--color-chrome-inset);
   }
 
   .shell-divider {
@@ -462,7 +467,7 @@
     grid-template-columns: var(--tl-gutter, 0px) var(--tl-axis, 1fr) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
     min-height: 0;
-    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    border-top: 1px solid var(--color-divider-subtle);
     transition: background var(--duration-chrome) var(--ease-chrome);
   }
   /* A timeline drag in progress: no text selection anywhere until release. */
@@ -492,7 +497,7 @@
   }
   /* Where event lanes give way to profiles: a firmer rule, not a row. */
   .tl-row.boundary {
-    border-top-color: rgba(255, 255, 255, 0.13);
+    border-top-color: var(--color-divider-structural);
   }
 
   /* Columns pinned: an overlaid (out-of-flow) label must not let the plot
@@ -725,6 +730,13 @@
     padding-right: var(--tl-rail-end, 0px);
     overflow: hidden;
     white-space: nowrap;
+  }
+  /* Right-aligned text that is too long ends in an ellipsis; it never loses
+     its start off the rail's left edge (#344 Dec 30). */
+  .tl-readout > * {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .tl-readout.top {
     justify-content: flex-start;

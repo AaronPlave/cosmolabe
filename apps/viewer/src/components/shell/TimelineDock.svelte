@@ -1774,7 +1774,7 @@
     left: 0;
     border-top: 1px solid var(--color-chrome-border);
     background: var(--color-panel);
-    box-shadow: inset 0 1px rgba(255, 255, 255, 0.015);
+    box-shadow: inset 0 1px var(--color-chrome-inset);
     backdrop-filter: blur(8px);
   }
   /* The top edge, while the analysis region is open. A few px of grab target

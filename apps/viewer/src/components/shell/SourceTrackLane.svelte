@@ -317,7 +317,8 @@
      failed, loading, not loaded, centre missing) is emphasized. */
   :global(.cov-readout) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 2px; border-radius: 3px; cursor: help; color: var(--color-text-muted); background: none; border: none; font-family: var(--font-sans); font-size: var(--text-metadata); text-align: right; }
   :global(.cov-readout.exceptional) { color: var(--color-text-secondary); font-weight: 500; }
-  .src-entity { display: inline-flex; align-items: center; gap: 4px; flex: 1 1 0; min-width: 0; white-space: nowrap; }
+  /* Never narrower than its Tracked badge: the body name gives way, the badge never clips (#344 Dec 30). */
+  .src-entity { display: inline-flex; align-items: center; gap: 4px; flex: 1 1 0; min-width: min-content; white-space: nowrap; }
   .src-entity :global(.src-tracked) { flex: none; height: 16px; padding: 0 5px; }
   .src-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   :global(.cov-readout:hover), :global(.cov-readout:focus-visible) { background: var(--color-control-hover); }

@@ -435,7 +435,10 @@ export function exactText(x: ExactChannel | null | undefined, band?: Band | null
 export function primaryText(p: ExactChannel | null, a: ExactChannel | null | undefined, attitudeBand?: Band | null): string {
   if (!p) return 'Coverage unknown';
   if (p.available && a?.available) return 'Position + attitude';
-  if (p.available) return a === undefined ? 'Position · no attitude model' : 'Position only';
+  // Short enough for the rail (#344 Dec 30): "Position" where the body has
+  // no attitude model at all, "Position only" where attitude is unavailable.
+  // The detail says which.
+  if (p.available) return a === undefined ? 'Position' : 'Position only';
   // An analytic rotation is always available: it says nothing about data, so
   // the summary is the position's own state, not "Attitude only".
   if (a?.available && attitudeBand?.state !== 'analytic') return 'Attitude only';

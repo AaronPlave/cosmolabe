@@ -273,7 +273,7 @@
 </div>
 
 <style>
-  .navigator { display:flex; align-items:center; gap:3px; min-width:0; padding:3px 6px; border-top:1px solid rgba(255,255,255,.08); font-size:var(--text-label); }
+  .navigator { display:flex; align-items:center; gap:3px; min-width:0; padding:3px 6px; border-top:1px solid var(--color-divider-structural); font-size:var(--text-label); }
   /* Layout only: the controls are the shared primitives. */
   .navigator :global(.nav-track) { flex:none; max-width:180px; }
   .nav-track-name { flex:none; max-width:180px; padding:0 4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--color-text-secondary); }
