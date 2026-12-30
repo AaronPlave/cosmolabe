@@ -18,7 +18,11 @@
    * Shift+] step the focused track from the dock. Compact (a narrow
    * expanded dock) moves Fit, Fly to and Replay into a More menu.
    */
-  import { buttonVariants } from '$lib/components/ui/button';
+  import { Button, buttonVariants } from '$lib/components/ui/button';
+  import * as Popover from '$lib/components/ui/popover';
+  import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
+  import * as Select from '$lib/components/ui/select/index.js';
+  import { Input } from '$lib/components/ui/input';
   import { cn } from '$lib/utils.js';
   import { tick, untrack } from 'svelte';
   import { ChevronDown, ChevronLeft, ChevronRight, Ellipsis } from 'lucide-svelte';
@@ -38,13 +42,13 @@
 
   let { tracks, track, compact = false, onTrackChange }: Props = $props();
 
-  const chooserId = $props.id();
-  let chooser = $state<HTMLDivElement>(undefined!);
-  let trigger = $state<HTMLButtonElement>(undefined!);
-  let searchInput = $state<HTMLInputElement>(undefined!);
+  // The record chooser is the shared Popover and the compact actions the
+  // shared DropdownMenu (#344 Dec 29, AGENTS.md): their own positioning,
+  // focus, Escape and outside-click handling.
+  let chooserList = $state<HTMLUListElement | null>(null);
+  let searchInput = $state<HTMLInputElement | null>(null);
   let chooserOpen = $state(false);
-  let chooserLeft = $state(0);
-  let chooserBottom = $state(0);
+  let moreOpen = $state(false);
   let search = $state('');
 
   /** Cursors for tracks the domain keeps no selection for. */
@@ -88,7 +92,7 @@
   }
   async function act(record: NavRecord | undefined, action: 'fly' | 'replay') {
     if (!record) return;
-    moreMenu?.hidePopover();
+    moreOpen = false;
     cancelAction();
     const current = request = new AbortController();
     pending = action;
@@ -113,17 +117,6 @@
   });
   $effect(() => () => request?.abort());
 
-  let moreMenu = $state<HTMLDivElement>();
-  let moreTrigger = $state<HTMLButtonElement>();
-  let moreLeft = $state(0);
-  let moreBottom = $state(0);
-  function openMore() {
-    if (!moreMenu || !moreTrigger) return;
-    const rect = moreTrigger.getBoundingClientRect();
-    moreLeft = Math.max(8, Math.min(rect.left, innerWidth - 200));
-    moreBottom = innerHeight - rect.top + 6;
-    moreMenu.togglePopover();
-  }
 
   /**
    * Previous / next: select the record and move the clock to it. Past the
@@ -155,7 +148,7 @@
 
   function fit() {
     if (!selected) return;
-    moreMenu?.hidePopover();
+    moreOpen = false;
     // Fitting is viewport navigation, like the range menu's fits: it detaches.
     detachTimelineFollow();
     const end = selected.end ?? selected.et;
@@ -163,70 +156,79 @@
     setScrubberWindow(selected.et - pad, end + pad);
   }
 
-  async function toggleChooser(event: Event) {
-    chooserOpen = (event as ToggleEvent).newState === 'open';
-    if (chooserOpen) {
-      await tick();
-      searchInput.focus();
-      chooser.querySelector<HTMLElement>('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' });
-    }
-  }
-  function openChooser() {
-    const rect = trigger.getBoundingClientRect();
-    chooserLeft = Math.max(8, Math.min(rect.left, innerWidth - Math.min(320, innerWidth - 16) - 8));
-    chooserBottom = innerHeight - rect.top + 6;
-    search = '';
-    shown = PAGE;
-    chooser.togglePopover();
-  }
+  $effect(() => {
+    if (!chooserOpen) return;
+    untrack(() => { search = ''; shown = PAGE; });
+    void tick().then(() => {
+      searchInput?.focus();
+      chooserList?.querySelector<HTMLElement>('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' });
+    });
+  });
   function choose(record: NavRecord) {
     run(record, 'seek');
-    chooser.hidePopover();
-    trigger.focus();
+    chooserOpen = false;
   }
   function chooserKey(event: KeyboardEvent) {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      const buttons = [...chooser.querySelectorAll<HTMLButtonElement>('.choice:not(:disabled)')];
-      const index = buttons.indexOf((chooser.getRootNode() as Document | ShadowRoot).activeElement as HTMLButtonElement);
+      const buttons = [...(chooserList?.querySelectorAll<HTMLButtonElement>('.choice:not(:disabled)') ?? [])];
+      const root = (chooserList?.getRootNode() ?? document) as Document | ShadowRoot;
+      const index = buttons.indexOf(root.activeElement as HTMLButtonElement);
       const target = index < 0 ? (event.key === 'ArrowDown' ? 0 : buttons.length - 1)
         : (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
       buttons[target]?.focus();
-    } else if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      chooser.hidePopover();
-      trigger.focus();
     } else if (event.key === 'Enter' && event.target === searchInput) {
       const first = choices.find(r => r.enabled !== false);
       if (first) { event.preventDefault(); choose(first); }
     }
   }
 
+  const trackName = (t: TimelineTrackAdapter) =>
+    `${t.descriptor.entity && !t.descriptor.label.includes(t.descriptor.entity) ? `${t.descriptor.entity} · ` : ''}${t.descriptor.label}`;
   const time = (et: number) => etToUtcString(et).replace(' UTC', '');
   const plural = $derived(track.noun === 'activity' ? 'activities' : `${track.noun}s`);
 </script>
 
 <div class="navigator" class:compact role="toolbar" aria-label="Timeline navigator" data-tl-no-axis>
   {#if tracks.length > 1}
-    <select class="nav-track" aria-label="Track to navigate" value={track.descriptor.id}
-      onchange={e => onTrackChange((e.currentTarget as HTMLSelectElement).value)}>
-      {#each tracks as t (t.descriptor.id)}
-        <option value={t.descriptor.id}>{t.descriptor.entity && !t.descriptor.label.includes(t.descriptor.entity) ? `${t.descriptor.entity} · ` : ''}{t.descriptor.label}</option>
-      {/each}
-    </select>
+    <Select.Root type="single" value={track.descriptor.id} onValueChange={v => { if (v) onTrackChange(v); }}>
+      <Select.Trigger size="sm" class="nav-track" aria-label="Track to navigate">
+        <span class="truncate">{trackName(track)}</span>
+      </Select.Trigger>
+      <Select.Content align="start" class="max-w-80" data-tl-no-axis>
+        {#each tracks as t (t.descriptor.id)}
+          <Select.Item value={t.descriptor.id} label={trackName(t)}>{trackName(t)}</Select.Item>
+        {/each}
+      </Select.Content>
+    </Select.Root>
   {:else}
     <span class="nav-track-name" title={track.descriptor.label}>{track.descriptor.label}</span>
   {/if}
 
   <button class={cn(buttonVariants({ variant: 'ghost', size: 'icon-row' }), 'text-muted-foreground')} aria-label={`Previous ${track.noun}`} title={`Previous ${track.noun}: select it and move the clock to it ([)`}
     disabled={!position.previous && !track.stepBeyond} onclick={() => step(-1)}><ChevronLeft /></button>
-  <button bind:this={trigger} class="nav-record" aria-haspopup="dialog" aria-expanded={chooserOpen} aria-controls={chooserId}
-    aria-label={selected ? `${selected.label}, ${count}. Choose ${track.noun}` : `Choose ${track.noun}`} onclick={openChooser}>
-    <span class="nav-record-name">{selected ? selected.label : `No ${track.noun} selected`}</span>
-    <span class="nav-count">{count}</span>
-    <ChevronDown size={12} />
-  </button>
+  <Popover.Root bind:open={chooserOpen}>
+    <Popover.Trigger class={cn(buttonVariants({ variant: 'outline', size: 'toolbar' }), 'nav-record')}
+      aria-label={selected ? `${selected.label}, ${count}. Choose ${track.noun}` : `Choose ${track.noun}`}>
+      <span class="nav-record-name">{selected ? selected.label : `No ${track.noun} selected`}</span>
+      <span class="nav-count">{count}</span>
+      <ChevronDown class="text-muted-foreground" />
+    </Popover.Trigger>
+    <Popover.Content side="top" align="start" collisionPadding={8} class="w-[min(320px,calc(100vw-16px))] gap-1.5" data-tl-no-axis
+      aria-label={`Choose ${track.noun}`} onkeydowncapture={chooserKey}>
+      <Input bind:ref={searchInput} type="search" aria-label={`Search ${track.descriptor.label}`} placeholder={`Search ${plural}`}
+        bind:value={search} oninput={() => { shown = PAGE; }} />
+      <p class="ui-meta" role="status">{matches.length === 0 ? `No ${plural} found` : `${matches.length} ${matches.length === 1 ? track.noun : plural}${matches.length > choices.length ? ` · first ${choices.length} shown` : ''}`}</p>
+      <ul bind:this={chooserList} class="nav-choices">
+        {#each choices as record (record.id)}
+          <li><Button variant="ghost" size="sm" class="choice h-auto w-full flex-col items-start gap-px py-1.5" data-record-id={record.id} aria-pressed={record.id === selectedId} disabled={record.enabled === false} onclick={() => choose(record)}>
+            <span class="choice-name">{record.label}</span><span class="choice-time">{time(record.et)} UTC</span>
+          </Button></li>
+        {/each}
+      </ul>
+      {#if matches.length > choices.length}<Button variant="secondary" size="sm" onclick={() => { shown += PAGE; }}>Show {Math.min(PAGE, matches.length - choices.length)} more</Button>{/if}
+    </Popover.Content>
+  </Popover.Root>
   <button class={cn(buttonVariants({ variant: 'ghost', size: 'icon-row' }), 'text-muted-foreground')} aria-label={`Next ${track.noun}`} title={`Next ${track.noun}: select it and move the clock to it (])`}
     disabled={!position.next && !track.stepBeyond} onclick={() => step(1)}><ChevronRight /></button>
 
@@ -247,65 +249,47 @@
   {#if hasActions}
     {#if compact}
       <span class="nav-actions">
-        <button bind:this={moreTrigger} class={cn(buttonVariants({ variant: 'ghost', size: 'icon-row' }), 'text-muted-foreground')} aria-label={`More ${track.noun} actions`} title="Fit, fly to and replay"
-          aria-haspopup="menu" onclick={openMore}><Ellipsis /></button>
+        <DropdownMenu.Root bind:open={moreOpen}>
+          <DropdownMenu.Trigger class={cn(buttonVariants({ variant: 'ghost', size: 'icon-row' }), 'text-muted-foreground')} aria-label={`More ${track.noun} actions`} title="Fit, fly to and replay">
+            <Ellipsis />
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Content side="top" align="start" data-tl-no-axis aria-label={`${track.noun} actions`}>
+            {#if canFit}<DropdownMenu.Item onSelect={fit}>Fit</DropdownMenu.Item>{/if}
+            {#if track.actions.includes('fly')}
+              <DropdownMenu.Item disabled={!selected || pending === 'replay'} onSelect={() => pending === 'fly' ? cancelAction() : act(selected, 'fly')}>{pending === 'fly' ? 'Flying…' : 'Fly to'}</DropdownMenu.Item>
+            {/if}
+            {#if track.actions.includes('replay')}
+              <DropdownMenu.Item disabled={!selected} onSelect={() => pending === 'replay' ? cancelAction() : act(selected, 'replay')}>{pending === 'replay' ? 'Preparing… (cancel)' : 'Replay'}</DropdownMenu.Item>
+            {/if}
+          </DropdownMenu.Content>
+        </DropdownMenu.Root>
       </span>
-      <div bind:this={moreMenu} popover="auto" class="nav-more" role="menu" aria-label={`${track.noun} actions`}
-        style={`left:${moreLeft}px; bottom:${moreBottom}px`} data-tl-no-axis>
-        {@render actionBtns()}
-      </div>
     {:else}
       <span class="nav-actions">{@render actionBtns()}</span>
     {/if}
   {/if}
   {#if actionError || timelineStep.message}<span class="nav-error" role="status">{actionError || timelineStep.message}</span>{/if}
 
-  <div bind:this={chooser} id={chooserId} popover="auto" class="nav-chooser" role="dialog" aria-label={`Choose ${track.noun}`}
-    style={`left:${chooserLeft}px; bottom:${chooserBottom}px`} ontoggle={toggleChooser} onkeydowncapture={chooserKey} tabindex="-1" data-tl-no-axis>
-    <input bind:this={searchInput} type="search" aria-label={`Search ${track.descriptor.label}`} placeholder={`Search ${plural}`}
-      bind:value={search} oninput={() => { shown = PAGE; }} />
-    <p class="result-count" role="status">{matches.length === 0 ? `No ${plural} found` : `${matches.length} ${matches.length === 1 ? track.noun : plural}${matches.length > choices.length ? ` · first ${choices.length} shown` : ''}`}</p>
-    <ul>
-      {#each choices as record (record.id)}
-        <li><button class="choice" data-record-id={record.id} aria-pressed={record.id === selectedId} disabled={record.enabled === false} onclick={() => choose(record)}>
-          <span>{record.label}</span><small>{time(record.et)} UTC</small>
-        </button></li>
-      {/each}
-    </ul>
-    {#if matches.length > choices.length}<button class="show-more" onclick={() => { shown += PAGE; }}>Show {Math.min(PAGE, matches.length - choices.length)} more</button>{/if}
-  </div>
 </div>
 
 <style>
   .navigator { display:flex; align-items:center; gap:3px; min-width:0; padding:3px 6px; border-top:1px solid rgba(255,255,255,.08); font-size:var(--text-label); }
-  .nav-track, .nav-track-name { flex:none; max-width:180px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--color-text-secondary); }
-  .nav-track { padding:3px 4px; border-radius:4px; background:var(--color-surface-2, #171b20); color:var(--color-text-primary); font-size:var(--text-label); }
-  .nav-track-name { padding:0 4px; }
-  .nav-record { display:flex; flex:1 1 200px; max-width:320px; min-width:0; align-items:center; gap:6px; padding:3px 6px; border-radius:4px; background:var(--color-surface-2, #171b20); text-align:left; }
-  .nav-record-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .nav-count { flex:none; color:var(--color-text-muted); font-variant-numeric:tabular-nums; }
+  /* Layout only: the controls are the shared primitives. */
+  .navigator :global(.nav-track) { flex:none; max-width:180px; }
+  .nav-track-name { flex:none; max-width:180px; padding:0 4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--color-text-secondary); }
+  .navigator :global(.nav-record) { flex:1 1 200px; max-width:320px; min-width:0; justify-content:flex-start; }
+  .nav-record-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; }
+  .nav-count { flex:none; color:var(--color-text-muted); }
   .nav-actions { display:flex; align-items:center; gap:2px; margin-left:4px; }
   .nav-error { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--color-warning, #e0b062); }
-  .nav-more { position:fixed; top:auto; right:auto; margin:0; display:flex; flex-direction:column; align-items:stretch; gap:2px; padding:4px; border:1px solid var(--color-chrome-border); border-radius:6px; background:var(--color-surface-1); color:var(--color-text-primary); box-shadow:0 4px 18px #0008; font-size:var(--text-label); }
-  .nav-more:not(:popover-open) { display:none; }
-  .nav-more .nav-btn { justify-content:flex-start; }
   /* Collapsed on a wide dock there is room to name the track ("Cassini · Encounters"); phones keep it short. */
-  .compact .nav-track { max-width:180px; }
-  .compact .nav-record { flex-basis:120px; }
+  .compact :global(.nav-record) { flex-basis:120px; }
   @media (max-width: 719px) {
-    .compact .nav-track { max-width:110px; }
+    .compact :global(.nav-track) { max-width:110px; }
     .navigator { flex-wrap:wrap; }
     .nav-actions { margin-left:0; }
   }
-  .nav-chooser { position:fixed; top:auto; right:auto; margin:0; width:min(320px, calc(100vw - 16px)); max-height:min(340px, 55vh); overflow:hidden; padding:8px; border:1px solid var(--color-chrome-border); border-radius:6px; background:var(--color-surface-1); color:var(--color-text-primary); box-shadow:0 4px 18px #0008; font-size:var(--text-label); }
-  .nav-chooser input { width:100%; padding:6px; background:var(--color-surface-2, #171b20); color:inherit; border-radius:4px; }
-  .result-count { margin:6px 0; color:var(--color-text-secondary); font-size:var(--text-label); }
-  .nav-chooser ul { list-style:none; padding:0; margin:0; max-height:calc(min(340px, 55vh) - 84px); overflow-y:auto; overscroll-behavior:contain; }
-  .choice { display:flex; flex-direction:column; gap:1px; width:100%; padding:6px; text-align:left; border-radius:3px; }
-  .choice span, .choice small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .choice small { color:var(--color-text-secondary); font-variant-numeric:tabular-nums; }
-  .choice:hover, .choice:focus-visible, .choice[aria-pressed="true"] { background:var(--color-control-hover); }
-  .choice[aria-pressed="true"] { box-shadow:inset 2px 0 var(--color-accent); }
-  .show-more { width:100%; margin-top:4px; padding:5px; border-radius:3px; color:var(--color-text-secondary); background:var(--color-surface-2, #171b20); }
-  .show-more:hover, .show-more:focus-visible { background:var(--color-control-hover); color:var(--color-text-primary); }
+  .nav-choices { list-style:none; padding:0; margin:0; max-height:min(260px, 45vh); overflow-y:auto; overscroll-behavior:contain; }
+  .choice-name, .choice-time { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .choice-time { color:var(--color-text-muted); font-family:var(--font-mono); font-variant-numeric:tabular-nums; }
 </style>
