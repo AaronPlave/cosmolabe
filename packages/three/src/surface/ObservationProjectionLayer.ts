@@ -750,7 +750,7 @@ export class ObservationProjectionLayer {
       list.push(item);
       wanted.set(bm, list);
     }
-    if (overlays) this.renderOverlay(renderer, camera, wanted, origin, instrument);
+    if (overlays) this.renderOverlay(renderer, camera, wanted, origin);
     else this.renderMain(renderer, camera, wanted, instrument);
   }
 
@@ -952,7 +952,7 @@ export class ObservationProjectionLayer {
 
   /** Drape one projection over `draws` with the current camera. */
   private drawDrape(renderer: THREE.WebGLRenderer, camera: THREE.Camera, item: Item, draws: Proxy[], anchor: THREE.Vector3,
-    side: THREE.Side, modelPass = false, outline = false, instrument = false): boolean {
+    side: THREE.Side, modelPass = false, outline = false): boolean {
     const { gpu, entry } = item;
     const depth = gpu.depth!;
     this.ensureTexture(item);
@@ -981,10 +981,9 @@ export class ObservationProjectionLayer {
     u.projOpacity.value = item.opacity;
     u.vectorAnchor.value.copy(anchor);
     if (item.opacity <= 0 || !draws.length) return true;
-    const scissorTest = renderer.getScissorTest();
     const material = modelPass ? this.modelDrape(gpu) : gpu.drape;
-    readBackdrop(renderer, gpu.drape.uniforms, null, true);
-    if (!instrument) renderer.setScissorTest(false);
+    // Only the part this view draws: an inset, or the one pixel of a frame nobody sees.
+    readBackdrop(renderer, gpu.drape.uniforms, renderer.getScissorTest() ? renderer.getScissor(new THREE.Vector4()) : null, true);
     try {
       this.scene.clear();
       material.side = side;
@@ -997,7 +996,6 @@ export class ObservationProjectionLayer {
       this.drawCalls += draws.length;
     } finally {
       this.scene.clear();
-      renderer.setScissorTest(scissorTest);
     }
     return true;
   }
@@ -1027,7 +1025,7 @@ export class ObservationProjectionLayer {
       const models = plan.inView.filter(d => d.modelPass);
       const surface = models.length ? plan.inView.filter(d => !d.modelPass) : plan.inView;
       if (models.length && !instrument) item.modelDraws = { draws: models, anchor: plan.anchor };
-      if (!this.drawDrape(renderer, camera, item, surface, plan.anchor, THREE.FrontSide, false, false, instrument)) {
+      if (!this.drawDrape(renderer, camera, item, surface, plan.anchor, THREE.FrontSide)) {
         item.lastDisplay = 'not-ready';
         continue;
       }
@@ -1036,15 +1034,14 @@ export class ObservationProjectionLayer {
       item.lastDisplay = 'drawn';
       this.drawnThisFrame.add(item.entry.projection.id);
       if (item.entry.projection.id === this.highlighted) outline = () =>
-        this.drawDrape(renderer, camera, item, surface, plan.anchor, THREE.FrontSide, false, true, instrument);
+        this.drawDrape(renderer, camera, item, surface, plan.anchor, THREE.FrontSide, false, true);
     }
     // The highlight's outline goes over the composed images; order and admission ignore the highlight.
     outline?.();
   }
 
   /** Overlay pass: drape site tiles (camera-relative, scene origin `origin`) against the same maps. */
-  private renderOverlay(renderer: THREE.WebGLRenderer, camera: THREE.Camera, wanted: Map<ProjectionSurfaceBody, Item[]>, origin: THREE.Vector3,
-    instrument = false): void {
+  private renderOverlay(renderer: THREE.WebGLRenderer, camera: THREE.Camera, wanted: Map<ProjectionSurfaceBody, Item[]>, origin: THREE.Vector3): void {
     for (const [bm, items] of wanted) {
       if (bm.body.geometryType !== 'Globe') continue;
       const ready = items.filter(i => i.mapCurrent && this.usedThisFrame.has(i.entry.projection.id));
@@ -1061,8 +1058,8 @@ export class ObservationProjectionLayer {
         const { bodyToCamera4 } = poseMatrices(p);
         // Site tiles are double-sided display meshes of either winding; the shader orients normals itself.
         const mine = draws.filter(d => sphereInView(p, d.sphere, bodyToCamera4));
-        this.drawDrape(renderer, camera, item, mine, anchor, THREE.DoubleSide, false, false, instrument);
-        if (p.id === this.highlighted) outline = () => this.drawDrape(renderer, camera, item, mine, anchor, THREE.DoubleSide, false, true, instrument);
+        this.drawDrape(renderer, camera, item, mine, anchor, THREE.DoubleSide);
+        if (p.id === this.highlighted) outline = () => this.drawDrape(renderer, camera, item, mine, anchor, THREE.DoubleSide, false, true);
       }
       outline?.();
     }

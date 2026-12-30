@@ -248,6 +248,21 @@ try {
         }
         return { pixels: n, drawn: drawnThere }; })();
       results.globePng = canvas.toDataURL('image/png');
+      // A view that draws only part of the buffer (an inset, or the one pixel of a frame nobody sees) keeps the images inside it.
+      results.scissored = (() => {
+        const part = [SIZE / 4, SIZE / 4, SIZE / 2, SIZE / 2], out = { inside: 0, differs: 0, outside: 0 };
+        sceneBuffer.bind(); renderer.clear(true, true, true);
+        renderer.setScissor(...part); renderer.setScissorTest(true); sceneBuffer.bind(); // which takes the scissor over
+        renderer.render(scene, cam); layer.begin(); layer.render(renderer, cam, [body]); layer.end();
+        out.kept = renderer.getScissorTest(); renderer.setScissorTest(false); sceneBuffer.present();
+        const got = new Uint8Array(SIZE * SIZE * 4); gl.readPixels(0, 0, SIZE, SIZE, gl.RGBA, gl.UNSIGNED_BYTE, got);
+        for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
+          const i = 4 * (y * SIZE + x), within = x >= part[0] && x < part[0] + part[2] && y >= part[1] && y < part[1] + part[3];
+          if (!within) out.outside += got[i + 2] > 0;
+          else { out.inside += got[i + 2] > 128; out.differs += [0, 1, 2].some(c => got[i + c] !== px[i + c]); }
+        }
+        return out;
+      })();
 
       // A curved detector boundary and corrected sampling share one rectilinear
       // occlusion pass. Use enough distortion to catch a pinhole-only shader.
@@ -847,6 +862,7 @@ try {
   const ran = (k) => !sections || sections.includes(k);
   if (ran('1')) {
   // 1. Globe
+  assert.ok(result.scissored.kept && result.scissored.inside > 1000 && result.scissored.differs === 0 && result.scissored.outside === 0, `part of the buffer: ${JSON.stringify(result.scissored)}`);
   assert.ok(globe.projected > 2000, 'globe: a substantial projected area');
   assert.ok(globe.falseImage <= 0.002 * globe.checked, `globe: image beyond the limb (${globe.falseImage})`);
   assert.ok(globe.missingImage <= 0.002 * globe.checked, `globe: gaps on the visible side (${globe.missingImage})`);
