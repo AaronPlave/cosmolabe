@@ -425,23 +425,25 @@
   /* One band for every mark: below the date labels, the same baseline and
      height for instants, intervals and density at every zoom. The pointer
      goes to the ruler, which resolves it to what the hover shows. */
+  /* A 9 px band right under the date labels, at full contrast in the
+     family's colour (#344 Dec 30): readable at rest, not only on hover. */
   .event-marker {
     position: absolute;
     top: 10px;
-    bottom: 3px;
+    bottom: 1px;
     min-width: 2px;
     padding: 0;
     border: 0;
     border-radius: 1px;
     background: var(--ev);
-    opacity: 0.45;
+    opacity: 0.9;
     transform: translateX(-50%);
     pointer-events: none;
   }
   /* An interval at its true width, in the same band. */
   .event-marker.interval {
-    min-width: 1px;
-    opacity: 0.6;
+    min-width: 2px;
+    opacity: 0.75;
     transform: none;
   }
 
@@ -474,7 +476,7 @@
      the family's colour, never a badge or a target. */
   .event-marker.density-mark {
     min-width: 1px;
-    opacity: 0.35;
+    opacity: 0.6;
     transform: none;
   }
   .event-marker.density-mark.active { opacity: 0.6; box-shadow: none; }
@@ -483,17 +485,6 @@
     box-shadow: 0 0 5px rgba(255, 255, 255, 0.38);
   }
 
-  .track:hover .event-marker {
-    opacity: 0.68;
-  }
-
-  .track:hover .event-marker.selected {
-    opacity: 1;
-  }
-
-  .track:hover .event-marker.active {
-    opacity: 1;
-  }
 
   .scrubber-wrapper:focus-visible .track {
     border-color: rgba(110, 170, 255, 0.7);

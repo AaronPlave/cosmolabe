@@ -57,6 +57,15 @@ describe('channelBands', () => {
 });
 
 describe('toPixels', () => {
+  it('folds a sliver into its long neighbour without marking the whole band (#344 Dec 30)', () => {
+    const bands = channelBands(inv([
+      { start: 0, end: 600, state: 'usable' },
+      { start: 600, end: 602, state: 'gap' },
+      { start: 602, end: 1000, state: 'usable' },
+    ]), 0, 1000);
+    const px = toPixels(bands, 0, 1000, 100);
+    expect(px.every(b => !b.merged || b.end - b.start <= 20)).toBe(true);
+  });
   it('merges runs narrower than a pixel, keeping the most important state', () => {
     // 1000 s over 100 px: 10 s a pixel.
     const bands = channelBands(inv([

@@ -158,7 +158,10 @@
     { key: 'gap', cls: 's-gap', text: 'No data' },
   ];
   const details = (list: readonly Band[] | null | undefined, channel: 'position' | 'attitude') => (list ?? []).slice(0, 16).map(b => bandDetail(b, channel));
-  const cls = (b: Band) => `s-${b.state}${b.notMeasured ? ' hatched' : ''}${b.merged ? ' merged' : ''}`;
+  // Simplification to pixels is a drawing detail: no extra mark for it, so
+  // nothing reads as a state the legend doesn't name (#344 Dec 30). The
+  // hover reads the exact inventory.
+  const cls = (b: Band) => `s-${b.state}${b.notMeasured ? ' hatched' : ''}`;
 </script>
 
 {#snippet lane(list: readonly Band[], top: string, h: string)}
@@ -284,7 +287,6 @@
   .s-problem { background: color-mix(in srgb, #e0675b 70%, transparent); }
   .s-undetermined { background: rgb(255 255 255 / 6%); }
   .s-gap { background: transparent; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 12%); }
-  .cov.merged { box-shadow: inset 0 -2px 0 rgb(255 255 255 / 35%); }
   .header-only .src-plot { visibility: hidden; }
   .src-none { position: absolute; inset: 0; display: flex; align-items: center; padding-left: 4px; font-size: var(--text-label); color: var(--color-text-muted); }
   /* One line at any width: the name truncates, the chevron and legend stay. */

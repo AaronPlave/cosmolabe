@@ -21,8 +21,11 @@
 </ToggleGroup.Root>
 
 <style>
-  :global(.segmented-control) { display: flex; padding: 2px; gap: 2px; border: 1px solid var(--color-chrome-border); border-radius: 5px; background: var(--color-surface-1); }
-  :global(.segmented-control .segment) { flex: 1; min-width: 0; padding: 4px 6px; border: 1px solid transparent; border-radius: 3px; cursor: pointer; color: var(--color-text-secondary); white-space: nowrap; user-select: none; }
+  /* Each option at least as wide as its own label and padding, sharing any
+     room left equally; a narrow container wraps them rather than letting a
+     label spill out of its segment (#344 Dec 30). */
+  :global(.segmented-control) { display: flex; flex-wrap: wrap; padding: 2px; gap: 2px; border: 1px solid var(--color-chrome-border); border-radius: 5px; background: var(--color-surface-1); }
+  :global(.segmented-control .segment) { flex: 1 1 0; min-width: max-content; padding: 4px 8px; border: 1px solid transparent; border-radius: 3px; cursor: pointer; color: var(--color-text-secondary); white-space: nowrap; user-select: none; }
   :global(.segmented-control .segment:hover) { background: var(--color-hover); }
   :global(.segmented-control .segment[data-state='on']) { background: var(--color-surface-3); border-color: var(--color-border-strong); color: var(--color-text-primary); }
   :global(.segmented-control .segment:focus-visible) { outline: 2px solid var(--color-primary-accent); outline-offset: -1px; }

@@ -286,11 +286,13 @@ export function toPixels(bands: readonly Band[], start: number, end: number, wid
     const prev = folded[folded.length - 1];
     const next = out[i + 1];
     if (narrow && prev && !prev.pinned && PRIORITY[prev.state] >= PRIORITY[b.state] && prev.end >= b.start - px) {
-      folded[folded.length - 1] = { ...prev, end: b.end, merged: true };
+      // Absorbed, not marked: a sliver folded into a long band must not
+      // dress the whole band as something else (#344 Dec 30).
+      folded[folded.length - 1] = { ...prev, end: b.end };
       continue;
     }
     if (narrow && next && !next.pinned && PRIORITY[next.state] >= PRIORITY[b.state] && next.start <= b.end + px) {
-      out[i + 1] = { ...next, start: b.start, merged: true };
+      out[i + 1] = { ...next, start: b.start };
       continue;
     }
     folded.push(b);
