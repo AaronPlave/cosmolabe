@@ -26,10 +26,10 @@
       "featured": true
     },
     {
-      "id": "cassini-soi",
-      "name": "Cassini at Saturn",
-      "catalog": "./cassini-observations.json",
-      "description": "Replay Cassini’s Saturn orbit insertion and browse 299 archived camera exposures.",
+      "id": "cassini-mission",
+      "name": "Cassini Full Mission",
+      "catalog": "./cassini-mission.json",
+      "description": "Replay Cassini from launch to the final plunge (1997–2017) and discover archived ISS observations.",
       "group": "Missions",
       "featured": true
     },
@@ -49,10 +49,10 @@
       "group": "Missions"
     },
     {
-      "id": "lro-moon",
-      "name": "LRO at the Moon",
-      "catalog": "./lro-moon.json",
-      "description": "Explore lunar orbit, terrain and imagery with LRO.",
+      "id": "lro-mission",
+      "name": "LRO Full Mission",
+      "catalog": "./lro-mission.json",
+      "description": "Replay reconstructed lunar orbits (2009–2026), articulated instruments, terrain and LROC observations.",
       "group": "Missions"
     },
     {
