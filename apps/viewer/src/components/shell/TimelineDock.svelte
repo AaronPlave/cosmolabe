@@ -1288,7 +1288,23 @@
   // A click on an overview event is a jump: seek there, and when that time
   // is outside the detail window, move the window to it (Follow stays as it
   // is; nothing else starts moving the window).
-  function onOverviewJump(et: number) { overviewSeek = jumpToEt(et); }
+  // An overview tick that is one record selects it and goes to its time, as
+  // a mark on its own track does; a tick several records share only moves
+  // the view and the clock, never choosing one of them (#344 Dec 30).
+  function onOverviewJump(et: number, recordId: string | null) {
+    overviewSeek = jumpToEt(et);
+    const record = recordId ? overviewRecord(recordId) : null;
+    if (record) eventChoose(record);
+  }
+  /** The record behind an overview tick's id (`activity:…` or `event:…`). */
+  function overviewRecord(id: string): GeometryEvent | null {
+    if (id.startsWith('activity:')) {
+      const a = vs.activities.find(x => x.id === id.slice('activity:'.length));
+      return a ? activityEvent(a) : null;
+    }
+    if (id.startsWith('event:')) return visibleTimelineEvents().find(e => eventKey(e) === id.slice('event:'.length)) ?? null;
+    return null;
+  }
   function onOverviewSeekCancel() { cancelScrub(overviewSeek); overviewSeek = undefined; }
   // Its wheel zooms and pans the same window as the ruler, by the same rule.
   function onOverviewZoom(factor: number, anchorEt: number) { zoomTimeline(factor, anchorEt); }

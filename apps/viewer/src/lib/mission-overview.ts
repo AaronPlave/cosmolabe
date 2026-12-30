@@ -63,6 +63,12 @@ export interface OverviewModel {
     anchor: 'center' | 'start' | 'end'; members: string[];
     /** The exact time of the record the tick stands for: where activating it seeks. */
     et: number;
+    /**
+     * The one record a tick is, when it is one record: activating it selects
+     * that record. Null when several share the pixel (#344 Dec 30): the tick
+     * then only moves the view and the clock, never choosing one of them.
+     */
+    recordId: string | null;
   }[];
   /** Density bins, 0..1 of the busiest bin, for activities/events and observations. */
   activityDensity: number[];
@@ -137,13 +143,13 @@ export function missionOverviewModel(input: OverviewInput, widthPx: number): Ove
 
   // Encounters: heaviest first get labels where they don't collide. One
   // tick per pixel, with every candidate there kept as a member.
-  type Tick = { id: string; label: string; short: string; x: number; et: number; weight: number; members: { label: string; weight: number }[] };
+  type Tick = { id: string; label: string; short: string; x: number; et: number; weight: number; members: { id: string; label: string; weight: number }[] };
   const byPx = new Map<number, Tick>();
   for (const e of input.encounters) {
     if (!(e.et >= input.start && e.et <= input.end)) continue;
     const x = frac(e.et), px = Math.round(x * width), w = e.weight ?? 1;
     const had = byPx.get(px);
-    const member = { label: e.label, weight: w };
+    const member = { id: e.id, label: e.label, weight: w };
     if (!had) byPx.set(px, { id: e.id, label: e.label, short: e.short ?? e.label, x, et: e.et, weight: w, members: [member] });
     else {
       had.members.push(member);
@@ -170,6 +176,7 @@ export function missionOverviewModel(input: OverviewInput, widthPx: number): Ove
     id: t.id, label: t.label, short: t.short, x: t.x, et: t.et, labelled: placed.has(t.id), labelWidth: widthOf(t.short),
     anchor: placed.get(t.id) ?? 'center',
     members: [...t.members].sort((a, b) => b.weight - a.weight).map(m => m.label),
+    recordId: t.members.length === 1 ? t.members[0]!.id : null,
   }));
 
   const bin = (ets: readonly number[]) => {

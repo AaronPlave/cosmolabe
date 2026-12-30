@@ -67,7 +67,8 @@
     /** Seek (the grip only), through the shared scrub path. */
     onSeek?: (et: number) => void;
     /** A deliberate jump to an event's exact time (click or Enter on its tick or label). */
-    onJump?: (et: number) => void;
+    /** An event tick activated: its time, and its record when the tick is exactly one. */
+    onJump?: (et: number, recordId: string | null) => void;
     /** A seek drag was cancelled. */
     onSeekCancel?: () => void;
     /** The hover readout, drawn by the dock in the shared callout. */
@@ -137,7 +138,7 @@
   type Mode = 'pan' | 'start' | 'end' | 'pending' | 'range' | 'seek' | 'event';
   // A gesture keeps the plot's mapping from its press: nothing that moves
   // or resizes during the drag changes what a pointer x means.
-  let drag = $state<{ id: number; mode: Mode; x: number; fromEt: number; window: { start: number; end: number }; moved: boolean; offset: number; rect: { left: number; width: number }; eventEt?: number; inBrush?: boolean } | null>(null);
+  let drag = $state<{ id: number; mode: Mode; x: number; fromEt: number; window: { start: number; end: number }; moved: boolean; offset: number; rect: { left: number; width: number }; eventEt?: number; eventId?: string | null; inBrush?: boolean } | null>(null);
   const etAt = (clientX: number, rect: { left: number; width: number } = drag?.rect ?? plot!.getBoundingClientRect()) =>
     input.start + clamp01((clientX - rect.left) / Math.max(1, rect.width)) * span;
   /**
@@ -179,7 +180,7 @@
     // An edge keeps the pointer's offset from it: the edge moves with the
     // pointer from where it is, not to the pointer.
     const offset = mode === 'start' ? windowStart - fromEt : mode === 'end' ? windowEnd - fromEt : 0;
-    drag = { id: e.pointerId, mode, x: e.clientX, fromEt, window: { start: windowStart, end: windowEnd }, moved: false, offset, rect, inBrush: at.kind === 'event' && at.inBrush, ...(eventEt != null ? { eventEt } : {}) };
+    drag = { id: e.pointerId, mode, x: e.clientX, fromEt, window: { start: windowStart, end: windowEnd }, moved: false, offset, rect, inBrush: at.kind === 'event' && at.inBrush, ...(eventEt != null ? { eventEt, eventId: model.encounters.find(t => t.id === (at as { id: string }).id)?.recordId ?? null } : {}) };
     tip(null);
     plot.setPointerCapture(e.pointerId);
     e.preventDefault();
@@ -219,7 +220,7 @@
     if (d.mode === 'seek' && !d.moved) onSeek?.(etAt(e.clientX, d.rect));
     if (d.mode === 'seek') tip(null);
     // A click on an event or its label seeks to that record's exact time.
-    if (d.mode === 'event' && !d.moved && d.eventEt != null) { (onJump ?? onSeek)?.(d.eventEt); return; }
+    if (d.mode === 'event' && !d.moved && d.eventEt != null) { jump(d.eventEt, d.eventId ?? null); return; }
     const click = d.mode === 'pending' || (d.mode === 'pan' && !d.moved);
     if (!click) return;
     // A click: centre the window there (outside it); a second click on the
@@ -279,6 +280,11 @@
   }
 
   // ── Hover: band-aware, in the timeline's shared callout ──
+  /** Activate an event tick: select its record if it is exactly one, and go to its time. */
+  function jump(et: number, recordId: string | null) {
+    if (onJump) onJump(et, recordId);
+    else onSeek?.(et);
+  }
   function tip(t: OverviewTip | null) {
     onTip?.(t);
     // A quiet hover line of the overview's own, at the time its tooltip
@@ -405,7 +411,7 @@
           aria-label="{t.label}, {etToUtcString(t.et)}: go to this time"
           onfocus={() => tip({ title: t.label, time: etToUtcString(t.et), lines: [], recordId: t.id, x: (plot?.getBoundingClientRect().left ?? 0) + t.x * width, y: (plot?.getBoundingClientRect().top ?? 0) - 14 })}
           onblur={() => tip(null)}
-          onclick={(ev) => { if (ev.detail === 0) (onJump ?? onSeek)?.(t.et); }}>{t.short}</button>{/each}
+          onclick={(ev) => { if (ev.detail === 0) jump(t.et, t.recordId); }}>{t.short}</button>{/each}
       </div>
     {/if}
     <!-- Outside the window the plot dims; text stays readable above it. -->

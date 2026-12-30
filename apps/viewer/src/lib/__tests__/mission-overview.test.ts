@@ -33,6 +33,15 @@ describe('mission overview model (#344)', () => {
     ] }, 100);
     expect(m.encounters).toHaveLength(1);
     expect(m.encounters[0]).toMatchObject({ id: 'y', label: 'Iapetus flyby', members: ['Iapetus flyby', 'Other', 'Search hit'] });
+    // Several records share it: activating it chooses none of them (#344 Dec 30).
+    expect(m.encounters[0]!.recordId).toBeNull();
+  });
+
+  it('names the one record of a tick that is one record, so activating it selects that record', () => {
+    const m = missionOverviewModel({ ...base, phases: [], activityEts: [], observationEts: [], encounters: [
+      { id: 'activity:flyby', label: 'Titan flyby', et: 300, weight: 4 }, { id: 'event:ca', label: 'Closest approach', et: 700, weight: 1 },
+    ] }, 100);
+    expect(m.encounters.map(t => t.recordId)).toEqual(['activity:flyby', 'event:ca']);
   });
 
   it('chooses milestones by the overview policy', () => {
