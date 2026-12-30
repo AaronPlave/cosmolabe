@@ -2,8 +2,8 @@ import { profileDensity, raySphereInterval, transmittanceToSpace, type Atmospher
 
 /**
  * The light meter of the `automatic` exposure policy: how much sunlight and
- * skylight reaches a camera, worked out from the scene and never from pixels or
- * earlier frames. All light is relative to unshaded sunlight on a surface that
+ * skylight reaches a camera, and what of it is in its picture, worked out from
+ * the scene and never from pixels or earlier frames. All light is relative to unshaded sunlight on a surface that
  * faces the Sun, the scene's unit: 1 on the Moon at noon.
  *
  * See docs/exposure-policy.md for the reasons behind the numbers.
@@ -21,6 +21,13 @@ export const METER_MAX_STOPS = 10;
 export const METER_DAYLIGHT_STOPS = Math.log2(Math.PI / 2);
 /** Level ground is lit by the sine of the Sun's elevation, but slopes and walls still face a low Sun: never less than this. */
 const LOW_SUN = 0.15;
+/**
+ * How far the metered light is that of the picture itself, against that of the place in a level view
+ * all around. At 1, turning toward a low Sun on Mars would darken the ground by over 2 stops.
+ */
+const VIEW_SHARE = 0.75;
+/** Half the height, in radians, over which a sample of the picture turns from ground to sky. */
+const SKYLINE_HALF_WIDTH = 6 * Math.PI / 180;
 /** Reflectance of the ground a picture is metered for: the standard gray card. */
 const CARD = 0.18;
 /** Vertical optical depth at which an atmosphere counts as air that lights the ground, rather than a trace. */
@@ -47,7 +54,15 @@ const HORIZON: Directions = [5, 15, 30].flatMap(up => [22.5, 67.5, 112.5, 157.5]
   const e = up * Math.PI / 180, a = azimuth * Math.PI / 180;
   return [Math.cos(e) * Math.cos(a), Math.sin(e), Math.cos(e) * Math.sin(a)] as const;
 }));
-const SKY_STEPS = 16;
+/**
+ * Where a picture is metered: x and y from -1 to 1, and a weight. The middle counts most and the
+ * edge not at all, as in a camera, so nothing jumps as it enters the frame.
+ */
+export const pictureSamples: readonly (readonly [number, number, number])[] = Array.from({ length: 36 }, (_, i) => {
+  const x = (i % 6 + 0.5) / 3 - 1, y = (Math.floor(i / 6) + 0.5) / 3 - 1, across = (v: number) => (1 - v * v) / (6 * (1 - 35 / 108));
+  return [x, y, across(x) * across(y)] as const;
+});
+const SKY_STEPS = 16, VIEW_STEPS = 8;
 const SKY_COLUMNS = 96, SKY_ROWS = 16;
 const SUN_COLUMNS = 128, SUN_ROWS = 48, SUN_STEPS = 40;
 const BOUNCE_COLUMNS = 48, BOUNCE_ROWS = 24, BOUNCE_DIRECTIONS = 32, BOUNCE_STEPS = 20;
@@ -188,7 +203,7 @@ export class SkyMeter {
   }
 
   /** Mean radiance of the sky over some directions, times π: skylight on level ground for `DOME`. As `SkyIrradianceLUT`. */
-  private integrateSky(directions: Directions, r0: number, mu: number, visible: SunVisibilityAt | null, out: Float64Array): void {
+  private integrateSky(directions: Directions, r0: number, mu: number, visible: SunVisibilityAt | null, out: Float64Array, steps = SKY_STEPS, mirrored = true): void {
     const sin = Math.sqrt(Math.max(0, 1 - mu * mu)), g = this.model.mie.g, k = 1.55 * g - 0.55 * g ** 3;
     const { rgb: sun, rgb2: many } = this;
     out.fill(0);
@@ -197,12 +212,12 @@ export class SkyMeter {
       const rayleigh = 0.75 * (1 + cos * cos) / (4 * Math.PI), mie = (1 - k * k) / (1 + k * cos) ** 2 / (4 * Math.PI); // presets' g is negative
       const b = r0 * y, reach = -b + Math.sqrt(Math.max(0, b * b - r0 * r0 + this.shellKm ** 2));
       const depth = [0, 0, 0];
-      for (let j = 0; j < SKY_STEPS; j++) {
-        const a0 = j / SKY_STEPS, a1 = (j + 1) / SKY_STEPS, step = reach * (a1 * a1 - a0 * a0), a = reach * 0.5 * (a0 * a0 + a1 * a1);
+      for (let j = 0; j < steps; j++) {
+        const a0 = j / steps, a1 = (j + 1) / steps, step = reach * (a1 * a1 - a0 * a0), a = reach * 0.5 * (a0 * a0 + a1 * a1);
         const px = dx * a, py = r0 + y * a, pz = dz * a, r = Math.hypot(px, py, pz), up = (px * sin + py * mu) / r;
         this.bounce.read(up * 0.5 + 0.5, (r - this.radiusKm) / this.model.heightKm, many);
         // After the read, which may fill cells and use the same scratch.
-        const m = this.sample(r), lit = this.sunlight(r, up, sun), shown = visible ? 0.5 * (visible(px, py - r0, pz) + visible(px, py - r0, -pz)) : 1; // The sky mirrors in z; an eclipse need not.
+        const m = this.sample(r), lit = this.sunlight(r, up, sun), shown = !visible ? 1 : mirrored ? 0.5 * (visible(px, py - r0, pz) + visible(px, py - r0, -pz)) : visible(px, py - r0, pz); // The sky mirrors in z; an eclipse need not.
         for (let i = 0; i < 3; i++) {
           const attenuated = Math.exp(-m[6 + i] * step), weight = m[6 + i] > 1e-12 ? (1 - attenuated) / m[6 + i] : step;
           out[i] += Math.exp(-depth[i]) * weight * shown * ((lit ? sun[i] * (rayleigh * m[i] + mie * m[3 + i]) : 0) + many[i] * (m[i] + m[3 + i]));
@@ -224,6 +239,13 @@ export class SkyMeter {
   /** The sky around the horizon, as the light that makes a white level surface as bright. */
   horizonSky(altitudeKm: number, mu: number, visible: SunVisibilityAt | null = null): number {
     return this.readSky(this.around, HORIZON, altitudeKm, mu, visible);
+  }
+
+  /** The sky in one direction (a unit vector in the meter's frame), in the unit of `horizonSky`. */
+  skyToward(x: number, y: number, z: number, altitudeKm: number, mu: number, visible: SunVisibilityAt | null = null): number {
+    if (altitudeKm >= this.model.heightKm) return 0;
+    this.integrateSky([[x, y, z]], this.radiusKm + Math.max(0, altitudeKm), mu, visible, this.result, VIEW_STEPS, false);
+    return luminance(this.result[0], this.result[1], this.result[2]);
   }
 
   private readSky(table: LazyTable, directions: Directions, altitudeKm: number, mu: number, visible: SunVisibilityAt | null): number {
@@ -260,12 +282,25 @@ export interface MeteredBody {
   sky: SkyMeter | null;
   /** An eclipse by other bodies, if one is near. */
   visible: SunVisibilityAt | null;
+  /** Directions spread over the picture: x, y, z of each in the sky meter's frame, and its weight. The weights sum to 1. Without it, the place alone is metered. */
+  view?: ArrayLike<number>;
+  /** Other worlds in the picture. */
+  seen?: readonly SeenBody[];
+}
+
+export interface SeenBody {
+  /** Share of the picture its disk covers, 0 to 1. */
+  share: number;
+  /** Share of the disk that is in sunlight, 0 to 1. */
+  lit: number;
+  /** Sine of its elevation at the camera. */
+  up: number;
 }
 
 const smoothstep = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 /**
- * The light a camera's level view is metered at, and how far that ground sets the exposure (0 in open space).
+ * The light a camera's picture is metered at, and how far the ground and air there set the exposure (0 in open space).
  */
 export function meterBody(body: MeteredBody): { light: number; weight: number } {
   const h = Math.max(0, body.altitudeKm), near = Math.exp(-h / (GROUND_FADE * body.radiusKm));
@@ -277,15 +312,40 @@ export function meterBody(body: MeteredBody): { light: number; weight: number } 
   // Without air there is no light in a shadow, and none is drawn: opening up would show nothing new, and
   // burn out the sunlit peaks and the Earth in the sky. So the meter stays with what the Sun does light.
   let light = (1 - air) * facing;
+  const horizon = -Math.sqrt(Math.max(0, 1 - (body.radiusKm / (body.radiusKm + h)) ** 2));
   if (air > 0) {
-    const horizon = -Math.sqrt(Math.max(0, 1 - (body.radiusKm / (body.radiusKm + h)) ** 2));
     const width = Math.max(body.sunRadius, HORIZON_HALF_WIDTH);
     const risen = smoothstep(-width, width, body.sunUp - horizon) * (body.visible?.(0, 0, 0) ?? 1);
     const sky = body.sky!, ground = (risen > 0 ? risen * facing * sky.sunlightAt(h, body.sunUp) : 0) + sky.skylight(h, body.sunUp, body.visible);
     // Half the view is gray ground, half is sky. Near sunset the sky is far brighter than what it lights:
     // metered for the ground alone, dusk would come out brighter than noon. A sky darker than the ground,
     // as in clear air at noon, does not count: the ground would be too bright.
-    light += air * Math.max(ground, 0.5 * (ground + sky.horizonSky(h, body.sunUp, body.visible) / CARD));
+    const place = Math.max(ground, 0.5 * (ground + sky.horizonSky(h, body.sunUp, body.visible) / CARD));
+    const { view } = body;
+    let metered = place;
+    if (view?.length && place > 0) {
+      const dip = Math.asin(horizon);
+      let sum = 0;
+      for (let i = 0; i < view.length; i += 4) {
+        const elevation = Math.asin(Math.min(1, Math.max(-1, view[i + 1])));
+        const open = smoothstep(dip - SKYLINE_HALF_WIDTH, dip + SKYLINE_HALF_WIDTH, elevation);
+        let seen = (1 - open) * ground;
+        if (open > 0) {
+          // Below the skyline there is ground, however far the sample reaches: read the sky just above it.
+          const e = Math.max(elevation, dip + 0.01), y = Math.sin(e), level = Math.cos(e) / (Math.hypot(view[i], view[i + 2]) || 1);
+          seen += open * sky.skyToward(view[i] * level, y, view[i + 2] * level, h, body.sunUp, body.visible) / CARD;
+        }
+        sum += view[i + 3] * seen;
+      }
+      metered = place * (Math.max(ground, sum) / place) ** VIEW_SHARE;
+    }
+    light += air * metered;
+  }
+  // The Moon from a dark Earth, the Earth from a dark Moon: nothing in a wide view, but not to be burnt out in a close one.
+  for (const { share, lit, up } of body.seen ?? []) {
+    if (share <= 0 || up <= horizon) continue;
+    const reaching = lit * smoothstep(horizon, horizon + 0.02, up) * (body.sky ? body.sky.sunlightAt(h, up) : 1);
+    light += Math.min(1, share) * Math.max(0, reaching - light);
   }
   return { light, weight };
 }

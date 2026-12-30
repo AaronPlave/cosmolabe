@@ -67,7 +67,7 @@ import {
   DEFAULT_SOLAR_EXPOSURE_POLICY,
   resolveSolarExposure, solarExposureMetadata, solarIlluminance, type ResolvedSolarExposure, type SolarExposurePolicy,
 } from './SolarRadiometry.js';
-import { meteredStops, type MeteredBody, type SunVisibilityAt } from './ExposureMeter.js';
+import { meteredStops, pictureSamples, type MeteredBody, type SeenBody, type SunVisibilityAt } from './ExposureMeter.js';
 import { RingMesh } from './RingMesh.js';
 import { RING_TEXTURE_PENDING } from './RingShadow.js';
 import { eclipseVisibilityAt, selectShadowOccluders } from './EclipseShadow.js';
@@ -294,6 +294,9 @@ export type OpticalEffectState = 'on' | 'off' | 'unsupported' | 'memory';
 
 /** Worlds with ground or air that can set the exposure around them. A spacecraft does not. */
 const METERED_CLASSES: ReadonlySet<string> = new Set(['planet', 'moon', 'dwarfPlanet', 'dwarf-planet', 'asteroid', 'comet']);
+/** World directions spread over what a camera shows, for `pictureSamples`. */
+const pictureRays = (camera: THREE.Camera): THREE.Vector3[] => pictureSamples.map(([x, y]) =>
+  new THREE.Vector3(x, y, 0.5).applyMatrix4(camera.projectionMatrixInverse).applyQuaternion(camera.quaternion).normalize());
 
 /** Resolution steps of 0.7 the light buffer may take before eight bits are tried: down to a sixth of the pixels. */
 const SCENE_BUFFER_STEPS = 5;
@@ -2557,8 +2560,10 @@ export class UniverseRenderer {
     const sun = this.bodyMeshes.get('Sun');
     if (!sun) return;
     const sf = this.scaleFactor, sunRadius = this._sunRadiusKm * sf;
+    const lights = (bm: BodyMesh) => METERED_CLASSES.has(bm.body.classification ?? '') && bm.hasMeasuredRadius && bm.present && bm.visible;
+    let rays: THREE.Vector3[] | null = null;
     for (const [name, bm] of this.bodyMeshes) {
-      if (!METERED_CLASSES.has(bm.body.classification ?? '') || !bm.hasMeasuredRadius || !bm.present || !bm.visible) continue;
+      if (!lights(bm)) continue;
       const atm = this.atmosphereMeshes.get(name)?.atm;
       const reach = Math.max((atm?.shellRadius ?? 0), bm.displayRadius * 1.3) * sf;
       if (camera.position.distanceTo(bm.position) > reach) continue;
@@ -2571,21 +2576,38 @@ export class UniverseRenderer {
       const toSun = local(sun.position.clone().sub(bm.position)).normalize();
       const occluders = atm?.visible ? this._shadowOccluderCache.get(name) : undefined;
       let visible: SunVisibilityAt | null = null;
+      const up = camera.position.clone().sub(bm.position).normalize(), eye = camera.position, sunAt = sun.position;
+      const along = sunAt.clone().sub(eye).normalize().addScaledVector(up, -sunAt.clone().sub(eye).normalize().dot(up));
+      // With the Sun straight up or down any level direction will do: from the axis furthest from `up`.
+      if (along.lengthSq() < 1e-12) along.set(Math.abs(up.x) < 0.6 ? 1 : 0, Math.abs(up.x) < 0.6 ? 0 : 1, 0).cross(up);
+      along.normalize();
+      const across = along.clone().cross(up);
       if (occluders?.length) {
-        const up = camera.position.clone().sub(bm.position).normalize(), eye = camera.position, sunAt = sun.position;
-        const along = sunAt.clone().sub(eye).normalize().addScaledVector(up, -sunAt.clone().sub(eye).normalize().dot(up));
-        // With the Sun straight up or down any level direction will do: from the axis furthest from `up`.
-        if (along.lengthSq() < 1e-12) along.set(Math.abs(up.x) < 0.6 ? 1 : 0, Math.abs(up.x) < 0.6 ? 0 : 1, 0).cross(up);
-        along.normalize();
-        const across = along.clone().cross(up);
         visible = (x, y, z) => eclipseVisibilityAt(
           eye.x + (along.x * x + up.x * y + across.x * z) * sf,
           eye.y + (along.y * x + up.y * y + across.y * z) * sf,
           eye.z + (along.z * x + up.z * y + across.z * z) * sf, sunAt, sunRadius, occluders);
       }
       yield { radiusKm: bm.displayRadius, altitudeKm: r - bm.displayRadius, sunUp: at.dot(toSun) / r,
-        sunRadius: sunRadius / camera.position.distanceTo(sun.position), sky: atm?.visible ? atm.skyMeter : null, visible };
+        sunRadius: sunRadius / camera.position.distanceTo(sun.position), sky: atm?.visible ? atm.skyMeter : null, visible,
+        view: (rays ??= pictureRays(camera)).flatMap((ray, i) => [ray.dot(along), ray.dot(up), ray.dot(across), pictureSamples[i][2]]),
+        seen: [...this.bodyMeshes.values()].filter(other => other !== bm && lights(other)).map(other => this.seenBody(camera, other, up, sun.position)) };
     }
+  }
+
+  /** How much of a picture another world fills, and how much of that is lit. Continuous as it enters or leaves the frame. */
+  private seenBody(camera: THREE.Camera, bm: BodyMesh, up: THREE.Vector3, sunAt: THREE.Vector3): SeenBody {
+    const to = bm.position.clone().sub(camera.position), distance = to.length();
+    const ahead = to.clone().applyQuaternion(camera.quaternion.clone().invert()), p = camera.projectionMatrix.elements;
+    const angle = Math.asin(Math.min(0.98, bm.displayRadius * this.scaleFactor / distance));
+    let share = 0;
+    if (ahead.z < 0) {
+      const across = (at: number, half: number) => Math.max(0, Math.min(1, at + half) - Math.max(-1, at - half)) / 2;
+      const size = Math.tan(angle);
+      share = Math.PI / 4 * across((p[0] * ahead.x + p[8] * ahead.z) / -ahead.z, p[0] * size) * across((p[5] * ahead.y + p[9] * ahead.z) / -ahead.z, p[5] * size);
+    }
+    const lit = 0.5 - 0.5 * sunAt.clone().sub(bm.position).normalize().dot(to.normalize());
+    return { share, lit, up: to.dot(up) };
   }
 
   /**

@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { getAtmospherePreset } from '../AtmosphereMesh.js';
 import { normalizeAtmosphere } from '../AtmosphereModel.js';
-import { METER_DAYLIGHT_STOPS, METER_MAX_STOPS, SkyMeter, meteredStops, type MeteredBody } from '../ExposureMeter.js';
+import { METER_DAYLIGHT_STOPS, METER_MAX_STOPS, SkyMeter, meteredStops, pictureSamples, type MeteredBody } from '../ExposureMeter.js';
 import { resolveSolarExposure, solarExposureMetadata, solarIlluminance } from '../SolarRadiometry.js';
 
 const WORLDS = { Earth: [6378.1, 1], Mars: [3396.2, 1.524], Titan: [2575, 9.58], Moon: [1737.4, 1] } as const;
@@ -67,4 +67,45 @@ it('meters a shadow the same on either side of the Sun, with both sides of the s
   // Half the sky dark is half the skylight, whichever half.
   const h = 0, mu = Math.sin(0.5), open = sky!.skylight(h, mu);
   for (const side of [1, -1]) expect(sky!.skylight(h, mu, (_x, _y, z) => (side * z > 0 ? 0 : 1)) / open).toBeCloseTo(0.5, 6);
+});
+
+/** A picture 50 degrees high and 73 wide, `yaw` degrees from the Sun and `pitch` up, in the meter's frame. */
+function picture(yaw: number, pitch: number, half = 25): number[] {
+  const rad = Math.PI / 180, c = Math.cos(pitch * rad), s = Math.sin(pitch * rad), cy = Math.cos(yaw * rad), sy = Math.sin(yaw * rad);
+  return pictureSamples.flatMap(([sx, y0, weight]) => {
+    const y = y0 * Math.tan(half * rad), x = sx * 1.6 * Math.tan(half * rad), l = Math.hypot(1, x, y), f = (c - y * s) / l, r = x / l;
+    return [f * cy - r * sy, (s + y * c) / l, f * sy + r * cy, weight];
+  });
+}
+
+it('weighs a picture as a whole, its middle most', () => {
+  expect(pictureSamples.reduce((sum, [, , w]) => sum + w, 0)).toBeCloseTo(1, 12);
+  expect(Math.max(...pictureSamples.map(s => s[2]))).toBeGreaterThan(5 * Math.min(...pictureSamples.map(s => s[2])));
+});
+
+it.each(['Earth', 'Mars', 'Titan'] as World[])('%s: closes toward a low Sun, opens toward the ground, and turns without a jump', name => {
+  const sky = meter(name), at = (sun: number, yaw: number, pitch: number, half?: number) =>
+    meteredStops([{ ...stand(name, sky, sun), view: picture(yaw, pitch, half) }]);
+  for (const sun of [14, 3, -3]) {
+    expect(at(sun, 0, -5)).toBeLessThan(at(sun, 90, -5) - 0.2);
+    expect(at(sun, 0, -90)).toBeGreaterThan(at(sun, 0, -5) + 0.4);
+    for (let a = 0; a < 180; a += 2) {
+      expect(Math.abs(at(sun, a + 1, -5) - at(sun, a, -5))).toBeLessThan(0.05);
+      expect(Math.abs(at(sun, 0, a / 2 - 89.5) - at(sun, 0, a / 2 - 90))).toBeLessThan(0.15);
+    }
+  }
+  // At noon the ground sets it in every direction, and a dark sky overhead does not open it.
+  expect(at(60, 180, 90)).toBeLessThan(at(60, 90, -90) + 1e-9);
+  // A telescope on the glow around the Sun closes further than a wide view does.
+  expect(at(3, 0, 3, 2)).toBeLessThan(at(3, 0, 3));
+});
+
+it('exposes a lit world for itself when it fills the picture, not when it is a dot', () => {
+  const night = stand('Earth', meter('Earth'), -40), moon = (share: number, up = 0.5) => meteredStops([{ ...night, seen: [{ share, lit: 1, up }] }]);
+  expect(moon(0)).toBe(METER_MAX_STOPS);
+  expect(moon(1e-5)).toBeGreaterThan(9);
+  expect(moon(0.8)).toBeLessThan(2);
+  expect(moon(0.8, -0.5)).toBe(METER_MAX_STOPS);
+  let last = moon(0);
+  for (let share = 1e-5; share < 1; share *= 1.1) { const stops = moon(share); expect(last - stops).toBeGreaterThanOrEqual(0); expect(last - stops).toBeLessThan(0.2); last = stops; }
 });

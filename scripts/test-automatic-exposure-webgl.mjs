@@ -10,6 +10,8 @@
  *   3. Seeking, replaying and a new viewer give the same pixels.
  *   4. Fill light, city lights, stars and photographs shown as-is stay as they are.
  *   5. An instrument view is exposed for its own place.
+ *   6. Every way a camera can look, with a high, low and set Sun: the picture closes toward the
+ *      glow around a low Sun, the ground stays visible, and a turn of the head has no steps.
  *
  * Software WebGL is repeatable acceptance evidence, not a GPU benchmark.
  */
@@ -236,6 +238,37 @@ const sections = {
     assert.ok(result.stops[0] > 5 && result.stops[1] < 0.1 && result.lit > 1000 && result.feed <= 2, `the orbiter saw the ground's exposure: ${JSON.stringify(result)}`);
     assert.equal(result.main, 0, "the instrument view changed the main one");
     return result;
+  },
+
+  6: async () => {
+    const rows = (await Promise.all(['Earth', 'Mars', 'Titan'].map(name => inPage(async name => {
+      const T = await import('/three.js'), v = makeViewer(T, world(name)), rows = [];
+      v.getBodyMesh(name).mesh.material.color.setRGB(0.18, 0.18, 0.18);
+      const white = p => { let n = 0; for (let i = 0; i < p.length; i += 4) n += Math.min(p[i], p[i + 1], p[i + 2]) >= 250; return +(400 * n / p.length).toFixed(1); };
+      for (const sun of [60, 14, 3, -3]) {
+        const { eye, up, sunward } = standAt(name, sun, 0.05), across = [up[1] * sunward[2] - up[2] * sunward[1], up[2] * sunward[0] - up[0] * sunward[2], up[0] * sunward[1] - up[1] * sunward[0]];
+        const level_ = (yaw, pitch = -0.09) => sunward.map((s, i) => Math.cos(yaw) * s + Math.sin(yaw) * across[i] + pitch * up[i]);
+        for (const [view, to, over, fov] of [['sunward', level_(0), up, 50], ['across', level_(Math.PI / 2), up, 50], ['away', level_(Math.PI), up, 50], ['zenith', up, sunward, 50], ['nadir', up.map(x => -x), sunward, 50], ['sunward 5°', level_(0, 0.05), up, 5]]) {
+          const row = { world: name, sun, view };
+          look(v, eye, eye.map((x, i) => x + to[i]), over, fov);
+          for (const mode of ['normalized', 'automatic']) { v.setSolarExposurePolicy({ mode }); const p = grab(v); row[`${mode} upper`] = level(p, 64, 100); row[`${mode} lower`] = level(p, 64, 28); row[`${mode} white %`] = white(p); }
+          rows.push({ ...row, stops: +stopsOf(v).toFixed(2) });
+        }
+        let last = null, step = 0; const draw = v.renderer.render; v.renderer.render = () => {};
+        for (let a = 0; a <= 360; a++) { look(v, eye, eye.map((x, i) => x + level_(a * Math.PI / 180)[i]), up); v.renderFrame(); const s = stopsOf(v); if (last !== null) step = Math.max(step, Math.abs(s - last)); last = s; }
+        v.renderer.render = draw; rows.at(-1).turn = +step.toFixed(3);
+      }
+      return rows;
+    }, name)))).flat();
+    console.table(rows);
+    for (const name of ['Earth', 'Mars', 'Titan']) for (const sun of [14, 3, -3]) {
+      const at = Object.fromEntries(rows.filter(r => r.world === name && r.sun === sun).map(r => [r.view, r]));
+      assert.ok(at.sunward.stops < at.across.stops && at.across.stops < at.nadir.stops, `${name}, Sun ${sun}: ${JSON.stringify(at)}`);
+      assert.ok(at.sunward['automatic lower'] > at.sunward['normalized lower'], `${name}, Sun ${sun}: the ground got no brighter`);
+      assert.ok(at['sunward 5°'].stops < at.sunward.stops, `${name}, Sun ${sun}: a close view of the glow`);
+    }
+    for (const r of rows) { assert.ok(r['automatic white %'] <= 5, `burnt out: ${JSON.stringify(r)}`); if (r.turn !== undefined) assert.ok(r.turn < 0.06, `a turn has a step: ${JSON.stringify(r)}`); }
+    return rows;
   },
 };
 
