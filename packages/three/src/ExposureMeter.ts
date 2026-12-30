@@ -65,7 +65,7 @@ export const pictureSamples: readonly (readonly [number, number, number])[] = Ar
 const SKY_STEPS = 16, VIEW_STEPS = 8;
 const SKY_COLUMNS = 96, SKY_ROWS = 16;
 const SUN_COLUMNS = 128, SUN_ROWS = 48, SUN_STEPS = 40;
-const BOUNCE_COLUMNS = 48, BOUNCE_ROWS = 24, BOUNCE_DIRECTIONS = 32, BOUNCE_STEPS = 20;
+const BOUNCE_COLUMNS = 48, BOUNCE_ROWS = 12, BOUNCE_DIRECTIONS = 32, BOUNCE_STEPS = 20;
 
 /** Three values per cell, filled when first read. The values depend on nothing but the atmosphere. */
 class LazyTable {

@@ -109,3 +109,20 @@ it('exposes a lit world for itself when it fills the picture, not when it is a d
   let last = moon(0);
   for (let share = 1e-5; share < 1; share *= 1.1) { const stops = moon(share); expect(last - stops).toBeGreaterThanOrEqual(0); expect(last - stops).toBeLessThan(0.2); last = stops; }
 });
+
+it('closes and opens evenly while an eclipse passes beside the picture', () => {
+  // A shadow 100 km wide with a soft edge of 900 km crosses the sky from one side to the other, 200 km off centre.
+  const sky = meter('Earth'), at = (offset: number, side: number) => meteredStops([{ ...stand('Earth', sky, 40), view: picture(90 * side, 5),
+    visible: (x, _y, z) => { const t = Math.min(1, Math.max(0, (Math.hypot(x - 200, z * side - offset) - 100) / 900)); return t * t * (3 - 2 * t); } }]);
+  let last = at(-2000, 1), most = last;
+  const clear = last;
+  for (let o = -1990; o <= 2000; o += 10) {
+    const stops = at(o, 1);
+    expect(Math.abs(stops - last)).toBeLessThan(0.15);
+    // The mirrored view of the mirrored shadow is the same picture.
+    if (o % 200 === 0) expect(at(o, -1)).toBeCloseTo(stops, 9);
+    last = stops; most = Math.max(most, stops);
+  }
+  expect(most).toBeGreaterThan(clear + 1);
+  expect(last).toBeCloseTo(clear, 2);
+});

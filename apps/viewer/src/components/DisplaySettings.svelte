@@ -318,7 +318,7 @@
           onchange={(e) => setExposure(e.currentTarget.value as typeof exposure.mode)}
         >
           <option value="automatic">Automatic</option>
-          <option value="normalized">Same everywhere</option>
+          <option value="normalized">Constant</option>
           <option value="fixed-reference">Fixed</option>
         </select>
       </div>
@@ -332,7 +332,7 @@
         </label>
       {/if}
       <p class="ui-meta text-text-secondary px-3 pb-1" id="exposure-help" data-testid="exposure-status">{exposureText}
-        {#if exposure.mode !== 'automatic'}<button class="underline cursor-pointer text-text-primary" onclick={() => setExposure('automatic')}>Back to automatic</button>{/if}</p>
+        {#if exposure.mode !== 'automatic'}<button class="ui-meta underline cursor-pointer text-text-primary" onclick={() => setExposure('automatic')}>Back to automatic</button>{/if}</p>
     {/if}
 
     {#if hasAcquiredImagery}
