@@ -1,7 +1,7 @@
 # Coverage-indexed kernel residency (#440)
 
-Status: **opt-in per catalog**, used by Cassini Full Mission and
-[Europa Clipper](europa-clipper.md#loading-by-time). Catalogs without a
+Status: **supported, configured per catalog**, used by Cassini Full Mission,
+[LRO Full Mission](lro-mission.md) and [Europa Clipper](europa-clipper.md#loading-by-time). Catalogs without a
 `kernelStreaming` block are loaded exactly as before (`buildSceneSpice`
 furnishes every kernel). Cassini Full Mission covers 1997-10-15 to 2017-09-15
 and streams an immutable, prepared dataset derived from NAIF's PDS archive.
@@ -15,7 +15,7 @@ The rest of this page records the earlier offline work on the 31-kernel
 ### Try it
 
 Open [Cassini Full Mission](https://aaronplave.com/cosmolabe/?catalog=test-catalogs/cassini-mission)
-in the hosted viewer, or find it under **Experimental** in the catalog picker.
+in the hosted or local viewer under **Missions** in the catalog picker.
 Transient kernel download failures get up to three attempts. If a download still
 fails, use **Retry** in the status banner to resume loading the requested epoch.
 

@@ -18,8 +18,21 @@ describe('curated catalog discovery', () => {
     expect(publicIndex.catalogs.filter(e => e.featured)).toHaveLength(7);
     expect(publicIndex.catalogs.find(e => e.id === 'base/solarsys').featured).toBe(true);
     const ids = publicIndex.catalogs.map(e => e.id);
-    expect(ids).toEqual(['base/solarsys', 'iss', 'europa-clipper', 'cassini-soi', 'ingenuity-jezero', 'voyagers', 'lro-moon', 'moonfall-shackleton', 'msl-dingo-gap', 'osiris-rex', 'rosetta', 'psyche', 'earth-moon-tour']);
+    expect(ids).toEqual(['base/solarsys', 'iss', 'europa-clipper', 'cassini-mission', 'ingenuity-jezero', 'voyagers', 'lro-mission', 'moonfall-shackleton', 'msl-dingo-gap', 'osiris-rex', 'rosetta', 'psyche', 'earth-moon-tour']);
     expect(publicIndex.catalogs.find(e => e.id === 'earth-moon-tour').script).toBe('./earth-moon-tour.cosmo');
+  });
+  it('lists one primary streamed catalog per published mission, without eager duplicates', () => {
+    const all = [...publicIndex.catalogs, ...devIndex.catalogs];
+    for (const id of ['cassini-mission', 'lro-mission', 'europa-clipper']) {
+      const entries = all.filter(e => e.catalog === `./${id}.json`);
+      expect(entries).toHaveLength(1);
+      expect(entries[0].group).toBe('Missions');
+      expect(read(`${id}.json`).kernelStreaming.manifest).toBeTruthy();
+    }
+    for (const id of ['cassini-soi', 'cassini-observations', 'lro-moon']) {
+      expect(all.some(e => e.catalog === `./${id}.json`)).toBe(false);
+      expect(read(`${id}.json`).name).toBeTruthy(); // direct fixtures still load
+    }
   });
   it('retains regression families and technical direct-load scenes in a separate index', () => {
     const paths = devIndex.catalogs.map(e => e.catalog);
