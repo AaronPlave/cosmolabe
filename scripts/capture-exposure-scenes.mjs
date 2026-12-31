@@ -6,9 +6,18 @@
  *   npm run dev -w apps/viewer &
  *   node scripts/capture-exposure-scenes.mjs SITE [URL] [--out DIR]
  *
- * SITE: gale, jezero, earth, titan, moon, moon-terrain or bennu. VIEWS picks others at the two
- * Mars sites, as JSON: [["low", ["sunward", "away"]]], of noon, low, three and dusk.
+ * SITE: gale, jezero, earth, earth-streamed, titan, moon, moon-terrain, nadir (an instrument looking
+ * straight down at streamed terrain) or bennu. VIEWS picks others at the two Mars sites, as JSON:
+ * [["low", ["sunward", "away"]]], of noon, low, three and dusk. ONLY=name,name picks views elsewhere.
  * POLICY=default leaves the page's own policy, for a build from before `automatic`.
+ *
+ * The scenes are drawn as a user sees them: stars, antialiasing and bloom are on. `--test-mode` opens
+ * the page with `?test=1`, which has none of the three, and marks every file `-testmode`.
+ *
+ * A view is `complete` when the viewer's own capture checks (docs/capture.md) miss nothing in it. When only
+ * finer imagery is still arriving it is `finer-imagery-pending`; anything else after `--wait` seconds is
+ * `incomplete`. The state is in the JSON, and in the file name unless complete. Incomplete views fail the
+ * run. So does a pair whose level of detail changed between the two exposures.
  * Set CL_GPU=software to use SwiftShader on a Mac.
  */
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -20,38 +29,84 @@ import { viewerBrowserOptions } from './lib/viewer-browser.mjs';
 import { galeCatalog, galeView, jezeroCatalog, placeJezeroCamera } from './lib/mars-ground-poses.mjs';
 import { parseArgs } from 'node:util';
 
-const { values, positionals: [site, base = 'http://127.0.0.1:5173'] } = parseArgs({ allowPositionals: true, options: { out: { type: 'string', default: '/tmp/exposure-scenes' } } });
-const tag = process.env.POLICY ?? '', out = values.out;
+const { values, positionals: [site, base = 'http://127.0.0.1:5173'] } = parseArgs({ allowPositionals: true, options: { out: { type: 'string', default: '/tmp/exposure-scenes' }, wait: { type: 'string', default: '45' }, 'test-mode': { type: 'boolean', default: false } } });
+const tag = process.env.POLICY ?? '', out = values.out, testMode = values['test-mode'], problems = [];
 await mkdir(out, { recursive: true });
 const browser = await chromium.launch(viewerBrowserOptions());
 const page = await browser.newPage({ viewport: { width: 960, height: 540 } }), errors = [];
 page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && /shader|GL_INVALID|WebGLProgram/i.test(m.text())) errors.push(m.text()); });
 const rows = [], t0 = Date.now();
 async function open(catalog, view) {
-  const u = new URL(base); u.searchParams.set('catalog', catalog); u.searchParams.set('test', '1'); if (view) u.searchParams.set('view', JSON.stringify(view));
+  const u = new URL(base); u.searchParams.set('catalog', catalog); if (testMode) u.searchParams.set('test', '1'); if (view) u.searchParams.set('view', JSON.stringify(view));
   await page.goto(u.href, { waitUntil: 'domcontentloaded' });
-  await page.waitForFunction(() => window.__cosmolabe?.assetsReady, null, { timeout: 120000 });
+  await page.waitForFunction(() => window.renderer && window.cosmo, null, { timeout: 120000 });
+  // The modules the page itself runs, from the dev server.
+  await page.evaluate(async () => { const { viewGaps } = await import('/src/capture/view-readiness.ts'); window.gaps = mode => viewGaps(window.renderer, mode); });
+  await page.waitForFunction(() => !window.gaps('scene').some(g => g.kind === 'assets' && g.settledAfterMs === null), null, { timeout: 120000 });
   await page.evaluate(installHelpers); await page.evaluate(() => window.skyCap.freeze());
 }
-async function settle(body, ms = 9000) {
-  await page.waitForFunction(([b, streamed]) => { window.renderer.renderFrame(); const x = window.renderer.getBodyMesh(b), m = x.terrainManager; return !m || (!m.group.visible && !streamed) || (m.group.visible && x.surfaceTransitionState === 'streamed' && !m.cubeImageryStats?.baseUncoveredBlocks); }, [body, ['gale', 'jezero', 'moon-terrain'].includes(site)], { timeout: 60000, polling: 300 }).catch(() => {});
-  await page.waitForFunction(b => { const m = window.renderer.getBodyMesh(b).terrainManager, s = m?.cubeImageryStats, n = m?.metrics.network; return !m?.group.visible || (!s?.inFlight && !s?.queued && !n.downloading && !n.parsing); }, body, { timeout: ms, polling: 300 }).catch(() => {});
+/** Wait until nothing is missing from the view, and say what still is. */
+async function settle(mode = 'scene', seconds = +values.wait) {
+  const until = Date.now() + seconds * 1000; let gaps = [], quiet = 0, since = 0;
+  while (Date.now() < until) {
+    gaps = await page.evaluate(async mode => { window.renderer.renderFrame(); await new Promise(r => setTimeout(r, 60)); return window.gaps(mode).map(({ kind, name, message, settledAfterMs }) => ({ kind, name, message, settled: settledAfterMs })); }, mode);
+    if (!gaps.length) { if (++quiet >= 4) return { state: 'complete', missing: [] }; } else quiet = 0;
+    // What has failed for good is not worth the rest of the time.
+    if (gaps.length && gaps.every(g => g.settled !== null)) { since ||= Date.now(); if (Date.now() - since > Math.max(...gaps.map(g => g.settled))) break; } else since = 0;
+    await page.waitForTimeout(150);
+  }
+  const finer = gaps.every(g => g.kind === 'imagery' && /coarser than the view needs/.test(g.message));
+  return { state: gaps.length ? finer ? 'finer-imagery-pending' : 'incomplete' : 'complete', missing: gaps.map(g => `${g.name}: ${g.message}`) };
 }
-async function shoot(body, name, wait) {
-  await settle(body, wait);
-  const modes = (tag ? [tag] : site === 'titan' ? ['normalized', 'automatic', 'fixed-reference'] : ['normalized', 'automatic']);
-  for (const mode of modes) {
-    const r = await page.evaluate(([b, mode, tag]) => {
-      const r = window.renderer; if (!tag) r.setSolarExposurePolicy(mode === 'fixed-reference' ? { mode, stops: 6.5 } : { mode }); r.renderFrame();
-      const url = r.renderer.domElement.toDataURL('image/png'), st = window.skyCap.state(b);
-      return { url, sun: st.sunElevationDeg, et: st.et, stops: st.exposure.stops, terrain: st.terrain, camera: st.camera };
-    }, [body, mode, tag]);
-    const png = Buffer.from(r.url.split(',')[1], 'base64'); await writeFile(join(out, `${site}-${name}-${mode}.png`), png);
-    const { data, info } = await sharp(png).removeAlpha().raw().toBuffer({ resolveWithObject: true });
-    const lum = (y0, y1) => { let s = 0, n = 0; for (let y = Math.floor(y0 * info.height); y < y1 * info.height; y++) for (let x = 0; x < info.width; x += 2) { const i = (y * info.width + x) * 3; for (const [c, w] of [[0, .2126], [1, .7152], [2, .0722]]) { const v = data[i + c] / 255; s += w * (v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); } n++; } const l = s / n; return Math.round(255 * (l <= .0031308 ? 12.92 * l : 1.055 * l ** (1 / 2.4) - .055)); };
+const luminance = v => (v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+async function shoot(body, name, instrument) {
+  const ready = await settle(instrument ? 'instrument' : 'scene'); if (ready.state === 'incomplete') problems.push(`${site} ${name}: ${ready.missing.join(' ')}`);
+  const modes = tag ? [tag] : ['titan', 'earth', 'earth-streamed'].includes(site) ? ['normalized', 'automatic', 'fixed-reference'] : ['normalized', 'automatic'];
+  // All of them in one task with the surfaces held as the first frame left them, so that no finer tile can appear
+  // between two. The first is taken again at the end, and has to be the same picture.
+  const take = () => page.evaluate(([b, modes, tag, instrument]) => {
+    const r = window.renderer, detail = () => { const m = r.getBodyMesh(b), t = m?.terrainManager; return JSON.stringify([m?.surfaceTransitionState ?? null, m?.terrainViewCoverage ?? null, t?.cubeImageryStats ?? null, (m?.imageryLayers ?? []).map(l => [l.id, l.view])]); };
+    const shot = mode => { if (!tag) r.setSolarExposurePolicy(mode === 'fixed-reference' ? { mode, stops: b === 'Titan' ? 6.5 : 1 } : { mode }); r.renderFrame();
+      const canvas = instrument ? window.feed : r.renderer.domElement; return { url: canvas.toDataURL('image/png'), exposure: r.getSolarExposureMetadata(instrument ? 'instrument' : 'main') }; };
+    if (instrument) r.setInstrumentView(instrument, { surface: window.feed }); // The viewer's own window may have taken it.
+    r.renderFrame();
+    const held = ['updateTerrain', 'updateSurfaceTiles', 'updateSolarShadow', 'updateDskRefinement'], bodies = r.getContext().universe.getAllBodies().flatMap(b => r.getBodyMesh(b.name) ?? []);
+    for (const body of bodies) for (const name of held) body[name] = () => {};
+    let before, shots, again, after;
+    try { before = detail(); shots = modes.map(shot); again = shot(modes[0]); after = detail(); } finally { for (const body of bodies) for (const name of held) delete body[name]; }
+    const st = window.skyCap.state(b);
+    return { shots, before, after, repeats: again.url === shots[0].url, info: { et: st.et, sun: st.sunElevationDeg, camera: { ...st.camera, fov: r.camera.fov, aspect: r.camera.aspect }, canvas: st.canvas, gpu: st.gpu, terrain: st.terrain,
+      settings: { stars: !!r.starField, bloom: !!r.bloomEffect, antialiasSamples: r.getSceneBufferInfo()?.samples ?? 0, lighting: r._lightingMode, pixelRatio: r.renderer.getPixelRatio(), instrument: instrument ?? null } } };
+  }, [body, modes, tag, instrument]);
+  let taken, steady = false;
+  for (let i = 0; i < 4 && !steady; i++) { taken = await take(); steady = taken.before === taken.after && taken.repeats; if (!steady) await page.waitForTimeout(1500); }
+  const { shots, info } = taken; if (!steady) problems.push(`${site} ${name}: the level of detail changed between the exposures`);
+  for (const [i, mode] of modes.entries()) {
+    const file = `${site}-${name}-${mode}${testMode ? '-testmode' : ''}${!steady ? '-unmatched' : ready.state === 'complete' ? '' : `-${ready.state}`}.png`;
+    const png = Buffer.from(shots[i].url.split(',')[1], 'base64'); await writeFile(join(out, file), png);
+    const { data, info: size } = await sharp(png).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    const lum = (y0, y1) => { let s = 0, n = 0; for (let y = Math.floor(y0 * size.height); y < y1 * size.height; y++) for (let x = 0; x < size.width; x += 2) { const i = (y * size.width + x) * 3; for (const [c, w] of [[0, .2126], [1, .7152], [2, .0722]]) s += w * luminance(data[i + c] / 255); n++; } const l = s / n; return Math.round(255 * (l <= .0031308 ? 12.92 * l : 1.055 * l ** (1 / 2.4) - .055)); };
     let white = 0; for (let i = 0; i < data.length; i += 3) white += Math.min(data[i], data[i + 1], data[i + 2]) >= 250;
-    const row = { name, mode, sun: +r.sun.toFixed(1), stops: +(r.stops ?? 0).toFixed(2), top: lum(0, .35), bottom: lum(.65, 1), white: +(300 * white / data.length).toFixed(1), terrain: r.terrain, et: r.et, camera: r.camera };
-    rows.push(row); console.log(Math.round((Date.now() - t0) / 1000) + 's', name, mode, 'sun', row.sun, 'stops', row.stops, 'top', row.top, 'bottom', row.bottom, 'white', row.white, r.terrain?.visible ? r.terrain.transition + ' uncovered ' + r.terrain.baseUncoveredBlocks : 'globe');
+    const { exposure } = shots[i];
+    const row = { file, name, mode, ...ready, steady, testMode, top: lum(0, .35), bottom: lum(.65, 1), white: +(300 * white / data.length).toFixed(1), exposure, ...info };
+    rows.push(row); console.log(`${Math.round((Date.now() - t0) / 1000)}s`, name, mode, 'sun', info.sun.toFixed(1), 'stops', (exposure.stops ?? 0).toFixed(2), 'top', row.top, 'bottom', row.bottom, 'white', row.white, ready.state, steady ? '' : 'UNMATCHED');
+  }
+}
+/** An instrument 60 km over the Moon that looks straight down at streamed terrain, from where the main camera looks down too: detail follows that one. */
+async function nadir() {
+  const catalog = 'test-catalogs/experiments/moon-terrain-cube';
+  // Where the Sun is comes from the catalog's own epoch: open it, find a place, and open it again with an orbiter there.
+  await open(catalog);
+  for (const [name, el] of [['noon', 60], ['low', 10]]) {
+    const pose = await page.evaluate(el => {
+      const h = window.skyCap, p = h.eyeLevel('Moon', el, 'across', 60, -75); h.applyCamera('Moon', p);
+      const r = window.renderer; return { pose: p, offset: r.camera.position.clone().sub(r.getBodyMesh('Moon').position).divideScalar(r.scaleFactor).toArray() };
+    }, el);
+    const pattern = `**/${catalog}.json*`;
+    await page.route(pattern, async route => { const json = await (await route.fetch()).json(); json.items.push({ name: 'Mapper', class: 'spacecraft', center: 'Moon', trajectory: { type: 'FixedPoint', position: pose.offset }, geometry: { type: 'Sensor', target: 'Moon', shape: 'rectangular', horizontalFov: 40, verticalFov: 40 } }); await route.fulfill({ json }); });
+    await open(catalog); await page.unroute(pattern);
+    await page.evaluate(p => { const r = window.renderer; r.setSensorsVisible(false); window.skyCap.applyCamera('Moon', p); window.feed = Object.assign(document.createElement('canvas'), { width: 540, height: 540 }); window.feed.style.cssText = 'position:fixed;left:0;top:0;width:540px;height:540px'; document.body.append(window.feed); r.setInstrumentView('Mapper', { surface: window.feed }); r.renderFrame(); }, pose.pose);
+    await shoot('Moon', `${name}-main`); await shoot('Moon', `${name}-instrument`, 'Mapper');
   }
 }
 /** First later time the Sun sinks to each elevation at a body-fixed pose. */
@@ -73,18 +128,21 @@ const apply = (body, pose, et) => page.evaluate(([b, p, t]) => window.skyCap.set
 if (site === 'gale' || site === 'jezero') {
   if (site === 'gale') await open(galeCatalog, galeView);
   else { await open(jezeroCatalog); await page.evaluate(() => window.cosmo.viewpoint('Wright Brothers Field')); await page.evaluate(() => window.skyCap.freeze()); }
-  await settle('Mars', 4000); if (site === 'jezero') await page.evaluate(placeJezeroCamera);
+  await settle('scene', 30); if (site === 'jezero') await page.evaluate(placeJezeroCamera);
   const pose = await page.evaluate(() => window.skyCap.saveCamera('Mars')), e = await epochs('Mars', pose, await page.evaluate(() => window.renderer.timeController.et), { low: 14, three: 3, dusk: -3 }, 88775);
   for (const [time, views] of JSON.parse(process.env.VIEWS ?? '[["low",["sunward","away"]],["three",["sunward","away"]],["dusk",["sunward","away"]],["noon",["sunward"]]]'))
-    for (const look of views) { await apply('Mars', pose, e[time]); await apply('Mars', look === 'pose' ? pose : await turned('Mars', pose, look), e[time]); await shoot('Mars', `${time}-${look}`, 5000); }
-} else {
+    for (const look of views) { await apply('Mars', pose, e[time]); await apply('Mars', look === 'pose' ? pose : await turned('Mars', pose, look), e[time]); await shoot('Mars', `${time}-${look}`); }
+} else if (site === 'nadir') await nadir();
+else {
   const [catalog, body, views] = { earth: ['test-catalogs/atmosphere-earth-textured', 'Earth', [['noon-sunward', 60, 'sunward', .002], ['noon-zenith', 60, 'zenith', .002], ['low-sunward', 14, 'sunward', .002], ['low-away', 14, 'anti-sun', .002], ['three-sunward', 3, 'sunward', .002], ['dusk-sunward', -3, 'sunward', .002], ['dusk-away', -3, 'anti-sun', .002], ['climb-30km', 20, 'across', 30], ['orbit-400km', 30, 'across', 400, -8]]],
+    'earth-streamed': ['test-catalogs/earth-gibs-daily', 'Earth', [['noon-sunward-3km', 60, 'sunward', 3, -12], ['low-sunward-3km', 14, 'sunward', 3, -8], ['three-sunward-3km', 3, 'sunward', 3, -5], ['down-10km', 40, 'across', 10, -80], ['orbit-400km', 30, 'across', 400, -8]]],
     titan: ['test-catalogs/atmosphere-titan', 'Titan', [['noon-sunward', 60, 'sunward', .002], ['low-sunward', 14, 'sunward', .002], ['three-away', 3, 'anti-sun', .002], ['dusk-sunward', -3, 'sunward', .002], ['orbit-1500km', 30, 'across', 1500, -8]]],
     moon: ['test-catalogs/earth-moon', 'Moon', [['noon', 60, 'across', 2], ['low-sunward', 10, 'sunward', 2], ['low-away', 10, 'anti-sun', 2], ['night', -10, 'across', 2], ['orbit-300km', 5, 'across', 300, -8]]],
     'moon-terrain': ['test-catalogs/experiments/moon-terrain-cube', 'Moon', [['noon', 60, 'across', 8], ['low-sunward', 8, 'sunward', 8], ['low-away', 8, 'anti-sun', 8]]],
-    bennu: ['test-catalogs/osiris-rex', 'Bennu', [['noon', 60, 'across', 0.12, -25], ['low-sunward', 12, 'sunward', 0.12, -20], ['low-away', 12, 'anti-sun', 0.12, -20], ['away-3km', 40, 'across', 3, -8]]] }[site];
+    bennu: ['test-catalogs/osiris-rex', 'Bennu', [['noon', 60, 'across', 0.12, -25], ['low-sunward', 12, 'sunward', 0.12, -20], ['low-away', 12, 'anti-sun', 0.12, -20], ['away-3km', 40, 'across', 3, -5]]] }[site];
   await open(catalog);
-  for (const [name, el, look, alt, pitch] of views) { await page.evaluate(([b, ...a]) => window.skyCap.applyCamera(b, window.skyCap.eyeLevel(b, ...a)), [body, el, look, alt, pitch ?? -5]); await shoot(body, name, 3000); }
+  for (const [name, el, look, alt, pitch] of views) if (!process.env.ONLY || process.env.ONLY.split(',').includes(name)) { await page.evaluate(([b, ...a]) => window.skyCap.applyCamera(b, window.skyCap.eyeLevel(b, ...a)), [body, el, look, alt, pitch ?? -5]); await shoot(body, name); }
 }
 await writeFile(join(out, `${site}${tag && '-' + tag}.json`), JSON.stringify(rows, null, 1)); await browser.close();
 if (errors.length) throw new Error(errors.slice(0, 3).join('\n'));
+if (problems.length) { console.error(`Not usable as evidence:\n${problems.join('\n')}`); process.exitCode = 1; }

@@ -151,7 +151,7 @@ export function installHelpers() {
       const b = r.getBodyMesh(name), m = b.terrainManager;
       return {
         et: r.timeController.et, sunElevationDeg: helpers.sunElevation(name), camera: helpers.saveCamera(name),
-        exposure: window.__cosmolabe.getExposureMetadata(), canvas: [gl.drawingBufferWidth, gl.drawingBufferHeight],
+        exposure: r.getSolarExposureMetadata(), canvas: [gl.drawingBufferWidth, gl.drawingBufferHeight],
         gpu: gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER),
         terrain: m ? { visible: m.group.visible, transition: b.surfaceTransitionState, baseUncoveredBlocks: m.cubeImageryStats?.baseUncoveredBlocks } : null,
         draws: { calls: r.getContext().webglRenderer.info.render.calls, triangles: r.getContext().webglRenderer.info.render.triangles },
