@@ -28,7 +28,7 @@
   import {
     timeline, rowHover, isClusterId, publishRowHover, timelineSurface, ghostEt, timelineFraction, clockLines, pointerTimestamp, zoomTimeline, stepZoomAnchor, TIMELINE_ZOOM_STEP,
     eventKey, eventHoverTargets, focusTrack, registerTimelineNavigator, registerRecordChooser, chooseTimelineRecord, profileRowHeight, selectTimelineInterval,
-    type ProfileEventTick, type TimelineGestureOptions,
+    profileAnnotationModes, type ProfileEventTick, type TimelineGestureOptions,
   } from '../../lib/timeline.svelte';
   import { eventEnd, eventStart } from '@cosmolabe/core';
   import { untrack } from 'svelte';
@@ -65,7 +65,7 @@
   import { aggregateSpans, clusterClick, clusterZoomWindow, clusterHint, unionSpans, type AggregatedMark } from '../../lib/timeline-aggregate';
   import { extentText, checkCustomRange } from '../../lib/timeline-range';
   import { catalogs } from '../../lib/catalogs.svelte';
-  import { profileQuantity, eventRelevantToProfile } from '../../lib/profile-sampling';
+  import { profileQuantity, profileAnnotations } from '../../lib/profile-sampling';
   import SelectedEventInspector from './SelectedEventInspector.svelte';
   import RangeControl, { type RangeControlProps } from '../RangeControl.svelte';
   import { shell, setTimelineDepth, isToolOpen } from '../../lib/shell.svelte';
@@ -514,7 +514,7 @@
       marks.push(...aggregateSpans(list.map(d => ({ item: d, start: d.span.start, end: d.span.end })),
         { widthPx: trackBox.width || 1000, keep: d => isSelectedEvent(d.event) }));
     }
-    return { marks, families: [...byFamily.keys()] };
+    return { marks, families: [...byFamily.keys()], drawn };
   });
   let clusterChoice = $state<ReturnType<typeof ClusterChoice>>();
   let clusterChoose: ((id: string) => void) | null = null;
@@ -705,17 +705,20 @@
 
   // The same results, as the profile rows draw them: with their kind and
   // state, so the spans behind a trace speak the lanes' vocabulary.
+  // From every event record in view, not from the ruler's aggregated marks:
+  // each profile filters these first (`profileAnnotations`), so a related
+  // event never vanishes for having clustered with another (#344 Dec 31).
   let profileTicks = $derived(
-    eventMarkers.map((m): ProfileEventTick => ({
-      id: m.id,
-      fraction: m.fraction,
-      endFraction: m.endFraction,
-      selected: m.selected,
-      previewed: m.previewed || m.preview,
-      active: m.active,
-      kind: m.kind,
-      state: m.state,
-      participants: m.participants,
+    eventGeometry.drawn.map(({ event, span }): ProfileEventTick => ({
+      id: eventKey(event),
+      fraction: span.start,
+      endFraction: span.end,
+      selected: isSelectedEvent(event),
+      previewed: timeline.previewEventId === eventKey(event) || (ef.previewId === event.id && ef.previewQueryId === event.queryId),
+      active: eventContainsTime(event, vs.et),
+      kind: event.kind,
+      state: event.state,
+      participants: relevanceOf(event),
     })),
   );
 
@@ -737,8 +740,8 @@
     const r = resolveProfile(item).bodies;
     const observer = r.observer ?? vs.trackedBodyName ?? '';
     const target = r.target ?? '';
-    const shown = observer && target && observer !== target
-      ? profileTicks.filter(t => eventRelevantToProfile(t.participants, { observer, target })) : [];
+    const bodies = observer && target && observer !== target ? { observer, target } : null;
+    const shown = profileAnnotations(profileTicks, bodies, profileAnnotationModes[item.id] ?? 'related');
     return [`profile:${item.id}` as string, { snapTargets: eventHoverTargets(shown).snapTargets } as TimelineGestureOptions] as const;
   })));
   /** Whether the ruler draws marks: collapsed, or expanded without grouped rows. */

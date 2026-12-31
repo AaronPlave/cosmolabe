@@ -4,6 +4,7 @@ import {
   plotBounds,
   profilePath,
   pendingRuns,
+  profileAnnotations,
   profileQuantity,
   quantityAt,
   sampleCountFor,
@@ -152,5 +153,27 @@ describe('pendingRuns', () => {
   });
   it('is empty when nothing is pending, so settled gaps are never drawn as pending', () => {
     expect(pendingRuns(ets, ets.map(() => false), xOf)).toEqual([]);
+  });
+});
+
+describe('profileAnnotations', () => {
+  const ev = (id: string, a: string, b: string, extra: Partial<{ selected: boolean; previewed: boolean }> = {}) =>
+    ({ id, participants: { observer: a, target: b }, selected: false, previewed: false, ...extra });
+  const bodies = { observer: 'Cassini', target: 'Titan' };
+  // A dense cluster: three records at nearly the same time, one related.
+  const dense = [ev('enceladus', 'Cassini', 'Enceladus'), ev('titan', 'cassini', 'TITAN'), ev('rhea', 'Cassini', 'Rhea')];
+  it('keeps a related record that would have clustered with unrelated ones', () => {
+    expect(profileAnnotations(dense, bodies, 'related').map(e => e.id)).toEqual(['titan']);
+  });
+  it('always keeps a selected or previewed record in Related', () => {
+    const list = [...dense.slice(0, 1), ev('rhea', 'Cassini', 'Rhea', { selected: true }), ev('mimas', 'Cassini', 'Mimas', { previewed: true })];
+    expect(profileAnnotations(list, bodies, 'related').map(e => e.id)).toEqual(['rhea', 'mimas']);
+  });
+  it('draws every record in All and none in None', () => {
+    expect(profileAnnotations(dense, bodies, 'all')).toHaveLength(3);
+    expect(profileAnnotations(dense, bodies, 'none')).toEqual([]);
+  });
+  it('shows only selected or previewed records when the profile has no two bodies yet', () => {
+    expect(profileAnnotations(dense, null, 'related')).toEqual([]);
   });
 });

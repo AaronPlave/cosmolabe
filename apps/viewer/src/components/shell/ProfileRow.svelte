@@ -24,12 +24,12 @@
   import { vs, getRenderer } from '../../lib/viewer-state.svelte';
   import { resolveProfile } from '../../lib/analysis.svelte';
   import {
-    timeline, timelineFraction, toggleRowExpanded, ghostEt, TL_HEAD_PX,
+    timeline, timelineFraction, toggleRowExpanded, ghostEt, TL_HEAD_PX, profileAnnotationModes,
     type ProfileEventTick,
   } from '../../lib/timeline.svelte';
   import {
     profileQuantity, sampleProfile, sampleCountFor, profilePath, pendingRuns, quantityAt, valueY, gridValues,
-    seriesValueAt, eventRelevantToProfile,
+    seriesValueAt, profileAnnotations,
     type PositionOf, type ProfileBodies,
   } from '../../lib/profile-sampling';
   import { inWindow } from '../../lib/scrubber-math';
@@ -43,6 +43,7 @@
   import PlotCursor from './PlotCursor.svelte';
   import * as Popover from '$lib/components/ui/popover';
   import ProfileConfig from './ProfileConfig.svelte';
+  import SegmentedControl from '$lib/components/ui/segmented-control.svelte';
 
   interface Props {
     item: ConfiguredContinuousProfile;
@@ -272,7 +273,8 @@
   // dock's hover targets for this row are exactly these marks
   // (`profileTickRelevant`), so hovering the trace reads a value, not an
   // unrelated event's card.
-  const shownTicks = $derived(ticks.filter((t) => bodies != null && eventRelevantToProfile(t.participants, bodies)));
+  const annotationMode = $derived(profileAnnotationModes[item.id] ?? 'related');
+  const shownTicks = $derived(profileAnnotations(ticks, bodies, annotationMode));
 
   let configOpen = $state(false);
 
@@ -317,6 +319,16 @@
             submitLabel="Apply"
             onSubmit={apply}
           />
+          <!-- Which timeline events this row draws behind its trace (#344
+               Dec 31). Applies at once; "Related" matches event participant
+               metadata against this profile's two bodies. -->
+          <div class="mt-3 flex flex-col gap-1.5">
+            <span class="ui-meta">Events on this profile</span>
+            <SegmentedControl label="Events on this profile"
+              options={[{ value: 'related', label: 'Related' }, { value: 'all', label: 'All' }, { value: 'none', label: 'None' }]}
+              value={annotationMode} onValueChange={v => { profileAnnotationModes[item.id] = v as 'related' | 'all' | 'none'; }} />
+            {#if annotationMode === 'related'}<p class="ui-meta text-muted-foreground">Events whose participants include both bodies, plus any selected event.</p>{/if}
+          </div>
           {/if}
         </Popover.Content>
       </Popover.Portal>

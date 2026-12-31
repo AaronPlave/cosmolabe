@@ -304,6 +304,33 @@ export function eventRelevantToProfile(
   return names.has(bodies.observer.toLowerCase()) && names.has(bodies.target.toLowerCase());
 }
 
+/** Which timeline events a profile row draws behind its trace (#344 Dec 31). */
+export type ProfileAnnotationMode = 'related' | 'all' | 'none';
+
+/**
+ * The events a profile draws, from the underlying records, before any
+ * aggregation, so a related event never disappears for having clustered
+ * with an unrelated one on the ruler (#344 Dec 31).
+ *
+ * - `related` (the default): events whose participant metadata names both
+ *   bodies the profile measures between, in any role. This is a heuristic on
+ *   the metadata the events carry; it infers no missing participants and
+ *   makes no claim that other events are irrelevant to the quantity.
+ * - `all`: every timeline event in view.
+ * - `none`: no events.
+ *
+ * A selected or previewed event always shows, whatever the mode but `none`.
+ */
+export function profileAnnotations<T extends { participants: Readonly<Record<string, string | undefined>>; selected: boolean; previewed: boolean }>(
+  events: readonly T[],
+  bodies: Pick<ProfileBodies, 'observer' | 'target'> | null,
+  mode: ProfileAnnotationMode,
+): T[] {
+  if (mode === 'none') return [];
+  if (mode === 'all') return [...events];
+  return events.filter(e => e.selected || e.previewed || (bodies != null && eventRelevantToProfile(e.participants, bodies)));
+}
+
 /**
  * Values for an expanded row's faint gridlines: the view's top, middle and
  * bottom. Three is enough to read a value off a 100 px row without turning
