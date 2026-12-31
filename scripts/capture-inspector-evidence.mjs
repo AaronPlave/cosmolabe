@@ -65,6 +65,8 @@ function readouts(page) {
     return {
       status: text(root.querySelector('[data-panel-subtitle]')),
       heightReference: text(root.querySelector('[data-height-reference]')),
+      apsisNote: text(root.querySelector('[data-apsis-note]')),
+      panelHeight: Math.round(root.getBoundingClientRect().height),
       readouts: [...root.querySelectorAll('[data-readout]')].map((r) => ({
         id: r.getAttribute('data-readout'), status: r.getAttribute('data-status'),
         label: text(r.querySelector('.ui-label')), value: text(r.querySelector('[data-readout-value]')),
@@ -260,7 +262,7 @@ await save();
 console.log(`${record.scenes.length} pictures in ${out}; ${record.errors.length} errors`);
 // The readouts in the log too, so they can be read without the artifact.
 for (const scene of record.scenes) {
-  console.log(`\n== ${scene.name}: ${scene.note}\n   status: ${scene.status}${scene.heightReference ? `\n   ${scene.heightReference}` : ''}`);
+  console.log(`\n== ${scene.name}: ${scene.note}\n   status: ${scene.status}${scene.heightReference ? `\n   ${scene.heightReference}` : ''}${scene.apsisNote ? `\n   ${scene.apsisNote}` : ''}\n   panel height: ${scene.panelHeight} px`);
   for (const r of scene.readouts) console.log(`   ${r.label}: ${r.value ?? '—'}${r.qualifier ? ` (${r.qualifier})` : ''} [${r.id}, ${r.status}]`);
   for (const r of scene.sources) console.log(`   source ${r.id}: ${r.text}`);
 }

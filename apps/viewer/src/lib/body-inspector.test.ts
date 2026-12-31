@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Body, FixedPointTrajectory, UniformRotation, Universe, geodeticToBodyFixed, type MissionActivity } from '@cosmolabe/core';
-import { inspectorMotionFacts,
+import { formatKmSet, inspectorMotionFacts,
   buildInspector, classifyContext, formatHeading, formatKmPrecise, formatSpeedReadout, formatVerticalSpeed, inspectorSubtitle, referenceBodyFor,
   referenceDatum, surfaceKinematics, surfaceState, windowMotion,
   type Conic, type InspectorFacts, type Readout,
@@ -324,9 +324,16 @@ describe('buildInspector', () => {
       conic: conic({ a: 7.63e6, ecc: 0.9895, periapsisKm: 80253.6, apoapsisKm: 1.518e7, periodS: 2.15e7 }),
       surface: { ...facts().surface!, heightKm: 21500, datumLabel: 'reference ellipsoid' }, clearance: { surface: 'none', valueKm: null, status: 'unavailable' } }));
     expect(m.motion.filter(r => r.id.endsWith('-altitude')).map(r => [r.label, r.value, r.qualifier])).toEqual([
-      ['Periapsis altitude', '0.020M km', undefined], ['Apoapsis altitude', '15.120M km', undefined]]);
+      ['Periapsis altitude', '19,986 km', undefined], ['Apoapsis altitude', '15,119,732 km', undefined]]);
     expect(m.apsisNote).toBe("Apsides above Saturn's 60,268.0 km equatorial radius");
-    expect(m.elements.filter(r => r.id.endsWith('-radius')).map(r => r.value)).toEqual(['0.080M km', '15.180M km']);
+    expect(m.elements.filter(r => r.id.endsWith('-radius')).map(r => r.value)).toEqual(['80,254 km', '15,180,000 km']);
+  });
+
+  it('keeps compared distances in one readable unit', () => {
+    expect(formatKmSet([0.0123, 0.4])).toEqual(['12.3 m', '400.0 m']);
+    expect(formatKmSet([1814.9, 1831.3])).toEqual(['1,814.9 km', '1,831.3 km']);
+    expect(formatKmSet([2.1e6, 3.45e6])).toEqual(['2.10M km', '3.45M km']);
+    expect(formatKmSet([2.0e8, 4.5e8])).toEqual(['1.34 AU', '3.01 AU']);
   });
 
   it('prioritises shape clearance near a small body without a clear orbit (TAG)', () => {

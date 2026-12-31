@@ -396,8 +396,11 @@ export function formatKmSet(values: readonly number[]): string[] {
   const max = Math.max(...values.map(Math.abs));
   if (max < 1) return values.map(v => `${(v * 1000).toFixed(1)} m`);
   if (max < 1e6) return values.map(v => `${v.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km`);
-  const [scale, unit] = max < 1.496e8 ? [1e6, 'M km'] : [1.496e8, ' AU'];
   const min = Math.min(...values.map(v => Math.abs(v)).filter(v => v > 0));
+  // A small value in millions of km reads badly ("0.020M km"): when the set
+  // spans that far, every value stays in whole, grouped km.
+  if (min < 1e5) return values.map(v => `${Math.round(v).toLocaleString('en-US')} km`);
+  const [scale, unit] = max >= 1.496e8 && min >= 1.496e6 ? [1.496e8, ' AU'] : [1e6, 'M km'];
   const decimals = Math.min(5, Math.max(2, Math.ceil(-Math.log10(min / scale)) + 1));
   return values.map(v => `${(v / scale).toFixed(decimals)}${unit}`);
 }
