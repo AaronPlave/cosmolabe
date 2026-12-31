@@ -20,7 +20,7 @@
  *   - Every hand-authored `Uniform` rotation left in the bundled catalogs for a
  *     body the PCK knows still agrees with the PCK pole.
  */
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHeritageSpice } from '@cosmolabe/frames';
@@ -345,5 +345,14 @@ describe('bundled catalogs: remaining Uniform rotations agree with the IAU pole'
     }
     // Guard against the walk silently finding nothing (e.g. a moved directory).
     expect(checked.length).toBeGreaterThan(0);
+  });
+
+  it('gives no rotation, and says why, for bodies only a SPICE kernel can orient', () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    for (const name of ['Triton', 'Charon', 'Ceres', 'Miranda', 'Ariel', 'Umbriel', 'Titania', 'Oberon']) {
+      expect(loadRotation(new CatalogLoader(), { name, rotationModel: { type: 'Builtin' } }), name).toBeUndefined();
+      expect(log).toHaveBeenLastCalledWith(expect.stringContaining(`${name}: no rotation available`));
+    }
+    log.mockRestore();
   });
 });

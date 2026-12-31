@@ -1,0 +1,31 @@
+{
+  "name": "Venus nomenclature (VENUS_nomenclature_center_pts)",
+  "geographicCoordinates": {
+    "latitude": "planetocentric",
+    "longitudeDirection": "east",
+    "longitudeDomain": "-180..180",
+    "referenceShape": {
+      "kind": "sphere",
+      "radiusKm": 6051.8
+    }
+  },
+  "geographicLayers": [
+    {
+      "id": "venus:usgs:places:001",
+      "name": "Venus places (1/1)",
+      "body": "Venus",
+      "source": "venus-001.geojson",
+      "display": {
+        "visible": false
+      },
+      "provenance": {
+        "attribution": "USGS/IAU Gazetteer of Planetary Nomenclature",
+        "sourceUrl": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/VENUS_nomenclature_center_pts.kmz",
+        "sourceFile": "VENUS_nomenclature_center_pts.kmz",
+        "sourceSha256": "d9335ee0c21abd6f98a7d1b3de3ecfa9972fb6201f6a627010d19860513dd463",
+        "converter": "cosmolabe:191:v2",
+        "geometrySemantics": "point-anchor-not-feature-boundary"
+      }
+    }
+  ]
+}

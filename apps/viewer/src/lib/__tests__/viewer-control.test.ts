@@ -39,7 +39,7 @@ const curiosityCatalog = readCatalog('msl-dingo-gap');
 // ── A renderer with no WebGL behind it ──
 
 interface FakeBodyMesh {
-  body: { name: string; classification?: string; parentName?: string; geometryType?: string; geometryData?: Record<string, unknown> };
+  body: { name: string; classification?: string; parentName?: string; geometryType?: string; geometryData?: Record<string, unknown>; rotation?: { bodyFixedFrame?: string } };
   displayRadius: number;
   position: { x: number; y: number; z: number; clone(): FakeVec; sub(v: FakeVec): FakeVec };
   visible: boolean;
@@ -88,7 +88,7 @@ function makeFakeRenderer(objects: string[]) {
     objects.map((name) => [
       name,
       {
-        body: { name, classification: name === 'Cassini' ? 'spacecraft' : 'planet', parentName: 'Saturn' },
+        body: { name, classification: name === 'Cassini' ? 'spacecraft' : 'planet', parentName: 'Saturn', rotation: {} },
         displayRadius: 2575,
         position: { ...vec(), clone: () => vec(), sub: () => vec() } as unknown as FakeBodyMesh['position'],
         visible: true,
@@ -1340,6 +1340,13 @@ describe('scene identity, places, imagery and flight ends (#297)', () => {
     expect(control.getPlace('Kraken a')).toBeUndefined();
   });
 
+  it('says why a place on a body without a known orientation cannot be reached', () => {
+    vs.places = new PlaceIndex([sites(['a'])]);
+    const control = createViewerControl();
+    delete renderer.getBodyMesh('Titan')!.body.rotation;
+    expect(control.searchPlaces('krak')[0].unavailable).toMatch(/^Titan's orientation is not available .*SPICE orientation kernel/);
+  });
+
   it('resolves exact body/layer/feature identity, reports ambiguity and unlinked sources without navigation', () => {
     const a = sites(['a']), b = { ...sites(['a']), id: 'second' };
     vs.places = new PlaceIndex([a, b]);
@@ -1910,6 +1917,23 @@ describe('reviewed modern feature adapters', () => {
     await execute(parse(snapshot), host);
     expect(layers.map(l => l.id)).toEqual(['base', 'a', 'b']); off();
   });
+});
+
+it('snapshots a layer waiting for texture units as asked for, and replays it on (#428)', async () => {
+  const host = createViewerControl();
+  // `visible` is the viewer's choice; `limitedBy` says the budget is holding the layer back until there is room.
+  const layers = [{ id: 'base', optional: false, visible: true, opacity: 1 },
+    { id: 'waiting', optional: true, visible: true, opacity: 1, limitedBy: 'texture-units' }];
+  const shown: [string, boolean][] = [];
+  Object.assign(renderer.getBodyMesh('Titan')!, { imageryLayers: layers,
+    setImageryLayerVisible: (id: string, visible: boolean) => { shown.push([id, visible]); layers.find(l => l.id === id)!.visible = visible; return true; },
+    setImageryLayerOpacity: () => true, moveImageryLayer: () => true });
+  const script = host.snapshot();
+  expect(parse(script).statements.filter(st => st.verb === 'showImagery' && st.args[1] === 'waiting').map(st => st.args[2])).toEqual([true]);
+  layers[1].visible = false; // turned off by hand afterwards
+  await execute(parse(script), host);
+  expect(shown).toContainEqual(['waiting', true]);
+  expect(shown).not.toContainEqual(['waiting', false]);
 });
 
 it('merges session bookmarks through snapshot/parse/execute, protects catalog views and emits UI/host changes', async () => {

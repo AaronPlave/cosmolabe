@@ -42,6 +42,26 @@ function run(labels: LabelManager, bodies: BodyMesh[], frames: number, onFrame?:
 }
 
 describe('LabelManager legibility state', () => {
+  it('gives up the slot of a selected place name: an ordinary label goes, a tracked one moves', () => {
+    stubDom();
+    const labels = new LabelManager(undefined as unknown as HTMLElement);
+    const moon = body('Umbriel', 'moon', new THREE.Vector3(0, 0, 0));
+    labels.addLabel(moon);
+    run(labels, [moon], 80);
+    const [home] = labels.getScreenRects();
+    const slot = { x0: home.x0, x1: home.x1, y0: home.y0, y1: home.y1 };
+    labels.setReservedRects([slot], 'selected-place');
+    // Everyone else avoids the slot. The place itself is not blocked by it.
+    labels.beginContextAnnotations();
+    expect(labels.getContextAnnotationRects()).toHaveLength(2);
+    expect(labels.getContextAnnotationRects('selected-place')).toEqual([home]);
+    run(labels, [moon], 80);
+    expect(labels.getScreenRects()).toHaveLength(0);
+    labels.setTrackedName('Umbriel');
+    run(labels, [moon], 80);
+    const [moved] = labels.getScreenRects();
+    expect(moved.x1 <= slot.x0 || moved.x0 >= slot.x1 || moved.y1 <= slot.y0 || moved.y0 >= slot.y1).toBe(true);
+  });
   it('a label culled by collision is not legible; a tracked or selected one always is', () => {
     stubDom();
     const labels = new LabelManager(undefined as unknown as HTMLElement);

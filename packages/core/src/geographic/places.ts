@@ -10,7 +10,8 @@ export interface Place {
   feature: GeographicFeature;
   name: string;
   kind: string;
-  origin: 'nomenclature' | 'mission/user';
+  /** Official IAU names, a general geographic dataset (cities), or a mission's or user's own sites. */
+  origin: 'nomenclature' | 'geography' | 'mission/user';
   aliases: string[];
   diameterKm?: number;
   /** Viewer policy, independent of the scientific extent. */
@@ -29,7 +30,7 @@ export interface PlaceLabelStyle {
 export function placeLabelStyle(kind: string, diameterKm: number | undefined, origin: Place['origin'], p: Record<string, unknown>): PlaceLabelStyle {
   const extent = diameterKm ?? 0;
   let cls: PlaceLabelClass = 'local', importance = 25, minPixels = 70;
-  if (origin === 'mission/user') { cls = 'site'; importance = 55; minPixels = 100; }
+  if (origin !== 'nomenclature') { cls = 'site'; importance = 55; minPixels = 100; }
   else if (/mons|montes|vallis|valles|chasma|chasmata/i.test(kind)) {
     cls = extent >= 100 ? 'major' : 'regional'; importance = cls === 'major' ? 90 : 65; minPixels = cls === 'major' ? 24 : 70;
   } else if (/mare|maria|oceanus|terra|regio|planum|planitia/i.test(kind)) {
@@ -44,6 +45,26 @@ export function placeLabelStyle(kind: string, diameterKm: number | undefined, or
 export const PLACE_LIMIT = 20_000;
 export const placeText = (s: string): string => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const text = (v: unknown): string => typeof v === 'string' ? v.slice(0, 512) : '';
+
+/** How well a layer's coordinates are known to match the map its body is
+ * drawn with. Declared by the layer as `provenance.registration`; the points
+ * themselves are never shifted by it. */
+export interface PlaceRegistration {
+  controlNetwork: string;
+  comparedWith: string;
+  samples: number;
+  rmsKm: number;
+  /** Largest offset measured, outliers included. */
+  maxKm: number;
+}
+export function placeRegistration(layer: GeographicLayer): PlaceRegistration | null {
+  const r = layer.definition.provenance?.registration;
+  if (!r || typeof r !== 'object' || Array.isArray(r)) return null;
+  const { controlNetwork, comparedWith, samples, rmsKm, maxKm } = r;
+  if (!text(controlNetwork) || !text(comparedWith)) return null;
+  if (![samples, rmsKm, maxKm].every(v => typeof v === 'number' && Number.isFinite(v) && v >= 0)) return null;
+  return { controlNetwork: text(controlNetwork), comparedWith: text(comparedWith), samples: samples as number, rmsKm: rmsKm as number, maxKm: maxKm as number };
+}
 
 /** Bounded word-prefix postings and ten-degree spatial cells. Hidden datasets
  * remain searchable; display state never edits scientific source records. */
@@ -71,7 +92,7 @@ export class PlaceIndex {
       }
       const diameter = Number(p.diameterKm ?? fields.diameter);
       const kind = text(p.featureClass) || text(p.type) || 'Site';
-      const origin = p.placeKind === 'nomenclature' ? 'nomenclature' as const : 'mission/user' as const;
+      const origin = p.placeKind === 'nomenclature' ? 'nomenclature' as const : p.placeKind === 'geography' ? 'geography' as const : 'mission/user' as const;
       const diameterKm = Number.isFinite(diameter) && diameter > 0 ? diameter : undefined;
       const place: Place = { ref, layer, feature, name, aliases,
         kind, origin, diameterKm, label: placeLabelStyle(kind, diameterKm, origin, p) };

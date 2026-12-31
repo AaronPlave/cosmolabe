@@ -1,0 +1,31 @@
+{
+  "name": "Triton nomenclature (TRITON_nomenclature_center_pts)",
+  "geographicCoordinates": {
+    "latitude": "planetocentric",
+    "longitudeDirection": "east",
+    "longitudeDomain": "-180..180",
+    "referenceShape": {
+      "kind": "sphere",
+      "radiusKm": 1352.6
+    }
+  },
+  "geographicLayers": [
+    {
+      "id": "triton:usgs:places:001",
+      "name": "Triton places (1/1)",
+      "body": "Triton",
+      "source": "triton-001.geojson",
+      "display": {
+        "visible": false
+      },
+      "provenance": {
+        "attribution": "USGS/IAU Gazetteer of Planetary Nomenclature",
+        "sourceUrl": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/TRITON_nomenclature_center_pts.kmz",
+        "sourceFile": "TRITON_nomenclature_center_pts.kmz",
+        "sourceSha256": "f942c52bb4f567f03251ca169c7b8d574abd5d50e9fb9eb88cfff8f1554d17e0",
+        "converter": "cosmolabe:191:v2",
+        "geometrySemantics": "point-anchor-not-feature-boundary"
+      }
+    }
+  ]
+}

@@ -1,0 +1,99 @@
+{
+  "name": "Capture check: place names on a turning ball",
+  "description": "For scripts/test-capture-session.mjs: one turn a day, so a name seen at noon is behind the ball at midnight. No kernels.",
+  "defaultTime": "2026-03-20T12:00:00Z",
+  "defaultViewpoint": "Front",
+  "defaultGeographicNames": [
+    "Ball"
+  ],
+  "geographicCoordinates": {
+    "latitude": "planetocentric",
+    "longitudeDirection": "east",
+    "longitudeDomain": "-180..180",
+    "referenceShape": {
+      "kind": "sphere",
+      "radiusKm": 1000
+    }
+  },
+  "geographicLayers": [
+    {
+      "id": "ball-names",
+      "name": "Ball names",
+      "body": "Ball",
+      "source": "names.geojson",
+      "display": {
+        "visible": false
+      }
+    }
+  ],
+  "items": [
+    {
+      "name": "Front",
+      "type": "Viewpoint",
+      "center": "Ball",
+      "eye": [
+        2600,
+        0,
+        0
+      ],
+      "target": [
+        0,
+        0,
+        0
+      ],
+      "up": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "name": "Sun",
+      "class": "star",
+      "trajectory": {
+        "type": "FixedPoint",
+        "position": [
+          149597870,
+          0,
+          0
+        ]
+      },
+      "geometry": {
+        "type": "Globe",
+        "radius": 695000
+      },
+      "label": {
+        "visible": false
+      }
+    },
+    {
+      "name": "Ball",
+      "class": "moon",
+      "center": "Sun",
+      "trajectory": {
+        "type": "FixedPoint",
+        "position": [
+          -149597870,
+          0,
+          0
+        ]
+      },
+      "rotationModel": {
+        "type": "Uniform",
+        "period": "1 d",
+        "epoch": "2026-03-20T12:00:00Z",
+        "inclination": 0,
+        "ascendingNode": 0,
+        "meridianAngle": 0
+      },
+      "geometry": {
+        "type": "Globe",
+        "radius": 1000,
+        "baseMap": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAEElEQVR4nGN4xsUFRwzIHABsigfRNSw5XAAAAABJRU5ErkJggg=="
+      },
+      "label": {
+        "visible": false
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "name": "Iapetus nomenclature (IAPETUS_nomenclature_center_pts)",
+  "geographicCoordinates": {
+    "latitude": "planetocentric",
+    "longitudeDirection": "east",
+    "longitudeDomain": "-180..180",
+    "referenceShape": {
+      "kind": "sphere",
+      "radiusKm": 735.6
+    }
+  },
+  "geographicLayers": [
+    {
+      "id": "iapetus:usgs:places:001",
+      "name": "Iapetus places (1/1)",
+      "body": "Iapetus",
+      "source": "iapetus-001.geojson",
+      "display": {
+        "visible": false
+      },
+      "provenance": {
+        "attribution": "USGS/IAU Gazetteer of Planetary Nomenclature",
+        "sourceUrl": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/IAPETUS_nomenclature_center_pts.kmz",
+        "sourceFile": "IAPETUS_nomenclature_center_pts.kmz",
+        "sourceSha256": "1e45661b178414204d8973d9788160d47db786d8854b7bc8746ac06ded5bb645",
+        "converter": "cosmolabe:191:v2",
+        "geometrySemantics": "point-anchor-not-feature-boundary"
+      }
+    }
+  ]
+}
