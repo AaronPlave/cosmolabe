@@ -1,6 +1,6 @@
 # LRO Full Mission
 
-The experimental catalog streams NASA's reconstructed Lunar Reconnaissance
+The standard LRO mission catalog streams NASA's reconstructed Lunar Reconnaissance
 Orbiter trajectory and attitude from the pinned 2009–2026
 [NAIF PDS archive](https://naif.jpl.nasa.gov/pub/naif/pds/data/lro-l-spice-6-v1.0/lrosp_1000/).
 It uses the Moon terrain and imagery of **LRO at the Moon**, aligned to
@@ -139,8 +139,8 @@ Run Vite from `apps/viewer` on port 5240 and open
 `http://localhost:5240/?catalog=test-catalogs/lro-mission`. With the complete
 product, run `node scripts/test-lro-mission.mjs` from the repository root.
 See [data hosting](data-hosting.md#streamed-spice-datasets) for publishing and
-pinning. **LRO at the Moon** (`lro-moon.json`) remains available as the
-rollback catalog.
+pinning. **LRO at the Moon** (`lro-moon.json`) remains available via its
+direct catalog URL as an eager regression and rollback fixture.
 
 [Performance and validation](validation/lro-mission.md) records the measured
 reduction and browser results, along with the orbit activity provenance.

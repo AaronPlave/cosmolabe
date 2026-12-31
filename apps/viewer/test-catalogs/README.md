@@ -1,6 +1,6 @@
 # Public experiences and developer fixtures
 
-[index.json](index.json) is the public lineup: two Explore entries, nine
+[index.json](index.json) is the public lineup: two Explore entries, ten
 Missions and one dedicated scripted tour. [dev-index.json](dev-index.json)
 provides opt-in local technical discovery using the same source/index format.
 Configure it as described in [catalog sources](../../../docs/catalog-sources.md#public-curation-and-developer-discovery).
@@ -12,6 +12,7 @@ It does not change the public Pages list or mission/embed sources.
 | --- | --- |
 | `earth-moon`, `inner-planets-keplerian`, `solar-system` | Lightweight analytical propagation, distinct from the composed SPICE Solar System. Legacy sample geometry and Explorer arcs retained. |
 | `base/` | Reusable composition library; SPICE kernels and analytical satellite models as authored. Includes bulk asteroid SPK ingestion. |
+| `cassini-soi`, `cassini-observations`, `lro-moon` | Eager direct-load regression/rollback fixtures, including Cassini’s 299 archived exposures. Not listed alongside the current streamed missions. |
 | `sensor-demo`, `oem-ingest`, `arrokoth-dsk` | Sensor geometry, Cassini text ephemeris (no spacecraft SPK) and DSK plate rendering. Keep their models, ephemerides and kernels. |
 | `planetary-places`, `places/` | Complete named-place dataset and standalone technical scene, preserved without requiring new mission integration. |
 | `mars-imagery-jezero`, `moon-imagery-apollo15` | Independent imagery over ellipsoids, **without terrain**. Mission terrain is not a replacement for these fallback tests. |
@@ -56,7 +57,7 @@ products need their own build scripts. No new datasets are published here.
 `BUNDLE_TEST_CATALOGS=1` copies the example tree independently of either index.
 The current copy filter omits registered local-only catalogs/products; hosted
 builds omit pinned dataset payloads and then rewrite references to the data
-host. Public discovery lists only 12 entries even though many more files ship
+host. Public discovery lists 13 entries even though many more files ship
 for direct links and `require` composition. The developer index itself may be
 served but is not configured as a public source; its local-only entries are
 intentionally unavailable in production.
