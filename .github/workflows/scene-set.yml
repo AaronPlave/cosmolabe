@@ -1,0 +1,85 @@
+name: Scene set
+
+# Real viewer scenes, the merge base with main beside this branch (#212, docs/validation/212/scene-set.md).
+# Too slow for every push: it runs when the script, this file or the stage log in that document changes.
+on:
+  push:
+    branches: [issue-212-display-path]
+    paths:
+      - 'scripts/capture-exposure-scenes.mjs'
+      - 'scripts/build-earth-ground.sh'
+      - 'docs/validation/212/scene-set.md'
+      - '.github/workflows/scene-set.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scene-set-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scenes:
+    name: Scenes at ${{ matrix.site }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        site: [earth-ground, gale, jezero, titan-cassini, lro, bennu-mission]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+          fetch-depth: 0
+      - uses: ./.github/actions/ci-setup
+        with:
+          test-kernels: 'true'
+      - name: Build this branch, and the merge base beside it
+        run: |
+          npm run build
+          git worktree add --detach "$RUNNER_TEMP/base" "$(git merge-base origin/main HEAD)"
+          cd "$RUNNER_TEMP/base"
+          for f in apps/viewer/test-catalogs/kernels/de440s.bsp apps/viewer/test-catalogs/textures/mars.dds; do cp "$GITHUB_WORKSPACE/$f" "$f"; done
+          npm ci
+          npm run build
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Restore the Earth ground
+        if: matrix.site == 'earth-ground'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/earth/cube
+            ~/earth/s2tiles
+          key: earth-ground-${{ hashFiles('scripts/build-earth-ground.sh') }}
+      - name: Build the Earth ground
+        if: matrix.site == 'earth-ground'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gdal-bin python3-gdal python3-numpy
+          bash scripts/build-earth-ground.sh "$HOME/earth"
+      - name: Shoot both
+        env:
+          CL_GPU: software
+          SITE: ${{ matrix.site }}
+        run: |
+          mkdir -p /tmp/scene-set/main /tmp/scene-set/branch
+          (cd "$RUNNER_TEMP/base/apps/viewer" && exec npx vite --host 127.0.0.1 --port 5184 --strictPort) > /tmp/scene-set/vite-main.log 2>&1 &
+          (cd apps/viewer && exec npx vite --host 127.0.0.1 --port 5183 --strictPort) > /tmp/scene-set/vite-branch.log 2>&1 &
+          for port in 5183 5184; do timeout 120 bash -c "until curl -sf -o /dev/null http://127.0.0.1:$port/; do sleep 1; done"; done
+          status=0
+          POLICY=default node scripts/capture-exposure-scenes.mjs "$SITE" http://127.0.0.1:5184 --earth "$HOME/earth" --wait 300 --out /tmp/scene-set/main > /tmp/scene-set/main.log 2>&1 & main=$!
+          MODES=automatic MOTION=1 node scripts/capture-exposure-scenes.mjs "$SITE" http://127.0.0.1:5183 --earth "$HOME/earth" --wait 300 --out /tmp/scene-set/branch > /tmp/scene-set/branch.log 2>&1 & branch=$!
+          wait $main || status=1
+          wait $branch || status=1
+          cat /tmp/scene-set/main.log /tmp/scene-set/branch.log
+          exit $status
+      - name: Upload the pictures and their settings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scene-set-${{ matrix.site }}
+          path: /tmp/scene-set/
+          if-no-files-found: ignore
+          retention-days: 30

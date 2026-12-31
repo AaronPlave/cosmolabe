@@ -483,6 +483,7 @@ node scripts/test-starfield-webgl.mjs            # flux integral and exposure sw
 bloom. `--test-mode` turns those off. A picture is marked `incomplete` when something it needs is
 missing, which fails the run, and `finer-imagery-pending` when only sharper tiles are still loading.
 Its JSON has the pose, field of view, time, exposure, terrain and display settings.
+[The scene set](validation/212/scene-set.md) is the small group of real places shot at every stage of #212.
 
 Set `CL_DISPLAY_BASELINE` to another built checkout to compare the airless Moon,
 annotations and an as-is photograph with it.
