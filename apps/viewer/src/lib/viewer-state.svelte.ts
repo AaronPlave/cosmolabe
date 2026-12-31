@@ -2221,9 +2221,9 @@ export function setLighting(mode: 'natural' | 'shadow' | 'flood') {
   savePrefs({ lightingMode: mode });
 }
 
-/** Exposure of the open scene. Not a saved preference: a view link carries it, and the next scene starts in `automatic`. */
+/** Exposure of the open scene; `stops` is the exposure of `fixed-reference` and the compensation of `automatic`. Not a saved preference: a view link carries it, and the next scene starts in `automatic`. */
 export function setExposure(mode: 'automatic' | 'normalized' | 'fixed-reference', stops = 0) {
-  _renderer?.setSolarExposurePolicy(mode === 'fixed-reference' ? { mode, stops } : { mode });
+  _renderer?.setSolarExposurePolicy(mode === 'fixed-reference' ? { mode, stops } : mode === 'automatic' ? { mode, compensation: stops } : { mode });
 }
 
 /**

@@ -38,7 +38,8 @@ export interface SceneState {
   everythingElse: string;
 }
 
-const exposurePolicy = ({ mode, multiplier }: SolarExposureMetadata): SolarExposurePolicy => (mode === 'fixed-reference' ? { mode, multiplier } : { mode });
+const exposurePolicy = ({ mode, multiplier, compensation }: SolarExposureMetadata): SolarExposurePolicy =>
+  (mode === 'fixed-reference' ? { mode, multiplier } : mode === 'automatic' ? { mode, compensation } : { mode });
 
 export function sceneState(): SceneState {
   const r = getRenderer()!;

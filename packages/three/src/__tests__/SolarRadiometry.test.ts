@@ -21,7 +21,7 @@ it('relates irradiance to the integral of the limb-darkened physical disk', () =
 
 it('extinction alone does not introduce a reference-sphere horizon', () => {
   const model = normalizeAtmosphere({ ...getAtmospherePreset('Earth')!,
-    rayleighCoeff: [0,0,0], mieCoeff: 0, absorptionCoeff: [0,0,0] });
+    rayleighCoeff: [0,0,0], mieCoeff: 0, mieExtinctionCoeff: [0,0,0], absorptionCoeff: [0,0,0] });
   const origin: [number,number,number] = [6371.001,0,0];
   const ray: [number,number,number] = [-0.01, Math.sqrt(1-0.01**2),0];
   expect(transmittanceToSpace(model,6371,origin,ray)).toEqual([0,0,0]);
@@ -53,7 +53,7 @@ it('shows a white Lambertian surface the same from every body, and dims it only 
 });
 
 it('resolves every exposure policy to one multiplier', () => {
-  const normalized = { policy: 'normalized', multiplier: 1, stops: 0 };
+  const normalized = { policy: 'normalized', multiplier: 1, stops: 0, compensation: 0 };
   expect(resolveSolarExposure({ mode: 'normalized' })).toEqual(normalized);
   expect(resolveSolarExposure({ mode: 'legacy-observer-adapted' })).toEqual(normalized);
   expect(resolveSolarExposure({ mode: 'fixed-reference' })).toEqual({ ...normalized, policy: 'fixed-reference' });
@@ -71,12 +71,13 @@ it('rejects invalid exposures instead of contaminating shader uniforms', () => {
     expect(() => resolveSolarExposure({ mode: 'fixed-reference', stops })).toThrow(/exposure/);
   }
   expect(() => resolveSolarExposure({ mode: 'fixed-reference', exposure: 1, stops: 1 })).toThrow(/combined/);
+  for (const compensation of [NaN, Infinity, 10.1, -11]) expect(() => resolveSolarExposure({ mode: 'automatic', compensation })).toThrow(/compensation/);
   expect(() => resolveSolarExposure({ mode: 'auto' } as never)).toThrow(/Unknown/);
 });
 
 it('describes the exposure contract in metadata', () => {
   const common = { response: 'peak-shoulder-0.8', unit: 'white-lambertian-normal-incidence=2/pi',
-    referenceDistanceKm: SOLAR_REFERENCE_DISTANCE_KM, rendering: 'display' };
+    compensation: 0, referenceDistanceKm: SOLAR_REFERENCE_DISTANCE_KM, rendering: 'display' };
   expect(solarExposureMetadata({ mode: 'legacy-observer-adapted' })).toEqual({ ...common,
     mode: 'normalized', policy: 'normalized', multiplier: 1, stops: 0, starPolicy: 'display-boost', exposure: null });
   expect(solarExposureMetadata({ mode: 'fixed-reference', stops: 1 })).toEqual({ ...common,

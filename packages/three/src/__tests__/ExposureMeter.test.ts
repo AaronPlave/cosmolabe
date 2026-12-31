@@ -50,8 +50,11 @@ it('follows an eclipse from nothing to totality, and stays the same where no sha
 });
 
 it('reports the mode and what it was metered at', () => {
-  expect(resolveSolarExposure({ mode: 'automatic' })).toEqual({ policy: 'automatic', multiplier: 1, stops: 0 });
-  expect(solarExposureMetadata({ mode: 'automatic' }, 3)).toMatchObject({ mode: 'automatic', stops: 3, multiplier: 8, exposure: null, starPolicy: 'display-boost' });
+  expect(resolveSolarExposure({ mode: 'automatic' })).toEqual({ policy: 'automatic', multiplier: 1, stops: 0, compensation: 0 });
+  expect(resolveSolarExposure({ mode: 'automatic', compensation: -1 })).toEqual({ policy: 'automatic', multiplier: 0.5, stops: -1, compensation: -1 });
+  expect(solarExposureMetadata({ mode: 'automatic' }, 3)).toMatchObject({ mode: 'automatic', stops: 3, multiplier: 8, exposure: null, starPolicy: 'display-boost', compensation: 0 });
+  // The stops shown include the compensation, which is also reported by itself.
+  expect(solarExposureMetadata({ mode: 'automatic', compensation: 1 }, 4)).toMatchObject({ stops: 4, multiplier: 16, compensation: 1 });
   expect(solarExposureMetadata({ mode: 'normalized' }, 3)).toMatchObject({ mode: 'normalized', stops: 0, multiplier: 1 });
   expect(solarIlluminance('automatic', 1e10)).toBe(1);
 });

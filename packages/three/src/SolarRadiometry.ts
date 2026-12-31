@@ -24,6 +24,7 @@ export const SCENE_SOLAR_IRRADIANCE = 2;
  *   spot would be, from the sunlight and skylight that reach it (`ExposureMeter`):
  *   more as the Sun sinks or haze thickens, about as `normalized` in open space.
  *   It follows from the camera, the Sun and the bodies of that frame alone.
+ *   `compensation` stops are added to what is metered, like a camera's +/- dial.
  * - `normalized`: each body and its atmosphere are lit as at their own
  *   distance from the Sun, so Titan and Earth are equally bright. Nothing
  *   depends on where the camera is. The multiplier is 1.
@@ -41,10 +42,13 @@ export const SCENE_SOLAR_IRRADIANCE = 2;
  * callers and cannot be combined with `multiplier` or `stops`.
  */
 export type SolarExposurePolicy =
-  | { mode: 'automatic' }
+  | { mode: 'automatic'; compensation?: number }
   | { mode: 'normalized' }
   | { mode: 'legacy-observer-adapted' }
   | { mode: 'fixed-reference'; multiplier?: number; stops?: number; /** @deprecated Use `multiplier` or `stops`. */ exposure?: number };
+
+/** Largest `compensation` of `automatic`, either way, in stops. */
+export const MAX_EXPOSURE_COMPENSATION = 10;
 
 export const DEFAULT_SOLAR_EXPOSURE_POLICY: SolarExposurePolicy = { mode: 'automatic' };
 
@@ -57,14 +61,22 @@ export interface ResolvedSolarExposure {
   multiplier: number;
   /** The same factor as photographic stops, log2(multiplier). */
   stops: number;
+  /** Stops the user adds to the metered ones in `automatic`; 0 in the other policies. */
+  compensation: number;
 }
 
 /** Validate a policy and reduce it to one multiplier. Throws rather than letting a bad number reach a shader. */
 export function resolveSolarExposure(policy: SolarExposurePolicy): ResolvedSolarExposure {
   // The renderer meters each view; until then, and in open space, there is nothing to add.
-  if (policy.mode === 'automatic') return { policy: 'automatic', multiplier: 1, stops: 0 };
+  if (policy.mode === 'automatic') {
+    const { compensation = 0 } = policy;
+    if (!Number.isFinite(compensation) || Math.abs(compensation) > MAX_EXPOSURE_COMPENSATION) {
+      throw new Error(`Exposure compensation must be between -${MAX_EXPOSURE_COMPENSATION} and ${MAX_EXPOSURE_COMPENSATION} stops`);
+    }
+    return { policy: 'automatic', multiplier: 2 ** compensation, stops: compensation, compensation };
+  }
   if (policy.mode === 'normalized' || policy.mode === 'legacy-observer-adapted') {
-    return { policy: 'normalized', multiplier: 1, stops: 0 };
+    return { policy: 'normalized', multiplier: 1, stops: 0, compensation: 0 };
   }
   if (policy.mode !== 'fixed-reference') throw new Error('Unknown solar exposure policy');
   const { multiplier, stops, exposure } = policy;
@@ -77,7 +89,7 @@ export function resolveSolarExposure(policy: SolarExposurePolicy): ResolvedSolar
   if (!Number.isFinite(effective) || effective <= 0) {
     throw new Error('Fixed solar exposure must be finite and greater than zero');
   }
-  return { policy: 'fixed-reference', multiplier: effective, stops: Math.log2(effective) };
+  return { policy: 'fixed-reference', multiplier: effective, stops: Math.log2(effective), compensation: 0 };
 }
 
 /**
@@ -111,9 +123,11 @@ export interface SolarExposureMetadata {
   /** Effective policy. The `legacy-observer-adapted` alias reads `normalized`. */
   mode: 'automatic' | 'normalized' | 'fixed-reference';
   policy: 'automatic' | 'normalized' | 'fixed-reference';
-  /** In `automatic`, what the view was metered at. */
+  /** What the view was shown with. In `automatic`, the metered stops plus `compensation`. */
   multiplier: number;
   stops: number;
+  /** Stops the user added in `automatic`; 0 in the other policies. */
+  compensation: number;
   response: typeof DISPLAY_RESPONSE_NAME;
   /** Scene-linear unit the multiplier applies to. */
   unit: 'white-lambertian-normal-incidence=2/pi';
@@ -126,10 +140,10 @@ export interface SolarExposureMetadata {
   rendering: 'display';
 }
 
-/** Data to attach to a screenshot or export. Only `automatic` depends on the camera and the time: `metered` is its stops there. */
-export function solarExposureMetadata(policy: SolarExposurePolicy, metered = 0): SolarExposureMetadata {
+/** Data to attach to a screenshot or export. Only `automatic` depends on the camera and the time: `shown` is its stops there, compensation included. */
+export function solarExposureMetadata(policy: SolarExposurePolicy, shown?: number): SolarExposureMetadata {
   let resolved = resolveSolarExposure(policy);
-  if (resolved.policy === 'automatic') resolved = { ...resolved, multiplier: 2 ** metered, stops: metered };
+  if (resolved.policy === 'automatic' && shown !== undefined) resolved = { ...resolved, multiplier: 2 ** shown, stops: shown };
   const fixed = resolved.policy === 'fixed-reference';
   return {
     mode: resolved.policy,

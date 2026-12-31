@@ -22,6 +22,7 @@ export function checkExposureMetadata(metadata, mode) {
     policy,
     multiplier: automatic ? metadata.multiplier : 1,
     stops,
+    compensation: 0,
     exposure: fixed ? metadata.exposure : null,
     response: 'peak-shoulder-0.8',
     unit: 'white-lambertian-normal-incidence=2/pi',

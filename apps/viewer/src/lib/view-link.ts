@@ -63,8 +63,8 @@ export function captureViewState(pageUrl = location.href): ViewerViewState {
 }
 
 function sharedExposure(r: UniverseRenderer): ViewExposure {
-  const { mode, stops } = r.getSolarExposureMetadata();
-  return mode === 'fixed-reference' ? { mode, stops } : { mode };
+  const { mode, stops, compensation } = r.getSolarExposureMetadata();
+  return mode === 'fixed-reference' ? { mode, stops } : mode === 'automatic' && compensation ? { mode, compensation } : { mode };
 }
 
 /** Replace the timeline profiles with the shared ones (none when the link has none).

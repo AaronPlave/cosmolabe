@@ -25,8 +25,8 @@ export interface ViewStateV1 {
   exposure?: ViewExposure;
 }
 
-/** The display exposure of a view, as the renderer's policy: `stops` only with `fixed-reference`. */
-export type ViewExposure = { mode: 'automatic' | 'normalized' } | { mode: 'fixed-reference'; stops: number };
+/** The display exposure of a view, as the renderer's policy: `stops` only with `fixed-reference`, `compensation` only with `automatic`. */
+export type ViewExposure = { mode: 'automatic'; compensation?: number } | { mode: 'normalized' } | { mode: 'fixed-reference'; stops: number };
 
 export const MAX_VIEW_STATE_LENGTH = 8192;
 // Other modes have private surface/sensor/chase parameters that neither a pose
@@ -96,7 +96,11 @@ export function validateViewState(value: unknown): ViewStateV1 {
   let exposure: ViewExposure | undefined;
   if (s.exposure !== undefined) {
     const e = record(s.exposure);
-    if (e.mode === 'automatic' || e.mode === 'normalized') exposure = { mode: e.mode };
+    if (e.mode === 'normalized') exposure = { mode: e.mode };
+    else if (e.mode === 'automatic') {
+      check(e.compensation === undefined || (finite(e.compensation) && Math.abs(e.compensation) <= 10), 'Invalid exposure compensation.');
+      exposure = { mode: e.mode, ...(e.compensation ? { compensation: e.compensation } : {}) };
+    }
     else {
       check(e.mode === 'fixed-reference' && finite(e.stops) && Math.abs(e.stops) <= 60, 'Invalid exposure.');
       exposure = { mode: e.mode, stops: e.stops };

@@ -93,9 +93,9 @@
   const exposureKey = $derived.by(() => {
     void vs.frameTick;
     const e = getRenderer()?.getSolarExposureMetadata();
-    return e ? `${e.mode}|${Math.round(e.stops * 10) / 10}` : '';
+    return e ? `${e.mode}|${Math.round(e.stops * 10) / 10}|${e.compensation}` : '';
   });
-  const exposure = $derived({ mode: exposureKey.split('|')[0] as 'automatic' | 'normalized' | 'fixed-reference', stops: Number(exposureKey.split('|')[1]) });
+  const exposure = $derived({ mode: exposureKey.split('|')[0] as 'automatic' | 'normalized' | 'fixed-reference', stops: Number(exposureKey.split('|')[1]), compensation: Number(exposureKey.split('|')[2]) });
   const stopsText = (stops: number) => `${stops > 0 ? '+' : stops < 0 ? '−' : ''}${Math.abs(stops).toFixed(1)} ${Math.abs(stops) === 1 ? 'stop' : 'stops'}`;
   const exposureText = $derived(exposure.mode === 'automatic'
     ? vs.lightingMode === 'natural' ? `Adjusts to the light in view, like a camera. Now ${stopsText(exposure.stops)}.` : 'Adjusts only with Natural lighting.'
@@ -329,6 +329,16 @@
             style:--slider-fill={`${Math.min(100, Math.max(0, (exposure.stops + 5) * 4))}%`}
             value={exposure.stops} oninput={e => setExposure('fixed-reference', e.currentTarget.valueAsNumber)} />
           <span class="ui-readout min-w-8 text-right whitespace-nowrap">{stopsText(exposure.stops)}</span>
+        </label>
+      {/if}
+      {#if exposure.mode === 'automatic' && vs.lightingMode === 'natural'}
+        <label class="ui-body flex items-center gap-2 px-3 py-1">
+          <span title="Brighter or darker than what Automatic picks">Compensation</span>
+          <input aria-label="Exposure compensation" type="range" class="appearance-slider flex-1 min-w-0" min="-5" max="5" step="0.5"
+            style:--slider-fill={`${Math.min(100, Math.max(0, (exposure.compensation + 5) * 10))}%`}
+            value={exposure.compensation} oninput={e => setExposure('automatic', e.currentTarget.valueAsNumber)} />
+          <button class="ui-readout min-w-8 text-right whitespace-nowrap enabled:underline enabled:cursor-pointer" aria-label="Reset exposure compensation" title="Reset to 0"
+            disabled={!exposure.compensation} onclick={e => { e.preventDefault(); setExposure('automatic'); }}>{stopsText(exposure.compensation)}</button>
         </label>
       {/if}
       <p class="ui-meta text-text-secondary px-3 pb-1" id="exposure-help" data-testid="exposure-status">{exposureText}

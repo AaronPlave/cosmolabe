@@ -2543,8 +2543,8 @@ export class UniverseRenderer {
   private exposeFor(camera: THREE.Camera): void {
     const automatic = this.solarExposure.policy === 'automatic';
     // The other lighting modes replace sunlight by a light of their own, which is the same day and night.
-    const stops = automatic && this._lightingMode === 'natural' ? meteredStops(this.meteredBodies(camera)) : this.solarExposure.stops;
-    if (automatic) this._meteredStops[camera === this.camera ? 'main' : 'instrument'] = stops;
+    const stops = automatic && this._lightingMode === 'natural' ? meteredStops(this.meteredBodies(camera)) + this.solarExposure.compensation : automatic ? 0 : this.solarExposure.stops;
+    if (automatic) this._shownStops[camera === this.camera ? 'main' : 'instrument'] = stops;
     const multiplier = automatic ? 2 ** stops : this.solarExposure.multiplier;
     this.renderer.toneMappingExposure = multiplier;
     this.solarExposure.multiplier = multiplier;
@@ -2553,7 +2553,7 @@ export class UniverseRenderer {
     emissionShown.value = shown;
   }
 
-  private readonly _meteredStops = { main: 0, instrument: 0 };
+  private readonly _shownStops = { main: 0, instrument: 0 };
 
   /** Every world whose ground or air could light the camera. */
   private *meteredBodies(camera: THREE.Camera): Iterable<MeteredBody> {
@@ -2710,22 +2710,22 @@ export class UniverseRenderer {
 
   /**
    * How bright scene light is shown (see `SolarExposurePolicy`): `automatic`,
-   * the default, metered at each view's camera; `normalized`, always the same;
+   * the default, metered at each view's camera, plus any `compensation` in stops; `normalized`, always the same;
    * or `fixed-reference` with one multiplier for surfaces, sky, Sun and stars. Applies to the main and instrument views from the next
    * frame. Annotations and photographs displayed as-is never change.
    */
   setSolarExposurePolicy(policy: SolarExposurePolicy): void {
     // Validate before mutating, so a bad external configuration cannot poison a frame.
     this.solarExposure = resolveSolarExposure(policy);
-    this._meteredStops.main = this._meteredStops.instrument = 0;
+    this._shownStops.main = this._shownStops.instrument = this.solarExposure.stops;
     this.renderer.toneMappingExposure = this.solarExposure.multiplier;
     this.starField?.setPhysicalExposure(this.physicalStarExposure());
   }
 
   /** The exposure contract of a view's last frame, for screenshots and exports. */
   getSolarExposureMetadata(view: 'main' | 'instrument' = 'main'): ReturnType<typeof solarExposureMetadata> {
-    const { policy, multiplier } = this.solarExposure;
-    return solarExposureMetadata(policy === 'fixed-reference' ? { mode: policy, multiplier } : { mode: policy }, this._meteredStops[view]);
+    const { policy, multiplier, compensation } = this.solarExposure;
+    return solarExposureMetadata(policy === 'fixed-reference' ? { mode: policy, multiplier } : policy === 'automatic' ? { mode: policy, compensation } : { mode: policy }, this._shownStops[view]);
   }
 
   /** Stars are physical only in fixed mode; the default keeps the display boost. */

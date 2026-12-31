@@ -18,7 +18,7 @@ describe('portable ViewState v1', () => {
 
   it('carries the exposure, and leaves it out of a view that has none', () => {
     expect(decodeViewState(encodeViewState(state()))).not.toHaveProperty('exposure');
-    for (const exposure of [{ mode: 'automatic' }, { mode: 'normalized' }, { mode: 'fixed-reference', stops: 2.5 }] as const) {
+    for (const exposure of [{ mode: 'automatic' }, { mode: 'automatic', compensation: -1.5 }, { mode: 'normalized' }, { mode: 'fixed-reference', stops: 2.5 }] as const) {
       expect(decodeViewState(encodeViewState({ ...state(), exposure }))).toEqual({ ...state(), exposure });
     }
     expect(validateViewState({ ...state(), exposure: { mode: 'automatic', stops: 3 } }).exposure).toEqual({ mode: 'automatic' });
@@ -27,6 +27,7 @@ describe('portable ViewState v1', () => {
   it.each([
     [{ exposure: { mode: 'bright' } }, /exposure/],
     [{ exposure: { mode: 'fixed-reference', stops: NaN } }, /exposure/],
+    [{ exposure: { mode: 'automatic', compensation: 11 } }, /compensation/],
     [{ version: 2 }, /version/],
     [{ time: { kind: 'fixed', et: 12 } }, /time/],
     [{ time: { kind: 'fixed', source: 'ET', et: Infinity } }, /epoch/],
