@@ -244,6 +244,11 @@ jobs:
               - 'apps/viewer/src/lib/body-inspector.ts'
               - 'apps/viewer/src/lib/surface-clearance.ts'
               - 'packages/core/src/geometry/relative-motion.ts'
+              - 'apps/viewer/src/components/TrajectorySection.svelte'
+              - 'apps/viewer/src/components/shell/InstrumentPanel.svelte'
+              - 'apps/viewer/src/lib/state-sources.ts'
+              - 'apps/viewer/src/lib/trajectory-display.ts'
+              - 'packages/three/src/ReadoutTerrain.ts'
               - 'scripts/capture-inspector-evidence.mjs'
               - 'scripts/ci/run-inspector-evidence.sh'
             # Command-line capture (docs/capture.md), beside the shared renderer fallback.
@@ -404,7 +409,7 @@ jobs:
     if: needs.changes.outputs.inspector == 'true'
     runs-on: ubuntu-24.04
     # Software WebGL with hosted terrain: one run took 18 minutes of pictures.
-    timeout-minutes: 50
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:

@@ -7,7 +7,10 @@
  *
  * Scenes: LRO with both disclosures collapsed and expanded, LRO in playback
  * over the Moon (clearance through consecutive frames), Ingenuity parked
- * between flights and in flight, and the narrow (phone-width) layout. Each
+ * between flights and in flight, Ingenuity's clearance read through playback
+ * while the camera zooms in and out, OSIRIS-REx at TAG and the Kingfisher
+ * site on Bennu, the MoonFall hoppers, Saturn's Trajectory section, and the
+ * narrow (phone-width) layout. Each
  * picture has the panel's readouts beside it in readouts.json, so values can
  * be checked without reading pixels. Nothing here asserts a value: it records
  * what the viewer shows. It fails only when a scene cannot be shown.
@@ -65,6 +68,10 @@ function readouts(page) {
       })),
       sources: [...root.querySelectorAll('[data-source]')].map((r) => ({ id: r.getAttribute('data-source'), text: text(r) })),
       disclosures: [...root.querySelectorAll('[data-inspector-details]')].map((d) => ({ id: d.getAttribute('data-inspector-details'), open: d.open })),
+      trajectory: (() => {
+        const t = root.querySelector('[data-trajectory-section]');
+        return t ? { open: t.open, text: text(t) } : null;
+      })(),
     };
   });
 }
@@ -142,6 +149,65 @@ await run('ingenuity', async () => {
   await page.close();
 });
 
+// Ingenuity's clearance while playing and zooming between close and far views:
+// read every quarter second, with the camera moved in and out between reads,
+// so a reading dropped by terrain refining shows as a frame with no value.
+await run('ingenuity-zoom', async () => {
+  const page = await open('ingenuity-jezero.json', { width: 1440, height: 1000 });
+  const f1 = await page.evaluate(() => (window.cosmo.listActivities?.() ?? []).find((x) => x.id === 'ingenuity:flight:1'));
+  if (!f1) throw new Error('Ingenuity flight 1 is not listed');
+  await show(page, 'Ingenuity', { kind: 'et', et: f1.start + 5 });
+  await page.evaluate(() => { window.cosmo.setTimeRate(1); window.cosmo.setPlaying(true); });
+  const series = [];
+  for (let i = 0; i < 40; i++) {
+    if (i % 5 === 0) await page.evaluate((out) => window.cosmo.dolly?.(out ? 20 : -20, { seconds: 0 }), i % 10 === 0);
+    await page.waitForTimeout(250);
+    series.push(await panel(page).evaluate((root) => {
+      const row = root.querySelector('[data-readout="clearance"]');
+      const t = (el) => el?.textContent?.replace(/\s+/g, ' ').trim() ?? null;
+      return { et: window.cosmo.getTime(), value: t(row?.querySelector('[data-readout-value]')), status: row?.getAttribute('data-status'),
+        qualifier: t(row?.querySelector('.readout-qualifier, .primary-qualifier')), vertical: t(root.querySelector('[data-readout="vertical-speed"] [data-readout-value]')) };
+    }));
+  }
+  await page.evaluate(() => window.cosmo.setPlaying(false));
+  const dropped = series.filter((s) => !s.value || s.value === '—').length;
+  record.series = { name: 'ingenuity-zoom', note: 'Flight 1 at 1x, camera moved 20 km out and in every 5 reads', dropped, samples: series };
+  await shot(page, 'ingenuity-zoom-end', `Ingenuity after playing and zooming: ${dropped} of ${series.length} reads had no clearance value`);
+  await page.close();
+});
+
+// OSIRIS-REx at TAG over Bennu's shape model, and a named sampling site.
+await run('osiris-rex', async () => {
+  const page = await open('osiris-rex.json', { width: 1440, height: 1000 });
+  await show(page, 'OSIRIS-REx', { kind: 'text', text: '2020-10-20T21:49:49Z' });
+  await setDisclosures(page, true);
+  await shot(page, 'osiris-rex-tag', 'OSIRIS-REx at TAG contact, disclosures expanded');
+  await show(page, 'Kingfisher', { kind: 'text', text: '2020-10-20T21:49:49Z' });
+  await setDisclosures(page, true);
+  await shot(page, 'kingfisher-site', 'Kingfisher, a sampling-site marker on Bennu');
+  await page.close();
+});
+
+// MoonFall at Shackleton: the hoppers at the catalog's own time.
+await run('moonfall', async () => {
+  const page = await open('moonfall-shackleton.json', { width: 1440, height: 1000 });
+  for (const name of ['Polaris-A', 'Polaris-B']) {
+    await show(page, name, { kind: 'text', text: '2028-12-15T10:04:00Z' });
+    await shot(page, `moonfall-${name.toLowerCase()}`, `${name} at 2028-12-15 10:04 UTC`);
+  }
+  await page.close();
+});
+
+// Saturn from an eager ephemeris: its Trajectory section, opened.
+await run('saturn', async () => {
+  const page = await open('cassini-soi.json', { width: 1440, height: 1000 });
+  await show(page, 'Saturn', { kind: 'text', text: '2004-07-01T02:48:00Z' });
+  await page.evaluate(() => { const t = document.querySelector('[data-trajectory-section]'); if (t) t.open = true; });
+  await page.waitForTimeout(300);
+  await shot(page, 'saturn-trajectory', 'Saturn, Trajectory section open');
+  await page.close();
+});
+
 // Narrow layout: a phone-width viewport, where panels take the full width.
 await run('narrow', async () => {
   const page = await open('ingenuity-jezero.json', { width: 390, height: 844 });
@@ -165,6 +231,11 @@ for (const scene of record.scenes) {
   for (const r of scene.readouts) console.log(`   ${r.label}: ${r.value ?? '—'}${r.qualifier ? ` (${r.qualifier})` : ''} [${r.id}, ${r.status}]`);
   for (const r of scene.sources) console.log(`   source ${r.id}: ${r.text}`);
 }
+if (record.series) {
+  console.log(`\n== ${record.series.name}: ${record.series.note}; ${record.series.dropped} of ${record.series.samples.length} reads without a value`);
+  for (const r of record.series.samples) console.log(`   et ${r.et.toFixed(1)}: ${r.value ?? '—'} (${r.qualifier ?? ''}) [${r.status}] vertical ${r.vertical ?? '—'}`);
+}
+for (const scene of record.scenes) if (scene.trajectory) console.log(`\n== ${scene.name} trajectory (${scene.trajectory.open ? 'open' : 'closed'}): ${scene.trajectory.text}`);
 for (const e of record.errors) console.log(`error: ${e}`);
 if (!record.scenes.length || failedGroups.length) {
   console.log(`incomplete: ${failedGroups.join(', ') || 'no pictures'}`);
