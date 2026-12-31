@@ -332,9 +332,9 @@
         </label>
       {/if}
       {#if exposure.mode === 'automatic' && vs.lightingMode === 'natural'}
-        <label class="ui-body flex items-center gap-2 px-3 py-1">
+        <label class="ui-body flex flex-wrap items-center justify-between gap-x-2 px-3 py-1">
           <span title="Brighter or darker than what Automatic picks">Compensation</span>
-          <input aria-label="Exposure compensation" type="range" class="appearance-slider flex-1 min-w-0" min="-5" max="5" step="0.5"
+          <input aria-label="Exposure compensation" type="range" class="appearance-slider order-last basis-full min-w-0" min="-5" max="5" step="0.5"
             style:--slider-fill={`${Math.min(100, Math.max(0, (exposure.compensation + 5) * 10))}%`}
             value={exposure.compensation} oninput={e => setExposure('automatic', e.currentTarget.valueAsNumber)} />
           <button class="ui-readout min-w-8 text-right whitespace-nowrap enabled:underline enabled:cursor-pointer" aria-label="Reset exposure compensation" title="Reset to 0"
