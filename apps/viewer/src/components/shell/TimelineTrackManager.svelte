@@ -381,12 +381,10 @@
               {#if !words.length && sourceEntities.length > SOURCE_FIRST}<p class="m-hint">Search to find any of {sourceEntities.length} bodies.</p>{/if}
               {#if words.length && !shownSources.length}<p class="m-empty">No body matches "{query}".</p>{/if}
             {:else}
-              <ProfileConfig initial={seed()} submitLabel="Add profile" onSubmit={addProfile} />
+              <!-- One action row: Cancel, then Add profile (#344 Dec 31). -->
+              <ProfileConfig initial={seed()} submitLabel="Add profile" onSubmit={addProfile} onCancel={() => go('add')} />
             {/if}
           </div>
-          {#if view === 'add-profile'}
-            <footer class="m-foot end"><button class={buttonVariants({ variant: 'ghost', size: 'sm' })} onclick={() => go('add')}>Cancel</button></footer>
-          {/if}
         {/if}
       </div>
     </Popover.Content>

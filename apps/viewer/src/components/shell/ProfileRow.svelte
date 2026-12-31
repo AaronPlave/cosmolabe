@@ -28,7 +28,7 @@
     type ProfileEventTick,
   } from '../../lib/timeline.svelte';
   import {
-    profileQuantity, sampleProfile, sampleCountFor, profilePath, quantityAt, valueY, gridValues,
+    profileQuantity, sampleProfile, sampleCountFor, profilePath, pendingRuns, quantityAt, valueY, gridValues,
     seriesValueAt, eventRelevantToProfile,
     type PositionOf, type ProfileBodies,
   } from '../../lib/profile-sampling';
@@ -200,6 +200,12 @@
   const yOf = (value: number) => PAD + valueY(value, series!, IH);
   const path = $derived(series ? profilePath(series, W, IH, streamedSeries && series === streamedSeries ? timelineFraction : undefined) : '');
   const hasData = $derived(!!series && series.values.some((v) => v != null));
+  // Samples still being computed, drawn where they are in the plot (#344
+  // Dec 31): a quiet hatch over those stretches only, from each sample's
+  // real readiness. Computed traces stay drawn; a settled gap stays blank.
+  const pendingSpans = $derived(streamedSeries && series === streamedSeries && !streamedSeries.failed
+    ? pendingRuns(streamedSeries.ets, streamedSeries.pending, timelineFraction) : []);
+  const hatchId = $props.id();
   // What the control API reports of this row: still-computing samples apart
   // from settled gaps, and each gap by the drawn samples either side of it.
   const observed = $derived.by(() => {
@@ -370,6 +376,16 @@
             />
           {/if}
         {/each}
+        {#if pendingSpans.length}
+          <defs>
+            <pattern id="{hatchId}-pending" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+              <line class="pending-hatch" x1="0" y1="0" x2="0" y2="6" />
+            </pattern>
+          </defs>
+          {#each pendingSpans as run, k (k)}
+            <rect class="pending-span" x={run.from * W} y="0" width={(run.to - run.from) * W} height={PH} fill="url(#{hatchId}-pending)" />
+          {/each}
+        {/if}
         {#if path}
           <path class="trace" d={path} transform="translate(0 {PAD})" />
         {/if}
@@ -415,8 +431,8 @@
       <!-- The range in view: max over min where the row has room for two
            lines, else one line that ends in an ellipsis (#344 Dec 30). -->
       {#if wide && rangeText && !tall && PH >= 40}
-        {#if PH >= 52 && series && spec}<span class="tl-secondary tl-num range">max {spec.format(series.max)}</span><span class="tl-secondary tl-num range">min {spec.format(series.min)}</span>
-        {:else}<span class="tl-secondary tl-num range">{rangeText}</span>{/if}
+        {#if PH >= 52 && series && spec}<span class="tl-secondary tl-num range" title={computing ? 'Provisional until every sample is computed' : undefined}>max {computing ? '≈ ' : ''}{spec.format(series.max)}</span><span class="tl-secondary tl-num range" title={computing ? 'Provisional until every sample is computed' : undefined}>min {computing ? '≈ ' : ''}{spec.format(series.min)}</span>
+        {:else}<span class="tl-secondary tl-num range" title={computing ? 'Provisional until every sample is computed' : undefined}>{computing ? '≈ ' : ''}{rangeText}</span>{/if}
       {/if}
     </div>
   {/if}
@@ -529,6 +545,9 @@
     font-size: var(--text-metadata);
     color: var(--color-text-muted);
   }
+  /* Pending samples: a quiet hatch, never a fill that reads as data. */
+  .pending-hatch { stroke: var(--color-text-muted); stroke-width: 1; opacity: 0.28; vector-effect: non-scaling-stroke; }
+  .pending-span { pointer-events: none; }
   :global(.tl-readout) .computing { font-size: var(--text-metadata); white-space: nowrap; }
   .closing,
   :global(.tl-readout) .closing {

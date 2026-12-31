@@ -3,6 +3,7 @@ import {
   PROFILE_QUANTITIES,
   plotBounds,
   profilePath,
+  pendingRuns,
   profileQuantity,
   quantityAt,
   sampleCountFor,
@@ -135,4 +136,21 @@ it('native timeline samples mark sampled-source endpoints and interior gaps miss
     (name, et) => u.absolutePositionOf(name, et));
   expect(result.values).toEqual([null, 100, 105, 110, null, 120, 125, 130, null]);
   expect(quantityAt('range-rate', { observer: 'Origin', target: 'Sampled' }, 0, (name, et) => u.absolutePositionOf(name, et))).toBeNull();
+});
+
+describe('pendingRuns', () => {
+  const ets = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+  const xOf = (t: number) => t / 10;
+  it('draws each run of pending samples, widened half a step, apart from computed samples', () => {
+    const pending = ets.map(t => t >= 3 && t <= 5);
+    expect(pendingRuns(ets, pending, xOf)).toEqual([{ from: 0.25, to: 0.55 }]);
+  });
+  it('keeps separate runs separate and clamps at the edges', () => {
+    const pending = ets.map(t => t === 0 || t === 10 || t === 6);
+    const runs = pendingRuns(ets, pending, xOf);
+    expect(runs.map(r => [r.from, r.to].map(v => Math.round(v * 100) / 100))).toEqual([[0, 0.05], [0.55, 0.65], [0.95, 1]]);
+  });
+  it('is empty when nothing is pending, so settled gaps are never drawn as pending', () => {
+    expect(pendingRuns(ets, ets.map(() => false), xOf)).toEqual([]);
+  });
 });

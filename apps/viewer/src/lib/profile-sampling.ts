@@ -313,3 +313,35 @@ export function gridValues(series: Pick<ProfileSeries, 'min' | 'max'>): number[]
   if (!(series.max > series.min)) return [];
   return [series.max, (series.max + series.min) / 2, series.min];
 }
+
+/**
+ * The stretches of a streamed profile still being computed, as fractions of
+ * the plot (#344 Dec 31): each run of pending samples, widened by half a
+ * sample step either side so a lone pending sample still shows. Computed
+ * samples and settled gaps (null and not pending) are left out, so the plot
+ * can draw pending time differently from missing data.
+ */
+export function pendingRuns(
+  ets: readonly number[],
+  pending: readonly boolean[],
+  xOf: (et: number) => number,
+): { from: number; to: number }[] {
+  const n = Math.min(ets.length, pending.length);
+  const runs: { from: number; to: number }[] = [];
+  const half = (i: number, dir: -1 | 1) => {
+    const j = i + dir;
+    return j >= 0 && j < ets.length ? (xOf(ets[j]!) - xOf(ets[i]!)) / 2 : 0;
+  };
+  let start = -1;
+  for (let i = 0; i <= n; i++) {
+    const on = i < n && pending[i];
+    if (on && start < 0) start = i;
+    if (!on && start >= 0) {
+      const from = Math.max(0, xOf(ets[start]!) + half(start, -1));
+      const to = Math.min(1, xOf(ets[i - 1]!) + half(i - 1, 1));
+      if (to > from) runs.push({ from, to });
+      start = -1;
+    }
+  }
+  return runs;
+}
