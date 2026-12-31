@@ -2591,12 +2591,12 @@ export class UniverseRenderer {
       yield { radiusKm: bm.displayRadius, altitudeKm: r - bm.displayRadius, sunUp: at.dot(toSun) / r,
         sunRadius: sunRadius / camera.position.distanceTo(sun.position), sky: atm?.visible ? atm.skyMeter : null, visible,
         view: (rays ??= pictureRays(camera)).flatMap((ray, i) => [ray.dot(along), ray.dot(up), ray.dot(across), pictureSamples[i][2]]),
-        seen: [...this.bodyMeshes.values()].filter(other => other !== bm && lights(other)).map(other => this.seenBody(camera, other, up, sun.position)) };
+        seen: [...this.bodyMeshes.values()].filter(other => other !== bm && lights(other)).map((other, _i, all) => this.seenBody(camera, other, up, sun.position, all)) };
     }
   }
 
-  /** How much of a picture another world fills, and how much of that is lit. Continuous as it enters or leaves the frame. */
-  private seenBody(camera: THREE.Camera, bm: BodyMesh, up: THREE.Vector3, sunAt: THREE.Vector3): SeenBody {
+  /** How much of a picture another world fills, and how much of that is lit. Continuous as it enters or leaves the frame, a shadow, or the back of another. */
+  private seenBody(camera: THREE.Camera, bm: BodyMesh, up: THREE.Vector3, sunAt: THREE.Vector3, others: readonly BodyMesh[]): SeenBody {
     const to = bm.position.clone().sub(camera.position), distance = to.length();
     const ahead = to.clone().applyQuaternion(camera.quaternion.clone().invert()), p = camera.projectionMatrix.elements;
     const angle = Math.asin(Math.min(0.98, bm.displayRadius * this.scaleFactor / distance));
@@ -2606,7 +2606,18 @@ export class UniverseRenderer {
       const size = Math.tan(angle);
       share = Math.PI / 4 * across((p[0] * ahead.x + p[8] * ahead.z) / -ahead.z, p[0] * size) * across((p[5] * ahead.y + p[9] * ahead.z) / -ahead.z, p[5] * size);
     }
-    const lit = 0.5 - 0.5 * sunAt.clone().sub(bm.position).normalize().dot(to.normalize());
+    let lit = 0.5 - 0.5 * sunAt.clone().sub(bm.position).normalize().dot(to.normalize());
+    if (share > 0) {
+      const eye = camera.position, sf = this.scaleFactor, radius = bm.displayRadius * sf;
+      for (const other of others) {
+        // A smaller disk in front hides its own size of it at most.
+        const front = { pos: other.position, radius: other.displayRadius * sf };
+        if (other !== bm) share *= 1 - (1 - eclipseVisibilityAt(eye.x, eye.y, eye.z, bm.position, radius, [front])) * Math.min(1, (front.radius * distance / (radius * eye.distanceTo(other.position))) ** 2);
+      }
+      for (const shade of this._shadowOccluderCache.get(bm.body.name) ?? []) {
+        lit *= 1 - (1 - eclipseVisibilityAt(bm.position.x, bm.position.y, bm.position.z, sunAt, this._sunRadiusKm * sf, [shade])) * Math.min(1, (shade.radius / radius) ** 2);
+      }
+    }
     return { share, lit, up: to.dot(up) };
   }
 

@@ -12,6 +12,8 @@
  *   5. An instrument view is exposed for its own place.
  *   6. Every way a camera can look, with a high, low and set Sun: the picture closes toward the
  *      glow around a low Sun, the ground stays visible, and a turn of the head has no steps.
+ *   7. Other worlds in the picture: the Moon from a dark Earth and Earth from the Moon, near and far, at every
+ *      phase and height, behind a world, in a shadow and crossing the frame; and `compensation`.
  *
  * Software WebGL is repeatable acceptance evidence, not a GPU benchmark.
  */
@@ -244,6 +246,9 @@ const sections = {
     const rows = (await Promise.all(['Earth', 'Mars', 'Titan'].map(name => inPage(async name => {
       const T = await import('/three.js'), v = makeViewer(T, world(name)), rows = [];
       v.getBodyMesh(name).mesh.material.color.setRGB(0.18, 0.18, 0.18);
+      // Levels of each channel, and how far the picture's bright and dark parts lie apart, over the upper half.
+      const colour = p => { const c = [0, 0, 0], all = []; let n = 0, full = 0; for (let y = 64; y < 128; y++) for (let x = 0; x < 128; x++) { const i = (y * 128 + x) * 4; all.push(p[i + 1]); for (let k = 0; k < 3; k++) c[k] += p[i + k]; full += Math.max(p[i], p[i + 1], p[i + 2]) >= 254; n++; }
+        all.sort((a, b) => a - b); return { rgb: c.map(v => Math.round(v / n)), spread: all[Math.floor(0.98 * n)] - all[Math.floor(0.02 * n)], full: +(100 * full / n).toFixed(1) }; };
       const white = p => { let n = 0; for (let i = 0; i < p.length; i += 4) n += Math.min(p[i], p[i + 1], p[i + 2]) >= 250; return +(400 * n / p.length).toFixed(1); };
       for (const sun of [60, 14, 3, -3]) {
         const { eye, up, sunward } = standAt(name, sun, 0.05), across = [up[1] * sunward[2] - up[2] * sunward[1], up[2] * sunward[0] - up[0] * sunward[2], up[0] * sunward[1] - up[1] * sunward[0]];
@@ -251,7 +256,7 @@ const sections = {
         for (const [view, to, over, fov] of [['sunward', level_(0), up, 50], ['across', level_(Math.PI / 2), up, 50], ['away', level_(Math.PI), up, 50], ['zenith', up, sunward, 50], ['nadir', up.map(x => -x), sunward, 50], ['sunward 5°', level_(0, 0.05), up, 5]]) {
           const row = { world: name, sun, view };
           look(v, eye, eye.map((x, i) => x + to[i]), over, fov);
-          for (const mode of ['normalized', 'automatic']) { v.setSolarExposurePolicy({ mode }); const p = grab(v); row[`${mode} upper`] = level(p, 64, 100); row[`${mode} lower`] = level(p, 64, 28); row[`${mode} white %`] = white(p); }
+          for (const mode of ['normalized', 'automatic']) { v.setSolarExposurePolicy({ mode }); const p = grab(v); row[`${mode} upper`] = level(p, 64, 100); row[`${mode} lower`] = level(p, 64, 28); row[`${mode} white %`] = white(p); if (view.startsWith('sunward')) { const c = colour(p); row[`${mode} rgb`] = c.rgb.join(' '); row[`${mode} spread`] = c.spread; row[`${mode} full %`] = c.full; } }
           rows.push({ ...row, stops: +stopsOf(v).toFixed(2) });
         }
         let last = null, step = 0; const draw = v.renderer.render; v.renderer.render = () => {};
@@ -268,7 +273,88 @@ const sections = {
       assert.ok(at['sunward 5°'].stops < at.sunward.stops, `${name}, Sun ${sun}: a close view of the glow`);
     }
     for (const r of rows) { assert.ok(r['automatic white %'] <= 5, `burnt out: ${JSON.stringify(r)}`); if (r.turn !== undefined) assert.ok(r.turn < 0.06, `a turn has a step: ${JSON.stringify(r)}`); }
+    // Toward the Sun: no channel runs into its end, and the glow keeps its colour and its shape.
+    const tint = rgb => { const c = rgb.split(' ').map(Number); return 1 - Math.min(...c) / Math.max(...c); };
+    for (const r of rows.filter(r => r.view.startsWith('sunward'))) {
+      const about = `${r.world}, Sun ${r.sun}, ${r.view}: ${JSON.stringify(r)}`, plain = r['normalized rgb'].split(' ').map(Number);
+      assert.ok(r['automatic full %'] <= 1, `a channel is full. ${about}`);
+      if (Math.max(...plain) >= 60) assert.ok(tint(r['automatic rgb']) > 0.85 * tint(r['normalized rgb']), `washed out. ${about}`);
+      if (r.view === 'sunward') assert.ok(r['automatic spread'] >= 0.9 * r['normalized spread'], `flat. ${about}`);
+    }
+    // Sunset and dusk on Earth are orange around the Sun, not gray (R > G > B).
+    for (const sun of [3, -3]) { const [r, g, b] = rows.find(r => r.world === 'Earth' && r.sun === sun && r.view === 'sunward 5°')['automatic rgb'].split(' ').map(Number); assert.ok(r > g + 20 && g > b + 10, `Earth, Sun ${sun}: ${[r, g, b]}`); }
     return rows;
+  },
+
+  7: async () => {
+    const result = await inPage(async () => {
+      const T = await import('/three.js'), KM = 384400, rad = Math.PI / 180, rows = [], sweeps = {};
+      const add = (a, b, s = 1) => a.map((x, i) => x + b[i] * s), sunAlong = 149597870;
+      // Level of the brightest twentieth of the picture, and its share of full white.
+      const read = p => { const all = []; let white = 0; for (let i = 0; i < p.length; i += 4) { all.push(0.2126 * p[i] + 0.7152 * p[i + 1] + 0.0722 * p[i + 2]); white += Math.min(p[i], p[i + 1], p[i + 2]) >= 250; } all.sort((a, b) => b - a); return { bright: Math.round(all[Math.floor(all.length / 20)]), peak: Math.round(all[0]), white: +(400 * white / p.length).toFixed(1) }; };
+      // From the ground of `home`, the Sun `sun` degrees up, toward `other` at the angle `at` from the point opposite the Sun.
+      const scene = (home, sun, other, at, more = []) => {
+        const p = standAt(home, sun, 0.05), a = at * rad, to = [Math.sin(a) * Math.cos(5 * rad), Math.sin(5 * rad), -Math.cos(a) * Math.cos(5 * rad)], place = add(p.eye, to, KM);
+        const colour = other === 'Moon' ? 0.12 : 0.3;
+        const v = makeViewer(T, world(home, {}, [{ name: other, class: other === 'Moon' ? 'moon' : 'planet', trajectory: { type: 'FixedPoint', position: place }, geometry: { type: 'Globe', radius: WORLDS[other][0], ...(other !== 'Moon' && { atmosphere: other }) } }, ...more.map(m => ({ ...m, trajectory: { type: 'FixedPoint', position: add(p.eye, to, m.km) } }))]));
+        v.getBodyMesh(other).mesh.material.color.setRGB(colour, colour, colour);
+        return { v, ...p, to, elevation: Math.asin(to.reduce((s, x, i) => s + x * p.up[i], 0)) / rad };
+      };
+      const shoot = (s, fov, dir = s.to) => {
+        look(s.v, s.eye, add(s.eye, dir), Math.abs(dir.reduce((n, x, i) => n + x * s.up[i], 0)) > 0.99 ? s.sunward : s.up, fov);
+        const out = {};
+        s.v.setSolarExposurePolicy({ mode: 'automatic' }); const auto = grab(s.v); out.stops = +stopsOf(s.v).toFixed(2); Object.assign(out, read(auto));
+        s.v.setSolarExposurePolicy({ mode: 'fixed-reference' }); out.fixed0 = read(grab(s.v)).bright;
+        s.v.setSolarExposurePolicy({ mode: 'fixed-reference', stops: out.stops }); out.fixedSame = read(grab(s.v)).bright;
+        s.v.setSolarExposurePolicy({ mode: 'fixed-reference', stops: 7 }); out.fixed7white = read(grab(s.v)).white; return out;
+      };
+      for (const [home, sun, other, fovs] of [['Earth', -40, 'Moon', [50, 5, 1, 0.3]], ['Earth', -3, 'Moon', [50, 1]], ['Moon', -40, 'Earth', [50, 5, 1.2]], ['Moon', 20, 'Earth', [50, 1.2]]]) {
+        const s = scene(home, sun, other, home === 'Moon' && sun > 0 ? 100 : 5);
+        for (const fov of fovs) rows.push({ from: home, sun, of: other, elevation: Math.round(s.elevation), fov, ...shoot(s, fov) });
+        s.v.dispose();
+      }
+      // Hidden, and in shadow: a wide world in front of the Moon, a small one, and one between it and the Sun.
+      const hidden = {};
+      // With the wall in front it must make no difference whether the Moon is there.
+      for (const [name, more, gone] of [['clear', []], ['wall alone', [{ name: 'Wall', class: 'planet', km: 100000, geometry: { type: 'Globe', radius: 3000 } }], true], ['behind', [{ name: 'Wall', class: 'planet', km: 100000, geometry: { type: 'Globe', radius: 3000 } }]], ['transit', [{ name: 'Speck', class: 'moon', km: 100000, geometry: { type: 'Globe', radius: 60 } }]]]) {
+        const s = scene('Earth', -40, 'Moon', 5, more); if (more[0]) s.v.getBodyMesh(more[0].name).mesh.material.color.setRGB(0, 0, 0); if (gone) s.v.getBodyMesh('Moon').visible = false; hidden[name] = shoot(s, 1); s.v.dispose();
+      }
+      { const s = scene('Earth', -40, 'Moon', 5); s.v.dispose(); const at = add(s.eye, s.to, KM);
+        const v = makeViewer(T, world('Earth', {}, [{ name: 'Moon', class: 'moon', trajectory: { type: 'FixedPoint', position: at }, geometry: { type: 'Globe', radius: 1737.4 } }, { name: 'Shade', class: 'planet', trajectory: { type: 'FixedPoint', position: add(at, [0, 0, 200000]) }, geometry: { type: 'Globe', radius: 5000 } }]));
+        hidden.eclipsed = shoot({ ...s, v }, 1); v.dispose(); }
+      // Steps along the way, without drawing: finer frames must make smaller changes.
+      const sweep = (name, run) => { sweeps[name] = [60, 960, 3840].map(n => { let last = null, step = 0, least = 99, most = -99; for (let i = 0; i <= n; i++) { const s = run(i / n); if (last !== null) step = Math.max(step, Math.abs(s - last)); last = s; least = Math.min(least, s); most = Math.max(most, s); } return { step, least, most }; }); };
+      const quiet = v => { v.renderer.render = () => {}; return v; };
+      for (const fov of [50, 1]) {
+        const s = scene('Earth', -40, 'Moon', 5); quiet(s.v); const n = Math.hypot(s.to[0], s.to[2]), side = [-s.to[2] / n, 0, s.to[0] / n];
+        sweep(`Moon crosses a ${fov}° picture`, t => { const a = (2 * t - 1) * fov * rad * 1.3; look(s.v, s.eye, add(s.eye, add(s.to.map(x => x * Math.cos(a)), side, Math.sin(a))), s.up, fov); s.v.renderFrame(); return stopsOf(s.v); });
+        s.v.dispose();
+      }
+      { const s = scene('Earth', -40, 'Moon', 5); quiet(s.v); const body = s.v.universe.getBody('Moon'), go = d => { body.trajectory.stateAt = () => ({ position: add(s.eye, d, KM), velocity: [0, 0, 0] }); };
+        // Its phase and its height change together, from full through zenith to a thin crescent that sets.
+        sweep('Moon from full to setting, 1°', t => { const a = (5 + 150 * t) * rad, d = [Math.sin(a), 0, -Math.cos(a)]; go(d); s.v.renderFrame(); look(s.v, s.eye, add(s.eye, d), [0, 1, 0], 1); s.v.renderFrame(); return stopsOf(s.v); });
+        s.v.dispose(); }
+      // Compensation: the same light, a stop more or less, and nothing left of it at 0.
+      const v = makeViewer(T, world('Earth')), p = standAt('Earth', 20, 0.05); look(v, p.eye, add(p.eye, p.sunward, -1), p.up);
+      const at = compensation => { v.setSolarExposurePolicy({ mode: 'automatic', ...(compensation === undefined ? {} : { compensation }) }); const q = grab(v), m = v.getSolarExposureMetadata(); return { level: level(q, 64, 24), stops: m.stops, compensation: m.compensation, pixels: q.reduce((h, x) => Math.imul(h ^ x, 16777619) >>> 0, 1) }; };
+      const compensation = [undefined, 1, -1, 0].map(at); v.setLightingMode('shadow'); const inert = [at(0), at(2)]; v.dispose();
+      return { rows, hidden, sweeps, compensation, inert };
+    });
+    console.table(result.rows); console.table(result.hidden); console.log(JSON.stringify(result.sweeps)); console.log(JSON.stringify([result.compensation, result.inert]));
+    // Fixed exposure at the stops Automatic picked is the same picture: nothing but the stops was changed.
+    for (const r of [...result.rows, ...Object.values(result.hidden)]) assert.ok(Math.abs(r.bright - r.fixedSame) <= 2 && r.white === 0, JSON.stringify(r));
+    // A world that fills the picture is well exposed, not burnt out as at the night's own exposure.
+    for (const r of result.rows.filter(r => r.fov <= 1.2)) assert.ok(r.bright > 90 && r.bright < 200, `badly exposed: ${JSON.stringify(r)}`);
+    assert.ok(result.rows.some(r => r.fixed7white > 50), 'the comparison does not show the burnt-out case');
+    const { clear, behind, transit, eclipsed, 'wall alone': wall } = result.hidden;
+    assert.ok(Math.abs(behind.stops - wall.stops) < 0.01, `a hidden Moon sets the exposure: ${behind.stops} against ${wall.stops}`);
+    assert.ok(Math.abs(transit.stops - clear.stops) < 0.2 && eclipsed.stops > clear.stops + 3, `transit or eclipse: ${JSON.stringify(result.hidden)}`);
+    for (const [name, [, b, c]] of Object.entries(result.sweeps)) assert.ok(c.step < 0.05 || c.step < 0.5 * b.step, `${name} has a step: ${b.step}, ${c.step}`);
+    const [plain, up, down, zero] = result.compensation;
+    assert.ok(Math.abs(up.stops - plain.stops - 1) < 1e-9 && Math.abs(plain.stops - down.stops - 1) < 1e-9 && up.level > plain.level + 20 && down.level < plain.level - 20, JSON.stringify(result.compensation));
+    assert.equal(zero.pixels, plain.pixels, 'compensation 0 is not the same picture');
+    assert.ok(result.inert[0].pixels === result.inert[1].pixels && result.inert[1].stops === 0, 'compensation changed another lighting mode');
+    return result;
   },
 };
 

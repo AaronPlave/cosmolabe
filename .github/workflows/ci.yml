@@ -433,6 +433,7 @@ jobs:
             'exposure-worlds CL_SECTIONS=1,3,4,5 node scripts/test-automatic-exposure-webgl.mjs /tmp/display-path/exposure-worlds' \
             'buffer-colour CL_SECTIONS=1,2,3,4 node scripts/test-scene-buffer-webgl.mjs /tmp/display-path/scene-buffer-colour' \
             'buffer-memory CL_SECTIONS=6,7 node scripts/test-scene-buffer-webgl.mjs /tmp/display-path/scene-buffer-memory' \
+            'exposure-views CL_SECTIONS=6,7 node scripts/test-automatic-exposure-webgl.mjs /tmp/display-path/exposure-views' \
             'exposure-steps CL_SECTIONS=2 node scripts/test-automatic-exposure-webgl.mjs /tmp/display-path/exposure-steps' \
             | xargs -P 4 -I{} bash -c 'run {}'
       - name: Physical Sun illumination of terrain tiles (#204)
