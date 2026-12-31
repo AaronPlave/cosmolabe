@@ -451,7 +451,7 @@
       <span class="ui-label" title={r.help}>{r.label}</span>
       <span class="readout-value">
         <span class="ui-readout" data-readout-value>{@render readoutValue(r)}</span>
-        {#if r.qualifier}<span class="readout-qualifier">{r.qualifier}</span>{/if}
+        {#if r.qualifier}<span class="readout-qualifier" title={r.qualifier}>{r.qualifier}</span>{/if}
       </span>
     </div>
   {/each}
@@ -593,7 +593,7 @@
               <div class="primary-readout" class:wide={r.wide} data-readout={r.id} data-readout-kind={r.height ? 'height' : undefined} data-status={r.status}>
                 <span class="ui-label" title={r.help}>{r.label}</span>
                 <span class="primary-value" data-readout-value>{@render readoutValue(r)}</span>
-                <span class="primary-qualifier">{r.qualifier ?? '\u00a0'}</span>
+                <span class="primary-qualifier" title={r.qualifier}>{r.qualifier ?? '\u00a0'}</span>
               </div>
             {/each}
           </div>
@@ -785,9 +785,15 @@
   }
   .primary-readout[data-status='unavailable'] .primary-value,
   .primary-readout[data-status='pending'] .primary-value { color: var(--color-text-muted); }
-  /* Qualifiers carry meaning (a reference, an uncertainty, a reason): readable size and contrast. */
+  /* Qualifiers carry meaning (a reference, an uncertainty, a reason): readable
+   * size and contrast, on one line so a change in playback never resizes the
+   * panel; the whole text is the tooltip. */
   .primary-qualifier,
   .readout-qualifier {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     color: var(--color-text-secondary);
     font-family: var(--font-sans);
     font-size: var(--text-label);

@@ -551,7 +551,7 @@ describe('nominal radius and shape-model camera height (#349)', () => {
     expect(bennu.view.find(r => r.id === 'camera-height')).toMatchObject({ label: 'Camera height', qualifier: 'above shape model' });
     // A nearby (held) surface reading stays approximate and says so.
     const held = buildInspector(facts({ camera: { rangeKm: 10, height: { valueKm: 0.071, sampled: true, bodyName: 'Moon', surface: 'terrain', held: true } } }));
-    expect(held.view.find(r => r.id === 'camera-height')).toMatchObject({ status: 'approximate', qualifier: 'above terrain · nearby reading' });
+    expect(held.view.find(r => r.id === 'camera-height')).toMatchObject({ status: 'approximate', qualifier: 'nearby terrain' });
     const moon = buildInspector(facts({ name: 'Moon', classification: 'moon', reference: { name: 'Earth' }, surfaceAsset: null, radiiKm: [1737.4, 1737.4, 1737.4] }));
     expect(moon.primary[0].label).toBe('Mean radius');
   });

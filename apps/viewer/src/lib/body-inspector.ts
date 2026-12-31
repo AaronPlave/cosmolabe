@@ -642,7 +642,9 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
         : cameraHeight.sampled ? `Height of the camera above the sampled terrain of ${cameraHeight.bodyName ?? 'the body'} below it.`
           : `Height of the camera above ${cameraHeight.bodyName ?? 'the body'}'s reference figure. Negative values place the camera inside that figure.`,
       // A held (nearby) surface reading is approximate, as for every physical readout.
-      { qualifier: [cameraHeight.surface === 'shape' ? 'above shape model' : cameraHeight.sampled ? 'above terrain' : 'above reference figure', cameraHeight.held ? 'nearby reading' : null].filter(Boolean).join(' · '),
+      // Held and current read the same length, so the row keeps its size in playback.
+      { qualifier: cameraHeight.surface === 'shape' ? (cameraHeight.held ? 'nearby shape reading' : 'above shape model')
+        : cameraHeight.sampled ? (cameraHeight.held ? 'nearby terrain' : 'above terrain') : 'above reference figure',
         status: cameraHeight.held ? 'approximate' : 'ok' })] : []),
   ];
 
