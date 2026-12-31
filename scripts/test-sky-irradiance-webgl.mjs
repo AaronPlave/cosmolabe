@@ -134,10 +134,12 @@ try {
         const s = evalLUT(mu, 0, [0, 1]);
         return { elevation: el, direct, sky: s, total: direct.map((d, c) => d + s[c]) };
       });
-      // Optically thin estimate of zenith-Sun sky light: half the scattered column goes down.
-      const tauHalf = [0, 1, 2].map(c => (model.rayleigh.scattering[c] * model.rayleigh.scaleHeightKm
-        + model.mie.scattering[c] * model.mie.scaleHeightKm) / 2);
-      out.bodies[name] = { buildMs: { transmittanceAndMultiScatter: t1 - t0, skyIrradiance: t2 - t1 }, cases, tauHalf, heightKm: model.heightKm };
+      // Optically thin estimate of zenith-Sun sky light: the part of the scattered column that goes down.
+      // Half for molecules; for haze, the forward hemisphere of its Henyey-Greenstein phase function.
+      const hg = Math.abs(model.mie.g), forward = hg < 1e-3 ? 0.5 : (1 - hg * hg) / (2 * hg) * (1 / (1 - hg) - 1 / Math.sqrt(1 + hg * hg));
+      const tauDown = [0, 1, 2].map(c => model.rayleigh.scattering[c] * model.rayleigh.scaleHeightKm / 2
+        + model.mie.scattering[c] * model.mie.scaleHeightKm * forward);
+      out.bodies[name] = { buildMs: { transmittanceAndMultiScatter: t1 - t0, skyIrradiance: t2 - t1 }, cases, tauDown, heightKm: model.heightKm };
       luts[name] = { model, radius, trans, ms, sky, evalLUT };
 
       // ---- Reference: brute-force cosine integral of the same radiance, per normal ----
@@ -229,8 +231,8 @@ try {
       });
 
       // ---- Altitude: horizontal and sunward-wall sky light from the ground to the shell top ----
-      out.altitude[name] = Array.from({ length: 201 }, (_, i) => {
-        const a = i / 200, mu = Math.sin(30 * Math.PI / 180);
+      out.altitude[name] = Array.from({ length: 2001 }, (_, i) => {
+        const a = i / 2000, mu = Math.sin(30 * Math.PI / 180);
         return { altitudeKm: a * model.heightKm, horizontal: evalLUT(mu, a, [0, 1])[1], wall: evalLUT(mu, a, [1, 0])[1] };
       });
     }
@@ -332,12 +334,20 @@ try {
     // direct Sun's extinction follows the ray to the Sun's centre; this sweeps the penumbra
     // across the limb, where that central ray starts passing through the solid planet.
     const high = new THREE.Vector3(0, radius + 10, 0), dip = -Math.acos(radius / (radius + 10)) * 180 / Math.PI;
+    // Through a tenth of Earth's air: through all of it, no blue is left well before the limb.
+    const tenth = v => v.map(x => x / 10), thin = { ...model, rayleigh: { ...model.rayleigh, scattering: tenth(model.rayleigh.scattering) },
+      mie: { ...model.mie, scattering: tenth(model.mie.scattering), extinction: tenth(model.mie.extinction) },
+      absorption: model.absorption && { ...model.absorption, extinction: tenth(model.absorption.extinction) } };
+    const air = u => Object.entries(u).filter(([key]) => key.startsWith('uAtm')).map(([key, uniform]) => [key, uniform.value]);
+    const full = air(apu), setAir = values => { for (const [key, value] of values) apu[key].value = value; };
+    setAir(air(T.makeAerialPerspectiveUniforms(thin, radius, 1, T.buildTransmittanceLUT(renderer, thin, radius).texture)));
     out.render.penumbra = Array.from({ length: 41 }, (_, i) => {
       const elevation = dip + 1 - i * 0.05;
       return { elevation, direct: shade({ elevation, kind: 'model', terms: 'direct', tilt: -90, at: high, // a sunward wall
         occluder: { pos: new THREE.Vector3(), radius } }) };
     });
     out.render.penumbraDip = dip;
+    setAir(full);
 
     // ---- Displayed sky against displayed ground, through the canvas (Sun 30 deg) ----
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -441,7 +451,7 @@ try {
     }
   }
   for (const [name, rows] of Object.entries(result.altitude)) {
-    console.log(`${name} altitude (Sun 30°): ` + rows.filter((_, i) => i % 40 === 0 || i === 199).map(r =>
+    console.log(`${name} altitude (Sun 30°): ` + rows.filter((_, i) => i % 400 === 0 || i === 1999).map(r =>
       `${r.altitudeKm.toFixed(0)} km ${r.horizontal.toExponential(2)}/${r.wall.toExponential(2)}`).join('  '));
   }
   // Lit ground of albedo 0.25 vs sky, physical (radiance per unit solar irradiance) and as displayed:
@@ -456,7 +466,9 @@ try {
       + `  ground(0.25) ${ground.toExponential(2)}  cross-horizon sky/ground physical ${(sky / ground).toFixed(2)}${shown ? ` displayed ${shown.toFixed(2)}` : ''}`);
     if (shown) {
       assert.ok(Math.abs(shown / (sky / ground) - 1) < 0.05, `${name}: displayed sky/ground ${shown} equals the physical ${sky / ground}`);
-      assert.ok(Math.abs(sky / ground / { Earth: 0.91, Mars: 1.23, Titan: 1.42 }[name] - 1) < 0.02, `${name}: physical ratio ${sky / ground} moved`);
+      // Earth's follows its air of continental clean haze; an independent path tracer gives 1.49 (scripts/atmosphere-reference.mjs):
+      // near a hazy horizon the isotropic table for further scattering is about an eighth too dark. See docs/atmosphere-presets.md.
+      assert.ok(Math.abs(sky / ground / { Earth: 1.30, Mars: 1.23, Titan: 1.42 }[name] - 1) < 0.02, `${name}: physical ratio ${sky / ground} moved`);
     }
   }
   console.log('\nrender', JSON.stringify(result.render));
@@ -494,7 +506,7 @@ try {
     const alt = result.altitude[name];
     assert.ok(alt.at(-1).horizontal < 1e-3 * alt[0].horizontal && alt.at(-1).wall < 1e-3 * alt[0].wall, `${name} sky vanishes at the shell`);
     for (let i = 1; i < alt.length; i++) {
-      // Steps no larger than the atmosphere's own falloff over a 0.5% height step.
+      // No step. Samples are 0.05% of the height apart, well under what the lowest haze (1.2 km on Earth) takes to thin by 10%.
       for (const key of ['horizontal', 'wall']) {
         assert.ok(Math.abs(alt[i][key] - alt[i - 1][key]) < 0.1 * alt[i - 1][key] + 1e-3 * alt[0][key],
           `${name} ${key} sky continuous at ${alt[i].altitudeKm} km`);
@@ -502,11 +514,10 @@ try {
     }
   }
   const earthNoon = at('Earth', 90);
-  // Earth's preset is optically thin: zenith-Sun sky light is close to half its scattering depth.
-  // (Its absolute level follows the #134 calibration of the preset, not this lighting model.)
+  // Earth's preset is optically thin: zenith-Sun sky light is close to what one scattering sends down.
   const earthFraction = earthNoon.sky[1] / earthNoon.total[1];
   for (let c = 0; c < 3; c++) {
-    const ratio = earthNoon.sky[c] / result.bodies.Earth.tauHalf[c];
+    const ratio = earthNoon.sky[c] / result.bodies.Earth.tauDown[c];
     assert.ok(ratio > 0.8 && ratio < 1.25, `Earth noon sky vs thin-atmosphere estimate, channel ${c}: ${ratio}`);
   }
   assert.ok(earthNoon.sky[2] > earthNoon.sky[0], 'Earth sky is blue');
