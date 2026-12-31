@@ -26,21 +26,43 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        site: [earth-ground, gale, jezero, titan-cassini, lro, bennu-mission]
+        # With the large textures and models each catalog draws: without them the viewer gets a git-lfs pointer.
+        include:
+          - site: earth-ground
+          - site: gale
+            assets: models/Curiosity_static.glb
+          - site: jezero
+            assets: models/Ingenuity.glb
+          - site: titan-cassini
+            assets: >-
+              models/Cassini.glb models/phoebe-normals.dds textures/dione.dds textures/iapetus.dds
+              textures/mimas.dds textures/tethys.dds textures/titan.dds
+          - site: lro
+            assets: models/lro/bus.glb models/lro/hga.glb models/lro/sa.glb textures/moon-16k.jpg textures/moon-normal-16k.jpg
+          - site: bennu-mission
     steps:
       - uses: actions/checkout@v4
         with:
           lfs: false
           fetch-depth: 0
+      - id: assets
+        env:
+          ASSETS: ${{ matrix.assets }}
+        run: |
+          read -ra names <<< "$ASSETS"
+          echo "paths=${names[*]/#/apps/viewer/test-catalogs/}" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/ci-setup
         with:
           test-kernels: 'true'
+          lfs-assets: ${{ steps.assets.outputs.paths }}
       - name: Build this branch, and the merge base beside it
+        env:
+          ASSETS: ${{ steps.assets.outputs.paths }}
         run: |
           npm run build
           git worktree add --detach "$RUNNER_TEMP/base" "$(git merge-base origin/main HEAD)"
           cd "$RUNNER_TEMP/base"
-          for f in apps/viewer/test-catalogs/kernels/de440s.bsp apps/viewer/test-catalogs/textures/mars.dds; do cp "$GITHUB_WORKSPACE/$f" "$f"; done
+          for f in apps/viewer/test-catalogs/kernels/de440s.bsp apps/viewer/test-catalogs/textures/mars.dds $ASSETS; do cp "$GITHUB_WORKSPACE/$f" "$f"; done
           npm ci
           npm run build
       - name: Install Chromium
