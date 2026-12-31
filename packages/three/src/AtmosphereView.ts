@@ -54,6 +54,7 @@ export function aboveSurface(eye: { length(): number }, radius: number): number 
   return (r - radius) * (r + radius);
 }
 
+/** Steps along a grazing path. A steep one takes half as many. */
 export const VIEW_STEPS = 16;
 
 export const ATMOSPHERE_VIEW_GLSL = /* glsl */ `
@@ -61,7 +62,9 @@ ${ATMOSPHERE_RAY_GLSL}
 /**
  * Scattered light per unit solar irradiance towards the eye, and what is left of the light behind,
  * between \`from\` and \`to\`: distances along \`dir\` from \`nearest\`. Steps shrink towards the lowest
- * point of the path, where the air is densest and changes fastest.
+ * point of the path, where the air is densest and changes fastest. Their number depends only on how the
+ * line passes the planet, so sky, ground and models on one line agree, and it is a real number, so that
+ * it leaves no contour: the last step shrinks to nothing before it goes.
  */
 void atmViewIntegral(vec3 nearest, vec3 dir, float from, float to, vec3 sunDir, float mieK,
     out vec3 radiance, out vec3 transmittance) {
@@ -73,11 +76,15 @@ void atmViewIntegral(vec3 nearest, vec3 dir, float from, float to, vec3 sunDir, 
   float rayleighPhase = 0.75 * (1.0 + cosTheta * cosTheta);
   float lowest = clamp(0.0, from, to);
   float a = -sqrt(lowest - from), b = sqrt(to - lowest);
+  // Zero for a path level at its lowest point, one where it descends through the whole shell steeply.
+  float steep = smoothstep(0.0, 1.0, abs(lowest) / sqrt(2.0 * uAtmPlanetR * (uAtmShellR - uAtmPlanetR)));
+  float steps = float(ATM_VIEW_STEPS) * (1.0 - 0.5 * steep);
   vec3 depth = vec3(0.0);
   float t0 = from;
   for (int i = 0; i < ATM_VIEW_STEPS; i++) {
-    float s = mix(a, b, float(i + 1) / float(ATM_VIEW_STEPS));
-    float t1 = i == ATM_VIEW_STEPS - 1 ? to : lowest + s * abs(s);
+    if (float(i) >= steps) break;
+    float s = mix(a, b, min(1.0, float(i + 1) / steps));
+    float t1 = float(i + 1) >= steps ? to : lowest + s * abs(s);
     float stepLen = max(0.0, t1 - t0);
     vec3 point = nearest + dir * (0.5 * (t0 + t1));
     t0 = t1;
