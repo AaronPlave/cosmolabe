@@ -477,7 +477,7 @@
 
     <!-- Blocks pad themselves (the panel body is flush), so lead areas and
          section boundaries can run edge to edge. -->
-    <div class="inspector" data-inspector>
+    <div class="body-inspector" data-inspector>
     {#if vs.observationPhoto?.label}
       {@const photo = vs.observationPhoto}
       <section class="flex min-w-0 flex-col gap-2" aria-label="Archive observation">
@@ -736,20 +736,20 @@
    * a full-width lead area, then sections divided edge to edge. The panel
    * body is flush, so every block pads itself with the panel's own inset.
    * Shared tokens from app.css; the lead values are the only enlarged type. */
-  .inspector { display: flex; flex-direction: column; }
-  .inspector > :global(*) { padding-inline: var(--space-ui-4); }
-  .inspector > :global(:first-child) { padding-top: var(--space-ui-3); }
-  .inspector > :global(:last-child) { padding-bottom: var(--space-ui-3); }
+  .body-inspector { display: flex; flex-direction: column; }
+  .body-inspector > :global(*) { padding-inline: var(--space-ui-4); }
+  .body-inspector > :global(:first-child) { padding-top: var(--space-ui-3); }
+  .body-inspector > :global(:last-child) { padding-bottom: var(--space-ui-3); }
   /* Edge-to-edge section boundaries, and the shared disclosures with them. */
-  .inspector > :global(.collapsible-section.collapsible-section),
-  .inspector > .inspector-section {
+  .body-inspector > :global(.collapsible-section.collapsible-section),
+  .body-inspector > .inspector-section {
     margin: 0;
     padding-block: var(--space-ui-3);
     border-top: 1px solid var(--color-border-default);
   }
   /* Shared sections drawn with a top rule (surface appearance, plugin
    * sections) take the same boundary and spacing. */
-  .inspector > :global(.border-t) {
+  .body-inspector > :global(.border-t) {
     margin-top: 0;
     padding-block: var(--space-ui-3);
     border-color: var(--color-border-default);
@@ -759,7 +759,7 @@
     border-bottom: 1px solid var(--color-border-default);
     background: var(--color-surface-1);
   }
-  .inspector > .inspector-primary:first-child { padding-top: var(--space-ui-3); }
+  .body-inspector > .inspector-primary:first-child { padding-top: var(--space-ui-3); }
   .inspector-primary + .inspector-section { border-top: 0; }
   .primary-grid {
     display: grid;
