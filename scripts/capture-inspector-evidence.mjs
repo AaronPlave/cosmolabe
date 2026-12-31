@@ -28,9 +28,13 @@ const record = { viewer: base, scenes: [], errors: [] };
 const save = () => writeFile(`${out}/readouts.json`, JSON.stringify(record, null, 2) + '\n');
 
 async function open(catalog, viewport) {
-  const page = await browser.newPage({ viewport, deviceScaleFactor: 1.5 });
+  const page = await browser.newPage({ viewport, deviceScaleFactor: 1 });
   page.setDefaultTimeout(180_000);
-  page.on('pageerror', (e) => record.errors.push(`${catalog}: ${e.message}`));
+  // Each distinct page error once, with where it was thrown.
+  page.on('pageerror', (e) => {
+    const line = `${catalog}: ${e.message}${e.stack ? ` @ ${e.stack.split('\n').slice(1, 3).map((l) => l.trim()).join(' < ')}` : ''}`;
+    if (!record.errors.includes(line)) record.errors.push(line);
+  });
   // The viewer takes the catalog by path without its .json, as the smoke checks do.
   await page.goto(`${base}?catalog=test-catalogs/${catalog.replace(/\.json$/, '')}`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => !!(window.cosmo && window.renderer));
@@ -124,7 +128,7 @@ await run('lro', async () => {
   await setDisclosures(page, false);
   await page.evaluate(() => { window.cosmo.setTimeRate(1); window.cosmo.setPlaying(true); });
   const start = await page.evaluate(() => window.cosmo.getTime());
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 4; i++) {
     await page.waitForTimeout(500);
     const et = await page.evaluate(() => window.cosmo.getTime());
     await shot(page, `lro-playback-${i}`, `LRO in 1x playback, frame ${i}, ${(et - start).toFixed(1)} s of simulation after the first`);
@@ -157,7 +161,15 @@ await run('ingenuity-zoom', async () => {
   const f1 = await page.evaluate(() => (window.cosmo.listActivities?.() ?? []).find((x) => x.id === 'ingenuity:flight:1'));
   if (!f1) throw new Error('Ingenuity flight 1 is not listed');
   await show(page, 'Ingenuity', { kind: 'et', et: f1.start + 5 });
+  // Start from a settled reading, so the series measures playback and zoom,
+  // not the first load of the terrain.
+  await page.waitForFunction(() => {
+    const v = document.querySelector('[data-readout="clearance"] [data-readout-value]')?.textContent?.trim();
+    return v && v !== '—';
+  }, null, { timeout: 120_000 });
   await page.evaluate(() => { window.cosmo.setTimeRate(1); window.cosmo.setPlaying(true); });
+  const t0 = await page.evaluate(() => window.cosmo.getTime());
+  await page.waitForFunction((t) => window.cosmo.getTime() > t, t0, { timeout: 60_000 });
   const series = [];
   for (let i = 0; i < 40; i++) {
     if (i % 5 === 0) await page.evaluate((out) => window.cosmo.dolly?.(out ? 20 : -20, { seconds: 0 }), i % 10 === 0);
