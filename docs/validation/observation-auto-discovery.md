@@ -39,7 +39,20 @@ Seven images were drawn in each pass with discovery on. Before, decoding took 3.
 
 - The script itself failed all four runs on "Thumbnails settle". It waited for thumbnails scrolled out of view, which load only when they are scrolled to. It now waits for those in view.
 - The name at the end of the timeline's row lost its start when it was long. The row now names the exposure alone, and cuts the end if it must.
-- During LRO playback at 60x the page answered only six times in 25 s, and no new footprint was drawn. This run had no pass with discovery off to compare with, so the cause is open.
+- With both corrected, on `1f38d656`, the script passed on the first attempt in both missions, with the same marks kept through playback. The Cassini row showed `co-iss-n1568129994` whole.
+
+### LRO playback
+
+The page answered only five or six times in 25 s while LRO played at 60x. Discovery is not the main cause. The same 20 minutes were played on `1f38d656` with it off and on, once each.
+
+| | Off | On |
+| --- | ---: | ---: |
+| Frames | 33 in 25.1 s | 32 in 26.5 s |
+| Time between frames, median | 783 ms | 850 ms |
+| Longest | 883 ms | 950 ms |
+| Time in scripts | about 1.3 s | about 1.5 s |
+
+About 22 s of each pass was the browser's own work and not the app's scripts, most likely drawing the Moon in software. No footprint was drawn in the pass with discovery on, so these figures leave out the cost of drawing one. At a frame or so a second the checks did not keep up with 60x: an exposure from 00:12 was still being checked at 00:23. LRO playback with discovery has not been measured on a machine with a graphics card.
 
 The three encounters passed on the first attempt on the same commit.
 
