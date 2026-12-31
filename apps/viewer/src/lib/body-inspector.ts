@@ -132,7 +132,11 @@ export interface InspectorFacts {
   readonly earthRangeKm?: number | null;
   readonly speAngleDeg?: number | null;
   readonly radiiKm?: readonly [number, number, number];
-  readonly camera: { readonly rangeKm: number | null; readonly height: { readonly valueKm: number; readonly sampled: boolean } | null };
+  /**
+   * `height` is above a named body's surface (the selected natural body, or
+   * the reference body), never above the selected spacecraft's own geometry.
+   */
+  readonly camera: { readonly rangeKm: number | null; readonly height: { readonly valueKm: number; readonly sampled: boolean; readonly bodyName?: string } | null };
   /** UTC formatter for element epochs; defaults to ISO. */
   readonly utc?: (et: number) => string;
 }
@@ -574,11 +578,16 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
     ...(spacecraft && !shown.has('spe') && facts.speAngleDeg != null && context !== 'surface' ? [spe()] : []),
   ] : [];
 
+  // A height only above a named surface; one measured from the selected
+  // object's own geometry would only repeat the camera distance.
+  const cameraHeight = facts.camera.height && (facts.camera.height.bodyName == null || facts.camera.height.bodyName === facts.name
+    || facts.camera.height.bodyName === refName) ? facts.camera.height : null;
   const view: Readout[] = [
     readout('camera-distance', 'Camera distance', facts.camera.rangeKm != null ? formatKm(facts.camera.rangeKm) : null, 'Distance from the camera to this object. A view setting, not the object\'s state.'),
-    ...(facts.camera.height ? [readout('camera-height', 'Camera height', formatKm(facts.camera.height.valueKm),
-      facts.camera.height.sampled ? 'Height of the camera above the sampled terrain below it.' : 'Height of the camera above the reference figure. Negative values place the camera inside that figure.',
-      { qualifier: facts.camera.height.sampled ? 'above terrain' : 'above reference figure' })] : []),
+    ...(cameraHeight ? [readout('camera-height', cameraHeight.bodyName && cameraHeight.bodyName !== facts.name ? `Camera height above ${the(cameraHeight.bodyName)}` : 'Camera height', formatKm(cameraHeight.valueKm),
+      cameraHeight.sampled ? `Height of the camera above the sampled terrain of ${cameraHeight.bodyName ?? 'the body'} below it.`
+        : `Height of the camera above ${cameraHeight.bodyName ?? 'the body'}'s reference figure. Negative values place the camera inside that figure.`,
+      { qualifier: cameraHeight.sampled ? 'above terrain' : 'above reference figure' })] : []),
   ];
 
   const utc = facts.utc ?? ((et: number) => `${etToDate(et).toISOString().slice(0, 19).replace('T', ' ')} UTC`);
@@ -602,7 +611,9 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
 
   // The camera's height above the reference figure needs no note of its own
   // where the line above the readouts already names that figure.
-  const viewRows = heightReference
+  // Only when the camera's height is above that same body's figure.
+  const sameFigure = !!heightReference && !cameraHeight?.sampled && (cameraHeight?.bodyName ?? refName) === refName;
+  const viewRows = sameFigure
     ? view.map(r => r.id === 'camera-height' && r.qualifier === 'above reference figure' ? { ...r, qualifier: undefined } : r)
     : view;
 

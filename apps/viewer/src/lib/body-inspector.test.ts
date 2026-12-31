@@ -193,6 +193,16 @@ describe('buildInspector', () => {
     expect(noted.view.find(r => r.id === 'camera-height')?.qualifier).toBeUndefined();
     const sampled = buildInspector(facts({ camera: { rangeKm: 10, height: { valueKm: 5, sampled: true } } }));
     expect(sampled.view.find(r => r.id === 'camera-height')?.qualifier).toBe('above terrain');
+    // The camera's height names its body, and keeps its own note when that is
+    // not the body the shared line speaks of.
+    const named = buildInspector(facts({ camera: { rangeKm: 10, height: { valueKm: 5, sampled: false, bodyName: 'Moon' } } }));
+    expect(named.view.find(r => r.id === 'camera-height')).toMatchObject({ label: 'Camera height above the Moon', qualifier: undefined });
+    const elsewhere = buildInspector(facts({ camera: { rangeKm: 10, height: { valueKm: 5, sampled: false, bodyName: 'Earth' } } }));
+    // A height above some other body, or the spacecraft's own geometry, is not shown.
+    expect(elsewhere.view.find(r => r.id === 'camera-height')).toBeUndefined();
+    const own = buildInspector(facts({ name: 'Moon', classification: 'moon', reference: { name: 'Earth' }, surfaceAsset: null,
+      camera: { rangeKm: 10, height: { valueKm: 5, sampled: false, bodyName: 'Moon' } } }));
+    expect(own.view.find(r => r.id === 'camera-height')).toMatchObject({ label: 'Camera height', qualifier: 'above reference figure' });
     expect(value(m.motion, 'vertical-speed')).toBe('−1.1 m/s');
     expect(value(m.motion, 'heading')).toBe('135° SE');
     // A surface flight gets no orbital elements: only the distance from the center.

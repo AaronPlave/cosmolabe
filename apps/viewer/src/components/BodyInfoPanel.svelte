@@ -5,7 +5,7 @@
   import { ReadoutTerrain, type InfoRow } from '@cosmolabe/three';
   import { CompositeTrajectory, type StateAvailability } from '@cosmolabe/core';
   import { formatKm } from '../lib/event-query';
-  import { buildInspector, classificationLabel, inspectorMotionFacts, surfaceState, windowMotion, type InspectorContext, type Readout, type ReferenceChoice } from '../lib/body-inspector';
+  import { buildInspector, classificationLabel, inspectorMotionFacts, isNaturalBody, surfaceState, windowMotion, type InspectorContext, type Readout, type ReferenceChoice } from '../lib/body-inspector';
   import { ShapeClearance, clearanceSurface, clearanceWithoutPosition, terrainClearance, type ClearanceReading } from '../lib/surface-clearance';
   import CollapsibleSection from './shell/CollapsibleSection.svelte';
   import { ChevronRight, CircleAlert, Loader2, TriangleAlert } from 'lucide-svelte';
@@ -131,17 +131,28 @@
     return r.camera.position.distanceTo(bm.position) / r.scaleFactor;
   });
 
-  // Altitude above the body's surface at the lat under the camera. Uses the
-  // body's IAU oblate radius — `displayRadius` is the equatorial value, and
-  // would give wildly wrong altitudes near the poles of a flattened body
-  // (Mars: ~20 km gap, Earth: ~21 km gap).
-  let altitude = $derived.by((): { value: number; sampled: boolean } | null => {
+  // The camera's height above a named surface: the selected natural body
+  // itself, or the body the inspector measures the selected object against.
+  // A spacecraft's own geometry is not a surface to be above, so with no
+  // such body the metric is omitted rather than repeating camera distance.
+  // Uses the body's IAU oblate radius — `displayRadius` is the equatorial
+  // value, and would give wildly wrong altitudes near the poles of a
+  // flattened body (Mars: ~20 km gap, Earth: ~21 km gap).
+  const cameraSurfaceBody = $derived.by((): string | null => {
+    const name = vs.selectedBodyName;
+    if (!name) return null;
+    if (isNaturalBody(bodyEntry?.classification)) return name;
+    return motionFacts?.reference?.name ?? null;
+  });
+  let altitude = $derived.by((): { value: number; sampled: boolean; bodyName: string } | null => {
     void vs.et;
     void vs.frameTick;
     const r = getRenderer();
-    if (!r || !vs.selectedBodyName || distance == null) return null;
-    const bm = r.getBodyMesh(vs.selectedBodyName);
-    if (!bm) return null;
+    const surfaceBody = cameraSurfaceBody;
+    if (!r || !surfaceBody) return null;
+    const bm = r.getBodyMesh(surfaceBody);
+    if (!bm || !bm.present) return null;
+    const distance = r.camera.position.distanceTo(bm.position) / r.scaleFactor;
     // Convert camera position into the body's body-fixed frame to find the
     // subpoint latitude.
     const toCam = r.camera.position.clone().sub(bm.position);
@@ -162,6 +173,7 @@
       // that height to a directional radius mixes geodetic and radial values.
       value: terrainAltitude ?? referenceAltitude,
       sampled,
+      bodyName: surfaceBody,
     };
   });
 
@@ -319,7 +331,7 @@
       stateBasis: operational?.basis,
       stateEvidence: operational?.evidence,
       speAngleDeg: speAngle,
-      camera: { rangeKm: distance, height: altitude ? { valueKm: altitude.value, sampled: altitude.sampled } : null },
+      camera: { rangeKm: distance, height: altitude ? { valueKm: altitude.value, sampled: altitude.sampled, bodyName: altitude.bodyName } : null },
       utc: (et) => etToUtcString(et),
     }, shownContext?.name === f.name ? shownContext.context : undefined);
     shownContext = { name: f.name, context: model.context };
