@@ -590,8 +590,11 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
 
   // A height only above a named surface; one measured from the selected
   // object's own geometry would only repeat the camera distance.
+  // Over an irregular body the reference figure is not its surface: a height
+  // above it would not be height above the asteroid, so only a sampled one is shown.
+  const irregularSurface = facts.clearance.surface === 'shape' && !ref?.datumLabel?.includes('ellipsoid');
   const cameraHeight = facts.camera.height && (facts.camera.height.bodyName == null || facts.camera.height.bodyName === facts.name
-    || facts.camera.height.bodyName === refName) ? facts.camera.height : null;
+    || facts.camera.height.bodyName === refName) && !(irregularSurface && !facts.camera.height.sampled) ? facts.camera.height : null;
   const view: Readout[] = [
     readout('camera-distance', 'Camera distance', facts.camera.rangeKm != null ? formatKm(facts.camera.rangeKm) : null, 'Distance from the camera to this object. A view setting, not the object\'s state.'),
     ...(cameraHeight ? [readout('camera-height', cameraHeight.bodyName && cameraHeight.bodyName !== facts.name ? `Camera height above ${the(cameraHeight.bodyName)}` : 'Camera height', formatKm(cameraHeight.valueKm),

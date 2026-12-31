@@ -87,6 +87,7 @@ export { EarthOrientationRotation } from './rotations/EarthOrientationRotation.j
 export { SpiceRotation } from './rotations/SpiceRotation.js';
 export { TrajectoryNadirRotation } from './rotations/TrajectoryNadirRotation.js';
 export { NadirRotation } from './rotations/NadirRotation.js';
+export { SurfaceUpRotation } from './rotations/SurfaceUpRotation.js';
 export { FixedRotation } from './rotations/FixedRotation.js';
 export { FixedEulerRotation } from './rotations/FixedEulerRotation.js';
 export { InterpolatedRotation, parseQFile } from './rotations/InterpolatedRotation.js';

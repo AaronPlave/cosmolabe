@@ -637,7 +637,7 @@
             <div class="ui-data-row" data-source="surface"><span class="ui-label">{clearance.surface === 'shape' ? 'Shape model' : 'Terrain'}</span>
               <span class="readout-value"><span class="ui-readout" title={[clearance.sourceId, clearance.sourceVersion].filter(Boolean).join(' · ')}>{shortId(clearance.sourceId)}</span>
                 <span class="readout-qualifier">{[clearance.convention === 'radial' ? 'clearance measured radially' : 'clearance along the datum normal',
-                  clearance.uncertaintyKm != null ? `±${formatKm(clearance.uncertaintyKm)}` : null].filter(Boolean).join(' · ')}</span></span></div>
+                  clearance.uncertaintyKm != null ? (clearance.uncertaintyKm < 5e-5 ? '±<0.1 m model error' : `±${formatKm(clearance.uncertaintyKm)} model error`) : null].filter(Boolean).join(' · ')}</span></span></div>
           {/if}
           {#if surfaceProvenance}
             <div class="ui-data-row"><span class="ui-label">Supplied positions</span><span class="readout-value"><span class="ui-readout">{surfaceProvenance.provenance.frame} · km{surfaceProvenance.provenance.purpose === 'synthetic-demo' ? ' · synthetic demo' : ''}</span></span></div>

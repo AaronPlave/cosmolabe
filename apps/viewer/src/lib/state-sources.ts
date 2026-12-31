@@ -6,8 +6,9 @@
  * cannot name is left unnamed.
  */
 import {
-  CompositeRotation, CompositeTrajectory, FixedPointTrajectory, FixedRotation, InterpolatedRotation, InterpolatedStatesTrajectory,
-  KeplerianTrajectory, NadirRotation, SpiceRotation, SpiceTrajectory, TLETrajectory, TrajectoryNadirRotation, UniformRotation,
+  CompositeRotation, CompositeTrajectory, EarthOrientationRotation, FixedEulerRotation, FixedPointTrajectory, FixedRotation, IauMoonRotation,
+  InterpolatedRotation, InterpolatedStatesTrajectory, KeplerianTrajectory, NadirRotation, SpiceRotation, SpiceTrajectory, SurfaceUpRotation,
+  TLETrajectory, TrajectoryNadirRotation, UniformRotation,
   WaypointTrajectory, type RotationModel, type Trajectory, type Universe,
 } from '@cosmolabe/core';
 
@@ -38,7 +39,9 @@ export function rotationSource(rotation: RotationModel | undefined, et: number):
   if (r instanceof NadirRotation || r instanceof TrajectoryNadirRotation) return { kind: 'Modeled: nadir pointing', files: [] };
   if (r instanceof InterpolatedRotation) return { kind: 'Tabulated attitude', files: [] };
   if (r instanceof UniformRotation) return { kind: 'Modeled: uniform rotation', files: [] };
-  if (r instanceof FixedRotation) return { kind: 'Fixed orientation from the catalog', files: [] };
+  if (r instanceof FixedRotation || r instanceof FixedEulerRotation) return { kind: 'Fixed orientation from the catalog', files: [] };
+  if (r instanceof SurfaceUpRotation) return { kind: 'Modeled: upright on the surface', files: [] };
+  if (r instanceof IauMoonRotation || r instanceof EarthOrientationRotation) return { kind: 'Modeled: body rotation', files: [] };
   return null;
 }
 

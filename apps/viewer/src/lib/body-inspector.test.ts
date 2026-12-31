@@ -461,6 +461,11 @@ describe('sites, irregular bodies and two-body estimates (#349)', () => {
     // A sub-decimetre model error is a bound, and named as the model's.
     expect(m.primary[0].qualifier).toBe('shape model ±<0.1 m');
     expect(m.primary[0].help).toMatch(/not uncertainty in this object's position/);
+    // The camera's height above the nominal sphere is not height above Bennu.
+    const cam = buildInspector(facts({ name: 'OSIRIS-REx', surfaceAsset: null, surfaceState: undefined, reference: BENNU, surface: nearBennu,
+      clearance: { surface: 'shape', valueKm: 0.0037, status: 'current', convention: 'radial' },
+      camera: { rangeKm: 0.007, height: { valueKm: -0.1795, sampled: false, bodyName: 'Bennu' } } }));
+    expect(cam.view.find(r => r.id === 'camera-height')).toBeUndefined();
   });
 
   it('calls a near-surface conic a two-body estimate, with no claim about meeting the surface', () => {
