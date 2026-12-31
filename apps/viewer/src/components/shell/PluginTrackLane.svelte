@@ -37,12 +37,12 @@
   };
 
   const inspected = $derived(ghostEt());
-  const readout = $derived.by(() => {
+  const readout = $derived.by((): { text: string; title?: string; value: boolean } => {
     const selected = resolved.intervals.find(iv => sameExposure(iv.observation, vs.selectedObservation));
     if (selected && inspected == null) return { text: observationUtc(selected.observation?.exposure?.et ?? selected.startEt), value: true };
     const here = intervalsAt(resolved.intervals, inspected ?? vs.et);
     if (here.length === 1) return { text: here[0]!.observation?.exposure ? 'Exposure'
-      : here[0]!.observation?.campaign ? 'Campaign span' : here[0]!.label ?? 'Active', value: true };
+      : here[0]!.observation?.campaign ? 'Campaign span' : (automatic && here[0]!.recordId) || (here[0]!.label ?? 'Active'), title: here[0]!.label, value: true };
     if (here.length > 1) return { text: `${here.length} in window`, value: true };
     const n = resolved.intervals.length;
     if (resolved.coverage) {
@@ -101,7 +101,7 @@
 
   <div data-tl-no-axis class="tl-readout">
     {#if readout.value}
-      <span class="tl-num" class:preview={inspected != null}>{readout.text}</span>
+      <span class="tl-num" class:preview={inspected != null} title={readout.title}>{readout.text}</span>
     {:else}
       <span class="tl-secondary">{readout.text}</span>
     {/if}
@@ -164,5 +164,11 @@
   }
   .tl-label-main {
     min-width: 0;
+  }
+  /* The rail aligns to its end, so a name too long for it would lose its start. */
+  .tl-readout > span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 </style>

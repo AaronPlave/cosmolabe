@@ -44,21 +44,33 @@ const seek = to => page.evaluate(t => window.cosmo.setTime({ kind: 'et', et: t }
 const list = page.getByRole('list', { name: 'Automatic observations' });
 const lane = page.locator('[data-tl-row="plugin:automatic-observations"]');
 
-/** Nothing is being searched or checked, and every thumbnail in view has its picture or a reason not to. */
+/** Every thumbnail in view has its picture, or a reason not to, for `ms`. The rest load only once scrolled to. */
+async function pictured(ms) {
+  await page.evaluate(() => { window.autoStill = undefined; });
+  const loading = (ms) => {
+    const list = document.querySelector('[aria-label="Automatic observations"]');
+    const view = list?.getBoundingClientRect();
+    const rows = [...list?.querySelectorAll('[data-thumbnail="loading"]') ?? []].filter(thumb => {
+      const { top, bottom } = thumb.getBoundingClientRect();
+      return bottom > view.top && top < view.bottom;
+    }).map(thumb => thumb.closest('li').dataset.autoId);
+    if (ms === undefined) return rows;
+    window.autoStill = rows.length ? undefined : window.autoStill ?? performance.now();
+    return !rows.length && performance.now() - window.autoStill >= ms;
+  };
+  await page.waitForFunction(loading, ms, { timeout: 120_000, polling: 250 })
+    .catch(async () => check('Thumbnails settle', false, { stillLoadingInView: await page.evaluate(loading) }));
+}
+/** Nothing is being searched or checked, and the thumbnails in view are done. */
 async function settled() {
   await page.waitForTimeout(1000);
   await page.locator('[data-auto-status="ready"]').waitFor({ timeout: 600_000 });
-  await page.waitForFunction(() => {
-    const list = document.querySelector('[aria-label="Automatic observations"]');
-    const still = !list?.querySelector('[data-thumbnail="loading"]');
-    window.autoStill = still ? window.autoStill ?? performance.now() : undefined;
-    return still && performance.now() - window.autoStill > 3000;
-  }, null, { timeout: 120_000, polling: 250 }).catch(() => check('Thumbnails settle', false, 'some were still loading after two minutes'));
+  await pictured(3000);
 }
 /** Bring every row into view once, since a thumbnail is asked for only when its row is. */
 async function visit() {
   const rows = await list.locator('li').count();
-  for (let i = 0; i < rows; i += 4) { await list.locator('li').nth(i).scrollIntoViewIfNeeded().catch(() => {}); await page.waitForTimeout(400); }
+  for (let i = 0; i < rows; i += 4) { await list.locator('li').nth(i).scrollIntoViewIfNeeded().catch(() => {}); await page.waitForTimeout(400); await pictured(0); }
   await settled();
   await list.evaluate(ul => { ul.scrollTop = 0; });
 }
@@ -154,6 +166,11 @@ try {
       });
       check('Its row is marked and in view', seen.focused && seen.inView, seen);
       check('Its mark is the selected one', await lane.locator('[data-tl-event-mark][aria-pressed="true"]').count() === 1);
+      const readout = await lane.locator('.tl-readout').evaluate(rail => {
+        const text = rail.querySelector('span');
+        return { text: text.textContent, cut: rail.getBoundingClientRect().left - text.getBoundingClientRect().left };
+      });
+      check('The timeline names it from its start', readout.cut <= 1 && (readout.text === id || / in window$/.test(readout.text)), readout);
       await shot('3-jumped');
     } else check('An exposure that is not prepared has a jump', false, id);
   } else check('An exposure that is not prepared is listed', false);

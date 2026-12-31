@@ -1,13 +1,15 @@
 /**
  * What automatic archive discovery (#463) costs the frame: the same encounter, camera and rate played
- * with it off, then on, in the Cassini Full Mission scene with live OPUS data.
+ * with it off, then on, in a full-mission scene with live archive data.
  *
  *   NODE_USE_ENV_PROXY=1 npm --prefix apps/viewer run dev -- --port 5218     # the variable only behind a proxy
- *   node scripts/profile-observation-auto-discovery.mjs [output-directory]
+ *   node scripts/profile-observation-auto-discovery.mjs [cassini|lro] [output-directory]
  *
- * Iapetus on 2007-09-10 from 14:08 to 14:18 UTC at 30x, tracking Cassini. CL_START, CL_MINUTES,
- * CL_RATE and CL_TRACK change that, and CL_CHROMIUM names a browser. Everything is measured from outside
- * the app, so an older commit can be measured with the same script for comparison.
+ * - cassini: Iapetus on 2007-09-10 from 14:08 to 14:18 UTC at 30x, tracking Cassini.
+ * - lro: the Moon on 2025-01-15 from 00:00 to 00:20 UTC at 60x, tracking LRO, with four hours on the open timeline.
+ *
+ * CL_START, CL_MINUTES, CL_RATE and CL_TRACK change that, and CL_CHROMIUM names a browser. Everything is
+ * measured from outside the app, so an older commit can be measured with the same script for comparison.
  *
  * For each pass: the time between frames, main-thread tasks over 50 ms, how late a 50 ms timer and a
  * mouse move are answered, and time in the CPU profile by function. Time spent waiting for the archive
@@ -21,12 +23,19 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 import { viewerBrowserOptions } from './lib/viewer-browser.mjs';
 
-const out = path.resolve(process.argv[2] ?? 'work/observation-auto-discovery/profile');
+const scenarios = {
+  cassini: { catalog: 'test-catalogs/cassini-mission', start: '2007-09-10T14:08:00', minutes: 10, rate: 30, track: 'Cassini', archive: /seti\.org$/, timeline: false },
+  lro: { catalog: 'test-catalogs/lro-mission', start: '2025-01-15T00:00:00', minutes: 20, rate: 60, track: 'LRO', archive: /rsl\.wustl\.edu$/, timeline: true },
+};
+const scenario = process.argv[2] ?? 'cassini';
+const chosen = scenarios[scenario];
+assert.ok(chosen, `Choose one of ${Object.keys(scenarios).join(', ')}`);
+const out = path.resolve(process.argv[3] ?? `work/observation-auto-discovery/profile-${scenario}`);
 const base = process.env.CL_VIEWER_URL ?? 'http://127.0.0.1:5218/';
-const start = process.env.CL_START ?? '2007-09-10T14:08:00';
-const minutes = Number(process.env.CL_MINUTES ?? 10);
-const rate = Number(process.env.CL_RATE ?? 30);
-const track = process.env.CL_TRACK ?? 'Cassini';
+const start = process.env.CL_START ?? chosen.start;
+const minutes = Number(process.env.CL_MINUTES ?? chosen.minutes);
+const rate = Number(process.env.CL_RATE ?? chosen.rate);
+const track = process.env.CL_TRACK ?? chosen.track;
 await mkdir(out, { recursive: true });
 
 const browser = await chromium.launch(viewerBrowserOptions());
@@ -37,8 +46,9 @@ page.on('pageerror', error => errors.push(error.message));
 const waits = [];
 page.on('requestfinished', request => {
   const url = new URL(request.url());
-  if (!/seti\.org$/.test(url.hostname)) return;
+  if (!chosen.archive.test(url.hostname)) return;
   const { responseEnd } = request.timing();
+  if (scenario === 'lro') { waits.push({ kind: `query ${url.searchParams.get('query') ?? 'other'}`, ms: responseEnd }); return; }
   waits.push({ kind: /\.IMG$/i.test(url.pathname) ? request.headers().range ? 'label range' : 'calibrated image'
     : /\/files\//.test(url.pathname) ? 'product list' : /\/image/.test(url.pathname) ? 'photo link' : /data\.json/.test(url.pathname) ? 'search' : 'photo', ms: responseEnd });
 });
@@ -91,7 +101,12 @@ async function measure(label, from) {
   await cdp.send('Profiler.start');
   await page.evaluate(x => { window.cosmo.setTimeRate(x); window.cosmo.setPlaying(true); }, rate);
   const deadline = Date.now() + 1000 * minutes * 60 / rate * 4 + 60_000;
-  for (let i = 0; await page.evaluate(() => window.cosmo.getTime()) < from + minutes * 60; i++) {
+  const footprints = new Set();
+  for (let i = 0; ; i++) {
+    const now = await page.evaluate(() => ({ et: window.cosmo.getTime(), footprints: [...document.querySelectorAll('[aria-label="Automatic observations"] > li')]
+      .filter(li => li.textContent.includes('Footprint visible')).map(li => li.querySelector('.label')?.textContent) }));
+    for (const id of now.footprints) footprints.add(id);
+    if (now.et >= from + minutes * 60) break;
     assert.ok(Date.now() < deadline, 'The clock did not reach the end');
     // Over the scene, without a button: input the page has to answer, and nothing that turns the camera.
     await page.mouse.move(700 + 40 * (i % 2), 300);
@@ -114,20 +129,24 @@ async function measure(label, from) {
     frameMs: spread(m.frames), framesOver: { 50: over(50), 100: over(100), 250: over(250) },
     longTasks: { count: m.tasks.length, totalMs: m.tasks.reduce((n, [, ms]) => n + ms, 0), longest: m.tasks.map(([, ms]) => ms).sort((a, b) => b - a).slice(0, 10) },
     timerLateMs: spread(m.timers), slowPointerMovesMs: spread(m.moves),
-    recordChanges: m.churn, shaderPrograms: m.programs, imagesDrawn: m.drawn.length,
+    recordChanges: m.churn, shaderPrograms: m.programs, imagesDrawn: m.drawn.length, footprintsDrawn: [...footprints],
     archiveWaitMs: Object.fromEntries(Object.entries(archive).map(([kind, list]) => [kind, spread(list)])),
     cpu: byFunction(profile),
   };
 }
 
-const result = { commit: process.env.CL_COMMIT, start, minutes, rate, track, at: new Date().toISOString() };
+const result = { scenario, commit: process.env.CL_COMMIT, start, minutes, rate, track, at: new Date().toISOString() };
 try {
-  await page.goto(new URL('?catalog=test-catalogs/cassini-mission', base).href);
+  await page.goto(new URL(`?catalog=${chosen.catalog}`, base).href);
   await page.waitForFunction(() => window.cosmo?.getScene()?.ready, null, { timeout: 180_000 });
   await page.evaluate(name => { window.cosmo.setPlaying(false); window.cosmo.track(name); }, track);
   const from = await page.evaluate(t => window.renderer.getContext().universe.spiceInstance.str2et(t), start);
   await page.getByRole('button', { name: 'Observations', exact: true }).first().click();
   await page.getByRole('button', { name: 'Automatic', exact: true }).click();
+  if (chosen.timeline) {
+    await page.evaluate(et => window.cosmo.setTimelineWindow({ kind: 'et', et: et - 3600 }, { kind: 'et', et: et + 3 * 3600 }), from);
+    await page.getByRole('button', { name: 'Expand timeline', exact: true }).click();
+  }
   // Once unmeasured, so that the kernels, textures and shaders of the scene itself are there for both.
   await measure('warm-up', from);
   result.off = await measure('off', from);

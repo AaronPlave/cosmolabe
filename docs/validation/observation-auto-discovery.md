@@ -2,7 +2,7 @@
 
 `scripts/test-observation-auto-discovery.mjs` plays three real encounters in the Cassini Full Mission scene with live OPUS metadata, calibrated images and streamed kernels. No acquisition is authored in advance. Each scenario plays forward, plays back, seeks, hides, keeps an image and turns discovery off. "Drawn" is what the renderer reports it drew in a frame.
 
-Two more scripts cover the list and the frame rate. `scripts/test-observation-auto-list.mjs` holds the clock still over LROC and Cassini products and watches the list for changes, then jumps from the list and the timeline and plays on. `scripts/profile-observation-auto-discovery.mjs` plays the Iapetus flyby at 30x with discovery off and on, and reports frame times, long tasks and CPU time by function. Both measure from outside the app, so they also run on older commits.
+Two more scripts cover the list and the frame rate. `scripts/test-observation-auto-list.mjs` holds the clock still over LROC and Cassini products and watches the list for changes, then jumps from the list and the timeline and plays on. `scripts/profile-observation-auto-discovery.mjs` plays a scene with discovery off and on, and reports frame times, long tasks and CPU time by function. Its scenes are the Iapetus flyby at 30x and LRO at 60x. Both measure from outside the app, so they also run on older commits.
 
 ## Playback while images are prepared
 
@@ -10,11 +10,47 @@ Playing the Iapetus flyby of 10 September 2007 was uneven while images were prep
 
 The LRO thumbnails restarted on every 250 ms update, because each update handed the list new row objects. A thumbnail now starts again only for another product, and an update that changes nothing publishes nothing.
 
-These are measurements of the code outside a browser. The browser comparison, with discovery on and off, has not been run yet.
+### In the browser
 
-## Final run, 25 December 2026, commit `23214cd1`
+Measured on 31 December 2026 with live OPUS data, once per commit, playing ten minutes of the flyby at 30x. The machine drew in software, so frames were slow even with discovery off.
 
-This run came before the changes above.
+| Time between frames | Before (`47786dc2`), off | Before, on | After (`f4bb2df6`), off | After, on |
+| --- | ---: | ---: | ---: | ---: |
+| Median | 100 ms | 117 ms | 100 ms | 117 ms |
+| 95th percentile | 117 ms | 550 ms | 117 ms | 133 ms |
+| Longest | 250 ms | 683 ms | 233 ms | 233 ms |
+| Over 250 ms | 0 | 10 | 0 | 0 |
+| Longest main-thread task | 117 ms | 506 ms | 118 ms | 218 ms |
+
+Seven images were drawn in each pass with discovery on. Before, decoding took 3.9 s of main-thread time, the most of any work. After, it is not among the twelve largest functions.
+
+## List and timeline, 31 December 2026, commit `f4bb2df6`
+
+`scripts/test-observation-auto-list.mjs` ran twice in each mission, with the same results. LRO started at 2025-01-15 00:00 and Cassini at 2007-09-10 14:08.
+
+| | LRO | Cassini |
+| --- | --- | --- |
+| Thumbnails loaded | 60 of 60, 46 NAC and 14 WAC | 60 of 60 |
+| Changes to the list in 12 s with the clock stopped | none | none |
+| Archive requests in that time | none | none |
+| Jump from a row | on the time it names | on the time it names |
+| Marks before playback, lost, moved | 87, 0, 0 | 237, 0, 0 |
+| Times the marks were read during playback | 6 | 15 and 16 |
+
+- The script itself failed all four runs on "Thumbnails settle". It waited for thumbnails scrolled out of view, which load only when they are scrolled to. It now waits for those in view.
+- The name at the end of the timeline's row lost its start when it was long. The row now names the exposure alone, and cuts the end if it must.
+- During LRO playback at 60x the page answered only six times in 25 s, and no new footprint was drawn. This run had no pass with discovery off to compare with, so the cause is open.
+
+The three encounters passed on the first attempt on the same commit.
+
+| | `moons` | `sky` | `e2` |
+| --- | --- | --- | --- |
+| Drawn forward | Mimas, Dione, Rhea | 10 on Enceladus | 5 on Enceladus |
+| Drawn in reverse | the same three | 10 on Enceladus | 8 on Enceladus |
+
+Mimas was drawn 5 min 42 s of scene time after its forward exposure. `w1500063766` and `w1500063797` again went by unchecked.
+
+## Final run before those changes, 25 December 2026, commit `23214cd1`
 
 All three scenarios passed on the first attempt with the script as committed.
 
