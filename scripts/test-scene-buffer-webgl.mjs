@@ -566,15 +566,18 @@ const sections = {
         const frame = spy(v);
         const with_ = (material, stops) => { v.setSolarExposurePolicy({ mode: 'fixed-reference', stops }); patch.material = material; v.renderFrame(); return frame(); };
         const lit = c => new THREE.MeshBasicMaterial({ color: new THREE.Color(c, c, c) });
-        const through = with_(lit(1), 0), empty = with_(lit(0), 0); light0 ??= [through, empty];
+        // The light is stored in half floats, whose rounding alone moves the expected level by a tenth. A line through many brightnesses has none of it.
+        const steps = Array.from({ length: 16 }, (_, i) => 0.3 + 0.097 * i), seen = steps.map(s => with_(lit(s), 0)), mean = steps.reduce((a, b) => a + b) / steps.length, spread = steps.reduce((a, s) => a + (s - mean) ** 2, 0);
+        const air = [0, 1].map(n => [0, 1, 2].map(k => { const at = seen.map(view => view[n].light[k]), T = steps.reduce((a, s, i) => a + (s - mean) * at[i], 0) / spread; return { T, light: at.reduce((a, b) => a + b) / at.length - T * mean }; })); light0 ??= air;
         const photo = c => { const m = new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(...c.map(b => b / 255), THREE.SRGBColorSpace) }); T.showAsIs(m); return m; };
         for (const c of [[255, 255, 255], [255, 40, 0], [90, 60, 30]]) for (const stops of [0, 2, 6]) {
           const views = with_(photo(c), stops);
           views.forEach((view, n) => {
             const row = { antialias, view: ['instrument', 'main'][n], c, stops, shown: view.shown, authored: view.authored };
             // Samples cannot be read back, so both kinds are held to what the light alone says without them.
-            const [t, e] = antialias ? light0 : [through, empty], T_ = t[n].light.map((x, k) => x - e[n].light[k]);
-            row.through = T_; row.want = apart(c.map((b, k) => linear(b) * T_[k]), e[n].light.map(x => x * 2 ** stops)); row.off = off(view.shown, row.want);
+            const t = (antialias ? light0 : air)[n], T_ = t.map(c => c.T);
+            row.through = T_; // The picture itself is stored in eight bits, so its light is that of the nearest level.
+            row.want = apart(c.map((b, k) => linear(Math.round(level(linear(b) * T_[k])))), t.map(c => c.light * 2 ** stops)); row.off = off(view.shown, row.want);
             rows.push(row);
           });
         }
