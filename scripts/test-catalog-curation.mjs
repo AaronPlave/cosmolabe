@@ -19,14 +19,20 @@ try {
   await page.screenshot({ path: `${output}/home.png` });
   await page.getByRole('button', { name: 'Browse examples', exact: true }).click();
   await page.locator('.catalog-list .row').first().waitFor();
-  assert.equal(await page.locator('.catalog-list .row').count(), 12);
+  assert.equal(await page.locator('.catalog-list .row').count(), 13);
   assert.deepEqual(await page.locator('.group-heading').allTextContents(), ['Explore', 'Missions', 'Tours']);
-  assert.ok(!(await page.locator('.catalog-list').innerText()).includes('Sensor Frustums'));
+  const names = await page.locator('.catalog-list .row-name').allTextContents();
+  for (const name of ['Cassini Full Mission', 'LRO Full Mission', 'Europa Clipper']) {
+    assert.equal(names.filter(n => n === name).length, 1, name);
+  }
+  for (const obsolete of ['Cassini at Saturn', 'LRO at the Moon', 'Sensor Frustums']) {
+    assert.ok(!names.includes(obsolete), obsolete);
+  }
   assert.ok(await page.locator('.browser .body').evaluate(body => body.scrollHeight <= body.clientHeight + 1), 'desktop entries fit without scrolling');
   assert.equal(await page.locator('.browser .context').count(), 0, 'single source needs no visible subtitle');
   await page.screenshot({ path: `${output}/browser.png` });
   await page.setViewportSize({ width: 390, height: 844 });
-  assert.equal(await page.locator('.catalog-list .row').count(), 12);
+  assert.equal(await page.locator('.catalog-list .row').count(), 13);
   assert.ok(await page.locator('.browser').evaluate(modal => modal.scrollWidth <= modal.clientWidth), 'no horizontal overflow');
   await page.locator('.catalog-list .row').last().scrollIntoViewIfNeeded();
   assert.ok(await page.locator('.catalog-list .row').last().isVisible(), 'last tour is reachable on narrow screens');

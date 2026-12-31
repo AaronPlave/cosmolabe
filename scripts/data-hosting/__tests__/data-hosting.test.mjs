@@ -580,6 +580,43 @@ describe('hosted catalog rewriting', () => {
 });
 
 describe('the checked-in catalogs and datasets manifest', () => {
+  it('keeps published streamed mission discovery identical in dev and hosted indexes, with eager direct fixtures', async () => {
+    const all = loadDatasets().datasets;
+    const datasets = Object.fromEntries(Object.entries(all).filter(([, ds]) => ds.kind === 'streamed-kernels'));
+    const source = JSON.parse(readFileSync(join(ROOT, CATALOG_ROOT, 'index.json'), 'utf8'));
+    const prepare = () => {
+      const dist = tmp('mission-discovery');
+      const pub = join(dist, 'test-catalogs');
+      mkdirSync(pub, { recursive: true });
+      for (const name of ['index.json', 'cassini-mission.json', 'lro-mission.json', 'europa-clipper.json',
+        'cassini-soi.json', 'cassini-observations.json', 'lro-moon.json']) {
+        writeFileSync(join(pub, name), readFileSync(join(ROOT, CATALOG_ROOT, name)));
+      }
+      return { dist, pub };
+    };
+    const { dist, pub } = prepare();
+    await buildHostedCatalogs({ dist, baseUrl: 'https://data.example.org', datasets, strict: true, log: quiet });
+    expect(JSON.parse(readFileSync(join(pub, 'index.json'), 'utf8'))).toEqual(source);
+    for (const mission of ['cassini-mission', 'lro-mission', 'europa-clipper']) {
+      const ds = datasets[`streamed-kernels/${mission}`];
+      expect(ds.build).toBeTruthy();
+      expect(JSON.parse(readFileSync(join(pub, `${mission}.json`), 'utf8')).kernelStreaming.manifest)
+        .toBe(`https://data.example.org/${remotePrefix(ds)}coverage.json`);
+    }
+    for (const name of ['cassini-soi.json', 'cassini-observations.json', 'lro-moon.json']) {
+      expect(existsSync(join(pub, name))).toBe(true);
+      expect(source.catalogs.some(e => e.catalog === `./${name}`)).toBe(false);
+    }
+    const unpublished = prepare();
+    const lro = 'streamed-kernels/lro-mission';
+    await buildHostedCatalogs({ dist: unpublished.dist, baseUrl: 'https://data.example.org',
+      datasets: { ...datasets, [lro]: { ...datasets[lro], build: null } }, strict: true, log: quiet });
+    const index = JSON.parse(readFileSync(join(unpublished.pub, 'index.json'), 'utf8'));
+    expect(index.catalogs).toEqual(source.catalogs.filter(e => e.id !== 'lro-mission'));
+    expect(existsSync(join(unpublished.pub, 'lro-mission.json'))).toBe(false);
+    expect(existsSync(join(unpublished.pub, 'lro-moon.json'))).toBe(true);
+  });
+
   it('keeps ordinary datasets under their catalog prefixes and streamed staging directories outside the bundle', () => {
     for (const [id, ds] of Object.entries(loadDatasets().datasets)) {
       if (ds.kind === 'streamed-kernels') {
