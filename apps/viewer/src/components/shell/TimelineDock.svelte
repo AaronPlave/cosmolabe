@@ -1376,14 +1376,17 @@
   }
 
   let trackManager = $state<ReturnType<typeof TimelineTrackManager>>();
-  // A narrow desktop window (#344 Dec 27): the rails give the plots room —
-  // a narrower controls column (Tracks as its icon) and the clock without
-  // " UTC" — at fixed widths, so no label change moves the axis.
-  const narrowGrid = $derived(gridded && transportWidth > 0 && transportWidth < 960);
+  // Expanded on a desktop (#344 timeline layout 1C): one row of playback,
+  // speed and Tracks in the label gutter, the ruler over the plots, then the
+  // range and the clock in the readout rail. Below about a 1200 px window
+  // the clock stacks date over time; where the gutter is under 248 px,
+  // Tracks shows as its icon. Fixed widths, so no label change moves the axis.
+  const narrowGrid = $derived(gridded && transportWidth > 0 && transportWidth < 1176);
+  const tracksCompact = $derived(transportWidth > 0 && transportWidth * 0.195 < 248);
   const clockRoom = $derived.by(() => {
     // Collapsed on a desktop the axis comes first: the clock drops its
     // " UTC" suffix (the readout's label and the go-to dialog say it).
-    if (!compact) return expanded && !narrowGrid ? Infinity : 19 * 7.3 + 16;
+    if (!compact) return expanded ? Infinity : 19 * 7.3 + 16;
     // A phone's collapsed bar: date over time, so the scrubber keeps the room.
     if (!expanded) return 0;
     // Collapsed, the track keeps a usable width beside the clock; expanded,
@@ -1391,7 +1394,7 @@
     const beside = phoneStacked ? TOUCH_BTN + 84 : TOUCH_BTN + 110;
     return transportWidth - controlsWidth - beside - 12;
   });
-  const clock = $derived(clockLines(vs.timeText, clockRoom));
+  const clock = $derived(clockLines(vs.timeText, clockRoom, narrowGrid));
 
   function toggleDepth() {
     setTimelineDepth(expanded ? 'transport' : 'expanded');
@@ -1539,7 +1542,7 @@
         {#if !secondaryHidden}
           <Button variant="ghost" size={compact ? 'icon-lg' : 'icon-toolbar'} onclick={stepBackward} title="Step back (Left)" aria-label="Step back"><ChevronLeft /></Button>
         {/if}
-        <Button variant="outline" size={compact ? 'icon-lg' : 'icon-toolbar'} class="mx-0.5" onclick={togglePlay} title="Play/Pause (Space)" aria-label={vs.playing ? 'Pause' : 'Play'}>
+        <Button variant="outline" size={compact ? 'icon-lg' : 'icon-toolbar'} class={compact ? 'mx-0.5' : undefined} onclick={togglePlay} title="Play/Pause (Space)" aria-label={vs.playing ? 'Pause' : 'Play'}>
           {#if vs.playing}<Pause fill="currentColor" />{:else}<Play fill="currentColor" />{/if}
         </Button>
         {#if !secondaryHidden}
@@ -1584,7 +1587,7 @@
       {#if gridded}
         <!-- One toolbar: Tracks ends the label gutter, apart from playback,
              so no second row is spent on it; a narrow gutter keeps its icon. -->
-        <span class="transport-add"><TimelineTrackManager bind:this={trackManager} tracks={trackDescriptors} {arranged} {sourceEntities} compact={transportWidth > 0 && transportWidth < 720} onAddSource={id => setTimelineSourceTrack(id, true)} /></span>
+        <span class="transport-add"><TimelineTrackManager bind:this={trackManager} tracks={trackDescriptors} {arranged} {sourceEntities} compact={tracksCompact} onAddSource={id => setTimelineSourceTrack(id, true)} /></span>
       {/if}
     </div>
 
@@ -1620,10 +1623,10 @@
       {/if}
       <Popover.Root bind:open={gotoTimeOpen} onOpenChange={onGotoOpen}>
         <Popover.Trigger
-          class="current-time shrink-0 whitespace-nowrap rounded px-2 py-0.5 font-mono text-text-primary transition-colors hover:bg-surface-3 cursor-pointer {compact ? 'compact-current' : ''} {clock.length > 1 ? 'two-line' : ''}"
+          class="current-time shrink-0 whitespace-nowrap rounded px-2 py-0.5 font-mono text-text-primary transition-colors hover:bg-surface-3 cursor-pointer {compact ? 'compact-current' : ''} {clock.length > 1 ? 'two-line' : ''} {narrowGrid ? 'stacked-full' : ''}"
           aria-label="Current time {vs.timeText} — go to time"
         >
-          {#each clock as line}<span class="clock-line">{line}</span>{/each}
+          {#each clock as line}<span class="clock-line">{#if narrowGrid && line.endsWith(' UTC')}{line.slice(0, -4)}<span class="text-muted-foreground"> UTC</span>{:else}{line}{/if}</span>{/each}
         </Popover.Trigger>
         <Popover.Portal>
           <Popover.Content side="top" sideOffset={8} class="w-80 max-w-[calc(100cqw-16px)] p-3">
@@ -1912,68 +1915,53 @@
   .overview-wrap {
     padding: 0 12px;
   }
-  /* Desktop, expanded (#344 Dec 29): a standalone transport line (playback,
-     speed and Tracks on the left; range and clock on the right) over the
-     ruler, so neither the controls nor the full UTC clock sets the width of
-     the label gutter or the readout rail. The rows' gutter fits their
-     labels and the rail their short values, and the plot gets the rest. */
+  /* Desktop, expanded (#344 timeline layout 1C): the original single row.
+     The label gutter (playback, speed, Tracks) follows the window between
+     232 and 272 px; the readout rail is as wide as the range and the clock;
+     the ruler in between sets the axis every row aligns to. */
   .transport.gridded {
     display: grid;
-    grid-template-columns: clamp(208px, 17cqw, 272px) minmax(0, 1fr) clamp(96px, 9cqw, 136px);
-    grid-template-rows: auto auto;
+    grid-template-columns: clamp(232px, 19.5cqw, 272px) minmax(0, 1fr) max-content;
+    grid-template-areas: 'controls track clock';
     column-gap: 0;
-    row-gap: 1px;
   }
   .transport.gridded .transport-controls {
-    grid-row: 1;
-    grid-column: 1 / 3;
-    justify-self: start;
-    width: auto;
+    grid-area: controls;
     min-width: 0;
     overflow: hidden;
-    padding-right: 4px;
   }
   .transport.gridded .transport-axis {
-    grid-row: 2;
-    grid-column: 2;
+    grid-area: track;
   }
   .transport.gridded .transport-rail {
-    grid-row: 1;
-    grid-column: 2 / 4;
-    justify-self: end;
-    padding-left: 10px;
-  }
-  /* Tracks sits right after playback, set apart by a thin rule, not a gap. */
-  .transport.gridded .transport-add {
-    margin-left: 6px;
+    grid-area: clock;
     padding-left: 6px;
-    padding-right: 0;
-    border-left: 1px solid var(--color-chrome-divider);
   }
-  /* A quiet rule under the toolbar line, across the dock, above the ruler. */
-  .transport.gridded::after {
-    content: '';
-    grid-row: 2;
-    grid-column: 1 / -1;
-    align-self: start;
-    border-top: 1px solid var(--color-chrome-divider);
-    pointer-events: none;
+  /* Tracks ends the gutter, just before the ruler. */
+  .transport.gridded .transport-add {
+    padding-left: 4px;
+    padding-right: 6px;
   }
   .transport.gridded :global(.current-time) {
     min-width: 24ch;
     text-align: right;
   }
-  .transport.gridded.narrow-grid {
-    grid-template-columns: clamp(176px, 24%, 224px) minmax(0, 1fr) clamp(80px, 11%, 112px);
-  }
   .transport.gridded.narrow-grid :global(.current-time) {
-    min-width: 19ch;
+    min-width: 0;
+  }
+  /* Stacked on a narrow window: date and time at the same size, weight and
+     brightness; only the UTC suffix is quieter. */
+  .transport.gridded :global(.current-time.stacked-full .clock-line + .clock-line) {
+    color: var(--color-text-primary);
+  }
+  .transport.gridded :global(.current-time.stacked-full) {
+    line-height: 15px;
   }
   .playback-group {
     display: flex;
     flex: none;
     align-items: center;
-    gap: 4px;
+    gap: 2px;
   }
   /* Tracks ends the controls column, before the axis, with room between it
      and playback. */

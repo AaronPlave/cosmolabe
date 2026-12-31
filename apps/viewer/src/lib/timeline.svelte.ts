@@ -770,10 +770,13 @@ const CLOCK_PAD_PX = 16;
  * `2030-07-29 18:31:21 UTC` → `2030-07-29 18:31:21` → `2030-07-29 18:31` →
  * `2030-07-29` / `18:31`. Text that is not a UTC timestamp is left whole.
  */
-export function clockLines(timeText: string, roomPx: number): string[] {
+export function clockLines(timeText: string, roomPx: number, stacked = false): string[] {
   const m = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})(:\d{2}) UTC$/.exec(timeText);
   if (!m) return [timeText];
   const [, date, hm, sec] = m;
+  // A narrow desktop window, expanded (#344 timeline layout 1C): date over
+  // the whole time, nothing dropped.
+  if (stacked) return [date, `${hm}${sec} UTC`];
   for (const text of [`${date} ${hm}${sec} UTC`, `${date} ${hm}${sec}`, `${date} ${hm}`]) {
     if (text.length * CLOCK_CHAR_PX + CLOCK_PAD_PX <= roomPx) return [text];
   }

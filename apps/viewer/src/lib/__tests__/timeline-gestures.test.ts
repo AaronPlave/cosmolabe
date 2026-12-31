@@ -560,6 +560,8 @@ describe('compact clock', () => {
     expect(clockLines(t, 170)).toEqual(['2030-07-29 18:31:21']);
     expect(clockLines(t, 140)).toEqual(['2030-07-29 18:31']);
     expect(clockLines(t, 60)).toEqual(['2030-07-29', '18:31']);
+    // A narrow desktop window, expanded: date over the whole time (layout 1C).
+    expect(clockLines(t, Infinity, true)).toEqual(['2030-07-29', '18:31:21 UTC']);
     for (const room of [0, 60, 140, 170, 1000]) expect(clockLines(t, room)[0]).toMatch(/^2030-07-29/);
   });
   it('leaves text that is not a UTC timestamp whole', () => {

@@ -113,9 +113,16 @@ height and which track has focus; the components only draw what it returns.
   and legend, `Input`, `InputGroup`, `Separator`, `SegmentedControl`, `Kbd`
   and the popover's header, title and description inside the menus. Only the
   marks, the ruler and the resize handles draw their own geometry. Playback
-  (step, play, step, speed) is one group; Tracks follows it after a thin
-  rule, icon-only when the dock is narrow, and a quiet rule runs under the
-  toolbar line above the ruler.
+  (step, play, step, speed) is one group; Tracks follows it at the end of
+  the label gutter, icon-only where the gutter is under 248 px.
+- **Expanded layout (1C).** On a desktop the expanded transport is one row:
+  playback, speed and Tracks in the label gutter, the ruler over the plots,
+  then the range and the UTC clock in the readout rail. The gutter follows
+  the window between 232 and 272 px (19.5% of the dock); the rail is as wide
+  as the range and the clock, and the rows share both columns. Below about a
+  1200 px window the clock stacks the date over the whole time, both at the
+  same size and brightness, with only "UTC" quieter. The collapsed bar and
+  the phone layout are unchanged.
 - **One playhead.** Expanded, the dock draws one playhead through the ruler
   and every row, with a forgiving grab target along its whole length:
   grabbing it anywhere scrubs, with data ready or a seek pending. The ruler
