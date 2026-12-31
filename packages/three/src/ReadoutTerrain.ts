@@ -12,7 +12,12 @@ interface Reading {
   at: number;
   /** Simulation epoch (ET) of the subject position sampled, when the caller gives one. */
   et: number | null;
+  /** The terrain source (product and version) the reading was taken from. */
+  source: string | null;
 }
+
+/** The clock as the caller sees it: the epoch now and the playback rate (0 when paused). */
+export interface ReadoutClock { et: number; rate: number }
 
 /** Minimum wall-clock age before a moving subject's reading is refreshed. */
 const REFRESH_MS = 200;
@@ -27,6 +32,8 @@ export const READOUT_JUMP_DEG = 0.1;
  * however close the new subpoint is. Terrain at the same subpoint does not
  * change with time, so a reading there is not bounded by epoch. */
 export const READOUT_HOLD_SIM_S = 60;
+/** Slack on the expected clock advance, seconds of simulation, before a step counts as a seek. */
+const SEEK_SLACK_S = 1;
 
 function separationDeg(a: { latDeg: number; lonDeg: number }, b: { latDeg: number; lonDeg: number }): number {
   const rad = Math.PI / 180;
@@ -82,11 +89,26 @@ export class ReadoutTerrain {
   }
 
   /** `altitude`, with how current the reading is and the sample behind it. */
-  read(body: BodyMesh, position: ReadoutPosition, now = performance.now(), subject: unknown = body, et: number | null = null): TerrainReadout {
+  read(body: BodyMesh, position: ReadoutPosition, now = performance.now(), subject: unknown = body, clock: ReadoutClock | number | null = null): TerrainReadout {
     const revision = body.terrainRevision;
+    const source = terrainSourceKey(body);
+    const et = typeof clock === 'number' ? clock : clock?.et ?? null;
+    const rate = typeof clock === 'number' || clock == null ? null : clock.rate;
     const same = (r: Reading) => r.position.latDeg === position.latDeg && r.position.lonDeg === position.lonDeg;
-    const inTime = (r: Reading) => same(r) || et == null || r.et == null || Math.abs(et - r.et) <= READOUT_HOLD_SIM_S;
-    const nearby = (r: Reading): boolean => r.body === body && r.subject === subject && separationDeg(r.position, position) <= READOUT_JUMP_DEG && inTime(r);
+    // A reading from another subpoint is kept only through ordinary playback:
+    // within the hold time, and within the clock advance the rate explains.
+    // Paused, any change of epoch beyond the slack is a seek; at a high rate
+    // the hold time runs out between samples, and the readout says pending.
+    const inTime = (r: Reading) => {
+      if (same(r) || et == null || r.et == null) return true;
+      const step = Math.abs(et - r.et);
+      if (step > READOUT_HOLD_SIM_S) return false;
+      return rate == null || step <= Math.abs(rate) * Math.max(0, now - r.at) / 1000 * 2 + SEEK_SLACK_S;
+    };
+    // A different source (another product or version) is a different surface:
+    // its old sample is never held. Refinement of the same source is.
+    const sameSource = (r: Reading) => r.source == null || source == null || r.source === source;
+    const nearby = (r: Reading): boolean => r.body === body && r.subject === subject && separationDeg(r.position, position) <= READOUT_JUMP_DEG && inTime(r) && sameSource(r);
     const current = (r: Reading): boolean => nearby(r) && r.revision === revision;
     if (this.pending && !current(this.pending)) {
       // Work for another subject, terrain revision or a location left behind by
@@ -103,7 +125,7 @@ export class ReadoutTerrain {
     const stale = !!old && old.revision !== revision;
     if (!this.pending && (stale || !(old && (old.position.latDeg === position.latDeg
       && old.position.lonDeg === position.lonDeg || now - old.at < REFRESH_MS)))) {
-      this.pending = { body, subject, revision, position: { ...position }, at: now, et,
+      this.pending = { body, subject, revision, position: { ...position }, at: now, et, source,
         steps: body.sampleResidentTerrainSteps(position.latDeg, position.lonDeg) };
     }
     if (this.pending) {
@@ -111,7 +133,7 @@ export class ReadoutTerrain {
       for (let i = 0; i < 64; i++) {
         const step = pending.steps.next();
         if (step.done) {
-          this.cached = { body, subject, revision, position: pending.position, at: pending.at, et: pending.et, sample: step.value };
+          this.cached = { body, subject, revision, position: pending.position, at: pending.at, et: pending.et, source: pending.source, sample: step.value };
           this.pending = null;
           break;
         }
@@ -136,4 +158,11 @@ export class ReadoutTerrain {
     const heightKm = sameSubpoint ? position.heightKm : cached.position.heightKm;
     return { altitudeKm: heightKm - cached.sample.elevationKm, status: here ? 'current' : 'held', sample: cached.sample, ageMs: now - cached.at, refining };
   }
+}
+
+/** The terrain product and version a body's readings come from, or null where it states none. */
+function terrainSourceKey(body: BodyMesh): string | null {
+  const b = body as Partial<Pick<BodyMesh, 'terrainSourceId' | 'terrainSourceRevision'>>;
+  const id = b.terrainSourceId ?? null, version = b.terrainSourceRevision ?? null;
+  return id == null && version == null ? null : `${id ?? ''}\u0000${version ?? ''}`;
 }

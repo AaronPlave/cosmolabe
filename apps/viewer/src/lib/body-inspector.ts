@@ -141,7 +141,7 @@ export interface InspectorFacts {
    * `height` is above a named body's surface (the selected natural body, or
    * the reference body), never above the selected spacecraft's own geometry.
    */
-  readonly camera: { readonly rangeKm: number | null; readonly height: { readonly valueKm: number; readonly sampled: boolean; readonly bodyName?: string; readonly surface?: 'shape' | 'terrain' } | null };
+  readonly camera: { readonly rangeKm: number | null; readonly height: { readonly valueKm: number; readonly sampled: boolean; readonly bodyName?: string; readonly surface?: 'shape' | 'terrain'; readonly held?: boolean } | null };
   /** The selected body has a shape model: its catalog radius is a nominal reference, not a measured mean radius. */
   readonly ownShapeModel?: boolean;
   /** UTC formatter for element epochs; defaults to ISO. */
@@ -450,22 +450,26 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
       : c.convention === 'radial'
         ? `Height above the loaded ${body} terrain at this latitude and longitude, both measured radially from ${body}'s center. Not the closest distance to the surface.`
         : `Height above the loaded ${body} terrain at this latitude and longitude, both measured along the reference ellipsoid's normal. Not the closest distance to the surface.`;
-    const help = `${helpBody} A ± is the surface model's own error at this point, not uncertainty in this object's position.`;
+    const help = `${helpBody} A ± is the surface model's own error where it was sampled, not uncertainty in this object's position. `
+      + `While the object moves, the surface is re-read about five times a second, so each value trails it slightly and the ± is not a total bound. `
+      + `"Refining" means finer terrain is loading for the same place; "nearby" means the last reading came from a point close by, with its age.`;
     const label = c.surface === 'shape' ? 'Shape clearance' : 'Terrain clearance';
     const base = { height: true as const };
     if (!live) return readout('clearance', label, null, help, { ...base, qualifier: noPosition });
     // The ± is the surface model's own error here, not the object's navigation
     // uncertainty; below a decimetre it is stated as a bound, never ±0.0 m.
     const bound = c.uncertaintyKm != null && c.uncertaintyKm > 0
-      ? `${c.surface === 'shape' ? 'shape model' : 'terrain'} ${c.uncertaintyKm < 5e-5 ? '±<0.1 m' : `±${formatKm(c.uncertaintyKm)}`}` : undefined;
+      ? (c.uncertaintyKm < 5e-5 ? '±<0.1 m' : `±${formatKm(c.uncertaintyKm)}`) : undefined;
     const age = c.ageMs != null ? `${(c.ageMs / 1000).toFixed(c.ageMs < 10_000 ? 1 : 0)} s old` : null;
     const joined = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(' · ');
     if (c.valueKm != null && (c.status === 'current' || c.status === 'held')) {
       const fresh = c.status === 'current' || (c.ageMs != null && c.ageMs < CLEARANCE_TRACKING_MS);
-      const presentation = c.moving && fresh ? { status: 'approximate' as const, qualifier: joined(bound, 're-sampled as it moves') }
+      // Short and steady: the ± where the surface was sampled, and one word
+      // for why the value is approximate. The full method is in the help.
+      const presentation = c.moving && fresh ? { status: 'approximate' as const, qualifier: joined(bound, 'moving') }
         : c.status === 'current' ? { status: 'ok' as const, qualifier: bound }
-          : c.refining ? { status: 'approximate' as const, qualifier: joined(bound, 'terrain refining') }
-            : { status: 'approximate' as const, qualifier: joined('Last nearby reading', age) };
+          : c.refining ? { status: 'approximate' as const, qualifier: joined(bound, 'refining') }
+            : { status: 'approximate' as const, qualifier: joined('nearby', age) };
       return readout('clearance', label, formatKm(c.valueKm), help, { ...base, ...presentation });
     }
     if (c.status === 'pending') return readout('clearance', label, null, help, { ...base, status: 'pending', qualifier: c.reason ?? (c.surface === 'shape' ? 'Querying shape model' : 'Sampling terrain') });
@@ -607,7 +611,9 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
       cameraHeight.surface === 'shape' ? `Height of the camera above ${cameraHeight.bodyName ?? 'the body'}'s shape model, measured radially toward its center.`
         : cameraHeight.sampled ? `Height of the camera above the sampled terrain of ${cameraHeight.bodyName ?? 'the body'} below it.`
           : `Height of the camera above ${cameraHeight.bodyName ?? 'the body'}'s reference figure. Negative values place the camera inside that figure.`,
-      { qualifier: cameraHeight.surface === 'shape' ? 'above shape model' : cameraHeight.sampled ? 'above terrain' : 'above reference figure' })] : []),
+      // A held (nearby) surface reading is approximate, as for every physical readout.
+      { qualifier: [cameraHeight.surface === 'shape' ? 'above shape model' : cameraHeight.sampled ? 'above terrain' : 'above reference figure', cameraHeight.held ? 'nearby reading' : null].filter(Boolean).join(' · '),
+        status: cameraHeight.held ? 'approximate' : 'ok' })] : []),
   ];
 
   const utc = facts.utc ?? ((et: number) => `${etToDate(et).toISOString().slice(0, 19).replace('T', ' ')} UTC`);

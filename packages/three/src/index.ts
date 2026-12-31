@@ -1,4 +1,4 @@
-export { ReadoutTerrain, type ReadoutStatus, type TerrainReadout } from './ReadoutTerrain.js';
+export { ReadoutTerrain, type ReadoutClock, type ReadoutStatus, type TerrainReadout } from './ReadoutTerrain.js';
 export type { SolarExposurePolicy } from './SolarRadiometry.js';
 
 /** @internal Shared by the viewer's streamed kernel loader. */

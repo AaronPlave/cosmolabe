@@ -155,7 +155,7 @@
     if (isNaturalBody(bodyEntry?.classification)) return name;
     return motionFacts?.reference?.name ?? null;
   });
-  let altitude = $derived.by((): { value: number; sampled: boolean; bodyName: string; surface?: 'shape' | 'terrain' } | null => {
+  let altitude = $derived.by((): { value: number; sampled: boolean; bodyName: string; surface?: 'shape' | 'terrain'; held?: boolean } | null => {
     void vs.et;
     void vs.frameTick;
     const r = getRenderer();
@@ -181,10 +181,14 @@
     if (clearanceSurface(bm) === 'shape') {
       void shapeSettled;
       const c = cameraShape.read(bm, [bodyFixedPoint.xKm, bodyFixedPoint.yKm, bodyFixedPoint.zKm], 'camera');
-      return c.valueKm != null && (c.status === 'current' || c.status === 'held') ? { value: c.valueKm, sampled: true, bodyName: surfaceBody, surface: 'shape' } : null;
+      return c.valueKm != null && (c.status === 'current' || c.status === 'held')
+        ? { value: c.valueKm, sampled: true, bodyName: surfaceBody, surface: 'shape', held: c.status === 'held' } : null;
     }
-    const terrainAltitude = terrainPosition?.heightKm != null
-      ? cameraTerrain.altitude(bm, { ...terrainPosition, heightKm: terrainPosition.heightKm }, undefined, 'camera') : null;
+    // The camera moves without the clock, so its readings carry no epoch;
+    // a nearby (held) one keeps that status rather than reading as exact.
+    const terrainRead = terrainPosition?.heightKm != null
+      ? cameraTerrain.read(bm, { ...terrainPosition, heightKm: terrainPosition.heightKm }, undefined, 'camera') : null;
+    const terrainAltitude = terrainRead?.altitudeKm ?? null;
     // Otherwise above the body's catalog radii (its ellipsoid or sphere); a
     // body with none has no physical reference figure, so no height.
     const radii = bm.body.radii;
@@ -199,6 +203,7 @@
       sampled,
       bodyName: surfaceBody,
       surface: sampled ? 'terrain' : undefined,
+      held: sampled && terrainRead?.status === 'held',
     };
   });
 
@@ -326,7 +331,7 @@
     if (!f?.bodyFixed || surface === 'none') return clearanceWithoutPosition(mesh, f?.positionAvailable === false ? 'No position now' : 'Position not resolved here');
     if (surface === 'shape') return shapeClearance.read(mesh!, f.bodyFixed.position, f.name);
     // Keyed by the selected body: two bodies over the same parent never share a reading.
-    return terrainClearance(parentTerrain, mesh!, f.bodyFixed.position, f.name, vs.et);
+    return terrainClearance(parentTerrain, mesh!, f.bodyFixed.position, f.name, { et: vs.et, rate: vs.playing ? vs.rate : 0 });
   });
 
   // Operational state is a function of time, activities and motion only:
@@ -350,7 +355,7 @@
       stateBasis: operational?.basis,
       stateEvidence: operational?.evidence,
       speAngleDeg: speAngle,
-      camera: { rangeKm: distance, height: altitude ? { valueKm: altitude.value, sampled: altitude.sampled, bodyName: altitude.bodyName, surface: altitude.surface } : null },
+      camera: { rangeKm: distance, height: altitude ? { valueKm: altitude.value, sampled: altitude.sampled, bodyName: altitude.bodyName, surface: altitude.surface, held: altitude.held } : null },
       // The selected body's own radius is a nominal reference when a shape model carries its real figure.
       ownShapeModel: clearanceSurface(vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName) : undefined) === 'shape',
       utc: (et) => etToUtcString(et),

@@ -203,3 +203,46 @@ describe('simulation time (#349)', () => {
     expect(readout.read(body, { latDeg: 0, lonDeg: 0, heightKm: 1.003 }, 10, body, 5000).altitudeKm).toBeCloseTo(0.003, 9);
   });
 });
+
+describe('seeks, playback rate and source changes (#349)', () => {
+  const slowBody = (extra: Record<string, unknown> = {}) => {
+    let steps = 1;
+    const body = { terrainRevision: 1, terrainSourceId: 'lola', terrainSourceRevision: 'v1', ...extra, sampleResidentTerrainSteps: () => (function* () {
+      for (let i = 0; i < steps; i++) yield; return { elevationKm: 1 };
+    })() } as unknown as BodyMesh & { terrainRevision: number; terrainSourceId: string; terrainSourceRevision: string };
+    return { body, slow: () => { steps = 1e6; } };
+  };
+  it('holds a nearby reading through playback, forward or reverse, and drops it on a paused seek', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    const { body, slow } = slowBody();
+    const readout = new ReadoutTerrain();
+    expect(readout.read(body, { latDeg: 0, lonDeg: 0, heightKm: 2 }, 0, body, { et: 1000, rate: 10 }).status).toBe('current');
+    slow();
+    // 10x for 0.5 s of wall time: 5 s of simulation, as the rate explains.
+    expect(readout.read(body, { latDeg: 0.001, lonDeg: 0, heightKm: 2 }, 500, body, { et: 1005, rate: 10 }).status).toBe('held');
+    expect(readout.read(body, { latDeg: 0.001, lonDeg: 0, heightKm: 2 }, 500, body, { et: 995, rate: -10 }).status).toBe('held');
+    // Paused, the clock moved 20 s: a seek, however close the new subpoint.
+    expect(readout.read(body, { latDeg: 0.001, lonDeg: 0, heightKm: 2 }, 500, body, { et: 1020, rate: 0 })).toMatchObject({ status: 'pending', altitudeKm: null });
+  });
+
+  it('runs out between samples at a high rate rather than holding an old reading', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    const { body, slow } = slowBody();
+    const readout = new ReadoutTerrain();
+    readout.read(body, { latDeg: 0, lonDeg: 0, heightKm: 2 }, 0, body, { et: 0, rate: 1000 });
+    slow();
+    expect(readout.read(body, { latDeg: 0.001, lonDeg: 0, heightKm: 2 }, 200, body, { et: 200, rate: 1000 }).status).toBe('pending');
+  });
+
+  it('keeps a reading through refinement of the same source, never across a source change', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    const { body, slow } = slowBody();
+    const readout = new ReadoutTerrain();
+    readout.read(body, { latDeg: 0, lonDeg: 0, heightKm: 2 }, 0, body, { et: 0, rate: 0 });
+    slow();
+    body.terrainRevision = 2;
+    expect(readout.read(body, { latDeg: 0, lonDeg: 0, heightKm: 2 }, 16, body, { et: 0, rate: 0 })).toMatchObject({ status: 'held', refining: true });
+    body.terrainRevision = 3; body.terrainSourceRevision = 'v2';
+    expect(readout.read(body, { latDeg: 0, lonDeg: 0, heightKm: 2 }, 32, body, { et: 0, rate: 0 })).toMatchObject({ status: 'pending', altitudeKm: null });
+  });
+});

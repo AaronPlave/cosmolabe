@@ -9,7 +9,7 @@
  * product. No mean-radius stand-in: without a surface reading the answer is
  * unavailable, with the reason.
  */
-import type { BodyMesh, IrregularQueryResult, ReadoutTerrain, SurfaceIntersection } from '@cosmolabe/three';
+import type { BodyMesh, IrregularQueryResult, ReadoutClock, ReadoutTerrain, SurfaceIntersection } from '@cosmolabe/three';
 import type { ClearanceFact } from './body-inspector';
 
 type Vec3 = readonly [number, number, number];
@@ -206,12 +206,12 @@ export function clearanceWithoutPosition(bm: BodyMesh | undefined, reason = 'No 
 }
 
 /** Clearance above tiled terrain through the shared bounded readout. */
-export function terrainClearance(readout: ReadoutTerrain, bm: BodyMesh, position: Vec3, subject: unknown, et: number | null = null): ClearanceReading {
+export function terrainClearance(readout: ReadoutTerrain, bm: BodyMesh, position: Vec3, subject: unknown, clock: ReadoutClock | number | null = null): ClearanceReading {
   const convention = bm.terrainDatum?.heightConvention === 'radial' ? 'radial' as const : 'datum-normal' as const;
   const geodetic = bm.terrainBodyFixedToGeodetic({ xKm: position[0], yKm: position[1], zKm: position[2] });
   if (!geodetic || geodetic.heightKm == null) return { surface: 'terrain', valueKm: null, status: 'unavailable', convention, reason: 'Terrain cannot be queried here' };
-  // The epoch bounds how long a reading from another subpoint may be held.
-  const r = readout.read(bm, { ...geodetic, heightKm: geodetic.heightKm }, undefined, subject, et);
+  // The clock bounds how long, and through which steps, a reading from another subpoint may be held.
+  const r = readout.read(bm, { ...geodetic, heightKm: geodetic.heightKm }, undefined, subject, clock);
   return {
     surface: 'terrain', valueKm: r.altitudeKm, status: r.status, convention, ageMs: r.ageMs, refining: r.refining,
     reason: r.status === 'uncovered' ? 'No terrain data here' : r.status === 'pending' ? 'Sampling terrain' : undefined,

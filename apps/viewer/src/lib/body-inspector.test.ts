@@ -214,17 +214,17 @@ describe('buildInspector', () => {
 
   it('shows clearance quality honestly: held, pending, uncovered, none', () => {
     const clearance = (c: InspectorFacts['clearance']) => buildInspector(facts({ clearance: c })).primary[0];
-    expect(clearance({ surface: 'terrain', valueKm: 0.2, status: 'held' })).toMatchObject({ status: 'approximate', qualifier: 'Last nearby reading' });
-    expect(clearance({ surface: 'terrain', valueKm: 0.2, status: 'held', ageMs: 5000 })).toMatchObject({ status: 'approximate', qualifier: 'Last nearby reading · 5.0 s old' });
+    expect(clearance({ surface: 'terrain', valueKm: 0.2, status: 'held' })).toMatchObject({ status: 'approximate', qualifier: 'nearby' });
+    expect(clearance({ surface: 'terrain', valueKm: 0.2, status: 'held', ageMs: 5000 })).toMatchObject({ status: 'approximate', qualifier: 'nearby · 5.0 s old' });
     // A paused subject's fresh held reading is not passed off as current.
-    expect(clearance({ surface: 'terrain', valueKm: 0.2, status: 'held', ageMs: 300 })).toMatchObject({ status: 'approximate', qualifier: 'Last nearby reading · 0.3 s old' });
+    expect(clearance({ surface: 'terrain', valueKm: 0.2, status: 'held', ageMs: 300 })).toMatchObject({ status: 'approximate', qualifier: 'nearby · 0.3 s old' });
     // Held through terrain refinement: kept, and said.
     expect(clearance({ surface: 'terrain', valueKm: 0.2, status: 'held', ageMs: 4000, refining: true, uncertaintyKm: 0.01 }))
-      .toMatchObject({ status: 'approximate', value: '200.0 m', qualifier: 'terrain ±10.0 m · terrain refining' });
+      .toMatchObject({ status: 'approximate', value: '200.0 m', qualifier: '±10.0 m · refining' });
     expect(clearance({ surface: 'terrain', valueKm: null, status: 'pending' })).toMatchObject({ status: 'pending', value: null });
     expect(clearance({ surface: 'terrain', valueKm: null, status: 'uncovered' })).toMatchObject({ value: null, qualifier: 'No surface data here' });
     expect(clearance({ surface: 'none', valueKm: null, status: 'unavailable' })).toMatchObject({ value: null, qualifier: 'No surface model loaded' });
-    expect(clearance({ surface: 'shape', valueKm: 0.0042, status: 'current', uncertaintyKm: 0.0016 })).toMatchObject({ label: 'Shape clearance', value: '4.2 m', qualifier: 'shape model ±1.6 m' });
+    expect(clearance({ surface: 'shape', valueKm: 0.0042, status: 'current', uncertaintyKm: 0.0016 })).toMatchObject({ label: 'Shape clearance', value: '4.2 m', qualifier: '±1.6 m' });
     expect(clearance({ surface: 'shape', valueKm: null, status: 'unavailable', reason: 'Shape model query failed' })).toMatchObject({ value: null, qualifier: 'Shape model query failed' });
   });
 
@@ -256,7 +256,7 @@ describe('buildInspector', () => {
       clearance: { surface: 'terrain', valueKm: 81.85, ...r, uncertaintyKm: 1.7, convention: 'radial', moving: true } }), 'orbit').motion.find(x => x.id === 'clearance')!);
     expect(new Set(shown.map(r => `${r.status}|${r.qualifier}`)).size).toBe(1);
     // One presentation, and an honest one: every reading trails a moving subject.
-    expect(shown[0]).toMatchObject({ status: 'approximate', qualifier: 'terrain ±1.7 km · re-sampled as it moves' });
+    expect(shown[0]).toMatchObject({ status: 'approximate', qualifier: '±1.7 km · moving' });
   });
 
   it('names each clearance convention: radial for a shape model, the datum normal for tiled terrain', () => {
@@ -463,7 +463,7 @@ describe('sites, irregular bodies and two-body estimates (#349)', () => {
     const sphere = m.elements.find(r => r.id === 'height')!;
     expect(sphere).toMatchObject({ label: 'Height above reference sphere', value: '-76.4 m', qualifier: 'above 300.0 m reference sphere' });
     // A sub-decimetre model error is a bound, and named as the model's.
-    expect(m.primary[0].qualifier).toBe('shape model ±<0.1 m');
+    expect(m.primary[0].qualifier).toBe('±<0.1 m');
     expect(m.primary[0].help).toMatch(/not uncertainty in this object's position/);
     // The camera's height above the nominal sphere is not height above Bennu.
     const cam = buildInspector(facts({ name: 'OSIRIS-REx', surfaceAsset: null, surfaceState: undefined, reference: BENNU, surface: nearBennu,
@@ -524,6 +524,9 @@ describe('nominal radius and shape-model camera height (#349)', () => {
       camera: { rangeKm: 0.3569, height: { valueKm: 0.112, sampled: true, bodyName: 'Bennu', surface: 'shape' } } }));
     expect(bennu.primary[0]).toMatchObject({ label: 'Nominal reference radius', value: '300.0 m' });
     expect(bennu.view.find(r => r.id === 'camera-height')).toMatchObject({ label: 'Camera height', qualifier: 'above shape model' });
+    // A nearby (held) surface reading stays approximate and says so.
+    const held = buildInspector(facts({ camera: { rangeKm: 10, height: { valueKm: 0.071, sampled: true, bodyName: 'Moon', surface: 'terrain', held: true } } }));
+    expect(held.view.find(r => r.id === 'camera-height')).toMatchObject({ status: 'approximate', qualifier: 'above terrain · nearby reading' });
     const moon = buildInspector(facts({ name: 'Moon', classification: 'moon', reference: { name: 'Earth' }, surfaceAsset: null, radiiKm: [1737.4, 1737.4, 1737.4] }));
     expect(moon.primary[0].label).toBe('Mean radius');
   });
