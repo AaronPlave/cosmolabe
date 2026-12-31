@@ -204,6 +204,16 @@ export class SpiceTrajectory implements Trajectory {
   }
 
   /**
+   * The loaded SP-kernels whose windows contain `et` for this target, by the
+   * name each is furnished under, from the pool's shared index. Empty when
+   * the engine cannot name kernels. Which segment SPICE evaluates among
+   * several is not determined; this names the candidates only.
+   */
+  kernelsAt(et: number): string[] {
+    return (this.kernelsField(et).kernels ?? []).filter(k => k.relation === 'covers-epoch').map(k => k.kernel);
+  }
+
+  /**
    * The SP-kernels around `et` for a fault (#43): diagnostic only, so it is
    * looked up lazily, from the pool's shared index, and only for unavailable
    * answers. Coverage never depends on it; a failed lookup names no kernel.

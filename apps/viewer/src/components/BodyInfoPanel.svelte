@@ -5,6 +5,7 @@
   import { ReadoutTerrain, type InfoRow } from '@cosmolabe/three';
   import { CompositeTrajectory, type StateAvailability } from '@cosmolabe/core';
   import { formatKm } from '../lib/event-query';
+  import { stateSources, type ChannelSource } from '../lib/state-sources';
   import { buildInspector, classificationLabel, inspectorMotionFacts, isNaturalBody, surfaceState, windowMotion, type InspectorContext, type Readout, type ReferenceChoice } from '../lib/body-inspector';
   import { ShapeClearance, clearanceSurface, clearanceWithoutPosition, terrainClearance, type ClearanceReading } from '../lib/surface-clearance';
   import CollapsibleSection from './shell/CollapsibleSection.svelte';
@@ -347,17 +348,29 @@
    * classification and authority apart from availability, the product and
    * its version when the source states them, and an explicit unknown.
    */
-  function sourceRows(a: StateAvailability | undefined, missing: string): { value: string; detail: string | null } {
-    if (!a) return { value: missing, detail: null };
-    if (!a.available) return { value: 'Unavailable now', detail: null };
-    // Only what the evaluated source states; never read from a description.
+  function sourceRows(a: StateAvailability | undefined, missing: string, model: ChannelSource | null): { value: string; detail: string | null; title: string | null } {
+    if (!a) return { value: model?.kind ?? missing, detail: null, title: null };
+    if (!a.available) return { value: 'Unavailable now', detail: null, title: null };
+    // What the source states (classification, product, version), else the
+    // model actually evaluated and its covering kernels; never a description.
     const kind = a.classification === 'planned' ? 'Predicted' : a.classification === 'synthetic' ? 'Simulated'
       : a.classification ? a.classification[0].toUpperCase() + a.classification.slice(1) : null;
     const product = a.provenance?.source ?? a.sourceId ?? null;
-    const detail = [product ? shortId(product) : null, a.provenance?.version ? `version ${a.provenance.version}` : null,
+    const files = model?.files ?? [];
+    const filesLine = files.length ? (files.length === 1 ? shortId(files[0]!) : `${shortId(files[0]!)} and ${files.length - 1} more`) : null;
+    const detail = [kind && model ? model.kind : null, product ? shortId(product) : filesLine, a.provenance?.version ? `version ${a.provenance.version}` : null,
       a.authority === 'exploratory' ? 'exploratory data' : a.authority === 'host' ? 'supplied by the host' : null].filter(Boolean).join(' · ') || null;
-    return { value: kind ?? (detail ? 'Kind not stated' : 'Source not stated'), detail };
+    const value = kind ?? model?.kind ?? (detail ? 'Kind not stated' : 'Source not stated');
+    return { value, detail, title: files.length ? files.join('\n') : null };
   }
+  const selectedSources = $derived.by(() => {
+    void vs.kernelRevision;
+    void vs.kernelBufferRevision;
+    void vs.missionStateRevision;
+    const u = getUniverse();
+    const name = vs.selectedBodyName;
+    return u && name ? stateSources(u, name, vs.et) : null;
+  });
   /** The coverage interval holding now, or where it ends and resumes around a gap, in UTC. */
   const positionCoverage = $derived.by((): { from: string | null; to: string | null; note: string | null } | null => {
     const a = selectedStateAvailability?.position, et = vs.et;
@@ -575,15 +588,15 @@
         </CollapsibleSection>
       {/if}
 
-      {@const position = sourceRows(selectedStateAvailability?.position, 'Unknown')}
-      {@const pointing = sourceRows(selectedStateAvailability?.attitude, 'No attitude model')}
+      {@const position = sourceRows(selectedStateAvailability?.position, 'Unknown', selectedSources?.position ?? null)}
+      {@const pointing = sourceRows(selectedStateAvailability?.attitude, 'No attitude model', selectedSources?.attitude ?? null)}
       <CollapsibleSection data-inspector-details="source">
         {#snippet summary()}Reference, source &amp; quality{/snippet}
         <div class="inspector-details-body">
           <div class="ui-data-row" data-source="position"><span class="ui-label">Position data</span>
-            <span class="readout-value"><span class="ui-readout">{position.value}</span>{#if position.detail}<span class="readout-qualifier">{position.detail}</span>{/if}</span></div>
+            <span class="readout-value"><span class="ui-readout">{position.value}</span>{#if position.detail}<span class="readout-qualifier" title={position.title}>{position.detail}</span>{/if}</span></div>
           <div class="ui-data-row" data-source="attitude"><span class="ui-label">Pointing data</span>
-            <span class="readout-value"><span class="ui-readout">{pointing.value}</span>{#if pointing.detail}<span class="readout-qualifier">{pointing.detail}</span>{/if}</span></div>
+            <span class="readout-value"><span class="ui-readout">{pointing.value}</span>{#if pointing.detail}<span class="readout-qualifier" title={pointing.title}>{pointing.detail}</span>{/if}</span></div>
           {#if positionCoverage}
             {#if positionCoverage.from}<div class="ui-data-row" data-source="coverage-from"><span class="ui-label">{positionCoverage.to && positionCoverage.note?.startsWith('Now is in a gap') ? 'Resumes' : 'Covered from'}</span><span class="readout-value"><span class="ui-readout">{positionCoverage.from}</span></span></div>{/if}
             {#if positionCoverage.to}<div class="ui-data-row" data-source="coverage-to"><span class="ui-label">{positionCoverage.note?.startsWith('Now is in a gap') ? 'Ended' : 'Covered to'}</span><span class="readout-value"><span class="ui-readout">{positionCoverage.to}</span></span></div>{/if}

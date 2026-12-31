@@ -86,6 +86,7 @@ export { IauMoonRotation } from './rotations/IauMoonRotation.js';
 export { EarthOrientationRotation } from './rotations/EarthOrientationRotation.js';
 export { SpiceRotation } from './rotations/SpiceRotation.js';
 export { TrajectoryNadirRotation } from './rotations/TrajectoryNadirRotation.js';
+export { NadirRotation } from './rotations/NadirRotation.js';
 export { FixedRotation } from './rotations/FixedRotation.js';
 export { FixedEulerRotation } from './rotations/FixedEulerRotation.js';
 export { InterpolatedRotation, parseQFile } from './rotations/InterpolatedRotation.js';
