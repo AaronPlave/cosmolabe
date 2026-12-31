@@ -1116,18 +1116,18 @@
     const options: { label: string; onSelect: () => void }[] = [];
     const selected = selectedEvent;
     if (selected) {
-      options.push({ label: 'Fit selected', onSelect: () => fitSpan(eventStart(selected), eventEnd(selected)) });
+      options.push({ label: selected.kind === 'mission-activity' ? 'Fit selected activity' : 'Fit selected event', onSelect: () => fitSpan(eventStart(selected), eventEnd(selected)) });
     }
     if (events.length > 0) {
       options.push({
-        label: 'Fit results',
+        label: 'Fit search results',
         onSelect: () => fitSpan(Math.min(...events.map(eventStart)), Math.max(...events.map(eventEnd))),
       });
     }
     const activities = missionActivitySeries.flatMap(s => s.items);
     if (activities.length > 0) {
       options.push({
-        label: 'Fit activities',
+        label: 'Fit all activities',
         onSelect: () => fitSpan(Math.min(...activities.map(a => a.start)), Math.max(...activities.map(a => a.end))),
       });
     }

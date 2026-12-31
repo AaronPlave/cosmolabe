@@ -81,7 +81,8 @@
   let wasOpen = false;
   $effect(() => {
     const isOpen = open;
-    if (isOpen && !wasOpen) untrack(() => { draftStart = windowStart; draftEnd = windowEnd; draftError = null; });
+    // The heading says UTC, so the fields don't repeat it; typing it is still accepted.
+    if (isOpen && !wasOpen) untrack(() => { draftStart = withoutUtc(windowStart); draftEnd = withoutUtc(windowEnd); draftError = null; });
     wasOpen = isOpen;
   });
   function applyDraft(e: SubmitEvent) {
@@ -90,8 +91,7 @@
     if (!draftError) open = false;
   }
 
-  /** "Fit results" under the Fit to heading reads "Results". */
-  const fitLabel = (label: string) => { const t = label.replace(/^Fit\s+/i, ''); return t.charAt(0).toUpperCase() + t.slice(1); };
+  const withoutUtc = (t: string) => t.replace(/\s*UTC$/i, '');
   function choose(fn: (() => void) | undefined) {
     open = false;
     fn?.();
@@ -110,20 +110,20 @@
     <ChevronDown class="text-muted-foreground" />
   </Popover.Trigger>
   <Popover.Content side="top" sideOffset={8} collisionPadding={8}
-    class="range-popover w-[min(312px,calc(100vw-16px))] gap-3 p-3 max-h-(--bits-popover-content-available-height) overflow-y-auto">
-    <Popover.Header class="gap-1">
+    class="range-popover w-[min(320px,calc(100vw-16px))] gap-4 p-4 max-h-(--bits-popover-content-available-height) overflow-y-auto">
+    <Popover.Header class="gap-1.5">
       <Popover.Title>Time range</Popover.Title>
       {#if extent}<Popover.Description class="ui-meta font-mono tabular-nums">{extent}</Popover.Description>{/if}
     </Popover.Header>
 
     {#if onZoom}
-      <div class="grid grid-cols-2 gap-2">
-        <Button variant="outline" size="sm" class="justify-between" disabled={!canZoomOut} onclick={() => onZoom?.('out')}>
-          <span class="inline-flex items-center gap-1.5"><Minus />Zoom out</span><Kbd muted>−</Kbd>
-        </Button>
-        <Button variant="outline" size="sm" class="justify-between" disabled={!canZoomIn} onclick={() => onZoom?.('in')}>
-          <span class="inline-flex items-center gap-1.5"><Plus />Zoom in</span><Kbd muted>+</Kbd>
-        </Button>
+      <div class="flex flex-col gap-1.5">
+        <div class="grid grid-cols-2 gap-2">
+          <Button variant="outline" size="sm" disabled={!canZoomOut} onclick={() => onZoom?.('out')}><Minus />Zoom out</Button>
+          <Button variant="outline" size="sm" disabled={!canZoomIn} onclick={() => onZoom?.('in')}><Plus />Zoom in</Button>
+        </div>
+        <!-- One quiet hint for the other ways to zoom (#344 Dec 31). -->
+        <p class="ui-meta text-muted-foreground">Or press <Kbd muted>−</Kbd> <Kbd muted>+</Kbd>, scroll or pinch on the timeline</p>
       </div>
     {/if}
 
@@ -135,7 +135,7 @@
     {#if onApplyRange}
       <Separator />
       <form class="flex flex-col gap-2" onsubmit={applyDraft} aria-labelledby="{uid}-custom" novalidate>
-        <p id="{uid}-custom" class="range-section">Custom range <span class="range-section-note">UTC</span></p>
+        <p id="{uid}-custom" class="range-section">Custom range (UTC)</p>
         <div class="flex flex-col gap-1">
           <label class="ui-meta" for="{uid}-start">Start</label>
           <Input id="{uid}-start" class="font-mono tabular-nums" bind:value={draftStart} spellcheck={false} autocomplete="off"
@@ -154,9 +154,8 @@
     {#if fitOptions.length}
       <Separator />
       <div class="flex flex-col gap-0.5">
-        <p class="range-section">Fit to</p>
         {#each fitOptions as option}
-          <Button variant="ghost" class="justify-start font-normal" onclick={() => choose(option.onSelect)}>{fitLabel(option.label)}</Button>
+          <Button variant="ghost" class="justify-start font-normal" onclick={() => choose(option.onSelect)}>{option.label}</Button>
         {/each}
       </div>
     {/if}
@@ -200,5 +199,4 @@
   }
   .range-check { display: inline-flex; width: 14px; }
   .range-section { margin: 0; color: var(--color-text-primary); font-size: var(--text-label); font-weight: 500; }
-  .range-section-note { margin-left: 4px; color: var(--color-text-muted); font-weight: 400; }
 </style>

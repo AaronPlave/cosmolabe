@@ -188,15 +188,18 @@ height and which track has focus; the components only draw what it returns.
   data) has its own thin strip under the ruler with a hover readout in the
   shared callout, and is never attributed to one body. Play and step stay
   direct; speed and reverse are one menu with a chevron, the same collapsed
-  and expanded. The range popover (about 300 px) is built from the shared
+  and expanded. The range popover (about 320 px) is built from the shared
   UI parts: a Time range header with the exact extent in quieter tabular
-  type, labelled Zoom out and Zoom in buttons each with its keycap, the
+  type, labelled Zoom out and Zoom in buttons with one quiet hint under
+  them for the keys, scrolling and pinching, the
   named ranges as one grouped selection in a three-column grid, a Custom
-  range section (UTC as a secondary note; Start and End labels over
+  range (UTC) section (the fields don't repeat UTC; Start and End labels over
   full-width fields, then Apply range; a draft taken when the popover opens, which the window
   moving never resets; it applies exactly or says what's wrong, never
   swapped or clamped, and leaves Follow off so playback can't move the
-  typed dates), a Fit to section and the view settings with one check
+  typed dates), descriptive fit actions (Fit selected activity or event,
+  Fit search results, Fit all activities, Fit available data for the
+  tracked body, Go to Now) and the view settings with one check
   style. The − and + (or =) keys zoom the timeline through the app's one
   keyboard map (`keymap.ts`, dispatched in `App.svelte`, listed in the
   keyboard help), never in a text field, slider, menu or list, or with
