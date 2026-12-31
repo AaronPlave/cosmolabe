@@ -623,7 +623,11 @@ function arcs(trajectory: Trajectory): {
   return trajectory instanceof CompositeTrajectory ? trajectory.arcs.flatMap(a => a.trajectory instanceof WaypointTrajectory
     ? [{ trajectory: a.trajectory, start: a.startTime, end: a.endTime }]
     : arcs(a.trajectory).map(w => ({ ...w, start: Math.max(w.start, a.startTime), end: Math.min(w.end, a.endTime) })))
-    : [{ trajectory, start: trajectory.startTime ?? -Infinity, end: trajectory.endTime ?? Infinity }];
+    // A SPICE trajectory's own start and end are whatever playback has loaded
+    // right now, so they never bound an analysis arc: its coverage comes from
+    // the SPICE lookup (spiceWindows), which answers from the source itself.
+    : [{ trajectory, start: trajectory instanceof SpiceTrajectory ? -Infinity : trajectory.startTime ?? -Infinity,
+      end: trajectory instanceof SpiceTrajectory ? Infinity : trajectory.endTime ?? Infinity }];
 }
 /** Reuses Universe's coverage-aware state and required frame conversion for both
  * catalog interpolation and SPICE. Does not read render positions or move time. */
@@ -659,7 +663,17 @@ export function universeTrajectoryAnalysisProvider(universe: Universe, revision:
     resident.set(target, known);
     return known;
   };
-  // Analytic and catalog arcs keep their declared bounds; only SPICE lookups can be unknown.
+  // An arc's usable windows. Analytic and catalog arcs keep their declared
+  // bounds. A SPICE arc takes its lookup's coverage, clipped to any enclosing
+  // composite arc; only when that lookup is unknown does it fall back to the
+  // trajectory's currently loaded span, and coverageUnknown reports that.
+  const arcWindows = (arc: { trajectory: Trajectory; start: number; end: number }): Window[] => {
+    if (!(arc.trajectory instanceof SpiceTrajectory)) return [{ start: arc.start, end: arc.end }];
+    const t = arc.trajectory;
+    const windows = spiceCoverage(t.spiceTarget) ?? [{ start: t.startTime ?? -Infinity, end: t.endTime ?? Infinity }];
+    return windows.map(w => ({ start: Math.max(arc.start, w.start), end: Math.min(arc.end, w.end) })).filter(w => w.start <= w.end);
+  };
+  // Only SPICE lookups can be unknown.
   const coverageUnknown = (object: string) => {
     const b = universe.getBody(object);
     return !!b && arcs(b.trajectory).some(arc => arc.trajectory instanceof SpiceTrajectory && !spiceCoverage(arc.trajectory.spiceTarget));
@@ -679,14 +693,9 @@ export function universeTrajectoryAnalysisProvider(universe: Universe, revision:
       if (!b)
         return [];
       return arcs(b.trajectory).flatMap(arc => {
-        let windows = [{ start: arc.start, end: arc.end }];
-        if (arc.trajectory instanceof SpiceTrajectory) {
-          // Arc and lifetime bounds stay; an unreadable lookup leaves them and is
-          // reported through coverageUnknown, never taken as known coverage.
-          const known = spiceCoverage(arc.trajectory.spiceTarget);
-          if (known) windows = known.map(w => ({ start: Math.max(arc.start, w.start), end: Math.min(arc.end, w.end) }));
-        }
-        return windows.map(({ start, end }) => {
+        // Lifetime bounds stay; an unreadable SPICE lookup is reported through
+        // coverageUnknown, never taken as known coverage.
+        return arcWindows(arc).map(({ start, end }) => {
           const from=Math.max(start,b.existsFrom??-Infinity), until=Math.min(end,b.existsUntil??Infinity);
           const t=arc.trajectory;
           return { start:from,end:until,
@@ -695,11 +704,11 @@ export function universeTrajectoryAnalysisProvider(universe: Universe, revision:
         }).filter(w => w.start <= w.end);
       });
     },
-    knots: (object, window) => { const b = universe.getBody(object); return b ? arcs(b.trajectory).flatMap(a => [a.start, a.end, ...(a.trajectory.samplingBreakpoints?.(window.start, window.end) ?? [])]).filter(t => t >= window.start && t <= window.end) : []; },
+    knots: (object, window) => { const b = universe.getBody(object); return b ? arcs(b.trajectory).flatMap(a => [...arcWindows(a).flatMap(w => [w.start, w.end]), ...(a.trajectory.samplingBreakpoints?.(window.start, window.end) ?? [])]).filter(t => t >= window.start && t <= window.end) : []; },
     period: object => universe.getBody(object)?.trajectory.period,
     position: (object, et, body, frame) => {
       const b = universe.getBody(object);
-      if (!b || !arcs(b.trajectory).some(a => et >= a.start && et <= a.end))
+      if (!b || !arcs(b.trajectory).some(a => arcWindows(a).some(w => et >= w.start && et <= w.end)))
         return null;
       if (universe.frames.get(frame)?.kind !== 'body-fixed')
         return null;

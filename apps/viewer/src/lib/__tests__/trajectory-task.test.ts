@@ -10,10 +10,10 @@ import { ef, openConfiguredQuery, resetForScene, runSearch } from '../event-find
 import { analysis, eventResultCompleteness } from '../analysis.svelte';
 
 afterEach(()=>{ runtime.renderer=null; runtime.streamed=null; resetForScene(); runtime.universe=null; });
-function scene(count=3) {
+function scene(count=3, states?:{et:number;position:[number,number,number];velocity:[number,number,number]}[]) {
   const u=new Universe();
   u.addBody(new Body({name:'Moon',radii:[10,10,10],trajectory:new FixedPointTrajectory([0,0,0]),rotation:new FixedRotation([1,0,0,0],'ECLIPJ2000','IAU_MOON')}));
-  u.addBody(new Body({name:'hopper',parentName:'Moon',description:'Estimated reconstruction, not telemetry',trajectory:new InterpolatedStatesTrajectory([
+  u.addBody(new Body({name:'hopper',parentName:'Moon',description:'Estimated reconstruction, not telemetry',trajectory:new InterpolatedStatesTrajectory(states ?? [
     {et:0,position:[11,0,0],velocity:[0,0,0]},{et:10,position:[13,0,0],velocity:[0,0,0]},
     {et:20,position:[12,0,0],velocity:[0,0,0]},{et:30,position:[12,0,0],velocity:[0,0,0]},
   ],{frame:'IAU_MOON'})}));
@@ -198,6 +198,38 @@ describe('local height extrema and threshold spans (#338)',()=>{
     // The flat 2 km stretch is not a run of peaks, even with arithmetic noise in its heights.
     expect(routine.response!.results.map(r=>Math.round(r.et))).toEqual([10]);
   });
+  it('checks thousands of results\' shared source guard once per pass, not once per result (#338 browser profile)',async()=>{
+    // A sawtooth with 1,500 crests: every crest is a raw local peak.
+    const u=scene(1,Array.from({length:3001},(_,i)=>({et:i,position:[i%2?12:11,0,0] as [number,number,number],velocity:[0,0,0] as [number,number,number]})));
+    u.activities.replace('fixture',[{version:1,id:'flight:0',name:'Flight 0',kind:'flight',vehicle:'hopper',body:'Moon',temporality:'interval',start:0,end:3000,provenance:{source:'fixture',version:'v1',authority:'estimated',timing:'estimated',limitations:'test'}}]);
+    const r=await analyzeTrajectoryExtrema({...request,find:'local',minProminenceKm:0,scope:{kind:'windows',windows:[{start:0,end:3000}]}});
+    const item=analysis.items.find(item=>item.type==='event-query')!;
+    const events=analysis.eventResults[item.id];
+    expect(r.response!.results.length).toBeGreaterThan(1400);
+    expect(events.length).toBe(r.response!.results.length);
+    const { currentEventResultRun, analysisContext } = await import('../analysis.svelte');
+    const bodies=vi.spyOn(u,'getAllBodies');
+    expect(currentEventResultRun(item.id)).not.toBeNull();
+    // The run-wide check (scene, sources, enabled) is shared by every result.
+    expect(bodies.mock.calls.length).toBe(1);
+    bodies.mockClear();
+    const started=performance.now();
+    for (let tick=0;tick<20;tick++) analysisContext();
+    expect(performance.now()-started).toBeLessThan(500);
+    expect(bodies.mock.calls.length).toBeLessThanOrEqual(20);
+    // Each result's own guard still refuses a result that is no longer listed.
+    const { analysisResultGuards } = await import('../trajectory-analysis-identity');
+    const last=events.at(-1)!;
+    expect(analysisResultGuards.get(`${item.id}/${last.id}`)?.()).toBe(true);
+    const { setEventResults } = await import('../analysis.svelte');
+    setEventResults(item.id, events.slice(0,-1), true);
+    expect(analysisResultGuards.get(`${item.id}/${last.id}`)?.()).toBe(false);
+    expect(analysisResultGuards.get(`${item.id}/${events[0].id}`)?.()).toBe(true);
+    // A source change still makes the whole run stale.
+    u.addBody(new Body({name:'relay',parentName:'Moon',trajectory:new FixedPointTrajectory([20,0,0])}));
+    expect(currentEventResultRun(item.id)).toBeNull();
+    expect(analysisResultGuards.get(`${item.id}/${events[0].id}`)?.()).toBe(false);
+  });
   it('refuses inconsistent threshold requests before running',async()=>{
     scene();
     for (const bad of [{find:'above' as const},{find:'below' as const,thresholdKm:1},{thresholdKm:1},{find:'local' as const,thresholdKm:Number.NaN}])
@@ -206,7 +238,7 @@ describe('local height extrema and threshold spans (#338)',()=>{
 });
 
 /** A streamed scene whose playback pool would throw if read: every height answer must come from the worker. */
-async function streamedScene(opts:{lifetime?:{existsFrom:number;existsUntil:number};facts?:boolean}={}){
+async function streamedScene(opts:{lifetime?:{existsFrom:number;existsUntil:number};facts?:boolean;playback?:[number,number]}={}){
   const { SpiceTrajectory } = await import('@cosmolabe/core');
   const { StreamedAnalysisPlan } = await import('../streamed-analysis');
   const { KERNEL_MANIFEST_SCHEMA, parseKernelManifest } = await import('../kernel-residency');
@@ -224,7 +256,10 @@ async function streamedScene(opts:{lifetime?:{existsFrom:number;existsUntil:numb
       spkCoverage:async()=>[[scope.window.start,g0],[g1,scope.window.end]].map(([a,b])=>[Math.max(a,scope.window.start),Math.min(b,scope.window.end)]).filter(([a,b])=>a<=b).flat(),
       finish:()=>{}, cancel:()=>{} }; };
   const u=new Universe();
-  const resident=new Proxy({},{get:()=>()=>{throw new Error('playback pool must not be read');}}) as never;
+  // With playback set, the playback pool holds only that span, as a SPICE
+  // trajectory's own start and end then report; nothing else may be read.
+  const playback=opts.playback;
+  const resident=new Proxy({},{get:(_,key)=>key==='spkcov'&&playback?()=>[{start:playback[0],end:playback[1]}]:()=>{throw new Error('playback pool must not be read');}}) as never;
   u.addBody(new Body({name:'Moon',naifId:301,radii:[10,10,10],trajectory:new SpiceTrajectory(resident,'MOON','SUN','J2000'),rotation:new FixedRotation([1,0,0,0],'ECLIPJ2000','IAU_MOON')}));
   u.addBody(new Body({name:'probe',naifId:-999,parentName:'Moon',classification:'spacecraft',trajectory:new SpiceTrajectory(resident,'-999','MOON','J2000'),...opts.lifetime}));
   u.activities.replace('fixture',[{version:1,id:'orbit:1',name:'Orbit 1',kind:'flight',vehicle:'probe',body:'Moon',temporality:'interval',start:5*DAY,end:35*DAY,provenance:{source:'fixture',version:'v1',authority:'estimated',timing:'estimated',limitations:'fixture'}} as unknown as MissionActivity]);
@@ -433,6 +468,25 @@ describe('streamed discovery, preflight and coverage never read the playback poo
     expect(r).toMatchObject({started:true,status:'partial',winnerId:null,coverage:{incompleteIntervals:1}});
     expect(r.response!.results[0]).toMatchObject({coverage:'partial',completeness:{temporal:'partial'}});
     expect(r.response!.results[0].et).toBeLessThanOrEqual(30*DAY);
+  });
+  it('answers the same streamed search wherever the playback clock has left the playback pool (#338 browser evidence)',async()=>{
+    const DAY=86400;
+    for (const playback of [[0,10],[30,40]] as const) {
+      resetForScene();
+      const {u,g0,g1}=await streamedScene({playback:[playback[0]*DAY,playback[1]*DAY]});
+      // Playback reports only its own span for the probe's SPICE trajectory.
+      expect(u.getBody('probe')!.trajectory.endTime).toBe(playback[1]*DAY);
+      const inside=await analyzeTrajectoryExtrema({objects:['probe'],metric:'reference-sphere-height',extremum:'maximum',find:'above',thresholdKm:0,scope:{kind:'windows',windows:[{start:20*DAY,end:30*DAY}]}});
+      expect(inside.status).toBe('complete');
+      expect(inside.response!.intervals!.map(s=>[s.start/DAY,s.end/DAY,s.startBoundary.kind,s.endBoundary.kind])).toEqual([[20,30,'window-edge','window-edge']]);
+      // A window across the edge of what playback holds splits only at the kernels' own gap.
+      const across=await analyzeTrajectoryExtrema({objects:['probe'],metric:'reference-sphere-height',extremum:'maximum',find:'above',thresholdKm:0,scope:{kind:'windows',windows:[{start:8*DAY,end:22*DAY}]}});
+      const spans=across.response!.intervals!;
+      expect(spans.map(s=>[s.startBoundary.kind,s.endBoundary.kind])).toEqual([['window-edge','data-gap'],['data-gap','window-edge']]);
+      expect(spans[0].start).toBe(8*DAY);expect(spans[1].end).toBe(22*DAY);
+      expect(spans[0].end).toBeLessThanOrEqual(g0);expect(spans[0].end).toBeGreaterThan(g0-3601);
+      expect(spans[1].start).toBeGreaterThanOrEqual(g1);expect(spans[1].start).toBeLessThan(g1+3601);
+    }
   });
   it('discovers vehicles and suggests windows without the playback pool',async()=>{
     const {u,DAY,plan}=await streamedScene({lifetime:{existsFrom:6*86400,existsUntil:30*86400}});

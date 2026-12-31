@@ -38,10 +38,10 @@
   const metrics = $derived((event.metrics ?? []).filter((m) => m.key !== 'duration' && m.key !== headline?.key));
   const utc = (et: number) => etToUtcString(et).replace(' UTC', '');
 
-  const boundaryLabel = (b: NonNullable<GeometryEvent['trajectoryInterval']>['startBoundary']) =>
+  const boundaryLabel = (b: NonNullable<GeometryEvent['trajectoryInterval']>['startBoundary'], side: 'start' | 'end') =>
     b.kind === 'crossing' ? `refined crossing (within ${Number(b.bracketSeconds).toPrecision(2)} s)`
       : b.kind === 'window-edge' ? 'search edge — already past the threshold, not a crossing'
-        : b.kind === 'data-gap' ? 'source data stops — last epoch with data, not a crossing'
+        : b.kind === 'data-gap' ? side === 'start' ? 'source data starts — first epoch with data, not a crossing' : 'source data stops — last epoch with data, not a crossing'
           : b.kind === 'budget' ? 'numerical limit — last verified epoch, not a crossing' : 'reaches the threshold exactly';
   // Surface-site results (#217): the site → target segment, drawn with the
   // existing Reference Geometry direction so it follows the selected epoch.
@@ -107,8 +107,8 @@
     <dl class="measurement-rows">
       <dt>Condition</dt><dd>{span.kind === 'touch' ? 'reaches' : span.condition} {span.thresholdKm} km · {span.metric === 'heightAbovePhysicalTerrain' ? 'physical terrain clearance' : span.metric === 'heightAboveReferenceEllipsoid' ? 'height above the reference ellipsoid' : 'radial height above the reference sphere'} · {span.body}</dd>
       {#if span.kind === 'interval'}
-        <dt>Start</dt><dd>{boundaryLabel(span.startBoundary)}</dd>
-        <dt>End</dt><dd>{boundaryLabel(span.endBoundary)}</dd>
+        <dt>Start</dt><dd>{boundaryLabel(span.startBoundary, 'start')}</dd>
+        <dt>End</dt><dd>{boundaryLabel(span.endBoundary, 'end')}</dd>
       {/if}
     </dl>
     <details class="calculation-details ui-helper">

@@ -5,7 +5,7 @@ import { selectEvent, syncEventResultsInScene, removeConfiguredQuery, streamedSp
 import { getStreamedAnalysis } from './loader';
 import { manifestObjectCoverage, streamedTrajectoryStates } from './streamed-trajectory-analysis';
 import { AnalysisBudgetError } from './streamed-analysis';
-import { analysisResultGuards } from './trajectory-analysis-identity';
+import { analysisResultGuard, analysisResultGuards, listsId } from './trajectory-analysis-identity';
 import { getRenderer, getSceneUniverse, sceneId, vs, asHostTimeChange, onViewerEvent } from './viewer-state.svelte';
 import type { ScriptExtremaOptions, ScriptExtremaRequest, ScriptExtremaResult } from '@cosmolabe/control';
 import { heightMetrics, resolveExtremaTask, type StreamedPreflightFailure } from './trajectory-task';
@@ -363,18 +363,21 @@ async function runAnalysis(query: TrajectoryExtremaQuery, options: TrajectoryAna
         directItems.add(item.id);
         queryId = item.id;
       }
+      // One run-wide guard for all of this run's results (#338: thousands of results).
+      const runQuery = queryId;
+      const holds = () => current() && analysis.items.some(item => item.id === runQuery && item.enabled);
       const events: import('@cosmolabe/core').GeometryEvent[] = response.results.map(r => {
         r.id = `trajectory-analysis-${++sequence}`;
         const event = trajectoryExtremumEvent(r, queryId!);
         stored.set(r.id, { event, current });
-        analysisResultGuards.set(`${queryId}/${r.id}`, () => current() && !!analysis.eventResults[queryId!]?.some(event => event.id === r.id) && analysis.items.some(item => item.id === queryId && item.enabled));
+        analysisResultGuards.set(`${queryId}/${r.id}`, analysisResultGuard(holds, () => listsId(analysis.eventResults[runQuery], r.id)));
         return event;
       });
       for (const span of response.intervals ?? []) {
         span.id = `trajectory-analysis-${++sequence}`;
         const event = trajectoryIntervalEvent(span, queryId!);
         stored.set(span.id, { event, current });
-        analysisResultGuards.set(`${queryId}/${span.id}`, () => current() && !!analysis.eventResults[queryId!]?.some(event => event.id === span.id) && analysis.items.some(item => item.id === queryId && item.enabled));
+        analysisResultGuards.set(`${queryId}/${span.id}`, analysisResultGuard(holds, () => listsId(analysis.eventResults[runQuery], span.id)));
         events.push(event);
       }
       if (!eventQuery) {

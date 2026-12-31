@@ -23,7 +23,7 @@ import { untrack } from 'svelte';
 import { vs, emit, sceneId } from './viewer-state.svelte';
 import { resetTimeline } from './timeline.svelte';
 import { resettable } from './session.svelte';
-import { analysisResultGuards } from './trajectory-analysis-identity';
+import { measuredResultsCurrent } from './trajectory-analysis-identity';
 import { eventQuerySignature, resolveViewerEventQuery } from './event-query-signature';
 
 export const analysis = $state({
@@ -61,7 +61,7 @@ export function currentEventResultRun(id: string) {
   const run = analysis.eventResultRuns[id], item = configuredItem(id);
   return run && item?.type === 'event-query' && run.complete && run.scene === sceneId()
     && run.kernels === eventKernelRevision(run.query.kind)
-    && (analysis.eventResults[id] ?? []).every(event => !(event.trajectoryAnalysis || event.trajectoryInterval) || analysisResultGuards.get(`${id}/${event.id}`)?.())
+    && measuredResultsCurrent(id, analysis.eventResults[id] ?? [])
     && run.contextFrame === analysis.reference.frame
     && eventQuerySignature(run.query) === eventQuerySignature(resolveViewerEventQuery(item, queryContext())) ? run : null;
 }
