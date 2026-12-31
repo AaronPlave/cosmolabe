@@ -132,6 +132,16 @@
     return r.camera.position.distanceTo(bm.position) / r.scaleFactor;
   });
 
+  // Clearance to the reference body's physical surface, from the same
+  // body-fixed position as every other readout: tiled terrain through the
+  // shared bounded readout, a shape model through its own resident or
+  // streamed queries. Re-read when an asynchronous shape query lands.
+  let shapeSettled = $state(0);
+  const shapeClearance = new ShapeClearance(() => shapeSettled++);
+  // The camera's own height above a shape model, kept apart from the subject's.
+  const cameraShape = new ShapeClearance(() => shapeSettled++);
+  $effect(() => () => { shapeClearance.dispose(); cameraShape.dispose(); });
+
   // The camera's height above a named surface: the selected natural body
   // itself, or the body the inspector measures the selected object against.
   // A spacecraft's own geometry is not a surface to be above, so with no
@@ -145,7 +155,7 @@
     if (isNaturalBody(bodyEntry?.classification)) return name;
     return motionFacts?.reference?.name ?? null;
   });
-  let altitude = $derived.by((): { value: number; sampled: boolean; bodyName: string } | null => {
+  let altitude = $derived.by((): { value: number; sampled: boolean; bodyName: string; surface?: 'shape' | 'terrain' } | null => {
     void vs.et;
     void vs.frameTick;
     const r = getRenderer();
@@ -165,16 +175,30 @@
     // This latitude is intentionally planetocentric: surfaceRadiusAtLat()
     // intersects the ellipsoid along the camera's radial direction.
     const radialLatDeg = Math.asin(Math.max(-1, Math.min(1, bf.y / len))) * (180 / Math.PI);
+    // A shape model (an asteroid): the height above the shape itself, radially,
+    // from the same camera-independent product as the subject's clearance.
+    // The render proxy's radius is never a physical datum.
+    if (clearanceSurface(bm) === 'shape') {
+      void shapeSettled;
+      const c = cameraShape.read(bm, [bodyFixedPoint.xKm, bodyFixedPoint.yKm, bodyFixedPoint.zKm], 'camera');
+      return c.valueKm != null && (c.status === 'current' || c.status === 'held') ? { value: c.valueKm, sampled: true, bodyName: surfaceBody, surface: 'shape' } : null;
+    }
     const terrainAltitude = terrainPosition?.heightKm != null
       ? cameraTerrain.altitude(bm, { ...terrainPosition, heightKm: terrainPosition.heightKm }, undefined, 'camera') : null;
-    const referenceAltitude = distance - bm.surfaceRadiusAtLat(radialLatDeg);
+    // Otherwise above the body's catalog radii (its ellipsoid or sphere); a
+    // body with none has no physical reference figure, so no height.
+    const radii = bm.body.radii;
+    const referenceAltitude = radii ? distance - bm.surfaceRadiusAtLat(radialLatDeg) : null;
     const sampled = terrainAltitude != null;
+    const value = terrainAltitude ?? referenceAltitude;
+    if (value == null) return null;
     return {
       // Both public heights use the terrain datum's normal coordinate. Adding
       // that height to a directional radius mixes geodetic and radial values.
-      value: terrainAltitude ?? referenceAltitude,
+      value,
       sampled,
       bodyName: surfaceBody,
+      surface: sampled ? 'terrain' : undefined,
     };
   });
 
@@ -290,13 +314,6 @@
     return facts;
   });
 
-  // Clearance to the reference body's physical surface, from the same
-  // body-fixed position as every other readout: tiled terrain through the
-  // shared bounded readout, a shape model through its own resident or
-  // streamed queries. Re-read when an asynchronous shape query lands.
-  let shapeSettled = $state(0);
-  const shapeClearance = new ShapeClearance(() => shapeSettled++);
-  $effect(() => () => shapeClearance.dispose());
   const clearance = $derived.by((): ClearanceReading => {
     void vs.frameTick;
     void shapeSettled;
@@ -309,7 +326,7 @@
     if (!f?.bodyFixed || surface === 'none') return clearanceWithoutPosition(mesh, f?.positionAvailable === false ? 'No position now' : 'Position not resolved here');
     if (surface === 'shape') return shapeClearance.read(mesh!, f.bodyFixed.position, f.name);
     // Keyed by the selected body: two bodies over the same parent never share a reading.
-    return terrainClearance(parentTerrain, mesh!, f.bodyFixed.position, f.name);
+    return terrainClearance(parentTerrain, mesh!, f.bodyFixed.position, f.name, vs.et);
   });
 
   // Operational state is a function of time, activities and motion only:
@@ -333,7 +350,9 @@
       stateBasis: operational?.basis,
       stateEvidence: operational?.evidence,
       speAngleDeg: speAngle,
-      camera: { rangeKm: distance, height: altitude ? { valueKm: altitude.value, sampled: altitude.sampled, bodyName: altitude.bodyName } : null },
+      camera: { rangeKm: distance, height: altitude ? { valueKm: altitude.value, sampled: altitude.sampled, bodyName: altitude.bodyName, surface: altitude.surface } : null },
+      // The selected body's own radius is a nominal reference when a shape model carries its real figure.
+      ownShapeModel: clearanceSurface(vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName) : undefined) === 'shape',
       utc: (et) => etToUtcString(et),
     }, shownContext?.name === f.name ? shownContext.context : undefined);
     shownContext = { name: f.name, context: model.context };

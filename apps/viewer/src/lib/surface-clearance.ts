@@ -206,11 +206,12 @@ export function clearanceWithoutPosition(bm: BodyMesh | undefined, reason = 'No 
 }
 
 /** Clearance above tiled terrain through the shared bounded readout. */
-export function terrainClearance(readout: ReadoutTerrain, bm: BodyMesh, position: Vec3, subject: unknown): ClearanceReading {
+export function terrainClearance(readout: ReadoutTerrain, bm: BodyMesh, position: Vec3, subject: unknown, et: number | null = null): ClearanceReading {
   const convention = bm.terrainDatum?.heightConvention === 'radial' ? 'radial' as const : 'datum-normal' as const;
   const geodetic = bm.terrainBodyFixedToGeodetic({ xKm: position[0], yKm: position[1], zKm: position[2] });
   if (!geodetic || geodetic.heightKm == null) return { surface: 'terrain', valueKm: null, status: 'unavailable', convention, reason: 'Terrain cannot be queried here' };
-  const r = readout.read(bm, { ...geodetic, heightKm: geodetic.heightKm }, undefined, subject);
+  // The epoch bounds how long a reading from another subpoint may be held.
+  const r = readout.read(bm, { ...geodetic, heightKm: geodetic.heightKm }, undefined, subject, et);
   return {
     surface: 'terrain', valueKm: r.altitudeKm, status: r.status, convention, ageMs: r.ageMs, refining: r.refining,
     reason: r.status === 'uncovered' ? 'No terrain data here' : r.status === 'pending' ? 'Sampling terrain' : undefined,

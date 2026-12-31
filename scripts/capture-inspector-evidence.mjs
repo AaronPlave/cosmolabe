@@ -213,6 +213,9 @@ await run('moonfall', async () => {
 // Saturn from an eager ephemeris: its Trajectory section, opened.
 await run('saturn', async () => {
   const page = await open('cassini-soi.json', { width: 1440, height: 1000 });
+  await show(page, 'Cassini', { kind: 'text', text: '2004-07-01T02:48:00Z' });
+  await setDisclosures(page, true);
+  await shot(page, 'cassini-soi', 'Cassini at Saturn orbit insertion, disclosures expanded');
   await show(page, 'Saturn', { kind: 'text', text: '2004-07-01T02:48:00Z' });
   await page.evaluate(() => { const t = document.querySelector('[data-trajectory-section]'); if (t) t.open = true; });
   await page.waitForTimeout(300);

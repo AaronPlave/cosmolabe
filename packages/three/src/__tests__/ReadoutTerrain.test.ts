@@ -176,3 +176,30 @@ describe('terrain revisions (#349)', () => {
     expect(readout.read(body, { latDeg: 0, lonDeg: 0, heightKm: 3 }, 10).status).toBe('pending');
   });
 });
+
+describe('simulation time (#349)', () => {
+  it('does not carry a reading from another subpoint across a time seek, however close', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    const readout = new ReadoutTerrain();
+    let steps = 1;
+    const body = { terrainRevision: 1, sampleResidentTerrainSteps: () => (function* () {
+      for (let i = 0; i < steps; i++) yield; return { elevationKm: 1 };
+    })() } as unknown as BodyMesh;
+    // Landed: a reading at the landing site at ET 1000.
+    expect(readout.read(body, { latDeg: 0, lonDeg: 0, heightKm: 1 }, 0, body, 1000)).toMatchObject({ status: 'current', altitudeKm: 0 });
+    steps = 1e6;
+    // Ordinary motion a few seconds on: held.
+    expect(readout.read(body, { latDeg: 0.001, lonDeg: 0, heightKm: 1.003 }, 50, body, 1005).status).toBe('held');
+    // A seek to the flight ten minutes later, a few metres away: not held.
+    expect(readout.read(body, { latDeg: 0.002, lonDeg: 0, heightKm: 1.003 }, 60, body, 1600)).toMatchObject({ status: 'pending', altitudeKm: null });
+  });
+
+  it('keeps a same-subpoint reading across time, with the subject\'s height now (paused zoom, a vertical seek)', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    const readout = new ReadoutTerrain();
+    const body = { terrainRevision: 1, sampleResidentTerrainSteps: () => (function* () { yield; return { elevationKm: 1 }; })() } as unknown as BodyMesh;
+    expect(readout.read(body, { latDeg: 0, lonDeg: 0, heightKm: 1 }, 0, body, 1000).altitudeKm).toBe(0);
+    expect(readout.read(body, { latDeg: 0, lonDeg: 0, heightKm: 1.003 }, 10, body, 5000)).toMatchObject({ status: 'current' });
+    expect(readout.read(body, { latDeg: 0, lonDeg: 0, heightKm: 1.003 }, 10, body, 5000).altitudeKm).toBeCloseTo(0.003, 9);
+  });
+});

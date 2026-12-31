@@ -10,6 +10,8 @@ interface Reading {
   revision: number | null;
   position: ReadoutPosition;
   at: number;
+  /** Simulation epoch (ET) of the subject position sampled, when the caller gives one. */
+  et: number | null;
 }
 
 /** Minimum wall-clock age before a moving subject's reading is refreshed. */
@@ -20,6 +22,11 @@ const REFRESH_MS = 200;
  * camera jump moves farther, and then the readout falls back to unknown
  * until a sample at the new location completes. */
 export const READOUT_JUMP_DEG = 0.1;
+/** A reading from another subpoint is held only within this much simulation
+ * time of its own epoch (seconds); a time seek farther than this clears it,
+ * however close the new subpoint is. Terrain at the same subpoint does not
+ * change with time, so a reading there is not bounded by epoch. */
+export const READOUT_HOLD_SIM_S = 60;
 
 function separationDeg(a: { latDeg: number; lonDeg: number }, b: { latDeg: number; lonDeg: number }): number {
   const rad = Math.PI / 180;
@@ -75,9 +82,11 @@ export class ReadoutTerrain {
   }
 
   /** `altitude`, with how current the reading is and the sample behind it. */
-  read(body: BodyMesh, position: ReadoutPosition, now = performance.now(), subject: unknown = body): TerrainReadout {
+  read(body: BodyMesh, position: ReadoutPosition, now = performance.now(), subject: unknown = body, et: number | null = null): TerrainReadout {
     const revision = body.terrainRevision;
-    const nearby = (r: Reading): boolean => r.body === body && r.subject === subject && separationDeg(r.position, position) <= READOUT_JUMP_DEG;
+    const same = (r: Reading) => r.position.latDeg === position.latDeg && r.position.lonDeg === position.lonDeg;
+    const inTime = (r: Reading) => same(r) || et == null || r.et == null || Math.abs(et - r.et) <= READOUT_HOLD_SIM_S;
+    const nearby = (r: Reading): boolean => r.body === body && r.subject === subject && separationDeg(r.position, position) <= READOUT_JUMP_DEG && inTime(r);
     const current = (r: Reading): boolean => nearby(r) && r.revision === revision;
     if (this.pending && !current(this.pending)) {
       // Work for another subject, terrain revision or a location left behind by
@@ -94,7 +103,7 @@ export class ReadoutTerrain {
     const stale = !!old && old.revision !== revision;
     if (!this.pending && (stale || !(old && (old.position.latDeg === position.latDeg
       && old.position.lonDeg === position.lonDeg || now - old.at < REFRESH_MS)))) {
-      this.pending = { body, subject, revision, position: { ...position }, at: now,
+      this.pending = { body, subject, revision, position: { ...position }, at: now, et,
         steps: body.sampleResidentTerrainSteps(position.latDeg, position.lonDeg) };
     }
     if (this.pending) {
@@ -102,7 +111,7 @@ export class ReadoutTerrain {
       for (let i = 0; i < 64; i++) {
         const step = pending.steps.next();
         if (step.done) {
-          this.cached = { body, subject, revision, position: pending.position, at: pending.at, sample: step.value };
+          this.cached = { body, subject, revision, position: pending.position, at: pending.at, et: pending.et, sample: step.value };
           this.pending = null;
           break;
         }
@@ -119,9 +128,11 @@ export class ReadoutTerrain {
     // horizontal motion hold the last complete reading: mixing a new height
     // with terrain from an old location would invent an altitude over slopes.
     if (here) cached.position.heightKm = position.heightKm;
-    // Over the same subpoint the height is the subject's own, now; elsewhere
-    // it is the held reading's, as measured there.
-    const sameSubpoint = cached.position.latDeg === position.latDeg && cached.position.lonDeg === position.lonDeg;
+    // Over the same subpoint the height is the subject's own, now (also while
+    // the terrain refines). Elsewhere the held reading is shown as measured
+    // there, height and ground together, never mixed; it is bounded by the
+    // jump distance and by simulation time, so a seek does not carry it over.
+    const sameSubpoint = same(cached);
     const heightKm = sameSubpoint ? position.heightKm : cached.position.heightKm;
     return { altitudeKm: heightKm - cached.sample.elevationKm, status: here ? 'current' : 'held', sample: cached.sample, ageMs: now - cached.at, refining };
   }

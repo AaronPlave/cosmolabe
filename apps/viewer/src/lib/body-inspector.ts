@@ -141,7 +141,9 @@ export interface InspectorFacts {
    * `height` is above a named body's surface (the selected natural body, or
    * the reference body), never above the selected spacecraft's own geometry.
    */
-  readonly camera: { readonly rangeKm: number | null; readonly height: { readonly valueKm: number; readonly sampled: boolean; readonly bodyName?: string } | null };
+  readonly camera: { readonly rangeKm: number | null; readonly height: { readonly valueKm: number; readonly sampled: boolean; readonly bodyName?: string; readonly surface?: 'shape' | 'terrain' } | null };
+  /** The selected body has a shape model: its catalog radius is a nominal reference, not a measured mean radius. */
+  readonly ownShapeModel?: boolean;
   /** UTC formatter for element epochs; defaults to ISO. */
   readonly utc?: (et: number) => string;
 }
@@ -501,7 +503,11 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
   const earthDistance = () => readout('earth-distance', 'Earth distance', live && facts.earthRangeKm != null ? formatKm(facts.earthRangeKm) : null, "Distance to Earth's center.");
   const meanRadius = () => {
     const r = facts.radiiKm;
-    return readout('mean-radius', 'Mean radius', r ? formatKmPrecise((r[0] + r[1] + r[2]) / 3) : null, 'Mean of the three radii of its reference shape.');
+    // With a shape model, the catalog radius only sizes a nominal reference sphere.
+    return facts.ownShapeModel
+      ? readout('mean-radius', 'Nominal reference radius', r ? formatKmPrecise((r[0] + r[1] + r[2]) / 3) : null,
+        'The catalog radius used for this body\'s reference sphere. Its actual shape comes from its shape model; this is not a measured mean radius.')
+      : readout('mean-radius', 'Mean radius', r ? formatKmPrecise((r[0] + r[1] + r[2]) / 3) : null, 'Mean of the three radii of its reference shape.');
   };
   // Apsis altitudes only where a single reference radius is meaningful (sphere or oblate equator).
   const apsisRadius = ref?.equatorialRadiusKm ?? null;
@@ -598,13 +604,22 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
   const view: Readout[] = [
     readout('camera-distance', 'Camera distance', facts.camera.rangeKm != null ? formatKm(facts.camera.rangeKm) : null, 'Distance from the camera to this object. A view setting, not the object\'s state.'),
     ...(cameraHeight ? [readout('camera-height', cameraHeight.bodyName && cameraHeight.bodyName !== facts.name ? `Camera height above ${the(cameraHeight.bodyName)}` : 'Camera height', formatKm(cameraHeight.valueKm),
-      cameraHeight.sampled ? `Height of the camera above the sampled terrain of ${cameraHeight.bodyName ?? 'the body'} below it.`
-        : `Height of the camera above ${cameraHeight.bodyName ?? 'the body'}'s reference figure. Negative values place the camera inside that figure.`,
-      { qualifier: cameraHeight.sampled ? 'above terrain' : 'above reference figure' })] : []),
+      cameraHeight.surface === 'shape' ? `Height of the camera above ${cameraHeight.bodyName ?? 'the body'}'s shape model, measured radially toward its center.`
+        : cameraHeight.sampled ? `Height of the camera above the sampled terrain of ${cameraHeight.bodyName ?? 'the body'} below it.`
+          : `Height of the camera above ${cameraHeight.bodyName ?? 'the body'}'s reference figure. Negative values place the camera inside that figure.`,
+      { qualifier: cameraHeight.surface === 'shape' ? 'above shape model' : cameraHeight.sampled ? 'above terrain' : 'above reference figure' })] : []),
   ];
 
   const utc = facts.utc ?? ((et: number) => `${etToDate(et).toISOString().slice(0, 19).replace('T', ' ')} UTC`);
   const about = refName ? the(refName) : '';
+  // A surface vehicle's or site's remaining reference measurements (distance
+  // from the center, a nominal-sphere height) are position details, not
+  // orbital elements: they join Position & motion, and the elements section
+  // is not shown.
+  if (onSurface && elements.length) {
+    motion = [...motion, ...elements];
+    elements.length = 0;
+  }
   const elementsSummary = !refName || onSurface ? null
     : !conic ? (rel?.velocitySource === 'one-sided'
       ? { title: 'Orbital elements not computed', detail: 'The velocity here is only estimated from one side of a break in the data.', help: 'Orbital elements need a velocity that is the source\'s own or measured within continuous data.' }
@@ -618,7 +633,8 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
         ? `The orbit ${refName}'s gravity alone would give from this instant's position and velocity. It is not the actual trajectory and does not predict contact with the surface.`
         : `Osculating two-body elements: the orbit ${refName}'s gravity alone would give from this instant's position and inertial velocity, in ${conic.frame}. Radii are from the center.`,
     };
-  const showsHeight = [...primary, ...motion].some(r => r.id === 'height' || r.id === 'periapsis-altitude' || r.id === 'apoapsis-altitude');
+  // On an irregular body a height row names its own nominal sphere.
+  const showsHeight = !irregular && [...primary, ...motion].some(r => r.id === 'height' || r.id === 'periapsis-altitude' || r.id === 'apoapsis-altitude');
   const datum = s?.datumLabel ?? ref?.datumLabel;
   const heightReference = live && showsHeight && datum && refName ? `Heights above ${about}'s ${datum}` : null;
 

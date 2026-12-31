@@ -184,7 +184,7 @@ describe('buildInspector', () => {
     expect(ids(m.primary)).toEqual(['clearance', 'ground-speed']);
     // The Finder's formatter: 234.5 m, not 234 m.
     expect(value(m.primary, 'clearance')).toBe('234.5 m');
-    expect(ids(m.motion)).toEqual(['lat-lon', 'height', 'vertical-speed', 'heading']);
+    expect(ids(m.motion)).toEqual(['lat-lon', 'height', 'vertical-speed', 'heading', 'center-distance']);
     // The height reference is stated once for the panel, not under each height.
     expect(m.motion.find(r => r.id === 'height')?.qualifier).toBeUndefined();
     expect(m.heightReference).toBe("Heights above the Moon's 1,737.4 km reference sphere");
@@ -205,9 +205,11 @@ describe('buildInspector', () => {
     expect(own.view.find(r => r.id === 'camera-height')).toMatchObject({ label: 'Camera height', qualifier: 'above reference figure' });
     expect(value(m.motion, 'vertical-speed')).toBe('−1.1 m/s');
     expect(value(m.motion, 'heading')).toBe('135° SE');
-    // A surface flight gets no orbital elements: only the distance from the center.
-    expect(ids(m.elements)).toEqual(['center-distance']);
+    // A surface flight gets no orbital elements: its distance from the center
+    // is a position detail, and the elements section is not shown.
+    expect(m.elements).toEqual([]);
     expect(m.elementsSummary).toBeNull();
+    expect(ids(m.motion)).toContain('center-distance');
   });
 
   it('shows clearance quality honestly: held, pending, uncovered, none', () => {
@@ -441,8 +443,10 @@ describe('sites, irregular bodies and two-body estimates (#349)', () => {
     expect(m.context).toBe('site');
     expect(m.subtitle).toBe('Surface site on Bennu');
     expect(ids(m.primary)).toEqual(['lat-lon', 'center-distance']);
-    expect(m.motion).toEqual([]);
-    expect(ids(m.elements)).toEqual(['height']);
+    // The nominal-sphere height is a position detail, named as such.
+    expect(ids(m.motion)).toEqual(['height']);
+    expect(m.motion[0].label).toBe('Height above reference sphere');
+    expect(m.elements).toEqual([]);
     expect(m.elementsSummary).toBeNull();
     expect(m.heightReference).toBeNull();
   });
@@ -480,7 +484,7 @@ describe('sites, irregular bodies and two-body estimates (#349)', () => {
     for (const state of ['landed', 'stationary'] as const) {
       const m = buildInspector(facts({ surfaceState: state, parked: state === 'stationary' }));
       expect(m.elementsSummary).toBeNull();
-      expect(ids(m.elements).filter(id => id !== 'center-distance')).toEqual([]);
+      expect(m.elements).toEqual([]);
     }
   });
 });
@@ -510,5 +514,17 @@ describe('site classification from the scene (#349)', () => {
     expect(at('Lander')).toMatchObject({ site: false, parked: true });
     // An object with motion activities is a vehicle too.
     expect(at('Flag').site).toBe(false);
+  });
+});
+
+describe('nominal radius and shape-model camera height (#349)', () => {
+  it('calls a shape-model body\'s catalog radius nominal, and names a shape-model camera height', () => {
+    const bennu = buildInspector(facts({ name: 'Bennu', classification: 'asteroid', reference: { name: 'Sun', classification: 'star' }, surfaceAsset: null,
+      surface: null, radiiKm: [0.3, 0.3, 0.3], ownShapeModel: true,
+      camera: { rangeKm: 0.3569, height: { valueKm: 0.112, sampled: true, bodyName: 'Bennu', surface: 'shape' } } }));
+    expect(bennu.primary[0]).toMatchObject({ label: 'Nominal reference radius', value: '300.0 m' });
+    expect(bennu.view.find(r => r.id === 'camera-height')).toMatchObject({ label: 'Camera height', qualifier: 'above shape model' });
+    const moon = buildInspector(facts({ name: 'Moon', classification: 'moon', reference: { name: 'Earth' }, surfaceAsset: null, radiiKm: [1737.4, 1737.4, 1737.4] }));
+    expect(moon.primary[0].label).toBe('Mean radius');
   });
 });
