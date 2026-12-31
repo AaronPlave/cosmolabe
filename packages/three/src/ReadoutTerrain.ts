@@ -45,6 +45,11 @@ export interface TerrainReadout {
   sample: TerrainSample | null;
   /** Wall-clock age of that sample, ms (how fresh a held reading is); null without one. */
   ageMs: number | null;
+  /**
+   * The reading is held from an earlier terrain revision (tiles refined or
+   * changed under it since) while the same place is sampled again.
+   */
+  refining: boolean;
 }
 
 /** A live altitude readout. Cold preparation/intersection both yield; each
@@ -72,17 +77,23 @@ export class ReadoutTerrain {
   /** `altitude`, with how current the reading is and the sample behind it. */
   read(body: BodyMesh, position: ReadoutPosition, now = performance.now(), subject: unknown = body): TerrainReadout {
     const revision = body.terrainRevision;
-    const current = (r: Reading): boolean => r.body === body && r.subject === subject
-      && r.revision === revision && separationDeg(r.position, position) <= READOUT_JUMP_DEG;
+    const nearby = (r: Reading): boolean => r.body === body && r.subject === subject && separationDeg(r.position, position) <= READOUT_JUMP_DEG;
+    const current = (r: Reading): boolean => nearby(r) && r.revision === revision;
     if (this.pending && !current(this.pending)) {
       // Work for another subject, terrain revision or a location left behind by
       // a seek/jump must never publish here.
       this.pending.steps.return(null); this.pending = null;
     }
-    if (this.cached && !current(this.cached)) this.cached = null;
+    // A completed reading survives a terrain revision (tiles refining as the
+    // camera moves, a source loading): it is still a measurement of this
+    // place, held while the place is sampled again on the new terrain, so a
+    // physical readout does not drop out with the view's level of detail.
+    // Another subject, body or a seek/jump away still clears it.
+    if (this.cached && !nearby(this.cached)) this.cached = null;
     const old = this.cached;
-    if (!this.pending && !(old && (old.position.latDeg === position.latDeg
-      && old.position.lonDeg === position.lonDeg || now - old.at < REFRESH_MS))) {
+    const stale = !!old && old.revision !== revision;
+    if (!this.pending && (stale || !(old && (old.position.latDeg === position.latDeg
+      && old.position.lonDeg === position.lonDeg || now - old.at < REFRESH_MS)))) {
       this.pending = { body, subject, revision, position: { ...position }, at: now,
         steps: body.sampleResidentTerrainSteps(position.latDeg, position.lonDeg) };
     }
@@ -99,14 +110,19 @@ export class ReadoutTerrain {
       }
     }
     const cached = this.cached;
-    const here = !!cached && cached.position.latDeg === position.latDeg && cached.position.lonDeg === position.lonDeg;
+    const refining = !!cached && cached.revision !== revision;
+    const here = !!cached && !refining && cached.position.latDeg === position.latDeg && cached.position.lonDeg === position.lonDeg;
     if (!cached?.sample) {
-      return { altitudeKm: null, status: this.pending || !here ? 'pending' : 'uncovered', sample: null, ageMs: cached ? now - cached.at : null };
+      return { altitudeKm: null, status: this.pending || !here ? 'pending' : 'uncovered', sample: null, ageMs: cached ? now - cached.at : null, refining: false };
     }
     // Vertical motion over the same subpoint needs no terrain query. During
     // horizontal motion hold the last complete reading: mixing a new height
     // with terrain from an old location would invent an altitude over slopes.
     if (here) cached.position.heightKm = position.heightKm;
-    return { altitudeKm: cached.position.heightKm - cached.sample.elevationKm, status: here ? 'current' : 'held', sample: cached.sample, ageMs: now - cached.at };
+    // Over the same subpoint the height is the subject's own, now; elsewhere
+    // it is the held reading's, as measured there.
+    const sameSubpoint = cached.position.latDeg === position.latDeg && cached.position.lonDeg === position.lonDeg;
+    const heightKm = sameSubpoint ? position.heightKm : cached.position.heightKm;
+    return { altitudeKm: heightKm - cached.sample.elevationKm, status: here ? 'current' : 'held', sample: cached.sample, ageMs: now - cached.at, refining };
   }
 }

@@ -63,13 +63,18 @@ export interface ClearanceFact {
   readonly reason?: string;
   /** Wall-clock age of the reading behind the value, ms: how fresh a held reading is. */
   readonly ageMs?: number | null;
+  /** Held from an earlier terrain revision while the same place is sampled again. */
+  readonly refining?: boolean;
+  /** The subject is moving now (playback), so every reading trails it by up to a refresh. */
+  readonly moving?: boolean;
 }
 
 /**
- * A held clearance this fresh is the normal state of a moving subject (the
- * surface is re-read on a bounded cadence, about every 200 ms), and is shown
- * like a current one so playback does not flicker between two
- * presentations. Older, it is marked as the last nearby reading.
+ * While the subject moves, the surface is re-read on a bounded cadence
+ * (about every 200 ms), so every reading, just completed or held, trails the
+ * subject. They are shown one way, as approximate readings re-sampled as it
+ * moves, so playback does not flicker between presentations; a held reading
+ * older than this is the last nearby reading, with its age.
  */
 export const CLEARANCE_TRACKING_MS = 1000;
 
@@ -451,11 +456,16 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
     // uncertainty; below a decimetre it is stated as a bound, never ±0.0 m.
     const bound = c.uncertaintyKm != null && c.uncertaintyKm > 0
       ? `${c.surface === 'shape' ? 'shape model' : 'terrain'} ${c.uncertaintyKm < 5e-5 ? '±<0.1 m' : `±${formatKm(c.uncertaintyKm)}`}` : undefined;
-    const tracking = c.status === 'held' && c.ageMs != null && c.ageMs < CLEARANCE_TRACKING_MS;
-    if (c.valueKm != null && (c.status === 'current' || c.status === 'held'))
-      return readout('clearance', label, formatKm(c.valueKm), help, { ...base,
-        status: c.status === 'current' || tracking ? 'ok' : 'approximate',
-        qualifier: c.status === 'current' || tracking ? bound : 'Last nearby reading' });
+    const age = c.ageMs != null ? `${(c.ageMs / 1000).toFixed(c.ageMs < 10_000 ? 1 : 0)} s old` : null;
+    const joined = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(' · ');
+    if (c.valueKm != null && (c.status === 'current' || c.status === 'held')) {
+      const fresh = c.status === 'current' || (c.ageMs != null && c.ageMs < CLEARANCE_TRACKING_MS);
+      const presentation = c.moving && fresh ? { status: 'approximate' as const, qualifier: joined(bound, 're-sampled as it moves') }
+        : c.status === 'current' ? { status: 'ok' as const, qualifier: bound }
+          : c.refining ? { status: 'approximate' as const, qualifier: joined(bound, 'terrain refining') }
+            : { status: 'approximate' as const, qualifier: joined('Last nearby reading', age) };
+      return readout('clearance', label, formatKm(c.valueKm), help, { ...base, ...presentation });
+    }
     if (c.status === 'pending') return readout('clearance', label, null, help, { ...base, status: 'pending', qualifier: c.reason ?? (c.surface === 'shape' ? 'Querying shape model' : 'Sampling terrain') });
     if (c.status === 'uncovered') return readout('clearance', label, null, help, { ...base, qualifier: c.reason ?? 'No surface data here' });
     return readout('clearance', label, null, help, { ...base, qualifier: c.surface === 'none' ? 'No surface model loaded' : c.reason ?? 'Unavailable' });

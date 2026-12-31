@@ -212,7 +212,7 @@ export function terrainClearance(readout: ReadoutTerrain, bm: BodyMesh, position
   if (!geodetic || geodetic.heightKm == null) return { surface: 'terrain', valueKm: null, status: 'unavailable', convention, reason: 'Terrain cannot be queried here' };
   const r = readout.read(bm, { ...geodetic, heightKm: geodetic.heightKm }, undefined, subject);
   return {
-    surface: 'terrain', valueKm: r.altitudeKm, status: r.status, convention, ageMs: r.ageMs,
+    surface: 'terrain', valueKm: r.altitudeKm, status: r.status, convention, ageMs: r.ageMs, refining: r.refining,
     reason: r.status === 'uncovered' ? 'No terrain data here' : r.status === 'pending' ? 'Sampling terrain' : undefined,
     uncertaintyKm: r.sample?.uncertaintyKm ?? r.sample?.source.uncertaintyKm ?? null,
     sourceId: r.sample?.source.id ?? bm.terrainSourceId ?? undefined,

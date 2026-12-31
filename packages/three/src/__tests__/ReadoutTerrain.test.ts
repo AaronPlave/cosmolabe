@@ -137,3 +137,42 @@ describe('readout status', () => {
     expect(new ReadoutTerrain().read(slow, { latDeg: 9, lonDeg: 9, heightKm: 3 }, 0).status).toBe('pending');
   });
 });
+
+describe('terrain revisions (#349)', () => {
+  it('holds a completed reading through terrain refinement, marked as refining, until the new terrain answers', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    const readout = new ReadoutTerrain();
+    let elevationKm = 1, steps = 1;
+    const body = { terrainRevision: 1, sampleResidentTerrainSteps: () => (function* () {
+      for (let i = 0; i < steps; i++) yield; return { elevationKm };
+    })() } as unknown as BodyMesh & { terrainRevision: number };
+    expect(readout.read(body, { latDeg: 0, lonDeg: 0, heightKm: 3 }, 0)).toMatchObject({ status: 'current', altitudeKm: 2, refining: false });
+    // The camera zooms in: finer tiles arrive, the revision moves on, and the
+    // new query takes many frames. The reading is kept, never dropped.
+    body.terrainRevision = 2; elevationKm = 1.2; steps = 1e6;
+    for (let t = 16; t < 400; t += 16) {
+      const r = readout.read(body, { latDeg: 0, lonDeg: 0, heightKm: 3 }, t);
+      expect(r).toMatchObject({ status: 'held', altitudeKm: 2, refining: true });
+    }
+    // Revisions moving on repeatedly while zooming do not starve the reading either.
+    body.terrainRevision = 3;
+    expect(readout.read(body, { latDeg: 0, lonDeg: 0, heightKm: 3 }, 400)).toMatchObject({ status: 'held', refining: true, altitudeKm: 2 });
+    // Once the new terrain answers, it is current on the new elevation.
+    steps = 1; body.terrainRevision = 4;
+    let r = readout.read(body, { latDeg: 0, lonDeg: 0, heightKm: 3 }, 500);
+    for (let t = 516; r.status !== 'current' && t < 2000; t += 16) r = readout.read(body, { latDeg: 0, lonDeg: 0, heightKm: 3 }, t);
+    expect(r).toMatchObject({ status: 'current', refining: false });
+    expect(r.altitudeKm).toBeCloseTo(1.8, 9);
+  });
+
+  it('still clears a held reading on a seek away or another subject', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    const readout = new ReadoutTerrain();
+    const body = { terrainRevision: 1, sampleResidentTerrainSteps: () => (function* () {
+      for (let i = 0; i < 1000; i++) yield; return { elevationKm: 1 };
+    })() } as unknown as BodyMesh & { terrainRevision: number };
+    const fast = { terrainRevision: 1, sampleResidentTerrainSteps: () => (function* () { yield; return { elevationKm: 1 }; })() } as unknown as BodyMesh;
+    expect(readout.read(fast, { latDeg: 0, lonDeg: 0, heightKm: 3 }, 0).status).toBe('current');
+    expect(readout.read(body, { latDeg: 0, lonDeg: 0, heightKm: 3 }, 10).status).toBe('pending');
+  });
+});

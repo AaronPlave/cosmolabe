@@ -327,7 +327,8 @@
     if (!f) return null;
     const model = buildInspector({
       ...f,
-      clearance,
+      // While the clock runs the subject moves, and each reading trails it.
+      clearance: { ...clearance, moving: vs.playing && vs.rate !== 0 },
       surfaceState: operational?.state,
       stateBasis: operational?.basis,
       stateEvidence: operational?.evidence,

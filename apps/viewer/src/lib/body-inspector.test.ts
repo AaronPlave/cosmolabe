@@ -213,7 +213,12 @@ describe('buildInspector', () => {
   it('shows clearance quality honestly: held, pending, uncovered, none', () => {
     const clearance = (c: InspectorFacts['clearance']) => buildInspector(facts({ clearance: c })).primary[0];
     expect(clearance({ surface: 'terrain', valueKm: 0.2, status: 'held' })).toMatchObject({ status: 'approximate', qualifier: 'Last nearby reading' });
-    expect(clearance({ surface: 'terrain', valueKm: 0.2, status: 'held', ageMs: 5000 })).toMatchObject({ status: 'approximate', qualifier: 'Last nearby reading' });
+    expect(clearance({ surface: 'terrain', valueKm: 0.2, status: 'held', ageMs: 5000 })).toMatchObject({ status: 'approximate', qualifier: 'Last nearby reading · 5.0 s old' });
+    // A paused subject's fresh held reading is not passed off as current.
+    expect(clearance({ surface: 'terrain', valueKm: 0.2, status: 'held', ageMs: 300 })).toMatchObject({ status: 'approximate', qualifier: 'Last nearby reading · 0.3 s old' });
+    // Held through terrain refinement: kept, and said.
+    expect(clearance({ surface: 'terrain', valueKm: 0.2, status: 'held', ageMs: 4000, refining: true, uncertaintyKm: 0.01 }))
+      .toMatchObject({ status: 'approximate', value: '200.0 m', qualifier: 'terrain ±10.0 m · terrain refining' });
     expect(clearance({ surface: 'terrain', valueKm: null, status: 'pending' })).toMatchObject({ status: 'pending', value: null });
     expect(clearance({ surface: 'terrain', valueKm: null, status: 'uncovered' })).toMatchObject({ value: null, qualifier: 'No surface data here' });
     expect(clearance({ surface: 'none', valueKm: null, status: 'unavailable' })).toMatchObject({ value: null, qualifier: 'No surface model loaded' });
@@ -246,9 +251,10 @@ describe('buildInspector', () => {
       { status: 'current' as const, ageMs: 0 }, { status: 'held' as const, ageMs: 16 }, { status: 'held' as const, ageMs: 180 },
       { status: 'current' as const, ageMs: 0 }, { status: 'held' as const, ageMs: 400 },
     ].map(r => buildInspector(facts({ surfaceAsset: null, surfaceState: undefined, conic: conic({ ecc: 0.0045, periapsisKm: 1814.9 }),
-      clearance: { surface: 'terrain', valueKm: 81.85, ...r, uncertaintyKm: 1.7, convention: 'radial' } }), 'orbit').motion.find(x => x.id === 'clearance')!);
+      clearance: { surface: 'terrain', valueKm: 81.85, ...r, uncertaintyKm: 1.7, convention: 'radial', moving: true } }), 'orbit').motion.find(x => x.id === 'clearance')!);
     expect(new Set(shown.map(r => `${r.status}|${r.qualifier}`)).size).toBe(1);
-    expect(shown[0]).toMatchObject({ status: 'ok', qualifier: 'terrain ±1.7 km' });
+    // One presentation, and an honest one: every reading trails a moving subject.
+    expect(shown[0]).toMatchObject({ status: 'approximate', qualifier: 'terrain ±1.7 km · re-sampled as it moves' });
   });
 
   it('names each clearance convention: radial for a shape model, the datum normal for tiled terrain', () => {
