@@ -108,17 +108,21 @@ height and which track has focus; the components only draw what it returns.
   menu or a key, never starts or stops playback, and the keys step the rate
   within its direction.
 - **Toolbar controls.** Every timeline control is a shared primitive (see
-  `AGENTS.md`): the shared `Button` in its `toolbar` and `icon-toolbar` sizes
-  for the transport, speed, range and Tracks, `icon-row` for a row's menu
+  `AGENTS.md`): the shared `Button` in its `icon` size for step and play and
+  its `toolbar` size for speed, range and Tracks, `icon-row` for a row's menu
   and legend, `Input`, `InputGroup`, `Separator`, `SegmentedControl`, `Kbd`
   and the popover's header, title and description inside the menus. Only the
   marks, the ruler and the resize handles draw their own geometry. Playback
-  (step, play, step, speed) is one group; Tracks follows it at the end of
-  the label gutter, icon-only where the gutter is under 248 px.
+  (step, play, step, speed) is one group, its step and play buttons at the
+  standard 32 px size in both states; Tracks (icon, label, chevron) follows
+  the speed picker after a modest gap, icon-only only where the gutter
+  measures too narrow for its label, and absent when collapsed. The range
+  name sits in a fixed slot as wide as its longest value, with the chevron
+  beside it, so a zoom, a rate change or a clock tick never moves the axis.
 - **Expanded layout (1C).** On a desktop the expanded transport is one row:
   playback, speed and Tracks in the label gutter, the ruler over the plots,
   then the range and the UTC clock in the readout rail. The gutter follows
-  the window between 232 and 272 px (19.5% of the dock); the rail is as wide
+  the window between 240 and 320 px (21% of the dock); the rail is as wide
   as the range and the clock, and the rows share both columns. Below about a
   1200 px window the clock stacks the date over the whole time, both at the
   same size and brightness, with only "UTC" quieter. The collapsed bar and

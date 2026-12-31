@@ -68,9 +68,10 @@
   const name = $derived(rangeName(span, baseSpan, chosen, baseIsMission));
   const active = $derived(activeRange(span, baseSpan, chosen));
   const presets = $derived(availablePresets(baseSpan));
-  // Beside the collapsed ruler the name sits in a slot as wide as its
-  // longest possible value here, so a new name never moves the axis; no
-  // wider than that.
+  // In both places the name sits in a slot as wide as its longest possible
+  // value here ("Mission", "119 min", "1000 yr"; or "Full range"), with the
+  // chevron right after it, so a zoom never changes the control's width or
+  // moves the axis (#344 Dec 31).
   const nameSlot = $derived(baseIsMission ? '7.5ch' : '10.5ch');
 
   // Custom range: a draft taken when the popover opens, never reset by the
@@ -105,7 +106,7 @@
     title="Time range"
   >
     <span class="range-icon" aria-hidden="true"><CalendarRange /></span>
-    <span class="range-name" style={variant === 'inline' ? `min-width: ${nameSlot}` : undefined}>{name}</span>
+    <span class="range-name" style="width: {nameSlot}">{name}</span>
     <ChevronDown class="text-muted-foreground" />
   </Popover.Trigger>
   <Popover.Content side="top" sideOffset={8} collisionPadding={8}
@@ -189,7 +190,7 @@
 <style>
   /* Layout only: the control's look is the shared Button's toolbar size. */
   :global(.range-btn) { flex: none; justify-content: flex-start; }
-  :global(.range-btn) .range-name { text-align: left; color: var(--color-text-secondary); }
+  :global(.range-btn) .range-name { flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; color: var(--color-text-secondary); }
   .range-icon { display: none; }
   /* On a phone the collapsed ruler needs the room: beside it the range is
      an icon (its name is in the label and the popover). */

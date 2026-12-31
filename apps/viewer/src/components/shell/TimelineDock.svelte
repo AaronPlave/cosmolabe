@@ -1382,7 +1382,12 @@
   // the clock stacks date over time; where the gutter is under 248 px,
   // Tracks shows as its icon. Fixed widths, so no label change moves the axis.
   const narrowGrid = $derived(gridded && transportWidth > 0 && transportWidth < 1176);
-  const tracksCompact = $derived(transportWidth > 0 && transportWidth * 0.195 < 248);
+  // Tracks keeps its label unless the gutter truly can't hold it beside
+  // playback and speed: measured, not a width threshold (#344 Dec 31).
+  let playbackWidth = $state(0);
+  /** The labelled Tracks button (icon, label, chevron) and the gaps around it. */
+  const TRACKS_LABELLED_PX = 88 + 8 + 6;
+  const tracksCompact = $derived(controlsWidth > 0 && playbackWidth > 0 && playbackWidth + TRACKS_LABELLED_PX > controlsWidth);
   const clockRoom = $derived.by(() => {
     // Collapsed on a desktop the axis comes first: the clock drops its
     // " UTC" suffix (the readout's label and the go-to dialog say it).
@@ -1537,16 +1542,16 @@
   >
     <div class="transport-controls flex shrink-0 items-center gap-1.5" bind:clientWidth={controlsWidth}>
       <!-- Playback is one group: step, play, step and the speed beside them. -->
-      <div class="playback-group">
+      <div class="playback-group" bind:clientWidth={playbackWidth}>
       <div class="flex shrink-0 gap-px">
         {#if !secondaryHidden}
-          <Button variant="ghost" size={compact ? 'icon-lg' : 'icon-toolbar'} onclick={stepBackward} title="Step back (Left)" aria-label="Step back"><ChevronLeft /></Button>
+          <Button variant="ghost" size={compact ? 'icon-lg' : 'icon'} onclick={stepBackward} title="Step back (Left)" aria-label="Step back"><ChevronLeft /></Button>
         {/if}
-        <Button variant="outline" size={compact ? 'icon-lg' : 'icon-toolbar'} class={compact ? 'mx-0.5' : undefined} onclick={togglePlay} title="Play/Pause (Space)" aria-label={vs.playing ? 'Pause' : 'Play'}>
+        <Button variant="outline" size={compact ? 'icon-lg' : 'icon'} class="mx-0.5" onclick={togglePlay} title="Play/Pause (Space)" aria-label={vs.playing ? 'Pause' : 'Play'}>
           {#if vs.playing}<Pause fill="currentColor" />{:else}<Play fill="currentColor" />{/if}
         </Button>
         {#if !secondaryHidden}
-          <Button variant="ghost" size={compact ? 'icon-lg' : 'icon-toolbar'} onclick={stepForward} title="Step forward (Right)" aria-label="Step forward"><ChevronRight /></Button>
+          <Button variant="ghost" size={compact ? 'icon-lg' : 'icon'} onclick={stepForward} title="Step forward (Right)" aria-label="Step forward"><ChevronRight /></Button>
         {/if}
       </div>
 
@@ -1916,12 +1921,12 @@
     padding: 0 12px;
   }
   /* Desktop, expanded (#344 timeline layout 1C): the original single row.
-     The label gutter (playback, speed, Tracks) follows the window between
-     232 and 272 px; the readout rail is as wide as the range and the clock;
+     The label gutter (playback at full button size, speed, Tracks) follows
+     the window between 240 and 320 px (#344 Dec 31); the readout rail is as wide as the range and the clock;
      the ruler in between sets the axis every row aligns to. */
   .transport.gridded {
     display: grid;
-    grid-template-columns: clamp(232px, 19.5cqw, 272px) minmax(0, 1fr) max-content;
+    grid-template-columns: clamp(240px, 21cqw, 320px) minmax(0, 1fr) max-content;
     grid-template-areas: 'controls track clock';
     column-gap: 0;
   }
@@ -1937,9 +1942,10 @@
     grid-area: clock;
     padding-left: 6px;
   }
-  /* Tracks ends the gutter, just before the ruler. */
+  /* Tracks follows the speed picker with a modest group gap (#344 Dec 31). */
   .transport.gridded .transport-add {
-    padding-left: 4px;
+    margin-left: 8px;
+    padding-left: 0;
     padding-right: 6px;
   }
   .transport.gridded :global(.current-time) {
