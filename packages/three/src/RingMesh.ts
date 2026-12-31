@@ -9,6 +9,7 @@ import {
   MAX_SHADOW_OCCLUDERS,
   type ShadowUniforms,
 } from './EclipseShadow.js';
+import { aerialPerspectiveCacheKey, injectViewTransportIntoShader, type AerialPerspectiveUniforms } from './AerialPerspective.js';
 
 /** Check if an ArrayBuffer starts with the DDS magic bytes "DDS " (0x44445320) */
 function isDDSMagic(buffer: ArrayBuffer): boolean {
@@ -58,6 +59,7 @@ export class RingMesh extends THREE.Object3D {
   private readonly shadowUniforms: ShadowUniforms = makeShadowUniforms();
 
   private readonly backdrop = backdropUniforms();
+  private air: AerialPerspectiveUniforms | null = null;
 
   constructor(innerRadius: number, outerRadius: number) {
     super();
@@ -136,10 +138,18 @@ export class RingMesh extends THREE.Object3D {
         // are up to 40 levels brighter.
         .replace('#include <premultiplied_alpha_fragment>',
           'gl_FragColor = cosmolabeBlendOverScene(cosmolabeShown(gl_FragColor.rgb), gl_FragColor.a);');
+      if (this.air) injectViewTransportIntoShader(shader, this.air as unknown as Record<string, { value: unknown }>);
       shader.fragmentShader = DISPLAY_BACKDROP_GLSL + shader.fragmentShader;
     };
-    matExt.customProgramCacheKey = () => 'ring_shading_v5';
+    matExt.customProgramCacheKey = () => 'ring_shading_v6'
+      + (this.air ? '_ap' + aerialPerspectiveCacheKey(this.air as unknown as Record<string, { value: unknown }>) : '');
     mat.needsUpdate = true;
+  }
+
+  /** See the rings through the planet's air where it lies in front of them. */
+  enableAerialPerspective(uniforms: AerialPerspectiveUniforms): void {
+    this.air = uniforms;
+    (this.ringMesh.material as THREE.Material).needsUpdate = true;
   }
 
   /** Sunlight on the rings relative to 1 AU, as drawn (see `solarIlluminance`). */

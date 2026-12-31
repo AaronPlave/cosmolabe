@@ -105,15 +105,13 @@ export function installHelpers() {
             (_, call, rest) => `irradiance += 0.25 * (${[0, 1, 2, 3].map(k => `${call} + vec3(${k}e-9)${rest}`).join(' + ')});`);
           if (variant === 'nofetch') shader.fragmentShader = 'vec4 skyNoFetch(sampler2D s, vec2 p) { return vec4(p * 1e-3, 1e-3, 1.0); }\n'
             + shader.fragmentShader.replace(/texture2D\(lut, /g, 'skyNoFetch(lut, ');
-          // The frame-constant Sun and camera transformed on the CPU. Exact only while the
+          // The frame-constant Sun transformed on the CPU (the eye already is). Exact only while the
           // frame is frozen (values taken at compile time), which is all profiling needs.
           if (variant === 'pretransformed') {
             const u = shader.uniforms, toPlanet = u.uAPWorldToPlanet.value;
             u.uAPSunPlanetPos = { value: u.uAPSunWorldPos.value.clone().applyMatrix4(toPlanet) };
-            u.uAPCameraPlanetPos = { value: u.uAPCameraWorldPos.value.clone().applyMatrix4(toPlanet) };
-            shader.fragmentShader = 'uniform vec3 uAPSunPlanetPos;\nuniform vec3 uAPCameraPlanetPos;\n' + shader.fragmentShader
-              .replace(/\(uAPWorldToPlanet \* vec4\(uAPSunWorldPos, 1\.0\)\)\.xyz/g, 'uAPSunPlanetPos')
-              .replace(/\(uAPWorldToPlanet \* vec4\(uAPCameraWorldPos, 1\.0\)\)\.xyz/g, 'uAPCameraPlanetPos');
+            shader.fragmentShader = 'uniform vec3 uAPSunPlanetPos;\n' + shader.fragmentShader
+              .replace(/\(uAPWorldToPlanet \* vec4\(uAPSunWorldPos, 1\.0\)\)\.xyz/g, 'uAPSunPlanetPos');
           }
         };
         m.needsUpdate = true;

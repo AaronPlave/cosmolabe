@@ -5,11 +5,11 @@ import { getAtmospherePreset } from '../AtmosphereMesh.js';
 const radius = 6378.1;
 const model = normalizeAtmosphere(getAtmospherePreset('Earth')!);
 const shell = radius + model.heightKm;
-const cap = radius - model.planetCapBias * shell;
+const cap = radius;
 const rows = 108;
 
-// CPU reference for the shell shader's midpoint extinction integral. Unlike
-// transmittanceToSpace, this stops at the inset analytic cap, not the planet.
+// CPU twin of the extinction half of atmViewIntegral (AtmosphereView.ts), with its steps: they
+// shrink towards the lowest point of the path.
 function direct(altitude: number, theta: number, steps: number): number {
   const eye = radius + altitude;
   const mu = Math.cos(theta);
@@ -19,10 +19,12 @@ function direct(altitude: number, theta: number, steps: number): number {
   const capDisc = (eye * mu) ** 2 - (eye ** 2 - cap ** 2);
   const capHit = capDisc > 0 ? -eye * mu - Math.sqrt(capDisc) : Infinity;
   const end = capHit > enter ? Math.min(exit, capHit) : exit;
-  const step = (end - enter) / steps;
   const depth = [0, 0, 0];
+  const lowest = Math.min(end, Math.max(enter, -eye * mu));
+  const a = -Math.sqrt(lowest - enter), b = Math.sqrt(end - lowest);
+  const edge = (i: number) => { const s = a + (b - a) * i / steps; return lowest + s * Math.abs(s); };
   for (let i = 0; i < steps; i++) {
-    const distance = enter + (i + 0.5) * step;
+    const step = edge(i + 1) - edge(i), distance = (edge(i) + edge(i + 1)) / 2;
     const height = Math.max(0, Math.sqrt(eye ** 2 + distance ** 2 + 2 * eye * mu * distance) - radius);
     const extinction = extinctionAt(model, height);
     for (let channel = 0; channel < 3; channel++) depth[channel] += extinction[channel] * step;
@@ -62,7 +64,7 @@ describe('sky-view horizon sampling', () => {
       for (const offsetDegrees of [-0.5, -0.05, -0.005, 0.005, 0.05, 0.5]) {
         const theta = horizon(altitude) + offsetDegrees * Math.PI / 180;
         const actual = filtered(altitude, theta);
-        const reference = direct(altitude, theta, 16);
+        const reference = direct(altitude, theta, 2000);
         expect(Math.abs(actual - reference), `${altitude} km, ${offsetDegrees}°`).toBeLessThan(0.025);
       }
     }
@@ -72,7 +74,7 @@ describe('sky-view horizon sampling', () => {
     for (const offsetDegrees of [-0.5, -0.05, 0.05, 0.5]) {
       const theta = horizon(100) + offsetDegrees * Math.PI / 180;
       const inside = filtered(99.99, theta);
-      const outside = direct(100.01, theta, 8);
+      const outside = direct(100.01, theta, 16);
       expect(Math.abs(inside - outside), `${offsetDegrees}°`).toBeLessThan(0.025);
     }
   });

@@ -133,7 +133,7 @@ try {
             // same equations, from the surface through a dense-haze altitude.
             const u = shell.material.uniforms;
             const shipped = new SkyViewLUT(u);
-            const reference = new SkyViewLUT(u, 1024);
+            const reference = new SkyViewLUT(u, undefined, 1024);
             for (const altitudeKm of [0.002, 30]) {
               for (const solarElevation of [-4, -1, 1, 5, 20, 60]) {
                 camera.position.set(0, radius + altitudeKm, 0);

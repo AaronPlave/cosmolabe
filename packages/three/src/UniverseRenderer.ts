@@ -69,7 +69,7 @@ import {
 } from './SolarRadiometry.js';
 import { meteredStops, pictureSamples, type MeteredBody, type SeenBody, type SunVisibilityAt } from './ExposureMeter.js';
 import { RingMesh } from './RingMesh.js';
-import { RING_TEXTURE_PENDING } from './RingShadow.js';
+import { RING_TEXTURE_PENDING, ringShadowOf } from './RingShadow.js';
 import { eclipseVisibilityAt, selectShadowOccluders } from './EclipseShadow.js';
 import {
   AssetLoadTracker,
@@ -95,7 +95,7 @@ import { PointProbeOverlay } from './PointProbe.js';
 import { pointerResolution, resolveSceneHit, resolveSurfaceAltitude, type HitLayer, type PickIntent, type PointerResolution, type SceneHit, type SurfaceDatum, type SurfacePoint } from './SceneHit.js';
 import { OccultationGeometry } from './OccultationGeometry.js';
 import { AtmosphereMesh, resolveAtmosphereParams } from './AtmosphereMesh.js';
-import { makeAerialPerspectiveUniforms, setAtmosphereLightingTerms, type AerialPerspectiveUniforms, type AtmosphereLightingTerms } from './AerialPerspective.js';
+import { viewAtmosphereFrom, makeAerialPerspectiveUniforms, setAtmosphereLightingTerms, type AerialPerspectiveUniforms, type AtmosphereLightingTerms } from './AerialPerspective.js';
 import { StarField, type StarFieldOptions } from './StarField.js';
 import { LabelManager, type LabelManagerOptions } from './LabelManager.js';
 import { PositionGlyphs, glyphDrawn, needsAttitudeGlyph, wantsPointMarker, glyphReplacesPlaceholder, isNaturalBody, placeholderMeshScale, type PositionGlyphReadout } from './PositionGlyphs.js';
@@ -2475,6 +2475,10 @@ export class UniverseRenderer {
   /** Refresh observer state; restoration reuses the main observer's sky LUT. */
   private updateAtmospheres(camera: THREE.Camera, renderSkyView = true): number {
     let maxSkyBrightness = 0;
+    const lens = camera as THREE.PerspectiveCamera, halfHeight = Math.tan(THREE.MathUtils.degToRad(lens.fov) / 2) / lens.zoom;
+    const pixel = 2 * halfHeight / Math.max(1, this.renderer?.getDrawingBufferSize(this._labelBufferSize).y ?? 1);
+    const halfDiagonal = Math.atan(halfHeight * Math.hypot(1, lens.aspect));
+    for (const bm of this.bodyMeshes.values()) if (bm.visible) bm.updateLimb(camera, pixel, halfDiagonal);
     if (this.atmosphereMeshes.size > 0) {
       const sunBm = this.bodyMeshes.get('Sun');
       const sunPos = sunBm ? sunBm.position : new THREE.Vector3(0, 0, 0);
@@ -2492,6 +2496,7 @@ export class UniverseRenderer {
           const er = parentBm.ellipsoidRatios;
           atm.scale.set(s * er[0], s * er[1], s * er[2]);
           atm.updateMatrixWorld(true);
+          atm.setSurfaceDepth(parentBm.surfaceDepthKm);
           const atmOccluders = this._shadowOccluderCache.get(parentName);
           atm.update(
             camera.position, sunPos,
@@ -2511,7 +2516,6 @@ export class UniverseRenderer {
           if (apu) {
             apu.uAPLightColor.value.copy((atm.material as THREE.ShaderMaterial).uniforms.lightColor.value);
             const sf = this.scaleFactor;
-            apu.uAPCameraWorldPos.value.copy(camera.position);
             apu.uAPSunWorldPos.value.copy(sunPos);
             apu.uAPPlanetWorldPos.value.copy(parentBm.position);
             // The globe is a child of BodyMesh, whose position changes each
@@ -2522,6 +2526,7 @@ export class UniverseRenderer {
             apu.uAPPlanetToWorld.value.copy(parentBm.mesh.matrixWorld);
             apu.uAPPlanetRadius.value = atm.planetRadius * sf;
             apu.uAPShellRadius.value = atm.shellRadius * sf;
+            viewAtmosphereFrom(apu, camera.position);
             // Schlick g→k (matches AtmosphereMesh).
             const g = atm.model.mie.g;
             apu.uAPMieK.value = 1.55 * g - 0.55 * g * g * g;
@@ -3717,24 +3722,26 @@ export class UniverseRenderer {
   get atmosphereLightingTerms(): AtmosphereLightingTerms { return this._atmosphereLightingTerms; }
 
   /**
-   * The atmosphere on a model's solar path (#209), by physical position, not
-   * catalog ancestry (a lunar rover is not in Earth's air): one the model is
-   * inside, else one its Sun ray crosses from outside (limb, eclipse). Mirrors
-   * the shader's planet-space test in atmRayTransmittance. The current choice
-   * is kept within two shell radii, so an orbit crossing the terminator does
+   * The atmosphere that lights or veils a model (#209, #210), by physical position, not catalog
+   * ancestry (a lunar rover is not in Earth's air): one the model is inside, else one its Sun ray
+   * (limb, eclipse) or the main camera's sight line crosses. Mirrors the shader's planet-space tests.
+   * The current choice is kept within two shell radii, so an orbit crossing the terminator does
    * not recompile the model twice a revolution; out there the shader's own
-   * shell tests leave the Sun unattenuated and add no sky.
+   * shell tests leave the Sun unattenuated and add no sky or haze.
    */
   private modelAtmosphere(bm: BodyMesh): AerialPerspectiveUniforms | null {
     let best: AerialPerspectiveUniforms | null = null, bestRatio = Infinity;
     for (const apu of this.aerialPerspectiveUniforms.values()) {
       if (apu.uAPStrength.value <= 0) continue;
       const toPlanet = apu.uAPWorldToPlanet.value, k = apu.uAPModelUnitScale.value, shell = apu.uAPShellRadius.value;
-      const p = _modelAtmP.copy(bm.position).applyMatrix4(toPlanet).multiplyScalar(k);
-      const sun = _modelAtmSun.copy(apu.uAPSunWorldPos.value).applyMatrix4(toPlanet).multiplyScalar(k).sub(p).normalize();
-      const r = p.length(), b = p.dot(sun);
-      const onPath = r < shell || (b < 0 && r * r - b * b < shell * shell);
-      if ((onPath || (apu === bm.modelAtmosphereUniforms && r < 2 * shell)) && r / shell < bestRatio) {
+      const p = _modelAtmP.copy(bm.position).applyMatrix4(toPlanet).multiplyScalar(k), r = p.length();
+      const crosses = (towards: THREE.Vector3): boolean => {
+        const reach = towards.sub(p).length(), b = p.dot(towards.divideScalar(reach || 1));
+        return b < 0 && r * r - b * b < shell * shell && reach > -b - Math.sqrt(shell * shell - r * r + b * b);
+      };
+      const used = r < shell || crosses(_modelAtmSun.copy(apu.uAPSunWorldPos.value).applyMatrix4(toPlanet).multiplyScalar(k))
+        || crosses(_modelAtmSun.copy(apu.uAPEye.value));
+      if ((used || (apu === bm.modelAtmosphereUniforms && r < 2 * shell)) && r / shell < bestRatio) {
         best = apu;
         bestRatio = r / shell;
       }
@@ -6185,6 +6192,11 @@ export class UniverseRenderer {
     for (const [, { ring, parentName }] of this.ringMeshes) {
       this.bodyMeshes.get(parentName)?.enableRingShadowReceiving(
         RING_TEXTURE_PENDING, ring.innerRadius * this.scaleFactor, ring.outerRadius * this.scaleFactor);
+      const air = this.aerialPerspectiveUniforms.get(parentName);
+      if (air) {
+        this.atmosphereMeshes.get(parentName)!.atm.receiveRingShadow(ringShadowOf(air));
+        ring.enableAerialPerspective(air);
+      }
     }
 
     // Sun light. Directional rather than point because (a) the sun is far

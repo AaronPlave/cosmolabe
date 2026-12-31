@@ -148,7 +148,7 @@ try {
         ap.uAPPlanetWorldPos.value.copy(center).negate();
         ap.uAPPlanetToWorld.value.makeScale(1000,1000,1000).setPosition(-center.x,-center.y,-center.z);
         ap.uAPWorldToPlanet.value.copy(ap.uAPPlanetToWorld.value).invert();
-        ap.uAPCameraWorldPos.value.copy(camera.position); ap.uAPSunWorldPos.value.copy(sun.position);
+        ap.uAPEye.value.copy(camera.position).applyMatrix4(ap.uAPWorldToPlanet.value).multiplyScalar(ap.uAPModelUnitScale.value); ap.uAPPlanetWorldPos.value.setFromMatrixPosition(ap.uAPPlanetToWorld.value); ap.uAPSunWorldPos.value.copy(sun.position);
         ap.uAPPlanetRadius.value=3396190; ap.uAPShellRadius.value=(3396.19+atmosphere.heightKm)*1000;
         ap.uAPStrength.value=1;
         const hazyData=render('active-atmosphere', red), hazy=mask(hazyData);

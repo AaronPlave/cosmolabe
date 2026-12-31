@@ -6,13 +6,14 @@ import { ATMOSPHERE_PROFILES_GLSL, makeAtmosphereProfileUniforms, type Atmospher
 import { SKY_IRRADIANCE_EVAL_GLSL } from './SkyIrradianceLUT.js';
 import { SCENE_SOLAR_IRRADIANCE } from './SolarRadiometry.js';
 import type { AtmosphereLUTAtlasUniforms } from './AtmosphereLUTAtlas.js';
+import { aboveSurface, ATMOSPHERE_RAY_GLSL, ATMOSPHERE_VIEW_GLSL, VIEW_STEPS } from './AtmosphereView.js';
 
 // ---- Aerial perspective GLSL injection ----
 // Injected into body / terrain material shaders via onBeforeCompile.
 // For each fragment, integrates Rayleigh+Mie inscatter + transmittance along
 // the camera→fragment ray. Distant terrain on a hazy planet picks up sky color
-// and desaturates with distance — same single-scatter math as AtmosphereMesh,
-// but stops at the fragment instead of marching the full atmosphere shell.
+// and desaturates with distance. The integral is the sky's own (AtmosphereView.ts),
+// stopped at the fragment.
 //
 // Mirrors EclipseShadow.ts: shared uniforms struct, factory, and one-shot
 // injection helper. One uniforms instance per atmosphere body, shared across
@@ -20,15 +21,15 @@ import type { AtmosphereLUTAtlasUniforms } from './AtmosphereLUTAtlas.js';
 
 /**
  * Atmospheric light *incident* on real geometry (#161, #209): extinction of the
- * direct Sun and diffuse sky irradiance. Shared by surfaces, which also get
- * view transport below, and by models, which get only this.
+ * direct Sun and diffuse sky irradiance.
  */
 export const ATMOSPHERE_INCIDENT_LIGHT_GLSL = /* glsl */`
-varying vec3 vAPWorldPos;
+varying vec3 vAPWorldPos;            // from the planet's centre, along world axes: absolute positions lose the digits of a far planet
 uniform mat4 uAPWorldToPlanet;
 uniform mat4 uAPPlanetToWorld;
 uniform float uAPModelUnitScale;
-uniform vec3  uAPCameraWorldPos;
+uniform vec3  uAPEye;                // planet frame, computed in double precision
+uniform float uAPEyeAbove;           // |eye|^2 - planet radius^2, likewise
 uniform vec3  uAPSunWorldPos;
 uniform float uAPPlanetRadius;       // scene units
 uniform float uAPShellRadius;        // scene units
@@ -41,23 +42,19 @@ uniform vec2 uAPLightingTerms;       // debug: (direct Sun, sky) incident weight
 ${ATMOSPHERE_PROFILES_GLSL}
 ${SKY_IRRADIANCE_EVAL_GLSL}
 
+${ATMOSPHERE_RAY_GLSL}
+
+vec3 apPlanetPoint(vec3 fromCentre) { return mat3(uAPWorldToPlanet) * fromCentre * uAPModelUnitScale; }
+
 // Globe triangles lie inside the reference ellipsoid. Use the same analytic
 // endpoint for incident sunlight and view transport; terrain keeps its relief.
-vec3 apSurfacePoint(vec3 fragWorldPos) {
-  vec3 point = (uAPWorldToPlanet * vec4(fragWorldPos, 1.0)).xyz * uAPModelUnitScale;
+vec3 apSurfacePoint(vec3 fromCentre) {
+  vec3 point = apPlanetPoint(fromCentre);
 #ifdef AP_PROJECT_GLOBE
-  vec3 eye = (uAPWorldToPlanet * vec4(uAPCameraWorldPos, 1.0)).xyz * uAPModelUnitScale;
-  vec3 ray = point - eye;
-  if (length(ray) > 1e-6) {
-    vec3 dir = normalize(ray);
-    float b = dot(eye, dir);
-    float c = dot(eye, eye) - uAPPlanetRadius * uAPPlanetRadius;
-    float disc = b * b - c;
-    if (disc >= 0.0) {
-      float t = -b - sqrt(disc);
-      if (t > 0.0) point = eye + dir * t;
-    }
-  }
+  vec3 dir = normalize(point - uAPEye);
+  vec3 nearest = atmNearest(atmRayAnchor(uAPEye, point, uAPShellRadius), dir);
+  float halfChord = atmPlanetHalfChord(nearest, dot(uAPEye, dir), uAPPlanetRadius, uAPEyeAbove, atmEyeIsNear(uAPEye, uAPShellRadius));
+  if (halfChord >= 0.0 && dot(uAPEye, dir) < -halfChord) point = nearest - dir * halfChord;
 #endif
   // Negative terrain elevations and float roundoff must not start a solar
   // ray inside the solid planet. Preserve the endpoint's radial direction.
@@ -112,6 +109,16 @@ vec3 computeSkyIrradiance(vec3 fragWorldPos, vec3 worldNormal) {
 }
 `;
 
+/**
+ * The air's own eclipses. A model or ring carries the bodies that shadow *it* under the usual names,
+ * its planet among them; the air in front of it needs the planet's list.
+ */
+const AIR_ECLIPSE_GLSL = ECLIPSE_VISIBILITY_GLSL
+  .replaceAll('COSMOLABE_ECLIPSE_VISIBILITY', 'COSMOLABE_AIR_ECLIPSE_VISIBILITY')
+  .replaceAll('computeEclipseVisibility', 'airEclipseVisibility')
+  .replace(/\bu(Sun|Shadow)(?=[A-Z])/g, 'uAir$1');
+const AIR_ECLIPSE_UNIFORMS = ['uSunWorldPos', 'uSunRadius', 'uShadowOccluderPos', 'uShadowOccluderRadius', 'uShadowOccluderCount'] as const;
+
 export const AERIAL_PERSPECTIVE_FRAG_PARS = /* glsl */`
 ${ATMOSPHERE_INCIDENT_LIGHT_GLSL}
 uniform vec3  uAPPlanetWorldPos;
@@ -120,113 +127,61 @@ uniform vec3  uAPLightColor;         // solar irradiance at the body, scene-line
 #ifndef COSMOLABE_ATM_ATLAS
 uniform sampler2D uAPMultiScatterLUT; // shared with the parent AtmosphereMesh
 #endif
+#ifdef AP_OWN_ECLIPSE
+${AIR_ECLIPSE_GLSL}
+#define AP_ECLIPSE airEclipseVisibility
+#define uSunWorldPos uAirSunWorldPos
+#define uSunRadius uAirSunRadius
+#else
 ${ECLIPSE_VISIBILITY_GLSL}
+#define AP_ECLIPSE computeEclipseVisibility
+#endif
 ${RING_VISIBILITY_GLSL}
+#undef uSunWorldPos
+#undef uSunRadius
 
-// View-ray samples for the camera→fragment integral. Lower than typical
-// because the LUT covers the all-bounce ambient and the path is generally
-// short (camera-to-terrain), and AP runs on every body+terrain fragment.
-#define AP_SAMPLES 8
+vec3 atmMultiScatter(vec2 uv) {
+#ifdef COSMOLABE_ATM_ATLAS
+  return texture2D(uAtmAtlas, atmAtlasUv(uAtmAtlasMultiScatter, uv)).rgb;
+#else
+  return texture2D(uAPMultiScatterLUT, uv).rgb;
+#endif
+}
+float atmSampleVisibility(vec3 point) {
+  vec3 world = (uAPPlanetToWorld * vec4(point / uAPModelUnitScale, 1.0)).xyz;
+  return AP_ECLIPSE(world) * computeRingVisibilityInAir(world);
+}
+#define ATM_VIEW_STEPS ${VIEW_STEPS}
+${ATMOSPHERE_VIEW_GLSL.replace(ATMOSPHERE_RAY_GLSL, '')}
 
 struct AerialPerspectiveResult { vec3 inscatter; vec3 transmittance; };
 
-AerialPerspectiveResult computeAerialPerspective(vec3 fragWorldPos) {
-  if (uAPStrength <= 0.0) return AerialPerspectiveResult(vec3(0.0), vec3(1.0));
-
-  // Move into a frame centered on the planet for radial altitude math.
-  // Match the atmosphere shell frame, including the body’s oblateness.
-  vec3 camP = (uAPWorldToPlanet * vec4(uAPCameraWorldPos, 1.0)).xyz * uAPModelUnitScale;
-  vec3 fragP = apSurfacePoint(fragWorldPos);
-  vec3 ray   = fragP - camP;
-  float pathLen = length(ray);
-  if (pathLen < 1e-6) return AerialPerspectiveResult(vec3(0.0), vec3(1.0));
-  vec3 dir = ray / pathLen;
-
-
-  float b = dot(camP, dir);
-  float c = dot(camP, camP) - uAPShellRadius * uAPShellRadius;
-  float disc = b * b - c;
-  if (disc <= 0.0) return AerialPerspectiveResult(vec3(0.0), vec3(1.0));
-  float tStart = max(0.0, -b - sqrt(disc));
-  float tEnd = min(pathLen, -b + sqrt(disc));
-  if (tEnd <= tStart) return AerialPerspectiveResult(vec3(0.0), vec3(1.0));
-  float atmPathLen = tEnd - tStart;
-
-  // Sun direction in the same planet-centered frame.
-  vec3 sunDir = normalize((uAPWorldToPlanet * vec4(uAPSunWorldPos, 1.0)).xyz);
-
-
-  vec3 inscatter = vec3(0.0);
-  vec3 opticalDepth = vec3(0.0);
-
-  // Phase functions (same as AtmosphereMesh; sun direction is constant along
-  // the view ray so they're computed once outside the loop).
-  float cosTheta   = dot(-dir, sunDir);
-  float k = uAPMieK;
-  float phMie      = (1.0 - k * k) / ((1.0 - k * cosTheta) * (1.0 - k * cosTheta));
-  float phRayleigh = 0.75 * (1.0 + cosTheta * cosTheta);
-
-
-  for (int i = 0; i < AP_SAMPLES; i++) {
-    // Cluster samples at both endpoints to resolve dense near-surface layers.
-    float a = 0.5 - 0.5 * cos(3.14159265358979 * float(i) / float(AP_SAMPLES));
-    float b = 0.5 - 0.5 * cos(3.14159265358979 * float(i + 1) / float(AP_SAMPLES));
-    float stepLen = atmPathLen * (b - a);
-    vec3 sP = camP + dir * (tStart + atmPathLen * (a + b) * 0.5);
-    float r = length(sP);
-    float altitude = max(0.0, r - uAPPlanetRadius);
-    vec3 density = atmDensities(altitude);
-
-    // Skip samples outside the atmosphere shell — they contribute nothing.
-    if (r > uAPShellRadius) continue;
-
-    vec3 extinction = atmExtinction(density);
-    vec3 weight = atmSegmentWeight(extinction, stepLen);
-
-    // Local sun zenith at this sample (drives both terminator fade + LUT lookup).
-    float cosLit = (r > 1e-6) ? dot(sP / r, sunDir) : 1.0;
-    vec3 T_view = exp(-opticalDepth);
-    vec3 T_sun = atmSunTransmittance(sP, sunDir);
-
-    // Single-scatter contribution from sun.
-    vec3 ssContrib = T_view * T_sun * weight * atmScattering(density, phRayleigh, phMie);
-    // Multi-scatter contribution from the LUT — phase already baked into ψ.
-    float altNormForLUT = altitude / max(1e-6, uAPShellRadius - uAPPlanetRadius);
-    vec2 lutUV = vec2(cosLit * 0.5 + 0.5, altNormForLUT);
-#ifdef COSMOLABE_ATM_ATLAS
-    vec3 psi = texture2D(uAtmAtlas, atmAtlasUv(uAtmAtlasMultiScatter, lutUV)).rgb;
-#else
-    vec3 psi = texture2D(uAPMultiScatterLUT, lutUV).rgb;
+AerialPerspectiveResult computeAerialPerspective(vec3 fromCentre) {
+  AerialPerspectiveResult clear = AerialPerspectiveResult(vec3(0.0), vec3(1.0));
+  if (uAPStrength <= 0.0) return clear;
+  vec3 point = apPlanetPoint(fromCentre);
+  vec3 dir = point - uAPEye;
+  float distance = length(dir);
+  if (distance < 1e-9 * uAPPlanetRadius) return clear;
+  dir /= distance;
+  vec3 nearest = atmNearest(atmRayAnchor(uAPEye, point, uAPShellRadius), dir);
+  float halfShell = atmHalfChord(nearest, uAPShellRadius);
+  if (halfShell < 0.0) return clear;
+  float eye = dot(uAPEye, dir), end = dot(point, dir);
+#ifdef AP_PROJECT_GLOBE
+  float halfChord = atmPlanetHalfChord(nearest, dot(uAPEye, dir), uAPPlanetRadius, uAPEyeAbove, atmEyeIsNear(uAPEye, uAPShellRadius));
+  if (halfChord >= 0.0 && eye < -halfChord) end = -halfChord;
 #endif
-    vec3 msContrib = T_view * psi * atmScatteringSum(density) * weight;
-
-    // Visibility belongs to each atmospheric sample, not the surface fragment.
-    // Keep extinction in the umbra; the ambient LUT uses local visibility as
-    // an approximation until spatial multiple scattering is available.
-    vec3 sampleWorld = (uAPPlanetToWorld * vec4(sP / uAPModelUnitScale, 1.0)).xyz;
-    float visibility = computeEclipseVisibility(sampleWorld) * computeRingVisibility(sampleWorld);
-    inscatter += (ssContrib + msContrib) * visibility;
-    opticalDepth += extinction * stepLen;
-  }
-
-  vec3 color = uAPLightColor * inscatter;
-
-  // Physically correct view transmittance — no floor.
-  vec3 viewT = exp(-opticalDepth);
-
-
-  // Suppress negligible foreground haze while retaining orbital paths.
-  float distGate = smoothstep(0.0, 0.5 / uAtmMieInvH, atmPathLen);
-  float effStrength = uAPStrength * distGate;
-
-  // Keep short foreground paths clear while retaining orbital paths through the atmosphere.
-  color *= effStrength;
-  return AerialPerspectiveResult(color, mix(vec3(1.0), viewT, effStrength));
+  vec3 inscatter, transmittance;
+  atmViewIntegral(nearest, dir, max(eye, -halfShell), min(end, halfShell),
+    normalize(mat3(uAPWorldToPlanet) * (uAPSunWorldPos - uAPPlanetWorldPos)), uAPMieK, inscatter, transmittance);
+  return AerialPerspectiveResult(uAPLightColor * inscatter * uAPStrength, mix(vec3(1.0), transmittance, uAPStrength));
 }
 `;
 
 export type AerialPerspectiveUniforms = AtmosphereProfileUniforms & ShadowUniforms & RingShadowUniforms & AtmosphereLUTAtlasUniforms & {
-  uAPCameraWorldPos:    { value: THREE.Vector3 };
+  uAPEye:               { value: THREE.Vector3 };
+  uAPEyeAbove:          { value: number };
   uAPSunWorldPos:       { value: THREE.Vector3 };
   uAPPlanetWorldPos:    { value: THREE.Vector3 };
   uAPPlanetRadius:      { value: number };
@@ -254,6 +209,12 @@ export function setAtmosphereLightingTerms(u: Pick<AerialPerspectiveUniforms, 'u
   u.uAPLightingTerms.value.set(terms === 'sky' ? 0 : 1, terms === 'direct' ? 0 : 1);
 }
 
+/** Set the observer. Call after `uAPWorldToPlanet` and `uAPPlanetRadius`: the eye is worked out here, in double precision. */
+export function viewAtmosphereFrom(u: Pick<AerialPerspectiveUniforms, 'uAPEye' | 'uAPEyeAbove' | 'uAPPlanetRadius' | 'uAPWorldToPlanet' | 'uAPModelUnitScale'>, cameraWorld: THREE.Vector3): void {
+  u.uAPEye.value.copy(cameraWorld).applyMatrix4(u.uAPWorldToPlanet.value).multiplyScalar(u.uAPModelUnitScale.value);
+  u.uAPEyeAbove.value = aboveSurface(u.uAPEye.value, u.uAPPlanetRadius.value);
+}
+
 export function makeAerialPerspectiveUniforms(
   model: AtmosphereModel,
   planetRadiusKm: number,
@@ -267,7 +228,8 @@ export function makeAerialPerspectiveUniforms(
       model, 1 / sceneScale, planetRadiusKm * sceneScale,
       (planetRadiusKm + model.heightKm) * sceneScale, transmittanceLUT,
     ),
-    uAPCameraWorldPos:  { value: new THREE.Vector3() },
+    uAPEye:             { value: new THREE.Vector3() },
+    uAPEyeAbove:        { value: 0 },
     uAPSunWorldPos:     { value: new THREE.Vector3() },
     uAPPlanetWorldPos:  { value: new THREE.Vector3() },
     uAPPlanetRadius:    { value: 0 },
@@ -331,10 +293,10 @@ function injectIncidentLight(shader: { fragmentShader: string }, directFactor: s
 }
 
 function injectWorldPosition(shader: { vertexShader: string }): void {
-  shader.vertexShader = 'varying vec3 vAPWorldPos;\n' +
+  shader.vertexShader = 'varying vec3 vAPWorldPos;\nuniform vec3 uAPPlanetWorldPos;\n' +
     shader.vertexShader.replace(
       '#include <project_vertex>',
-      '#include <project_vertex>\nvAPWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;',
+      '#include <project_vertex>\nvAPWorldPos = mat3(modelMatrix) * transformed + (modelMatrix[3].xyz - uAPPlanetWorldPos);',
     );
 }
 
@@ -361,7 +323,7 @@ export function injectAerialPerspectiveIntoShader(
   shader.fragmentShader = (uniforms.uRingMap?.value ? '' : '#define COSMOLABE_NO_RING_MAP\n')
     + atmosphereLUTAtlasDefine(uniforms)
     + (projectGlobe ? '#define AP_PROJECT_GLOBE\n' : '') + AERIAL_PERSPECTIVE_FRAG_PARS +
-    shader.fragmentShader.replace(
+    (projectGlobe ? shader.fragmentShader.replace('#include <normal_fragment_begin>', EXACT_GLOBE_NORMAL) : shader.fragmentShader).replace(
       '#include <opaque_fragment>',
       'AerialPerspectiveResult _ap = computeAerialPerspective(vAPWorldPos);\n' +
       'outgoingLight = outgoingLight * _ap.transmittance + _ap.inscatter;\n' +
@@ -401,11 +363,31 @@ export function aerialPerspectiveTextureUnits(uniforms: Record<string, { value: 
 }
 
 /**
- * Incident atmospheric light only, for vehicles and models in or near a body's
- * atmosphere (#209): the same Sun extinction and sky irradiance as that body's
- * terrain, without view transport. Planet visibility stays with the model's
- * eclipse injection, so the direct Sun gets extinction only. Only the `uAP*` / `uAtm*` uniforms are
- * taken: the body's eclipse uniforms must not overwrite the model's own.
+ * Light the ground a sight line really meets. From low over a globe without terrain, its flat triangles
+ * lie kilometres deeper, and the line reaches them far beyond that point, under a different Sun.
+ */
+const EXACT_GLOBE_NORMAL = `#include <normal_fragment_begin>
+normal = normalize(mat3(viewMatrix) * (apSurfacePoint(vAPWorldPos) * mat3(uAPWorldToPlanet)));
+nonPerturbedNormal = normal;`;
+
+/** Haze and dim whatever the material shows, after its light and eclipses. */
+const VIEW_TRANSPORT = `AerialPerspectiveResult _ap = computeAerialPerspective(vAPWorldPos);
+outgoingLight = outgoingLight * _ap.transmittance + _ap.inscatter;
+#include <opaque_fragment>`;
+
+/** The body's own `uAP*` / `uAtm*` uniforms and ring; its eclipse list under the names the air uses. */
+function bindAirUniforms(shader: { uniforms: Record<string, unknown> }, uniforms: Record<string, { value: unknown }>): void {
+  for (const [key, value] of Object.entries(uniforms)) {
+    if (key.startsWith('uAP') || key.startsWith('uAtm') || key.startsWith('uRing')) shader.uniforms[key] = value;
+  }
+  for (const key of AIR_ECLIPSE_UNIFORMS) shader.uniforms['uAir' + key.slice(1)] = uniforms[key];
+}
+
+/**
+ * Atmosphere for vehicles and models in, near or behind a body's air (#209, #210): the same Sun
+ * extinction, sky irradiance and haze as that body's terrain at that point. Planet visibility stays
+ * with the model's eclipse injection, so the direct Sun gets extinction only. The body's eclipse
+ * uniforms must not overwrite the model's own, so the air's are bound under other names.
  *
  * With `terrainVisibility`, the model's terrain-cast Sun fraction (#205,
  * `uTerrainSunVisibility`, from an eclipse-shadow injection) dims only the
@@ -417,12 +399,24 @@ export function injectAtmosphericLightingIntoShader(
   uniforms: Record<string, { value: unknown }>,
   terrainVisibility = false,
 ): void {
-  if (!shader.fragmentShader.includes('#include <lights_fragment_begin>')) return;
-  for (const [key, value] of Object.entries(uniforms)) {
-    if (key.startsWith('uAP') || key.startsWith('uAtm')) shader.uniforms[key] = value;
-  }
+  bindAirUniforms(shader, uniforms);
   injectWorldPosition(shader);
   injectIncidentLight(shader, 'computeSurfaceSunTransmittance(vAPWorldPos)' + (terrainVisibility ? ' * uTerrainSunVisibility' : ''));
-  shader.fragmentShader = '#define AP_MODEL_RECEIVER\n' + atmosphereLUTAtlasDefine(uniforms) + (terrainVisibility ? '#define COSMOLABE_TERRAIN_VISIBILITY_DIRECT\n' : '')
-    + ATMOSPHERE_INCIDENT_LIGHT_GLSL + shader.fragmentShader;
+  shader.fragmentShader = '#define AP_MODEL_RECEIVER\n' + (terrainVisibility ? '#define COSMOLABE_TERRAIN_VISIBILITY_DIRECT\n' : '')
+    + airPars(uniforms) + shader.fragmentShader.replace('#include <opaque_fragment>', VIEW_TRANSPORT);
+}
+
+/** Haze in front of an unlit surface outside the air, such as a ring behind the limb. */
+export function injectViewTransportIntoShader(
+  shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, unknown> },
+  uniforms: Record<string, { value: unknown }>,
+): void {
+  bindAirUniforms(shader, uniforms);
+  injectWorldPosition(shader);
+  shader.fragmentShader = airPars(uniforms) + shader.fragmentShader.replace('#include <opaque_fragment>', VIEW_TRANSPORT);
+}
+
+function airPars(uniforms: Record<string, { value: unknown }>): string {
+  return (uniforms.uRingMap?.value ? '' : '#define COSMOLABE_NO_RING_MAP\n') + atmosphereLUTAtlasDefine(uniforms)
+    + '#define AP_OWN_ECLIPSE\n' + AERIAL_PERSPECTIVE_FRAG_PARS;
 }

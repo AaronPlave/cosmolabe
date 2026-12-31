@@ -36,9 +36,9 @@ try {
             const atm = r.atmosphereMeshes.get(name).atm;
             const eye = camera.position.clone().applyMatrix4(atm.matrixWorld.clone().invert());
             draws.push({ kind, name, et: r.timeController.et,
-              cameraError: uniforms.uAPCameraWorldPos.value.distanceTo(camera.position),
+              cameraError: uniforms.uAPEye.value.distanceTo(camera.position.clone().applyMatrix4(uniforms.uAPWorldToPlanet.value).multiplyScalar(uniforms.uAPModelUnitScale.value)),
               shellEyeError: atm._camLocal.distanceTo(eye),
-              inside: atm.material.uniforms.uCameraInsideShell.value,
+              inside: Number(atm.material.uniforms.uUseSkyViewLUT.value),
               expectedInside: eye.length() < 1 ? 1 : 0 });
           }
         }
@@ -54,7 +54,7 @@ try {
         if (before.distanceTo(r.camera.position) > 1e-12) movedFrames++;
       }
       return { draws, movedFrames, restored: [...r.aerialPerspectiveUniforms.values()].every(
-        u => u.uAPCameraWorldPos.value.distanceTo(r.camera.position) < 1e-12) };
+        u => u.uAPEye.value.distanceTo(r.camera.position.clone().applyMatrix4(u.uAPWorldToPlanet.value).multiplyScalar(u.uAPModelUnitScale.value)) < 1e-12) };
     } finally { r.renderer.render = render; }
   });
   for (const draw of views.draws) {
@@ -125,9 +125,9 @@ try {
     r.renderFrame();
     const expected = r.camera.position.clone().applyMatrix4(atm.matrixWorld.clone().invert());
     return { moved: before.distanceTo(r.camera.position),
-      surfaceError: r.aerialPerspectiveUniforms.get('Earth').uAPCameraWorldPos.value.distanceTo(r.camera.position),
+      surfaceError: (u => u.uAPEye.value.distanceTo(r.camera.position.clone().applyMatrix4(u.uAPWorldToPlanet.value).multiplyScalar(u.uAPModelUnitScale.value)))(r.aerialPerspectiveUniforms.get('Earth')),
       lookupEyeError: atm._skyView.material.uniforms.uSkyEye.value.distanceTo(expected),
-      inside: atm.material.uniforms.uCameraInsideShell.value };
+      inside: Number(atm.material.uniforms.uUseSkyViewLUT.value) };
   });
   assert.ok(ground.moved > 0, 'exercise final surface clamp');
   assert.equal(ground.inside, 1, JSON.stringify(ground));

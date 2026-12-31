@@ -52,12 +52,12 @@ server.middlewares.use(async (req, res, next) => {
     import { buildMultiScatterLUT } from '/packages/three/src/MultiScatterLUT.ts';
     import * as SKY from '/packages/three/src/SkyIrradianceLUT.ts';
     import { ATMOSPHERE_PROFILES_GLSL, makeAtmosphereProfileUniforms } from '/packages/three/src/AtmosphereProfiles.ts';
-    import { makeAerialPerspectiveUniforms, injectAerialPerspectiveIntoShader, injectAtmosphericLightingIntoShader, setAtmosphereLightingTerms } from '/packages/three/src/AerialPerspective.ts';
+    import { makeAerialPerspectiveUniforms, injectAerialPerspectiveIntoShader, injectAtmosphericLightingIntoShader, setAtmosphereLightingTerms, viewAtmosphereFrom } from '/packages/three/src/AerialPerspective.ts';
     import { injectShadowIntoShader, makeShadowUniforms } from '/packages/three/src/EclipseShadow.ts';
     import { injectAsIsDisplayIntoShader, createSurfaceAsIsUniforms } from '/packages/three/src/SurfaceIllumination.ts';
     window.skyTest = { THREE, AtmosphereMesh, applySceneExposure, SceneBuffer, normalizeAtmosphere, transmittanceToSpace, getAtmospherePreset, buildTransmittanceLUT, buildMultiScatterLUT,
       SKY, ATMOSPHERE_PROFILES_GLSL, makeAtmosphereProfileUniforms, makeAerialPerspectiveUniforms, injectAerialPerspectiveIntoShader,
-      injectAtmosphericLightingIntoShader, setAtmosphereLightingTerms, injectShadowIntoShader, makeShadowUniforms,
+      injectAtmosphericLightingIntoShader, setAtmosphereLightingTerms, viewAtmosphereFrom, injectShadowIntoShader, makeShadowUniforms,
       injectAsIsDisplayIntoShader, createSurfaceAsIsUniforms };
   </script>`);
   res.setHeader('Content-Type', 'text/html');
@@ -302,7 +302,7 @@ try {
       camera.position.copy(at).addScaledVector(n, 0.0006);
       camera.up.set(0, 0, 1);
       camera.lookAt(at);
-      apu.uAPCameraWorldPos.value.copy(camera.position);
+      T.viewAtmosphereFrom(apu, camera.position);
       if (terms === 'none') apu.uAPLightingTerms.value.set(0, 0);
       else T.setAtmosphereLightingTerms(apu, terms);
       asIs.surfaceAsIs.value = baked;
@@ -393,7 +393,7 @@ try {
       groundScene.add(light, light.target, plane);
       const down = new THREE.PerspectiveCamera(40, 1, 1e-5, 1);
       down.position.copy(eye).y += 0.0006; down.up.set(0, 0, 1); down.lookAt(eye);
-      u.uAPCameraWorldPos.value.copy(down.position);
+      T.viewAtmosphereFrom(u, down.position);
       out.displayed[name] = { sky: skyShown, ground: patch(groundScene, down) };
       shell.dispose(); material.dispose();
     }

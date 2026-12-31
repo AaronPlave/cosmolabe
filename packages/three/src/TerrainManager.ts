@@ -3350,7 +3350,7 @@ export class TerrainManager {
    */
   private tileFeatureKey(): string {
     const apu = this.aerialPerspectiveUniforms;
-    return (this.globeBasemap ? '_globe_basemap' : '') + (this.shadowUniforms ? '_shadow_v2' : '') + (apu ? '_ap_v3' : '')
+    return (this.globeBasemap ? '_globe_basemap' : '') + (this.shadowUniforms ? '_shadow_v2' : '') + (apu ? '_ap_v4' : '')
       + '_illum_v3' + (this.lunarHorizon ? '_lunar_horizon' : '')
       + (apu ? aerialPerspectiveCacheKey(apu as unknown as Record<string, { value: unknown }>) : '');
   }

@@ -227,7 +227,7 @@ try {
       };
       const setCamera = camera => {
         camera.updateMatrixWorld(true);
-        for (const u of [legacyU, atlasU]) u.uAPCameraWorldPos.value.copy(camera.position);
+        for (const u of [legacyU, atlasU]) u.uAPEye.value.copy(camera.position).applyMatrix4(u.uAPWorldToPlanet.value).multiplyScalar(u.uAPModelUnitScale.value);
       };
       /** Render one scene with each variant (and the legacy one without the atmosphere), compare, count samplers. */
       const runCase = (label, mesh, scene, camera, legacyMat, atlasMat, extra = {}) => {
@@ -347,7 +347,8 @@ try {
       assert.ok(p.maxRel < 5e-3, `${name} ${label}: atlas matches the separate tables per pixel (relative ${p.maxRel})`);
       assert.ok(c.legacySamplers?.linked && c.atlasSamplers?.linked, `${name} ${label}: both programs link`);
       assert.ok(c.separatePrograms, `${name} ${label}: the variants compile as separate programs`);
-      const tables = c.model ? ['uAPSkyIrradianceLUT', 'uAtmTransmittanceLUT'] : ['uAPMultiScatterLUT', 'uAPSkyIrradianceLUT', 'uAtmTransmittanceLUT'];
+      // Models show the haze in front of them too, so all three programs sample every table.
+      const tables = ['uAPMultiScatterLUT', 'uAPSkyIrradianceLUT', 'uAtmTransmittanceLUT'];
       for (const t of tables) {
         assert.ok(c.legacySamplers.names.includes(t), `${name} ${label}: legacy program samples ${t}`);
         assert.ok(!c.atlasSamplers.names.includes(t), `${name} ${label}: atlas program does not sample ${t}`);

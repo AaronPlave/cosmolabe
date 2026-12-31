@@ -19,7 +19,7 @@ try {
   await page.waitForFunction(() => window.__cosmolabe?.assetsReady, { timeout: 120000 });
   const results = await page.evaluate(async repo => {
     const THREE = await import('/node_modules/.vite/deps/three.js');
-    const { injectAerialPerspectiveIntoShader, makeAerialPerspectiveUniforms } =
+    const { injectAerialPerspectiveIntoShader, makeAerialPerspectiveUniforms, viewAtmosphereFrom } =
       await import(`/@fs${repo}packages/three/dist/AerialPerspective.js`);
     const renderer = window.renderer.renderer;
     const atm = window.renderer.atmosphereMeshes.get('Earth').atm;
@@ -73,7 +73,7 @@ try {
             camera.up.set(0, 1, 0).transformDirection(frame);
             camera.lookAt(new THREE.Vector3(0, 0, radius + h).applyMatrix4(frame));
             camera.updateMatrixWorld(true);
-            u.uAPCameraWorldPos.value.copy(camera.position);
+            viewAtmosphereFrom(u, camera.position); u.uAPPlanetWorldPos.value.setFromMatrixPosition(u.uAPPlanetToWorld.value);
             u.uAPSunWorldPos.value.set(Math.sqrt(1 - mu * mu) * 1e8, 0, radius + h + mu * 1e8).applyMatrix4(frame);
             sun.position.copy(u.uAPSunWorldPos.value);
             sun.target.position.set(0, 0, radius + h).applyMatrix4(frame);

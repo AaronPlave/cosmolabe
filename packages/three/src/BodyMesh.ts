@@ -34,7 +34,8 @@ import { injectMatteSurfaceIntoShader, MATTE_SURFACE_CACHE_KEY, usesMatteSurface
  */
 export type SurfaceTransitionState = 'static' | 'preloading' | 'waiting' | 'streamed' | 'fallback';
 import { injectShadowIntoShader, makeShadowUniforms, MAX_SHADOW_OCCLUDERS, type ShadowUniforms } from './EclipseShadow.js';
-import { aerialPerspectiveCacheKey, atmosphereLUTAtlasCacheKey, injectAerialPerspectiveIntoShader, injectAtmosphericLightingIntoShader, type AerialPerspectiveUniforms } from './AerialPerspective.js';
+import { GlobeLimb } from './GlobeLimb.js';
+import { aerialPerspectiveCacheKey, injectAerialPerspectiveIntoShader, injectAtmosphericLightingIntoShader, type AerialPerspectiveUniforms } from './AerialPerspective.js';
 import { injectRingShadowIntoShader, makeRingShadowUniforms, type RingShadowUniforms } from './RingShadow.js';
 import { BLOOM_LAYER } from './BloomEffect.js';
 import { isMesh } from './internal/three-typeguards.js';
@@ -1343,7 +1344,7 @@ export class BodyMesh extends THREE.Object3D {
   /**
    * Model material shaders: art models leave logarithmic depth for the tight
    * model pass; every model receives eclipse shadows, and, in or near a body's
-   * atmosphere, that body's incident Sun extinction and sky light (#209).
+   * atmosphere, that body's Sun extinction, sky light and haze (#209, #210).
    * Re-run when the atmosphere changes; `needsUpdate` recompiles.
    */
   private applyModelShaders(object: THREE.Object3D, recompile = false): void {
@@ -1376,7 +1377,7 @@ export class BodyMesh extends THREE.Object3D {
           // After the shadow injection: it owns uTerrainSunVisibility.
           if (atm) injectAtmosphericLightingIntoShader(shader, atm as unknown as Record<string, { value: unknown }>, true);
         };
-        mat.customProgramCacheKey = () => `${logDepth ? 'dsk_logdepth' : 'model_nologdepth'}${dskBaseMap ? '_basemap' : ''}${receiveShadow ? '_shadow_v2' : ''}${atm ? '_atm_v2' + atmosphereLUTAtlasCacheKey(atm as unknown as Record<string, { value: unknown }>) : ''}${solar ? (solar.globalOnly ? '_irregular_global_sun' : '_irregular_sun') : ''}${cube ? '_baked_display' : ''}${cube?.config.photometry ? '_photometry' : ''}`;
+        mat.customProgramCacheKey = () => `${logDepth ? 'dsk_logdepth' : 'model_nologdepth'}${dskBaseMap ? '_basemap' : ''}${receiveShadow ? '_shadow_v2' : ''}${atm ? '_atm_v3' + aerialPerspectiveCacheKey(atm as unknown as Record<string, { value: unknown }>) : ''}${solar ? (solar.globalOnly ? '_irregular_global_sun' : '_irregular_sun') : ''}${cube ? '_baked_display' : ''}${cube?.config.photometry ? '_photometry' : ''}`;
         if (cube && solar && !this.authoringMaterials.has(mat)) {
           this.authoringMaterials.add(mat);
           drawsAuthoredColour(mat, () => this.dskSolarShadow?.showsDiagnostic ?? false);
@@ -1387,12 +1388,29 @@ export class BodyMesh extends THREE.Object3D {
     });
   }
 
+  private limb: GlobeLimb | null = null;
+
+  /**
+   * Draw this globe out to its exact horizon for the camera about to be used. A displaced globe
+   * has no exact horizon, and streamed terrain hides the globe altogether.
+   */
+  updateLimb(camera: THREE.Camera, pixelAngle: number, viewAngle: number): void {
+    if (this.body.geometryType !== 'Globe' || this.sunVisual || this.body.geometryData?.displacementMap) return;
+    if (!this.limb) this.add(this.limb = new GlobeLimb(this.mesh));
+    this.limb.update(camera, pixelAngle, viewAngle);
+  }
+
+  /** How far below the reference surface this body's drawn ground can lie in the view last given to `updateLimb`, km. Real basins: Mars 8.2, Earth 11, the Moon 9. */
+  get surfaceDepthKm(): number {
+    return this.mesh.visible && !this.body.geometryData?.displacementMap ? this.limb?.overlap ?? 0 : 0.0025 * this.displayRadius;
+  }
+
   private readonly authoringMaterials = new WeakSet<THREE.Material>();
   private modelAtmosphere: AerialPerspectiveUniforms | null = null;
   get modelAtmosphereUniforms(): AerialPerspectiveUniforms | null { return this.modelAtmosphere; }
 
   /**
-   * Light this body's model with the atmosphere on its solar path, or none.
+   * Light and haze this body's model with the atmosphere it is in, near or behind, or none.
    * Cheap when unchanged; call every frame.
    */
   setModelAtmosphere(uniforms: AerialPerspectiveUniforms | null): void {
@@ -1465,7 +1483,7 @@ export class BodyMesh extends THREE.Object3D {
     };
     // Bump cache key so the program is recompiled with both injections combined.
     const prevKey = (mat.customProgramCacheKey ?? (() => ''))();
-    mat.customProgramCacheKey = () => prevKey + '_ap_v5' + aerialPerspectiveCacheKey(uniforms as unknown as Record<string, { value: unknown }>);
+    mat.customProgramCacheKey = () => prevKey + '_ap_v6' + aerialPerspectiveCacheKey(uniforms as unknown as Record<string, { value: unknown }>);
     mat.needsUpdate = true;
 
     // Forward to terrain tiles if already initialized (or queued for future tiles).
@@ -1555,7 +1573,7 @@ export class BodyMesh extends THREE.Object3D {
       if (su) injectShadowIntoShader(shader, su);
       if (apu) injectAerialPerspectiveIntoShader(shader, apu as unknown as Record<string, { value: unknown }>);
     };
-    const suffix = (su ? '_shadow_v2' : '') + (apu ? '_ap_v3' : '') + '_child';
+    const suffix = (su ? '_shadow_v2' : '') + (apu ? '_ap_v4' : '') + '_child';
     mat.customProgramCacheKey = () => suffix + (apu ? aerialPerspectiveCacheKey(apu as unknown as Record<string, { value: unknown }>) : '');
   }
 
@@ -3511,6 +3529,7 @@ export class BodyMesh extends THREE.Object3D {
     this.globeBaseTarget?.dispose();
     this.globeBaseTarget = null;
     this.globeResidency = null;
+    this.limb?.dispose();
     this.mesh.geometry.dispose();
     (this.mesh.material as THREE.Material).dispose();
     if (this.axesHelper) {

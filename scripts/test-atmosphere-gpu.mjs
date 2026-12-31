@@ -81,7 +81,7 @@ try {
       const { AERIAL_PERSPECTIVE_FRAG_PARS, makeAerialPerspectiveUniforms } =
         await import(`/@fs${repo}packages/three/dist/AerialPerspective.js`);
       const apu = makeAerialPerspectiveUniforms(atm.model, 6378.1, 1, atm.transmittanceLUT);
-      apu.uAPCameraWorldPos.value.set(6778.1, 0, 0);
+      apu.uAPEye.value.set(6778.1, 0, 0);
       apu.uAPSunWorldPos.value.set(100000000, 0, 0);
       apu.uSunWorldPos.value.copy(apu.uAPSunWorldPos.value);
       apu.uSunRadius.value = 695000;
@@ -120,7 +120,7 @@ try {
         new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,0,1), Math.PI / 2),
         new THREE.Vector3(1,0.9,1));
       apu.uAPPlanetToWorld.value.copy(frame); apu.uAPWorldToPlanet.value.copy(frame).invert();
-      apu.uAPCameraWorldPos.value.set(6778.1,0,0).applyMatrix4(frame);
+      apu.uAPPlanetWorldPos.value.setFromMatrixPosition(frame);
       apu.uAPSunWorldPos.value.set(100000000,0,0).applyMatrix4(frame);
       apu.uSunWorldPos.value.copy(apu.uAPSunWorldPos.value);
       apu.uShadowOccluderCount.value = 1;
@@ -128,7 +128,7 @@ try {
       apu.uShadowOccluderRadius.value[0] = 1800;
       apMaterial.fragmentShader = apMaterial.fragmentShader.replace(
         'computeAerialPerspective(vec3(6378.1,0.0,0.0))',
-        'computeAerialPerspective((uAPPlanetToWorld * vec4(6378.1,0.0,0.0,1.0)).xyz)');
+        'computeAerialPerspective(mat3(uAPPlanetToWorld) * vec3(6378.1,0.0,0.0))');
       apMaterial.needsUpdate = true;
       const transformedAP = readAP();
       apMaterial.dispose(); opaque.dispose();
@@ -151,7 +151,7 @@ try {
       skyShell.scale.setScalar(skyShell.shellRadius); skyShell.updateMatrixWorld(true);
       const skyMaterial=new THREE.ShaderMaterial({
         uniforms:{lut:{value:skyShell.material.uniforms.uSkyViewLUT.value},
-          eye:{value:new THREE.Vector3()},capR:{value:skyShell.material.uniforms.planetR.value-skyShell.material.uniforms.planetCapBias.value},
+          eye:{value:new THREE.Vector3()},capR:{value:skyShell.material.uniforms.uAtmPlanetR.value},
           theta:{value:0}},
         vertexShader:material.vertexShader,
         fragmentShader:`uniform sampler2D lut; uniform vec3 eye; uniform float capR; uniform float theta;
@@ -164,7 +164,7 @@ try {
       for(const h of [50,99.99]){
         skyShell.update(new THREE.Vector3(6378.1+h,0,0),new THREE.Vector3(1e8,0,0));
         skyMaterial.uniforms.eye.value.set((6378.1+h)/skyShell.shellRadius,0,0);
-        const capKm=6378.1-skyShell.model.planetCapBias*skyShell.shellRadius;
+        const capKm=6378.1;
         const tangent=Math.PI-Math.asin(capKm/(6378.1+h));
         for(const offset of [-0.05,0.05]){
           const theta=tangent+offset*Math.PI/180;
@@ -180,16 +180,16 @@ try {
   }, fileURLToPath(new URL('../', import.meta.url)));
   const model = normalizeAtmosphere(getAtmospherePreset('Earth'));
   const skyRadius=6378.1+model.heightKm;
-  const capRadius=6378.1-model.planetCapBias*skyRadius;
+  const capRadius=6378.1;
   for(const {h,theta,alpha} of results.skySamples){
     const eye=6378.1+h,mu=Math.cos(theta);
     const exit=-eye*mu+Math.sqrt((eye*mu)**2-(eye**2-skyRadius**2));
     const capDisc=(eye*mu)**2-(eye**2-capRadius**2);
     const capHit=capDisc>0?-eye*mu-Math.sqrt(capDisc):Infinity;
     const end=capHit>0?Math.min(exit,capHit):exit;
-    const step=end/16;
+    const step=end/2000;
     const depth=[0,0,0];
-    for(let j=0;j<16;j++){
+    for(let j=0;j<2000;j++){
       const distance=(j+0.5)*step;
       const altitude=Math.max(0,Math.sqrt(eye**2+distance**2+2*eye*mu*distance)-6378.1);
       const extinction=extinctionAt(model,altitude);
