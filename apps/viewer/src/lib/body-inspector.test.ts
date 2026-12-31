@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { Body, FixedPointTrajectory, Universe, geodeticToBodyFixed, type MissionActivity } from '@cosmolabe/core';
-import {
+import { Body, FixedPointTrajectory, UniformRotation, Universe, geodeticToBodyFixed, type MissionActivity } from '@cosmolabe/core';
+import { inspectorMotionFacts,
   buildInspector, classifyContext, formatHeading, formatKmPrecise, formatSpeedReadout, formatVerticalSpeed, inspectorSubtitle, referenceBodyFor,
   referenceDatum, surfaceKinematics, surfaceState, windowMotion,
   type Conic, type InspectorFacts, type Readout,
@@ -195,11 +195,9 @@ describe('buildInspector', () => {
     expect(sampled.view.find(r => r.id === 'camera-height')?.qualifier).toBe('above terrain');
     expect(value(m.motion, 'vertical-speed')).toBe('−1.1 m/s');
     expect(value(m.motion, 'heading')).toBe('135° SE');
-    expect(ids(m.elements)).toEqual(['center-distance', 'relative-speed', 'semi-major-axis', 'eccentricity', 'inclination', 'periapsis-radius']);
-    expect(m.elementsSummary).toMatchObject({ title: 'Instantaneous orbit around the Moon' });
-    expect(m.elementsSummary!.detail).toMatch(/^2028-12-15 10:04:00 UTC · J2000\n.*no period/);
-    expect(m.elementsSummary!.detail).not.toMatch(/UTC UTC/);
-    expect(m.elementsSummary!.help).toMatch(/^Osculating two-body elements/);
+    // A surface flight gets no orbital elements: only the distance from the center.
+    expect(ids(m.elements)).toEqual(['center-distance']);
+    expect(m.elementsSummary).toBeNull();
   });
 
   it('shows clearance quality honestly: held, pending, uncovered, none', () => {
@@ -209,7 +207,7 @@ describe('buildInspector', () => {
     expect(clearance({ surface: 'terrain', valueKm: null, status: 'pending' })).toMatchObject({ status: 'pending', value: null });
     expect(clearance({ surface: 'terrain', valueKm: null, status: 'uncovered' })).toMatchObject({ value: null, qualifier: 'No surface data here' });
     expect(clearance({ surface: 'none', valueKm: null, status: 'unavailable' })).toMatchObject({ value: null, qualifier: 'No surface model loaded' });
-    expect(clearance({ surface: 'shape', valueKm: 0.0042, status: 'current', uncertaintyKm: 0.0016 })).toMatchObject({ label: 'Shape clearance', value: '4.2 m', qualifier: '±1.6 m' });
+    expect(clearance({ surface: 'shape', valueKm: 0.0042, status: 'current', uncertaintyKm: 0.0016 })).toMatchObject({ label: 'Shape clearance', value: '4.2 m', qualifier: 'shape model ±1.6 m' });
     expect(clearance({ surface: 'shape', valueKm: null, status: 'unavailable', reason: 'Shape model query failed' })).toMatchObject({ value: null, qualifier: 'Shape model query failed' });
   });
 
@@ -240,7 +238,7 @@ describe('buildInspector', () => {
     ].map(r => buildInspector(facts({ surfaceAsset: null, surfaceState: undefined, conic: conic({ ecc: 0.0045, periapsisKm: 1814.9 }),
       clearance: { surface: 'terrain', valueKm: 81.85, ...r, uncertaintyKm: 1.7, convention: 'radial' } }), 'orbit').motion.find(x => x.id === 'clearance')!);
     expect(new Set(shown.map(r => `${r.status}|${r.qualifier}`)).size).toBe(1);
-    expect(shown[0]).toMatchObject({ status: 'ok', qualifier: '±1.7 km' });
+    expect(shown[0]).toMatchObject({ status: 'ok', qualifier: 'terrain ±1.7 km' });
   });
 
   it('names each clearance convention: radial for a shape model, the datum normal for tiled terrain', () => {
@@ -413,5 +411,83 @@ describe('formatting', () => {
     expect(formatVerticalSpeed(-0.0000203)).toBe('−0.02 m/s');
     expect(formatVerticalSpeed(0.000003)).toBe('0 m/s');
     expect(formatVerticalSpeed(0.0025)).toBe('+2.5 m/s');
+  });
+});
+
+describe('sites, irregular bodies and two-body estimates (#349)', () => {
+  const BENNU = { name: 'Bennu', classification: 'asteroid', meanRadiusKm: 0.245, equatorialRadiusKm: null, datumLabel: '300.0 m reference sphere' };
+  const nearBennu = { latDeg: 10, lonDeg: 40, heightKm: -0.0764, datumLabel: '300.0 m reference sphere', groundSpeedKmS: null, verticalSpeedKmS: null, headingDeg: null, velocitySource: null };
+
+  it('shows a geographic marker as a surface site: location and distance from the center, no motion or elements', () => {
+    const m = buildInspector(facts({ name: 'Kingfisher', classification: 'other', site: true, surfaceAsset: null, surfaceState: undefined,
+      reference: BENNU, surface: nearBennu, relative: { rangeKm: 0.2584, speedKmS: 0.0001, velocitySource: 'state' },
+      clearance: { surface: 'shape', valueKm: 0, status: 'current', convention: 'radial' } }));
+    expect(m.context).toBe('site');
+    expect(m.subtitle).toBe('Surface site on Bennu');
+    expect(ids(m.primary)).toEqual(['lat-lon', 'center-distance']);
+    expect(m.motion).toEqual([]);
+    expect(ids(m.elements)).toEqual(['height']);
+    expect(m.elementsSummary).toBeNull();
+    expect(m.heightReference).toBeNull();
+  });
+
+  it('leads with shape clearance and center distance near an irregular body; the sphere height is named in the details', () => {
+    const m = buildInspector(facts({ name: 'OSIRIS-REx', surfaceAsset: null, surfaceState: undefined, reference: BENNU, surface: nearBennu,
+      relative: { rangeKm: 0.2236, speedKmS: 0.0001, velocitySource: 'state' }, conic: conic({ ecc: 0.9, periapsisKm: 0.01 }),
+      clearance: { surface: 'shape', valueKm: 0.0037, status: 'current', uncertaintyKm: 0.00002, convention: 'radial' } }));
+    expect(m.context).toBe('general');
+    expect(ids(m.primary)).toEqual(['clearance', 'relative-speed']);
+    expect(ids(m.motion)).toContain('center-distance');
+    expect(ids(m.motion)).not.toContain('height');
+    expect(m.heightReference).toBeNull();
+    const sphere = m.elements.find(r => r.id === 'height')!;
+    expect(sphere).toMatchObject({ label: 'Height above reference sphere', value: '-76.4 m', qualifier: 'above 300.0 m reference sphere' });
+    // A sub-decimetre model error is a bound, and named as the model's.
+    expect(m.primary[0].qualifier).toBe('shape model ±<0.1 m');
+    expect(m.primary[0].help).toMatch(/not uncertainty in this object's position/);
+  });
+
+  it('calls a near-surface conic a two-body estimate, with no claim about meeting the surface', () => {
+    const m = buildInspector(facts({ surfaceAsset: null, surfaceState: undefined }));
+    expect(m.context).toBe('general');
+    expect(m.elementsSummary).toMatchObject({ title: 'Two-body orbit estimate', detail: '2028-12-15 10:04:00 UTC · J2000' });
+    expect(m.elementsSummary!.help).toMatch(/not the actual trajectory and does not predict contact/);
+    expect(JSON.stringify(m)).not.toMatch(/stay clear of the surface/);
+  });
+
+  it('gives landed and parked vehicles no orbital elements', () => {
+    for (const state of ['landed', 'stationary'] as const) {
+      const m = buildInspector(facts({ surfaceState: state, parked: state === 'stationary' }));
+      expect(m.elementsSummary).toBeNull();
+      expect(ids(m.elements).filter(id => id !== 'center-distance')).toEqual([]);
+    }
+  });
+});
+
+describe('site classification from the scene (#349)', () => {
+  // A rotating rock with a sampling-site marker, a parked lander and a
+  // spacecraft, each held at a fixed point in the rock's rotating frame.
+  function rock() {
+    const u = new Universe();
+    u.addBody(new Body({ name: 'Sun', classification: 'star', trajectory: new FixedPointTrajectory([0, 0, 0]), mu: 1.32712440041e11 }));
+    u.addBody(new Body({ name: 'Rock', classification: 'asteroid', parentName: 'Sun', trajectory: new FixedPointTrajectory([1.5e8, 0, 0]),
+      mass: 7.3e10, radii: [0.25, 0.25, 0.25], rotation: new UniformRotation(15400, 0, 0, 0, Math.PI / 2) }));
+    const onRock = (name: string, classification: string) => u.addBody(new Body({ name, classification, parentName: 'Rock',
+      trajectoryFrame: 'BODY_FIXED', trajectory: new FixedPointTrajectory([0.25, 0, 0]) }));
+    onRock('Kingfisher', 'other');
+    onRock('Lander', 'spacecraft');
+    onRock('Flag', 'other');
+    u.activities.replace('test', [{ version: 1, id: 'hop', name: 'Hop', kind: 'hop', vehicle: 'Flag', body: 'Rock', temporality: 'interval', start: -10, end: -5,
+      provenance: { source: 't', version: '1', authority: 'observed', limitations: 'Test record.', timing: 'exact' } }]);
+    return u;
+  }
+  it('marks a fixed non-vehicle point with no motion activities as a site, and keeps vehicles parked', () => {
+    const u = rock();
+    const at = (name: string) => inspectorMotionFacts(u, name, 0, { positionAvailable: true })!;
+    expect(at('Kingfisher')).toMatchObject({ site: true, surfaceAsset: null, parked: false });
+    // A spacecraft at a fixed surface point is a parked vehicle, not a site.
+    expect(at('Lander')).toMatchObject({ site: false, parked: true });
+    // An object with motion activities is a vehicle too.
+    expect(at('Flag').site).toBe(false);
   });
 });

@@ -19,7 +19,7 @@ import { conicElements, gravitationalParameter } from '@cosmolabe/three';
 import { formatCoordinates, formatKm } from './event-query';
 import { formatSpeed } from './profile-sampling';
 
-export type InspectorContext = 'surface' | 'orbit' | 'flyby' | 'deep-space' | 'natural' | 'general';
+export type InspectorContext = 'surface' | 'site' | 'orbit' | 'flyby' | 'deep-space' | 'natural' | 'general';
 /**
  * What a surface asset is doing. `flight`, `driving` and `landed` need
  * evidence (an activity, or a stated landing); `moving` and `stationary` are
@@ -113,6 +113,11 @@ export interface InspectorFacts {
   readonly surfaceState?: SurfaceState;
   /** The trajectory holds a fixed surface position now (a parked arc), as the catalog states it. */
   readonly parked?: boolean;
+  /**
+   * A fixed geographic point on the reference body (a sampling site, a
+   * landmark): not a vehicle, never moving, with no activities of its own.
+   */
+  readonly site?: boolean;
   /** How `surfaceState` was established, and what it rests on. */
   readonly stateBasis?: SurfaceStateBasis;
   readonly stateEvidence?: string;
@@ -163,6 +168,8 @@ export interface InspectorModel {
 const NATURAL = new Set(['planet', 'moon', 'dwarfplanet', 'dwarf-planet', 'asteroid', 'comet', 'star', 'minorplanet']);
 const HELIOCENTRIC_CENTERS = new Set(['Sun', 'SSB', 'Solar System Barycenter']);
 const MOTION_KINDS = new Set(['flight', 'hop', 'descent', 'drive']);
+/** Classifications that are vehicles or parts of one, never a geographic site. */
+const VEHICLES = new Set(['spacecraft', 'instrument', 'lander', 'rover', 'probe', 'helicopter', 'vehicle']);
 const FLIGHT_KINDS = new Set(['flight', 'hop', 'descent']);
 /** Horizontal speed below this has no direction of travel. 0.1 m/s. */
 const MIN_HEADING_SPEED_KMS = 1e-4;
@@ -181,8 +188,9 @@ export function isNaturalBody(classification?: string): boolean {
  * object: inside the hysteresis bands, or while state is missing, it is kept
  * so the layout does not flip on a single sample.
  */
-export function classifyContext(facts: Pick<InspectorFacts, 'classification' | 'surfaceAsset' | 'reference' | 'positionAvailable' | 'conic'>, previous?: InspectorContext): InspectorContext {
+export function classifyContext(facts: Pick<InspectorFacts, 'classification' | 'surfaceAsset' | 'reference' | 'positionAvailable' | 'conic' | 'site'>, previous?: InspectorContext): InspectorContext {
   if (isNaturalBody(facts.classification)) return 'natural';
+  if (facts.site) return 'site';
   if (facts.surfaceAsset) return 'surface';
   const reference = facts.reference;
   if (!reference) return 'general';
@@ -396,6 +404,7 @@ export function inspectorSubtitle(context: InspectorContext, facts: Pick<Inspect
         default: return `${kind} near ${the(ref)}`;
       }
     }
+    case 'site': return ref ? `Surface site on ${the(ref)}` : 'Surface site';
     case 'orbit': return ref ? `${kind} in ${ORBIT_NAME[ref] ?? `${ref} orbit`}` : kind;
     case 'flyby': return ref ? `${kind} flying past ${the(ref)}` : kind;
     case 'deep-space': return `${kind} in solar orbit`;
@@ -425,15 +434,19 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
   const clearance = (): Readout => {
     const c = facts.clearance;
     const body = refName ?? 'the body';
-    const help = c.surface === 'shape'
+    const helpBody = c.surface === 'shape'
       ? `Height above ${body}'s shape model, measured radially: to the outermost surface straight below, along the line to ${body}'s center. Not the closest distance to the surface.`
       : c.convention === 'radial'
         ? `Height above the loaded ${body} terrain at this latitude and longitude, both measured radially from ${body}'s center. Not the closest distance to the surface.`
         : `Height above the loaded ${body} terrain at this latitude and longitude, both measured along the reference ellipsoid's normal. Not the closest distance to the surface.`;
+    const help = `${helpBody} A ± is the surface model's own error at this point, not uncertainty in this object's position.`;
     const label = c.surface === 'shape' ? 'Shape clearance' : 'Terrain clearance';
     const base = { height: true as const };
     if (!live) return readout('clearance', label, null, help, { ...base, qualifier: noPosition });
-    const bound = c.uncertaintyKm != null && c.uncertaintyKm > 0 ? `±${formatKm(c.uncertaintyKm)}` : undefined;
+    // The ± is the surface model's own error here, not the object's navigation
+    // uncertainty; below a decimetre it is stated as a bound, never ±0.0 m.
+    const bound = c.uncertaintyKm != null && c.uncertaintyKm > 0
+      ? `${c.surface === 'shape' ? 'shape model' : 'terrain'} ${c.uncertaintyKm < 5e-5 ? '±<0.1 m' : `±${formatKm(c.uncertaintyKm)}`}` : undefined;
     const tracking = c.status === 'held' && c.ageMs != null && c.ageMs < CLEARANCE_TRACKING_MS;
     if (c.valueKm != null && (c.status === 'current' || c.status === 'held'))
       return readout('clearance', label, formatKm(c.valueKm), help, { ...base,
@@ -487,26 +500,38 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
       `Closest (or farthest) point of the instantaneous two-body orbit about ${refName}, as height above its reference figure. Not a terrain clearance.`,
       { qualifier: apsisRef });
 
+  // An irregular body (a shape model, no regular figure): heights above its
+  // nominal reference sphere say little, so shape clearance and distance from
+  // the center lead, and the sphere height moves to the details, named there.
+  const irregular = facts.clearance.surface === 'shape' && !ellipsoidal;
+  const sphereHeight = () => readout('height', 'Height above reference sphere', s ? formatKm(s.heightKm) : null,
+    `Height above ${refName ?? 'the body'}'s ${s?.datumLabel ?? 'reference sphere'}, a nominal figure from the catalog rather than its actual shape.`,
+    { qualifier: s ? `above ${s.datumLabel}` : noPosition });
+
   let primary: Readout[] = [], motion: Readout[] = [];
   switch (context) {
+    case 'site':
+      primary = [latLon('Location'), centerDistance()];
+      motion = irregular ? [] : [height('Elevation')];
+      break;
     case 'surface':
       if (state === 'landed' || state === 'stationary') {
-        primary = [latLon('Location'), height('Elevation')];
+        primary = [latLon('Location'), irregular ? centerDistance() : height('Elevation')];
         motion = [...(facts.surfaceAsset !== 'ground' ? [clearance()] : []), groundSpeed(), verticalSpeed()];
       } else if (state === 'driving') {
         primary = [groundSpeed(), latLon('Location')];
-        motion = [height('Elevation'), heading()];
+        motion = [irregular ? centerDistance() : height('Elevation'), heading()];
       } else {
         primary = [clearance(), groundSpeed()];
-        motion = [latLon(), height('Height above reference'), verticalSpeed(), heading()];
+        motion = [latLon(), irregular ? centerDistance() : height('Height above reference'), verticalSpeed(), heading()];
       }
       break;
     case 'orbit':
     case 'flyby':
-      primary = [height('Altitude'), relativeSpeed(context === 'orbit' ? 'Orbital speed' : `Speed relative to ${refName}`)];
+      primary = [irregular ? clearance() : height('Altitude'), relativeSpeed(context === 'orbit' ? 'Orbital speed' : `Speed relative to ${refName}`)];
       motion = [
-        ...(context === 'orbit' ? [apsis('periapsis-altitude', 'Periapsis altitude', conic?.periapsisKm), apsis('apoapsis-altitude', 'Apoapsis altitude', conic?.apoapsisKm)] : []),
-        ...(hasClearance ? [clearance()] : []),
+        ...(context === 'orbit' && !irregular ? [apsis('periapsis-altitude', 'Periapsis altitude', conic?.periapsisKm), apsis('apoapsis-altitude', 'Apoapsis altitude', conic?.apoapsisKm)] : []),
+        ...(irregular ? [centerDistance()] : hasClearance ? [clearance()] : []),
         latLon(`Point below on ${refName}`),
         ...(spacecraft ? [spe()] : []),
       ];
@@ -522,24 +547,29 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
     default:
       // Near a body without a clear orbit (a descent, TAG): the physical surface leads.
       primary = refName ? [hasClearance ? clearance() : height('Altitude'), relativeSpeed(`Speed relative to ${refName}`)] : [];
-      motion = refName ? [hasClearance ? height('Altitude') : centerDistance(), latLon(`Point below on ${refName}`), ...(spacecraft ? [spe()] : [])] : (spacecraft ? [spe()] : []);
+      motion = refName ? [hasClearance && !irregular ? height('Altitude') : centerDistance(), latLon(`Point below on ${refName}`), ...(spacecraft ? [spe()] : [])] : (spacecraft ? [spe()] : []);
   }
   // Missing values stay as dashes in the lead pair; elsewhere a row with no
   // value and nothing to explain it is noise.
   motion = live ? motion.filter(r => r.value != null || (r.qualifier != null && r.status !== 'unavailable') || r.id === 'clearance') : [];
 
   const shown = new Set([...primary, ...motion].map(r => r.id));
-  const surfaceLike = context === 'surface';
+  // Surface vehicles and sites get no orbital elements: a two-body conic says
+  // nothing about a landed, driving or flying vehicle, or a point on the ground.
+  const onSurface = context === 'surface' || context === 'site';
+  const surfaceLike = onSurface;
+  const shownConic = onSurface ? null : conic;
   const elements: Readout[] = live && refName ? [
     ...(!shown.has('center-distance') && rel ? [centerDistance()] : []),
-    ...(!shown.has('relative-speed') && rel?.speedKmS != null ? [relativeSpeed(`Inertial speed about ${refName} center`)] : []),
-    ...(conic ? [
-      ...(conic.a != null ? [readout('semi-major-axis', 'Semi-major axis', formatKmPrecise(conic.a), 'Half the long axis of the instantaneous two-body orbit, from the center.')] : []),
-      readout('eccentricity', 'Eccentricity', conic.ecc.toFixed(conic.ecc < 0.01 ? 5 : 4), '0 is circular, below 1 is bound, 1 or more is escaping.'),
-      readout('inclination', 'Inclination', `${conic.inc.toFixed(2)}°`, `Tilt of the orbit plane against the ${conic.frame} equator.`),
-      readout('periapsis-radius', 'Periapsis radius', formatKmPrecise(conic.periapsisKm), 'Closest approach to the center on the instantaneous orbit. A radius, not an altitude.'),
-      ...(!surfaceLike && conic.apoapsisKm != null ? [readout('apoapsis-radius', 'Apoapsis radius', formatKmPrecise(conic.apoapsisKm), 'Farthest point from the center on the instantaneous orbit. A radius, not an altitude.')] : []),
-      ...(!surfaceLike && conic.periodS != null ? [readout('period', 'Period', formatPeriod(conic.periodS), 'Time for one revolution of the instantaneous two-body orbit.')] : []),
+    ...(irregular && s && !shown.has('height') ? [sphereHeight()] : []),
+    ...(!onSurface && !shown.has('relative-speed') && rel?.speedKmS != null ? [relativeSpeed(`Inertial speed about ${refName} center`)] : []),
+    ...(shownConic ? [
+      ...(shownConic.a != null ? [readout('semi-major-axis', 'Semi-major axis', formatKmPrecise(shownConic.a), 'Half the long axis of the instantaneous two-body orbit, from the center.')] : []),
+      readout('eccentricity', 'Eccentricity', shownConic.ecc.toFixed(shownConic.ecc < 0.01 ? 5 : 4), '0 is circular, below 1 is bound, 1 or more is escaping.'),
+      readout('inclination', 'Inclination', `${shownConic.inc.toFixed(2)}°`, `Tilt of the orbit plane against the ${shownConic.frame} equator.`),
+      readout('periapsis-radius', 'Periapsis radius', formatKmPrecise(shownConic.periapsisKm), 'Closest approach to the center on the instantaneous orbit. A radius, not an altitude.'),
+      ...(!surfaceLike && shownConic.apoapsisKm != null ? [readout('apoapsis-radius', 'Apoapsis radius', formatKmPrecise(shownConic.apoapsisKm), 'Farthest point from the center on the instantaneous orbit. A radius, not an altitude.')] : []),
+      ...(!surfaceLike && shownConic.periodS != null ? [readout('period', 'Period', formatPeriod(shownConic.periodS), 'Time for one revolution of the instantaneous two-body orbit.')] : []),
     ] : []),
     ...(spacecraft && !shown.has('spe') && facts.speAngleDeg != null && context !== 'surface' ? [spe()] : []),
   ] : [];
@@ -553,16 +583,18 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
 
   const utc = facts.utc ?? ((et: number) => `${etToDate(et).toISOString().slice(0, 19).replace('T', ' ')} UTC`);
   const about = refName ? the(refName) : '';
-  const elementsSummary = !refName ? null
+  const elementsSummary = !refName || onSurface ? null
     : !conic ? (rel?.velocitySource === 'one-sided'
       ? { title: 'Orbital elements not computed', detail: 'The velocity here is only estimated from one side of a break in the data.', help: 'Orbital elements need a velocity that is the source\'s own or measured within continuous data.' }
       : null)
     : {
-      title: `Instantaneous orbit around ${about}`,
-      detail: [`${utc(conic.et)} · ${conic.frame}`,
-        context === 'surface' ? 'Two-body values; they do not describe a surface vehicle\'s motion, so no period is shown.'
-          : context === 'general' ? 'This path does not stay clear of the surface.' : null].filter(Boolean).join('\n'),
-      help: `Osculating two-body elements: the conic the object would follow about ${refName}'s center if only ${refName}'s gravity acted, from its position and inertial velocity at this instant, in ${conic.frame}. Radii are from the center; altitudes are above the reference figure.`,
+      // Near a body without a clear orbit (a descent, TAG) the conic is only
+      // an estimate, and it predicts nothing about meeting the surface.
+      title: context === 'general' ? 'Two-body orbit estimate' : `Instantaneous orbit around ${about}`,
+      detail: `${utc(conic.et)} · ${conic.frame}`,
+      help: context === 'general'
+        ? `The orbit ${refName}'s gravity alone would give from this instant's position and velocity. It is not the actual trajectory and does not predict contact with the surface.`
+        : `Osculating two-body elements: the orbit ${refName}'s gravity alone would give from this instant's position and inertial velocity, in ${conic.frame}. Radii are from the center.`,
     };
   const showsHeight = [...primary, ...motion].some(r => r.id === 'height' || r.id === 'periapsis-altitude' || r.id === 'apoapsis-altitude');
   const datum = s?.datumLabel ?? ref?.datumLabel;
@@ -703,7 +735,13 @@ export function inspectorMotionFacts(u: Universe, name: string, et: number, opts
   const rotating = frames.canonicalName(frame) === BODY_FIXED || frames.get(frame)?.kind === 'body-fixed';
   const meanRadiusKm = radii ? (radii[0] + radii[1] + radii[2]) / 3 : undefined;
   const declared = !!body.surfaceTrajectory || activeTrajectory instanceof WaypointTrajectory || !!body.geometryData?.surfaceLock;
-  const isSurface = !!refBody && !isNaturalBody(body.classification) && refName === parentName
+  // A site: the whole trajectory (not one arc) is a fixed point in the
+  // body's rotating frame, the object is not a vehicle, and it has no
+  // motion activities. Sampling sites and landmarks, not parked vehicles.
+  const site = !!refBody && !isNaturalBody(body.classification) && refName === parentName && rotating
+    && body.trajectory instanceof FixedPointTrajectory && !VEHICLES.has((body.classification ?? '').toLowerCase())
+    && !activities.some(a => MOTION_KINDS.has(a.kind));
+  const isSurface = !site && !!refBody && !isNaturalBody(body.classification) && refName === parentName
     && (declared || (rotating && (!conic || meanRadiusKm == null || conic.periapsisKm < meanRadiusKm)));
   // A parked arc: the catalog's trajectory holds a fixed point on the surface now.
   const parked = isSurface && rotating && activeTrajectory instanceof FixedPointTrajectory;
@@ -742,7 +780,7 @@ export function inspectorMotionFacts(u: Universe, name: string, et: number, opts
       basis: choice?.basis, held: choice?.held,
     } : undefined,
     parentName: parentName !== refName ? parentName : undefined,
-    surface, relative, conic, heliocentric, earthRangeKm, windowSamples, bodyFixed, activities, parked,
+    surface, relative, conic, heliocentric, earthRangeKm, windowSamples, bodyFixed, activities, parked, site,
     radiiKm: body.radii, frame,
   };
 }
