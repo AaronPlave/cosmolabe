@@ -160,6 +160,16 @@ export class SpiceTrajectory implements Trajectory {
     return { state: available ? state : null, availability };
   }
 
+  /**
+   * Whether this body's states come from a streamed kernel source, which
+   * loads only a window around the clock: then a long trail can be cut by
+   * the stream's buffer. False for an eager pool or a body the source does
+   * not index.
+   */
+  get streamed(): boolean {
+    return this.archiveIndex() !== undefined;
+  }
+
   private indexCache: { archive: KernelArchiveProvider; idcode: number; index: ArchiveIndex | undefined } | undefined;
 
   /** The source's offline index for this body, held per archive (static; residency is read live). */

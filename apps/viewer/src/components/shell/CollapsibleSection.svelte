@@ -36,13 +36,7 @@
 </div>
 
 <style>
-  /* Disclosure headings match the panels' section headings: medium weight,
-   * one step above row labels in size and contrast. */
-  summary.ui-section-label {
-    color: var(--color-text-secondary);
-    font-size: var(--text-label);
-    letter-spacing: 0.04em;
-  }
+  /* Disclosure headings are the shared section label, unchanged. */
   .divided {
     margin-top: 0.5rem;
     border-top: 1px solid var(--color-border);

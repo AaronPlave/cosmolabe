@@ -49,6 +49,12 @@
     onClose?: () => void;
     /** Rendered to the right of the title — small readouts or per-panel controls. */
     actions?: Snippet;
+    /**
+     * A secondary header line under the title bar: what the panel is showing,
+     * in a sentence. It sits outside the scrolling body, so it spans the panel
+     * edge to edge and stays put while the body scrolls.
+     */
+    subheader?: Snippet;
     /** Offers an expand-to-workspace presentation (`shell.panels[key].expanded`). */
     expandable?: boolean;
     /** The body is one flexible region filling the panel, unpadded and unscrolled. */
@@ -56,7 +62,7 @@
     children: Snippet;
   }
 
-  let { key, title, width = 320, initialHeightVh, onClose, actions, expandable = false, fill = false, children }: Props = $props();
+  let { key, title, width = 320, initialHeightVh, onClose, actions, subheader, expandable = false, fill = false, children }: Props = $props();
 
   let root = $state<HTMLElement | null>(null);
 
@@ -245,6 +251,7 @@
   </header>
 
   {#if !minimized}
+    {#if subheader}<div class="panel-subheader shrink-0 border-b">{@render subheader()}</div>{/if}
     <div class="instrument-body min-h-0 overflow-y-auto overflow-x-hidden" class:fill>
       {@render children()}
     </div>
@@ -295,6 +302,15 @@
   .panel-header {
     border-color: var(--color-chrome-divider);
     background: var(--color-panel-header);
+  }
+  /* Aligned with the body's content edge; outside the scroller, so the body's
+   * reserved scrollbar gutter never shifts it. */
+  .panel-subheader {
+    border-color: var(--color-chrome-divider);
+    padding: var(--space-ui-2) var(--space-ui-4);
+    font-family: var(--font-sans);
+    font-size: var(--text-interface);
+    line-height: var(--leading-interface);
   }
   .panel-title {
     font-family: var(--font-sans);

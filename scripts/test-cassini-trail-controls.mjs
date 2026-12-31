@@ -22,7 +22,12 @@ const section = page.locator('[data-trajectory-section]');
 const duration = (side) => section.locator(`[data-trajectory-duration=${side}]`);
 const color = (side) => section.getByLabel(`${side} trajectory color`, { exact: true });
 const unit = (side) => section.getByLabel(new RegExp(`^${side} trajectory duration unit$`, 'i'));
-const unitSeconds = { h: 3600, d: day, yr: 365.25 * day };
+const unitSeconds = { s: 1, min: 60, h: 3600, d: day, yr: 365.25 * day };
+// The Trajectory section is a collapsible section, closed by default (#349).
+async function openTrail() {
+  await section.waitFor({ state: 'attached', timeout: 60_000 });
+  await section.evaluate((el) => { if (el instanceof HTMLDetailsElement) el.open = true; });
+}
 const wantedSeconds = [requested.past * day, requested.future * day];
 
 async function showCatalog(catalog, streamed) {
@@ -36,6 +41,7 @@ async function showCatalog(catalog, streamed) {
 }
 
 async function editTrail({ past, future, pastColor, futureColor }, units = 'd') {
+  await openTrail();
   for (const [side, value] of [['past', past], ['future', future]]) {
     await unit(side).selectOption(units);
     await duration(side).fill(String(value));
@@ -46,6 +52,7 @@ async function editTrail({ past, future, pastColor, futureColor }, units = 'd') 
 }
 
 async function verifyCassini(label) {
+  await openTrail();
   const seconds = async (side) => Number(await duration(side).inputValue()) * unitSeconds[await unit(side).inputValue()];
   assert.deepEqual([await seconds('past'), await seconds('future')],
     wantedSeconds, label);
@@ -89,6 +96,7 @@ async function verifyCassini(label) {
 }
 
 async function verifyInspector(name, past, future, initialUnit, convertedFuture) {
+  await openTrail();
   const getSettings = () => page.evaluate((body) => window.renderer.trajectoryDurations(body), name);
   const settings = await getSettings();
   assert.deepEqual([settings.past, settings.future], [past, future].map(value => value * unitSeconds[initialUnit]));
@@ -171,6 +179,7 @@ try {
   ]);
   await page.evaluate(() => window.cosmo.select('Cassini'));
   await button('Body info').click();
+  await openTrail();
   await section.locator('[data-trajectory-overview]').uncheck();
   await editTrail(requested);
   await page.waitForFunction(() => window.renderer.trajectoryDrawnExtents('Cassini').future >= 189 * 86400,

@@ -413,20 +413,35 @@
   {/if}
 {/snippet}
 
+<!-- A value that may wrap breaks only between its parts: latitude and
+     longitude each stay whole with their hemisphere letter. -->
+{#snippet readoutValue(r: Readout)}
+  {#if r.value != null && r.id === 'lat-lon'}
+    {#each r.value.split(', ') as part, i (i)}{#if i > 0}<wbr />{/if}<span class="value-part">{part}{i === 0 ? ',' : ''}</span>{/each}
+  {:else}{r.value ?? '—'}{/if}
+{/snippet}
+
 {#snippet readoutRows(list: readonly Readout[])}
   {#each list as r (r.id)}
     <div class="ui-data-row" data-readout={r.id} data-readout-kind={r.height ? 'height' : undefined} data-status={r.status}>
       <span class="ui-label" title={r.help}>{r.label}</span>
       <span class="readout-value">
-        <span class="ui-readout" data-readout-value>{r.value ?? '—'}</span>
+        <span class="ui-readout" data-readout-value>{@render readoutValue(r)}</span>
         {#if r.qualifier}<span class="readout-qualifier">{r.qualifier}</span>{/if}
       </span>
     </div>
   {/each}
 {/snippet}
 
+{#snippet statusLine()}
+  <!-- A simple classification ("Planet") stays understated; a state
+       ("Flying over Mars") reads in the primary color. -->
+  <p class="inspector-status" class:quiet={inspector?.context === 'natural'} data-inspector-context={inspector?.context} title={operational?.evidence}>{inspector?.subtitle}</p>
+{/snippet}
+
 {#if vs.bodyInfoOpen}
-  <InstrumentPanel key="info" title={observationTitle ?? vs.selectedBodyName ?? "Body Info"} width={observationTitle ? 380 : 340} onClose={closeBodyInfo}>
+  <InstrumentPanel key="info" title={observationTitle ?? vs.selectedBodyName ?? "Body Info"} width={observationTitle ? 380 : 340} onClose={closeBodyInfo}
+    subheader={inspector && !vs.selectedObservation && vs.selectedBodyName && !vs.observationPhoto?.label ? statusLine : undefined}>
     {#snippet actions()}
       {#if vs.selectedBodyName && !observationTitle}
       <button
@@ -456,10 +471,8 @@
     {:else if !vs.selectedBodyName}
       <p class="text-xs text-text-muted">Select a body</p>
     {:else}
-    {#if inspector && !vs.selectedObservation}
-      <p class="inspector-status" data-inspector-context={inspector.context} title={operational?.evidence}>{inspector.subtitle}</p>
-    {:else if bodyEntry?.classification}
-      <div class="body-kind">{classificationLabel(bodyEntry.classification)}</div>
+    {#if !inspector || vs.selectedObservation}
+      {#if bodyEntry?.classification}<div class="body-kind">{classificationLabel(bodyEntry.classification)}</div>{/if}
     {/if}
     {#if terrainFrameStatus?.kind === 'unavailable'}
       <p class="ui-helper mb-2">Terrain unavailable: {terrainFrameStatus.reason}</p>
@@ -554,7 +567,7 @@
           {#each model.primary as r (r.id)}
             <div class="primary-readout" class:wide={r.wide} data-readout={r.id} data-readout-kind={r.height ? 'height' : undefined} data-status={r.status}>
               <span class="ui-label" title={r.help}>{r.label}</span>
-              <span class="primary-value" data-readout-value>{r.value ?? '—'}</span>
+              <span class="primary-value" data-readout-value>{@render readoutValue(r)}</span>
               {#if r.qualifier}<span class="primary-qualifier">{r.qualifier}</span>{/if}
             </div>
           {/each}
@@ -634,11 +647,13 @@
           {/if}
           {#if description || arcDescription}
             <!-- The catalog's own words, kept apart from what is evaluated above. -->
-            <details class="catalog-notes" data-source="catalog-notes">
-              <summary class="ui-label">Catalog notes</summary>
-              {#if arcDescription}<p class="ui-helper" data-source="trajectory">{arcDescription}</p>{/if}
-              {#if description}<p class="ui-helper">{description}</p>{/if}
-            </details>
+            <CollapsibleSection class="catalog-notes" data-source="catalog-notes">
+              {#snippet summary()}Catalog notes{/snippet}
+              <div class="inspector-details-body">
+                {#if arcDescription}<p class="detail-note" data-source="trajectory">{arcDescription}</p>{/if}
+                {#if description}<p class="detail-note">{description}</p>{/if}
+              </div>
+            </CollapsibleSection>
           {/if}
         </div>
       </CollapsibleSection>
@@ -690,18 +705,13 @@
   /* Selected Body inspector (#349): a status band under the header, a lead
    * pair of physical readouts, then grouped rows. Shared tokens from app.css;
    * the lead values are the only enlarged type. */
+  /* In the shared panel's secondary header line (InstrumentPanel subheader). */
   .inspector-status {
-    /* Full width under the panel header: cancel the body's padding. */
-    margin: calc(-1 * var(--space-ui-3)) calc(-1 * var(--space-ui-4)) var(--space-ui-4);
-    padding: var(--space-ui-2) var(--space-ui-4);
-    border-bottom: 1px solid var(--color-border-default);
-    background: var(--color-surface-2);
+    margin: 0;
     color: var(--color-text-primary);
-    font-family: var(--font-sans);
-    font-size: var(--text-interface);
-    line-height: var(--leading-interface);
     overflow-wrap: anywhere;
   }
+  .inspector-status.quiet { color: var(--color-text-secondary); }
   .inspector-primary {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
@@ -754,36 +764,34 @@
     flex-direction: column;
     margin-bottom: var(--space-ui-4);
   }
-  /* Section headings: clear, medium weight, one step above the row labels. */
-  .inspector-section h3.ui-section-label {
-    margin: 0 0 var(--space-ui-1);
-    color: var(--color-text-secondary);
-    font-size: var(--text-label);
-    font-weight: 600;
-    letter-spacing: 0.04em;
-  }
-  /* Rows: room to pair each label with its value when either wraps, a faint
-   * wash on hover, no per-row borders. */
+  /* Section headings are the shared section label, exactly as the
+   * collapsible sections' summaries; only spacing is set here. */
+  .inspector-section h3.ui-section-label { margin: 0 0 var(--space-ui-1); }
+  /* Rows: the shared data row, with room to pair each label with its value
+   * when either wraps. No hover wash and no per-row borders. */
   .inspector-section :global(.ui-data-row),
   .inspector-details-body :global(.ui-data-row) {
     align-items: flex-start;
-    margin-inline: calc(-1 * var(--space-ui-1));
-    padding: 3px var(--space-ui-1);
-    border-radius: var(--radius-control);
-    transition: background var(--duration-chrome) var(--ease-chrome);
+    padding-block: 3px;
   }
-  .inspector-section :global(.ui-data-row:hover),
-  .inspector-details-body :global(.ui-data-row:hover) { background: var(--color-chrome-highlight); }
   .inspector-section :global(.ui-data-row .ui-label),
   .inspector-details-body :global(.ui-data-row .ui-label) { color: var(--color-text-secondary); }
   .inspector-section :global(.ui-readout),
   .inspector-details-body :global(.ui-readout) { font-size: var(--text-interface); overflow-wrap: anywhere; }
+  .value-part { white-space: nowrap; }
+  .value-part + .value-part { margin-inline-start: 0.35em; }
   .inspector-details-body {
     display: flex;
     flex-direction: column;
     padding: var(--space-ui-2) 0 var(--space-ui-1);
   }
-  .inspector-details-body .detail-note { margin: 0 0 var(--space-ui-2); }
+  /* Explanatory notes read at the qualifiers' size and contrast. */
+  .inspector-details-body .detail-note {
+    margin: 0 0 var(--space-ui-2);
+    color: var(--color-text-secondary);
+    font-size: var(--text-helper);
+    line-height: var(--leading-helper);
+  }
   .elements-summary { margin-bottom: var(--space-ui-2); }
   .elements-title {
     margin: 0;
@@ -796,11 +804,6 @@
     font-size: var(--text-label);
     line-height: var(--leading-helper);
   }
-  .catalog-notes {
-    margin-top: var(--space-ui-2);
-  }
-  .catalog-notes > summary { cursor: pointer; color: var(--color-text-secondary); }
-  .catalog-notes > .ui-helper { margin: var(--space-ui-1) 0 0; }
   /* A missing state product: one compact, exceptional notice (#43). */
   .state-status {
     display: flex;
