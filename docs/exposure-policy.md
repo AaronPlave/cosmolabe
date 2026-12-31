@@ -222,7 +222,7 @@ view  = max(ground, mean over the picture of: sky / 0.18, or ground below the sk
 light = air x place x (view / place)^0.75
       + (1 - air) x sunlight on the ground
       + other sunlit worlds in the picture, by the share they fill
-stops = weight x min(10, log2(pi / 2) - 0.8 x log2(light))
+stops = weight x min(10, log2(pi / 2) - 0.8 x log2(light)) + compensation
 ```
 
 | Term | Meaning |
@@ -250,6 +250,9 @@ stops = weight x min(10, log2(pi / 2) - 0.8 x log2(light))
   Sun at 14°. With all of the view counted, the ground would change by over two stops in one
   turn on Mars. 0.75 keeps the glow's shape and colour and the ground readable. A sky darker
   than the ground never opens the exposure further.
+- *Other worlds.* A bright Moon or planet counts by the share of the picture it fills, so it
+  matters in a narrow view and hardly in a wide one. One below the horizon, behind another
+  body or in shadow does not count.
 - *Limit.* Ten stops is about the end of civil twilight. Beyond it, night gets dark.
 
 An 18% card facing up, seen from straight above, as sRGB levels read from rendered frames,
@@ -257,15 +260,25 @@ An 18% card facing up, seen from straight above, as sRGB levels read from render
 
 | Sun | Earth | Mars | Titan | Moon |
 | ---: | ---: | ---: | ---: | ---: |
-| 60° | 90 → 121 (+0.9 stops) | 87 → 116 (+0.9) | 84 → 117 (+1.0) | 89 → 116 (+0.8) |
-| 30° | 68 → 113 (+1.4) | 64 → 104 (+1.4) | 59 → 105 (+1.5) | 68 → 109 (+1.4) |
-| 10° | 35 → 90 (+1.9) | 32 → 83 (+2.3) | 28 → 84 (+2.3) | 39 → 90 (+2.3) |
-| 0° | 4 → 48 (+3.6) | 7 → 65 (+4.1) | 12 → 69 (+3.6) | 1 → 1 (+2.8) |
-| −6° | 1 → 22 (+10) | 1 → 54 (+7.3) | 5 → 67 (+5.0) | 1 → 1 (+2.8) |
+| 60° | 89 → 120 (+0.9 stops) | 87 → 116 (+0.9) | 84 → 117 (+1.0) | 89 → 116 (+0.8) |
+| 30° | 66 → 109 (+1.3) | 64 → 104 (+1.4) | 59 → 105 (+1.5) | 68 → 109 (+1.4) |
+| 10° | 32 → 86 (+1.9) | 32 → 83 (+2.3) | 28 → 84 (+2.3) | 39 → 90 (+2.3) |
+| 0° | 4 → 64 (+4.2) | 7 → 65 (+4.1) | 12 → 69 (+3.6) | 1 → 1 (+2.8) |
+| −6° | 1 → 20 (+10) | 1 → 54 (+7.3) | 5 → 67 (+5.0) | 1 → 1 (+2.8) |
 
 Below 10° the card is darker because the sky, not the ground, is then the bright part of the
 place. Exposing for the card would make dusk look brighter than noon. Looking toward the
 Sun it is darker still, to keep the sky from burning out.
+
+**Compensation** makes every automatic picture brighter or darker by a number of stops, as
+the dial on a camera does:
+
+```ts
+renderer.setSolarExposurePolicy({ mode: 'automatic', compensation: 1 }); // twice as bright
+```
+
+It takes −10 to 10, is 0 by default, and also applies in open space, where nothing is metered.
+View links and capture records keep it.
 
 **Without air** exposure opens by at most 2.8 stops. Nothing lights the ground in shadow
 there, so more would only burn out sunlit peaks and other bodies in the sky.
@@ -276,7 +289,7 @@ looks from. The two can therefore show the same surface at different brightness.
 same exposure in both, use `normalized` or `fixed-reference`.
 
 **In the viewer**, Display settings has an Exposure control: Automatic, Constant (`normalized`) or
-Fixed, with stops. It shows the mode that is in effect, also when a view link set it, and offers a way back to
+Fixed, with stops. Automatic has a compensation slider of ±5 stops and a reset. It shows the mode that is in effect, also when a view link set it, and offers a way back to
 Automatic. It is not a saved preference; view links carry it.
 
 **What does not get brighter.** Ambient fill light and city lights are divided by the
@@ -286,17 +299,41 @@ dark beside a brighter sky.
 
 **Limits.**
 
-- The meter does not know terrain shadows, clouds or relief at the camera.
-- The ground gets a little darker or brighter as the camera turns under a low Sun: by 0.3 stops
-  on Earth and 1.4 to 1.6 on Mars, with the Sun 14° up or lower. A turn has no steps.
-- The clear noon sky on Earth stays dim. That is the Earth air preset, not exposure: it
-  scatters about half as much blue light as measured clear air, and has almost no haze.
+- The meter does not know terrain shadows, clouds or relief at the camera. A mountain in front
+  of the Moon does not hide it from the meter, which shows only in narrow views.
+- The ground gets a little darker or brighter as the camera turns under a low Sun: by 1 to 2.3
+  stops on Earth and Mars, with the Sun 14° up or lower. A turn has no steps.
 - The Sun's disk follows the exposure with [its own curve](#exceptions-and-limits), so a
   low Sun looks whiter than in `normalized`.
 - `shadow` and `flood` lighting are not metered. They show as in `normalized`.
 - The first frame inside an atmosphere takes about 20 to 40 ms longer, once. A jump in time or
   place can add up to 9 ms, playing through a sunset up to 3 ms, and a steady view 0.1 ms.
 - Metered bodies are planets, moons, dwarf planets, asteroids and comets with a radius.
+
+### Why not a histogram
+
+Game engines usually meter the finished picture on the GPU, with a histogram
+or an average, and ease toward the result over about a second
+([Unreal](https://dev.epicgames.com/documentation/en-us/unreal-engine/auto-exposure-in-unreal-engine),
+[Unity](https://docs.unity3d.com/Packages/com.unity.render-pipelines.high-definition@15.0/manual/Override-Exposure.html)).
+SpaceEngine offers an automatic mode, with compensation keys, and a manual one
+([users' notes](https://steamcommunity.com/app/314650/discussions/0/1639787494972613066)).
+Cosmolabe calculates the light instead.
+
+| | Calculated (here) | Histogram of the picture |
+| --- | --- | --- |
+| Same moment, same picture | Yes, also when seeking or capturing | Only if easing is off, and the result is used in the same frame |
+| Speed | 0.1 ms of CPU in a steady view, up to 9 ms after a jump, 20 to 40 ms once | One or two GPU passes. Reading back to the CPU waits, or lags by a frame or more |
+| Memory | A few small arrays | Buffers per view |
+| Sees clouds, terrain shadows, relief, dark or bright ground | No | Yes |
+| Steady while tiles, stars or labels load | Yes | No |
+| Dark and bright ground | Stay dark and bright | Both drift toward gray |
+| New kinds of light | Each has to be added to the meter | Counted by itself |
+
+The first row decides it: a time, a link and a capture must always give the same picture.
+A histogram would become the better choice if scenes came to depend on light the meter cannot
+calculate, such as volumetric clouds, city light at night or deep canyons. It would then have to be
+applied in the same frame, without easing. There should be only one meter, not two.
 
 ### What each part does in fixed mode
 
@@ -421,9 +458,9 @@ appear about 10 stops up. Sky brightness still fades stars by one scalar
   moves annotations to layer 6 and back.
 - `THREE.CustomToneMapping` here is the exposure only. A host that shares this copy of
   Three.js and uses the same hook also gets that factor.
-- A plugin's own shader needs GLSL ES 3.00 (`glslVersion: THREE.GLSL3`, or any built-in or
-  `ShaderMaterial`, which Three.js converts). A `RawShaderMaterial` in GLSL ES 1.00 is not
-  drawn while a photograph, drape or ring is in view, and the console says so.
+- A plugin's own shader may be GLSL ES 3.00 or 1.00. WebGL refuses 1.00 shaders while a
+  photograph, drape or ring is in view, so they are translated when compiled. If one cannot be
+  translated, the console says so and the object is missing from those views.
 - A plugin that draws to the canvas itself must do so after the renderer's frame. During
   the scene passes the scene buffer is bound.
 
@@ -434,12 +471,18 @@ npm run build
 export CHROMIUM_PATH=/usr/bin/chromium CL_CHROMIUM=/usr/bin/chromium
 node scripts/test-display-path-webgl.mjs         # response, dither, invariance, umbra, overlays, instrument
 node scripts/test-automatic-exposure-webgl.mjs   # gray card, no steps, seek and replay, unchanged parts, instrument view, view directions
-node scripts/capture-exposure-scenes.mjs gale    # real scenes in both modes, with a dev server running
+node scripts/capture-exposure-scenes.mjs gale    # real scenes in several modes, with a dev server running
+node scripts/atmosphere-reference.mjs            # Earth's air against an independent path tracer
 node scripts/test-scene-buffer-webgl.mjs         # memory steps and recovery, 8-bit storage, authored colour, missing half floats
 node scripts/test-sky-irradiance-webgl.mjs       # displayed sky/ground equals the physical ratio
 node scripts/test-atmosphere-twilight-gpu.mjs    # gradients, contours, umbra
 node scripts/test-starfield-webgl.mjs            # flux integral and exposure sweep
 ```
+
+`capture-exposure-scenes.mjs` draws the viewer as people see it, with stars, antialiasing and
+bloom. `--test-mode` turns those off. A picture is marked `incomplete` when something it needs is
+missing, which fails the run, and `finer-imagery-pending` when only sharper tiles are still loading.
+Its JSON has the pose, field of view, time, exposure, terrain and display settings.
 
 Set `CL_DISPLAY_BASELINE` to another built checkout to compare the airless Moon,
 annotations and an as-is photograph with it.

@@ -31,7 +31,7 @@ no upload or bookmark service. A link does not bundle catalogs, kernels, or file
 - `playback`: playing and numeric rate, including paused and reverse playback.
 - `display`: only trajectories, labels, grid, axes, sensors, and sensorLabels.
 - `exposure` (optional): the [exposure policy](exposure-policy.md#exposure-policies),
-  `{ mode: 'automatic' | 'normalized' }` or `{ mode: 'fixed-reference', stops }`. A view
+  `{ mode: 'normalized' }`, `{ mode: 'automatic', compensation? }` or `{ mode: 'fixed-reference', stops }`. A view
   without it was saved before automatic exposure and opens in `normalized`, as it looked.
 
 Restoration waits for catalog assets, validates entity/view/frame references, and
