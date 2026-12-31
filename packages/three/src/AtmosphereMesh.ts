@@ -48,16 +48,24 @@ export interface AtmosphereParams {
 
 /** Built-in atmosphere presets for solar system bodies */
 const ATMOSPHERE_PRESETS: Record<string, AtmosphereParams> = {
+  // Clear air with light haze, from published measurements; nothing here is tuned to a picture.
+  // Values are at 680, 550 and 440 nm, and stand for linear sRGB's red, green and blue
+  // (as in Hillaire 2020). See docs/atmosphere-presets.md.
   Earth: {
-    mieCoeff: 0.0002,
-    mieScaleHeight: 1.2,
-    rayleighScaleHeightKm: 8.0,
     heightKm: 100,
+    // Molecules: 1.24062e-3 / km x (wavelength in um)^-4, scale height 8 km (Bruneton 2017, after Penndorf 1957).
+    rayleighCoeff: [0.0058, 0.013558, 0.0331],
+    rayleighScaleHeightKm: 8.0,
+    // Haze: OPAC "continental clean" (Hess, Koepke & Schult 1998, table 3; 550 nm, 80% humidity):
+    // vertical optical depth 0.064, of which 0.972 is scattered, with asymmetry 0.709. Gray, scale height 1.2 km.
+    mieExtinctionCoeff: [0.0533, 0.0533, 0.0533],
+    mieCoeff: 0.0518,
+    mieScaleHeight: 1.2,
+    miePhaseAsymmetry: -0.709,
+    // Ozone: 300 Dobson units, cross sections at 233 K, highest at 25 km (Bruneton 2017).
+    absorptionCoeff: [0.00065, 0.001881, 0.000085],
     absorptionProfile: { type: 'tent', peakKm: 25, halfWidthKm: 15 },
     groundAlbedo: [0.1, 0.1, 0.1],
-    miePhaseAsymmetry: -0.7,
-    rayleighCoeff: [0.0054, 0.0081, 0.0167],
-    absorptionCoeff: [0.0027, 0.0017, 0.0002],
     planetCapBias: 0.001,
   },
   Mars: {
