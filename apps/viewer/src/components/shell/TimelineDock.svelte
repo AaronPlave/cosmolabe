@@ -2061,7 +2061,8 @@
     display: flex;
     align-items: center;
     min-height: 20px;
-    border-top: 1px solid rgba(255, 255, 255, 0.13);
+    /* A group is the clearest division in the lanes (#344 Dec 31). */
+    border-top: 1px solid var(--color-divider-structural);
   }
   /* The toggle fills the label gutter only; the axis to its right stays axis. */
   .track-group.wide .track-group-toggle {

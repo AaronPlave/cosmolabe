@@ -52,7 +52,10 @@ height and which track has focus; the components only draw what it returns.
 
 - **Mission overview.** Expanded, an optional strip above the detail axis
   (`MissionOverview`, model in `mission-overview.ts`): a stable frame of
-  reference, across the dock's full width with a small inset. It has its
+  reference, across the dock's full width with a small inset. Its marks
+  region is never shorter than 20 px, so a mission with only encounters
+  (Ingenuity) is as readable and grabbable as one with density bands, and a
+  catalog without phases gets no empty phase band. It has its
   own geometry and is never measured from the label gutter or readout rail
   below (only the ruler and the tracks share an x mapping), and a gesture
   keeps the plot's mapping from its press, so nothing that moves during a
@@ -288,9 +291,13 @@ height and which track has focus; the components only draw what it returns.
   focus; only the row focus changes), Fit and the range menu change the window only, and Fly to and
   Replay stay explicit. Lane bars and overview marks resolve to records
   through one mapping (`markRecord`), so both choose the same record.
-- **Navigator.** Expanded with a track focused, one bar under the tracks
-  (`TimelineNavigator`) steps through the focused track's records; with
-  nothing focused there is no bar, and nothing is focused for the user: track, record, *n of N*,
+- **Navigator.** Expanded with tracks to navigate, one footer under the
+  tracks is always there, so the dock's height never jumps as focus changes.
+  With a track focused (`TimelineNavigator`) it steps through that track's
+  records; with none (`TimelineNavigatorEmpty`) it offers Choose track and
+  says no activity is selected, its arrows off, and nothing is selected for
+  the user. A scene with nothing to navigate, and the collapsed bar, have no
+  footer. The focused bar has track, record, *n of N*,
   Previous and Next, a searchable chooser, **Fit**, and **Fly to** /
   **Replay** for observations. Previous, Next and the chooser select the
   record and move the clock to it, like a mark click. [ and ] inside the
@@ -423,8 +430,26 @@ height and which track has focus; the components only draw what it returns.
   the data. No attitude model differs from missing attitude data. Data
   coverage rows are part of the saved and shared layout.
 - **Profiles.** A streamed profile still computing its exact samples says
-  so in the readout rail ("Computing 37%"), never over the trace and never
-  100% before every sample is in; the trace breaks at gaps.
+  so in the readout rail ("Computing 37%", never 100% before every sample
+  is in) and draws a quiet hatch over exactly the stretches still pending,
+  from each sample's own readiness; computed traces stay drawn, a settled
+  gap (no geometry there) stays blank, and a failed load offers Retry. The
+  min and max are marked provisional (≈) while sampling.
+- **Events on a profile.** Each profile row's configuration chooses Related
+  (default), All or None. Related keeps the events whose participant
+  metadata names both of the profile's bodies, in any role, plus any
+  selected or previewed event: a heuristic on the metadata the events carry,
+  which infers no missing participants and claims nothing about other
+  events. The filter runs on every event record in view before any
+  aggregation, so a related event never vanishes for having clustered with
+  an unrelated one on the ruler, and the row's hover targets are exactly the
+  events it draws.
+- **Groups.** Grouped by type, Encounters, Mission phases and other
+  activity tracks share a "Mission activities" group that collapses
+  together. Group headers show only where they group something: more than
+  one group, at least one with more than one track. A group header has the
+  structural divider; peer tracks a subtle one; Position and Attitude
+  channels read as children by their indent alone.
 - **Window-limited tracks.** A plugin or host track whose records can only
   be fetched over a bounded window declares `bounded` (`PluginTimelineTrack`):
   it is never asked for more than `maxSpan` at once or for the whole

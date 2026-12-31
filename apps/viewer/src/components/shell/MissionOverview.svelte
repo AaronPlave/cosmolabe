@@ -91,7 +91,13 @@
   const hasObs = $derived(model.observationCounts.some(c => c > 0) || model.notQueried.length > 0);
   const labelled = $derived(model.encounters.filter(t => t.labelled));
   const PHASE_H = 12, LABEL_H = 11, AXIS_H = 12, GAP = 2;
-  const densityH = $derived(hasActivity && hasObs ? 10 : hasActivity || hasObs ? 18 : model.encounters.length ? 8 : 0);
+  const densityH = $derived(hasActivity && hasObs ? 10 : hasActivity || hasObs ? 18 : 0);
+  /**
+   * The marks region is never shorter than this (#344 Dec 31): a mission
+   * with only encounters (Ingenuity) gets the same comfortable, readable and
+   * grabbable strip as one with density bands, and no empty phase band.
+   */
+  const MARKS_MIN_H = 20;
   const layout = $derived.by(() => {
     let y = 0;
     const phase = hasPhases ? { top: y, h: PHASE_H } : null;
@@ -101,8 +107,8 @@
     if (act) y += densityH;
     const obs = hasObs ? { top: y, h: densityH } : null;
     if (obs) y += densityH;
-    if (!act && !obs && densityH) y += densityH;
-    const marks = { top: marksTop, h: Math.max(6, y - marksTop) };
+    if (y - marksTop < MARKS_MIN_H) y = marksTop + MARKS_MIN_H;
+    const marks = { top: marksTop, h: y - marksTop };
     const labels = labelled.length ? { top: y + 1, h: LABEL_H } : null;
     if (labels) y += LABEL_H + 1;
     const axis = { top: y + 1, h: AXIS_H };

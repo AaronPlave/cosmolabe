@@ -99,7 +99,7 @@ try {
       // The whole mission in view, so the window's pan target covers every
       // event: a label click still seeks to that event's own epoch.
       await page.click('[aria-label^="Time range"]');
-      await page.click('[role="menuitemradio"]:has-text("Mission"), [role="menuitemradio"]:has-text("Full range")');
+      await page.click('.range-popover button:text-is("Mission"), .range-popover button:text-is("Full range")');
       await page.waitForTimeout(300);
       const target = await page.evaluate(() => {
         const label = document.querySelector('.mo-label[data-mo-event][data-mo-et]');

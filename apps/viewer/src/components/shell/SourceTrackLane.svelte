@@ -303,10 +303,15 @@
   /* The name gives way first: the kind of row and its Tracked qualifier keep
      their width, a long body name ends in an ellipsis (the full label is in
      the title) (#344 Dec 29). */
-  .source-lane :global(.tl-label-main .tl-primary) { flex: 0 1 auto; min-width: 4ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* The row's kind ("Data coverage") and its Tracked badge keep their width;
+     the body name gives way first (#344 Dec 31). */
+  .source-lane :global(.tl-label-main .tl-primary) { flex: none; white-space: nowrap; }
   .source-lane :global(.tl-label-controls) { flex: none; }
   /* A long readout ends in an ellipsis; it never loses its start. */
   .source-lane :global(.tl-readout .tl-num) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  /* Position and Attitude read as children by their indent, not by a rule
+     of their own (#344 Dec 31). */
+  .tl-row.src-channel { border-top-color: transparent; }
   .tl-row.stacked .src-channel-label .tl-secondary { grid-area: label; align-self: center; padding-left: calc(var(--tl-indent, 0px) + var(--tl-chevron-col) + var(--tl-indent-step)); }
   :global(.cov-legend) { font-size: var(--text-label); }
   :global(.cov-legend) ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
