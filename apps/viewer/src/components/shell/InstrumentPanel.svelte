@@ -50,11 +50,16 @@
     /** Rendered to the right of the title — small readouts or per-panel controls. */
     actions?: Snippet;
     /**
-     * A secondary header line under the title bar: what the panel is showing,
-     * in a sentence. It sits outside the scrolling body, so it spans the panel
-     * edge to edge and stays put while the body scrolls.
+     * What the panel is showing, in a plain phrase ("Flying over the Moon"),
+     * under the title in the header itself. `subtitleTitle` is its tooltip.
      */
-    subheader?: Snippet;
+    subtitle?: string | null;
+    subtitleTitle?: string | null;
+    /**
+     * The body scrolls but is not padded: the content pads its own blocks, so
+     * a block can run edge to edge (a section boundary, a lead area).
+     */
+    flush?: boolean;
     /** Offers an expand-to-workspace presentation (`shell.panels[key].expanded`). */
     expandable?: boolean;
     /** The body is one flexible region filling the panel, unpadded and unscrolled. */
@@ -62,7 +67,7 @@
     children: Snippet;
   }
 
-  let { key, title, width = 320, initialHeightVh, onClose, actions, subheader, expandable = false, fill = false, children }: Props = $props();
+  let { key, title, width = 320, initialHeightVh, onClose, actions, subtitle = null, subtitleTitle = null, flush = false, expandable = false, fill = false, children }: Props = $props();
 
   let root = $state<HTMLElement | null>(null);
 
@@ -193,15 +198,24 @@
 >
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <header
-    class="panel-header flex h-[34px] shrink-0 items-center gap-2 border-b px-3"
+    class="panel-header flex shrink-0 items-center gap-2 border-b px-3"
+    class:h-[34px]={!subtitle || minimized}
+    class:with-subtitle={!!subtitle && !minimized}
     class:draggable={key != null && !compact}
     class:border-transparent={minimized}
     onpointerdown={onHeaderPointerDown}
     ondblclick={() => key != null && toggleMinimized(key)}
   >
-    <h2 class="panel-title min-w-0 flex-1 truncate font-semibold uppercase text-text-secondary" title={title}>
-      {title}
-    </h2>
+    {#if subtitle && !minimized}
+      <div class="min-w-0 flex-1">
+        <h2 class="panel-title truncate font-semibold uppercase text-text-secondary" title={title}>{title}</h2>
+        <p class="panel-subtitle" title={subtitleTitle ?? undefined} data-panel-subtitle>{subtitle}</p>
+      </div>
+    {:else}
+      <h2 class="panel-title min-w-0 flex-1 truncate font-semibold uppercase text-text-secondary" title={title}>
+        {title}
+      </h2>
+    {/if}
 
     {#if actions && !minimized}{@render actions()}{/if}
 
@@ -251,8 +265,7 @@
   </header>
 
   {#if !minimized}
-    {#if subheader}<div class="panel-subheader shrink-0 border-b">{@render subheader()}</div>{/if}
-    <div class="instrument-body min-h-0 overflow-y-auto overflow-x-hidden" class:fill>
+    <div class="instrument-body min-h-0 overflow-y-auto overflow-x-hidden" class:fill class:flush>
       {@render children()}
     </div>
 
@@ -303,14 +316,24 @@
     border-color: var(--color-chrome-divider);
     background: var(--color-panel-header);
   }
-  /* Aligned with the body's content edge; outside the scroller, so the body's
-   * reserved scrollbar gutter never shifts it. */
-  .panel-subheader {
-    border-color: var(--color-chrome-divider);
-    padding: var(--space-ui-2) var(--space-ui-4);
+  /* Name, then what it is doing, in the header itself. */
+  .panel-header.with-subtitle { padding-block: 7px; }
+  .panel-subtitle {
+    margin: 1px 0 0;
+    color: var(--color-text-primary);
     font-family: var(--font-sans);
     font-size: var(--text-interface);
     line-height: var(--leading-interface);
+    overflow-wrap: anywhere;
+  }
+  /* Section headings in every panel: sentence case, readable weight and
+   * contrast, one step above row labels (#349). */
+  .instrument-body :global(.ui-section-label) {
+    color: var(--color-text-primary);
+    font-size: var(--text-interface);
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
   }
   .panel-title {
     font-family: var(--font-sans);
@@ -325,6 +348,7 @@
     font-weight: 420;
     line-height: var(--leading-interface);
   }
+  .instrument-body.flush { padding: 0; }
   .instrument-body.fill {
     display: flex;
     flex: 1;

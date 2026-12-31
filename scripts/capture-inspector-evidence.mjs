@@ -52,18 +52,18 @@ async function show(page, body, when) {
   }, { body, when });
   const info = page.locator('button[aria-label="Body info"]');
   if (await info.count() && await info.first().getAttribute('aria-pressed') !== 'true') await info.first().click();
-  await page.waitForSelector('.inspector-status');
+  await page.waitForSelector('[data-inspector] [data-readout], [data-panel-subtitle]');
   await page.waitForTimeout(1500);
 }
 
-const panel = (page) => page.locator('section.instrument:has(.inspector-status)').first();
+const panel = (page) => page.locator('section.instrument:has([data-inspector])').first();
 
 /** The panel's readouts as text: status, lead values, rows and disclosures. */
 function readouts(page) {
   return panel(page).evaluate((root) => {
     const text = (el) => el?.textContent?.replace(/\s+/g, ' ').trim() ?? null;
     return {
-      status: text(root.querySelector('.inspector-status')),
+      status: text(root.querySelector('[data-panel-subtitle]')),
       heightReference: text(root.querySelector('[data-height-reference]')),
       readouts: [...root.querySelectorAll('[data-readout]')].map((r) => ({
         id: r.getAttribute('data-readout'), status: r.getAttribute('data-status'),
@@ -80,10 +80,18 @@ function readouts(page) {
   });
 }
 
-async function shot(page, name, note) {
+async function shot(page, name, note, opts = {}) {
   const p = panel(page);
   await p.scrollIntoViewIfNeeded();
+  await p.evaluate((root) => { const b = root.querySelector('.instrument-body'); if (b) b.scrollTop = 0; });
   await p.screenshot({ path: `${out}/${name}.png` });
+  // The rest of the working panel (Trajectory, Imagery and the rest), scrolled to its end.
+  if (opts.end) {
+    await p.evaluate((root) => { const b = root.querySelector('.instrument-body'); if (b) b.scrollTop = b.scrollHeight; });
+    await page.waitForTimeout(200);
+    await p.screenshot({ path: `${out}/${name}-end.png` });
+    await p.evaluate((root) => { const b = root.querySelector('.instrument-body'); if (b) b.scrollTop = 0; });
+  }
   record.scenes.push({ name, note, ...(await readouts(page)) });
   await save();
   console.log(`${new Date().toISOString()} saved ${name}`);
@@ -122,7 +130,7 @@ await run('lro', async () => {
   await setDisclosures(page, false);
   await shot(page, 'lro-collapsed', `LRO at ${LRO_UTC}, disclosures collapsed`);
   await setDisclosures(page, true);
-  await shot(page, 'lro-expanded', `LRO at ${LRO_UTC}, Orbital elements and Reference, source & quality expanded`);
+  await shot(page, 'lro-expanded', `LRO at ${LRO_UTC}, Orbital elements and Reference, source & quality expanded`, { end: true });
   // Playback over the Moon at 1x: consecutive frames. Each picture takes a
   // while under software rendering, so the frames record their own clock.
   await setDisclosures(page, false);
@@ -196,7 +204,7 @@ await run('osiris-rex', async () => {
   await shot(page, 'osiris-rex-tag', 'OSIRIS-REx at TAG contact, disclosures expanded');
   await show(page, 'Kingfisher', { kind: 'text', text: '2020-10-20T21:49:49Z' });
   await setDisclosures(page, true);
-  await shot(page, 'kingfisher-site', 'Kingfisher, a sampling-site marker on Bennu');
+  await shot(page, 'kingfisher-site', 'Kingfisher, a sampling-site marker on Bennu', { end: true });
   await page.close();
 });
 
@@ -205,7 +213,17 @@ await run('moonfall', async () => {
   const page = await open('moonfall-shackleton.json', { width: 1440, height: 1000 });
   for (const name of ['Polaris-A', 'Polaris-B']) {
     await show(page, name, { kind: 'text', text: '2028-12-15T10:04:00Z' });
-    await shot(page, `moonfall-${name.toLowerCase()}`, `${name} at 2028-12-15 10:04 UTC`);
+    await shot(page, `moonfall-${name.toLowerCase()}`, `${name} at 2028-12-15 10:04 UTC`, { end: name === 'Polaris-A' });
+  }
+  // Polaris-A landed: a minute after its first motion interval ends.
+  const landed = await page.evaluate(() => {
+    const a = (window.cosmo.listActivities?.() ?? []).filter((x) => x.vehicle === 'Polaris-A' && ['hop', 'flight', 'descent'].includes(x.kind) && x.end != null)
+      .sort((p, q) => p.end - q.end)[0];
+    return a ? a.end + 60 : null;
+  });
+  if (landed != null) {
+    await show(page, 'Polaris-A', { kind: 'et', et: landed });
+    await shot(page, 'moonfall-polaris-a-after-hop', 'Polaris-A a minute after its first hop ends');
   }
   await page.close();
 });
@@ -219,7 +237,7 @@ await run('saturn', async () => {
   await show(page, 'Saturn', { kind: 'text', text: '2004-07-01T02:48:00Z' });
   await page.evaluate(() => { const t = document.querySelector('[data-trajectory-section]'); if (t) t.open = true; });
   await page.waitForTimeout(300);
-  await shot(page, 'saturn-trajectory', 'Saturn, Trajectory section open');
+  await shot(page, 'saturn-trajectory', 'Saturn, a natural body, with its Trajectory section open', { end: true });
   await page.close();
 });
 

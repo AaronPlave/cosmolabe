@@ -174,6 +174,12 @@ export interface InspectorModel {
   readonly elementsSummary: { readonly title: string; readonly detail: string | null; readonly help: string } | null;
   /** The figure every height and altitude shown is measured above, stated once. */
   readonly heightReference: string | null;
+  /** Where the height note belongs: with the lead pair, or in Position & motion. */
+  readonly heightReferenceAt: 'primary' | 'motion' | null;
+  /** One note for the periapsis and apoapsis altitude pair, on an oblate body. */
+  readonly apsisNote: string | null;
+  /** Reference details (distance from the center, a nominal-sphere height) for the source details. */
+  readonly reference: readonly Readout[];
 }
 
 const NATURAL = new Set(['planet', 'moon', 'dwarfplanet', 'dwarf-planet', 'asteroid', 'comet', 'star', 'minorplanet']);
@@ -381,6 +387,21 @@ export function formatKmPrecise(km: number): string {
   return formatKm(km);
 }
 
+/**
+ * Distances meant to be compared (an orbit's apsides, its radii), all in the
+ * unit the largest needs, so a pair never mixes m, km, M km and AU. Small
+ * members keep enough decimals to stay non-zero.
+ */
+export function formatKmSet(values: readonly number[]): string[] {
+  const max = Math.max(...values.map(Math.abs));
+  if (max < 1) return values.map(v => `${(v * 1000).toFixed(1)} m`);
+  if (max < 1e6) return values.map(v => `${v.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km`);
+  const [scale, unit] = max < 1.496e8 ? [1e6, 'M km'] : [1.496e8, ' AU'];
+  const min = Math.min(...values.map(v => Math.abs(v)).filter(v => v > 0));
+  const decimals = Math.min(5, Math.max(2, Math.ceil(-Math.log10(min / scale)) + 1));
+  return values.map(v => `${(v / scale).toFixed(decimals)}${unit}`);
+}
+
 function formatPeriod(seconds: number): string {
   if (seconds < 3600) return `${(seconds / 60).toFixed(1)} min`;
   if (seconds < 86400) return `${(seconds / 3600).toFixed(2)} h`;
@@ -518,11 +539,12 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
   const ellipsoidal = !!ref?.datumLabel?.includes('ellipsoid');
   // On a sphere the apsis altitudes share the heights' reference, stated once
   // for the panel; on an ellipsoid they are above its equatorial radius.
-  const apsisRef = apsisRadius != null && ellipsoidal ? `above ${formatKmPrecise(apsisRadius)} equatorial radius` : undefined;
-  const apsis = (id: 'periapsis-altitude' | 'apoapsis-altitude', label: string, radiusKm: number | null | undefined) =>
-    readout(id, label, radiusKm != null && apsisRadius != null ? formatKmPrecise(radiusKm - apsisRadius) : null,
-      `Closest (or farthest) point of the instantaneous two-body orbit about ${refName}, as height above its reference figure. Not a terrain clearance.`,
-      { qualifier: apsisRef });
+  // The pair is stated once, after both rows, in one unit (see apsisNote).
+  const apsisAltitudes = conic && apsisRadius != null
+    ? formatKmSet([conic.periapsisKm - apsisRadius, ...(conic.apoapsisKm != null ? [conic.apoapsisKm - apsisRadius] : [])]) : [];
+  const apsis = (id: 'periapsis-altitude' | 'apoapsis-altitude', label: string) =>
+    readout(id, label, apsisAltitudes[id === 'periapsis-altitude' ? 0 : 1] ?? null,
+      `Closest (or farthest) point of the instantaneous two-body orbit about ${refName}, as height above ${ellipsoidal ? 'its equatorial radius' : 'its reference figure'}. Not a terrain clearance.`);
 
   // An irregular body (a shape model, no regular figure): heights above its
   // nominal reference sphere say little, so shape clearance and distance from
@@ -554,7 +576,7 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
     case 'flyby':
       primary = [irregular ? clearance() : height('Altitude'), relativeSpeed(context === 'orbit' ? 'Orbital speed' : `Speed relative to ${refName}`)];
       motion = [
-        ...(context === 'orbit' && !irregular ? [apsis('periapsis-altitude', 'Periapsis altitude', conic?.periapsisKm), apsis('apoapsis-altitude', 'Apoapsis altitude', conic?.apoapsisKm)] : []),
+        ...(context === 'orbit' && !irregular ? [apsis('periapsis-altitude', 'Periapsis altitude'), apsis('apoapsis-altitude', 'Apoapsis altitude')] : []),
         ...(irregular ? [centerDistance()] : hasClearance ? [clearance()] : []),
         latLon(`Point below on ${refName}`),
         ...(spacecraft ? [spe()] : []),
@@ -587,14 +609,19 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
     ...(!shown.has('center-distance') && rel ? [centerDistance()] : []),
     ...(irregular && s && !shown.has('height') ? [sphereHeight()] : []),
     ...(!onSurface && !shown.has('relative-speed') && rel?.speedKmS != null ? [relativeSpeed(`Inertial speed about ${refName} center`)] : []),
-    ...(shownConic ? [
-      ...(shownConic.a != null ? [readout('semi-major-axis', 'Semi-major axis', formatKmPrecise(shownConic.a), 'Half the long axis of the instantaneous two-body orbit, from the center.')] : []),
+    ...(shownConic ? (() => {
+      const [aText, rpText, raText] = formatKmSet([shownConic.a ?? shownConic.periapsisKm, shownConic.periapsisKm, shownConic.apoapsisKm ?? shownConic.periapsisKm]);
+      return [
+      ...(shownConic.a != null ? [readout('semi-major-axis', 'Semi-major axis', aText, 'Half the long axis of the instantaneous two-body orbit, from the center.')] : []),
       readout('eccentricity', 'Eccentricity', shownConic.ecc.toFixed(shownConic.ecc < 0.01 ? 5 : 4), '0 is circular, below 1 is bound, 1 or more is escaping.'),
       readout('inclination', 'Inclination', `${shownConic.inc.toFixed(2)}°`, `Tilt of the orbit plane against the ${shownConic.frame} equator.`),
-      readout('periapsis-radius', 'Periapsis radius', formatKmPrecise(shownConic.periapsisKm), 'Closest approach to the center on the instantaneous orbit. A radius, not an altitude.'),
-      ...(!surfaceLike && shownConic.apoapsisKm != null ? [readout('apoapsis-radius', 'Apoapsis radius', formatKmPrecise(shownConic.apoapsisKm), 'Farthest point from the center on the instantaneous orbit. A radius, not an altitude.')] : []),
+      readout('periapsis-radius', 'Periapsis radius', rpText, 'Closest approach to the center on the instantaneous orbit. A radius, not an altitude.'),
+      ...(!surfaceLike && shownConic.apoapsisKm != null ? [readout('apoapsis-radius', 'Apoapsis radius', raText, 'Farthest point from the center on the instantaneous orbit. A radius, not an altitude.')] : []),
       ...(!surfaceLike && shownConic.periodS != null ? [readout('period', 'Period', formatPeriod(shownConic.periodS), 'Time for one revolution of the instantaneous two-body orbit.')] : []),
-    ] : []),
+      // The evaluated frame (and epoch, which is the clock's own) in the details, not as a heading.
+      readout('elements-frame', 'Frame', shownConic.frame, `The elements are evaluated in ${shownConic.frame} at the time on the clock.`),
+      ];
+    })() : []),
     ...(spacecraft && !shown.has('spe') && facts.speAngleDeg != null && context !== 'surface' ? [spe()] : []),
   ] : [];
 
@@ -619,13 +646,10 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
   const utc = facts.utc ?? ((et: number) => `${etToDate(et).toISOString().slice(0, 19).replace('T', ' ')} UTC`);
   const about = refName ? the(refName) : '';
   // A surface vehicle's or site's remaining reference measurements (distance
-  // from the center, a nominal-sphere height) are position details, not
-  // orbital elements: they join Position & motion, and the elements section
-  // is not shown.
-  if (onSurface && elements.length) {
-    motion = [...motion, ...elements];
-    elements.length = 0;
-  }
+  // from the center, a nominal-sphere height) are reference details, not
+  // orbital elements and not lead rows: they go with the source details, and
+  // the elements section is not shown.
+  const reference: Readout[] = onSurface ? elements.splice(0) : [];
   const elementsSummary = !refName || onSurface ? null
     : !conic ? (rel?.velocitySource === 'one-sided'
       ? { title: 'Orbital elements not computed', detail: 'The velocity here is only estimated from one side of a break in the data.', help: 'Orbital elements need a velocity that is the source\'s own or measured within continuous data.' }
@@ -633,7 +657,7 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
     : {
       // Near a body without a clear orbit (a descent, TAG) the conic is only
       // an estimate, and it predicts nothing about meeting the surface.
-      title: context === 'general' ? 'Two-body orbit estimate' : `Instantaneous orbit around ${about}`,
+      title: context === 'general' ? 'Two-body orbit estimate' : 'Orbital elements',
       detail: `${utc(conic.et)} · ${conic.frame}`,
       help: context === 'general'
         ? `The orbit ${refName}'s gravity alone would give from this instant's position and velocity. It is not the actual trajectory and does not predict contact with the surface.`
@@ -643,6 +667,10 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
   const showsHeight = !irregular && [...primary, ...motion].some(r => r.id === 'height' || r.id === 'periapsis-altitude' || r.id === 'apoapsis-altitude');
   const datum = s?.datumLabel ?? ref?.datumLabel;
   const heightReference = live && showsHeight && datum && refName ? `Heights above ${about}'s ${datum}` : null;
+  // Stated with the rows it qualifies: under the lead pair when a height leads, else in Position & motion.
+  const heightReferenceAt: InspectorModel['heightReferenceAt'] = !heightReference ? null : primary.some(r => r.id === 'height') ? 'primary' : 'motion';
+  const apsisNote = motion.some(r => r.id === 'periapsis-altitude' && r.value != null) && ellipsoidal && apsisRadius != null && refName
+    ? `Apsides above ${about}'s ${formatKmPrecise(apsisRadius)} equatorial radius` : null;
 
   // The camera's height above the reference figure needs no note of its own
   // where the line above the readouts already names that figure.
@@ -652,7 +680,7 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
     ? view.map(r => r.id === 'camera-height' && r.qualifier === 'above reference figure' ? { ...r, qualifier: undefined } : r)
     : view;
 
-  return { context, subtitle, primary, motion, view: viewRows, elements, elementsSummary, heightReference };
+  return { context, subtitle, primary, motion, view: viewRows, elements, elementsSummary, heightReference, heightReferenceAt, apsisNote, reference };
 }
 
 /** Universe-derived facts, before terrain, camera and comm geometry are added. */

@@ -457,15 +457,11 @@
   {/each}
 {/snippet}
 
-{#snippet statusLine()}
-  <!-- A simple classification ("Planet") stays understated; a state
-       ("Flying over Mars") reads in the primary color. -->
-  <p class="inspector-status" class:quiet={inspector?.context === 'natural'} data-inspector-context={inspector?.context} title={operational?.evidence}>{inspector?.subtitle}</p>
-{/snippet}
-
 {#if vs.bodyInfoOpen}
+  <!-- The name, and under it what the object is doing, in the shared header. -->
   <InstrumentPanel key="info" title={observationTitle ?? vs.selectedBodyName ?? "Body Info"} width={observationTitle ? 380 : 340} onClose={closeBodyInfo}
-    subheader={inspector && !vs.selectedObservation && vs.selectedBodyName && !vs.observationPhoto?.label ? statusLine : undefined}>
+    subtitle={inspector && !vs.selectedObservation && vs.selectedBodyName && !vs.observationPhoto?.label ? inspector.subtitle : null}
+    subtitleTitle={operational?.evidence ?? null} flush>
     {#snippet actions()}
       {#if vs.selectedBodyName && !observationTitle}
       <button
@@ -479,6 +475,9 @@
       {/if}
     {/snippet}
 
+    <!-- Blocks pad themselves (the panel body is flush), so lead areas and
+         section boundaries can run edge to edge. -->
+    <div class="inspector" data-inspector>
     {#if vs.observationPhoto?.label}
       {@const photo = vs.observationPhoto}
       <section class="flex min-w-0 flex-col gap-2" aria-label="Archive observation">
@@ -587,22 +586,27 @@
     {#if inspector}
       {@const model = inspector}
       {#if model.primary.length}
+        <!-- The lead measurements: a full-width area, labels above values. -->
         <section class="inspector-primary" aria-label="Key measurements">
-          {#each model.primary as r (r.id)}
-            <div class="primary-readout" class:wide={r.wide} data-readout={r.id} data-readout-kind={r.height ? 'height' : undefined} data-status={r.status}>
-              <span class="ui-label" title={r.help}>{r.label}</span>
-              <span class="primary-value" data-readout-value>{@render readoutValue(r)}</span>
-              {#if r.qualifier}<span class="primary-qualifier">{r.qualifier}</span>{/if}
-            </div>
-          {/each}
+          <div class="primary-grid">
+            {#each model.primary as r (r.id)}
+              <div class="primary-readout" class:wide={r.wide} data-readout={r.id} data-readout-kind={r.height ? 'height' : undefined} data-status={r.status}>
+                <span class="ui-label" title={r.help}>{r.label}</span>
+                <span class="primary-value" data-readout-value>{@render readoutValue(r)}</span>
+                <span class="primary-qualifier">{r.qualifier ?? '\u00a0'}</span>
+              </div>
+            {/each}
+          </div>
+          {#if model.heightReferenceAt === 'primary'}<p class="height-reference" data-height-reference>{model.heightReference}</p>{/if}
         </section>
       {/if}
-      {#if model.heightReference}<p class="height-reference" data-height-reference>{model.heightReference}</p>{/if}
 
       {#if model.motion.length}
         <section class="inspector-section" aria-labelledby="inspector-motion">
           <h3 id="inspector-motion" class="ui-section-label">Position &amp; motion</h3>
           {@render readoutRows(model.motion)}
+          {#if model.apsisNote}<p class="section-note" data-apsis-note>{model.apsisNote}</p>{/if}
+          {#if model.heightReferenceAt === 'motion'}<p class="section-note" data-height-reference>{model.heightReference}</p>{/if}
         </section>
       {/if}
 
@@ -612,15 +616,11 @@
       </section>
 
       {#if model.elements.length || model.elementsSummary}
-        <CollapsibleSection data-inspector-details="elements">
-          {#snippet summary()}Orbital elements{/snippet}
+        <!-- What the elements are is in the summary's help, not a second heading. -->
+        <CollapsibleSection data-inspector-details="elements" title={model.elementsSummary?.help}>
+          {#snippet summary()}{model.elementsSummary?.title ?? 'Orbital elements'}{/snippet}
           <div class="inspector-details-body">
-            {#if model.elementsSummary}
-              <div class="elements-summary" title={model.elementsSummary.help}>
-                <p class="elements-title">{model.elementsSummary.title}</p>
-                {#if model.elementsSummary.detail}{#each model.elementsSummary.detail.split('\n') as line (line)}<p class="elements-detail">{line}</p>{/each}{/if}
-              </div>
-            {/if}
+            {#if model.elementsSummary && !model.elements.length}<p class="detail-note">{model.elementsSummary.detail}</p>{/if}
             {@render readoutRows(model.elements)}
           </div>
         </CollapsibleSection>
@@ -630,7 +630,12 @@
       {@const pointing = sourceRows(selectedStateAvailability?.attitude, 'No attitude model', selectedSources?.attitude ?? null)}
       <CollapsibleSection data-inspector-details="source">
         {#snippet summary()}Reference, source &amp; quality{/snippet}
-        <div class="inspector-details-body">
+        {#if model.reference.length}
+          <!-- Reference measurements that need not lead: center distance, a nominal-sphere height. -->
+          <div class="inspector-details-body reference-rows">{@render readoutRows(model.reference)}</div>
+        {/if}
+        <!-- Long product names and coverage read best stacked: label above value. -->
+        <div class="inspector-details-body source-stack">
           <div class="ui-data-row" data-source="position"><span class="ui-label">Position data</span>
             <span class="readout-value"><span class="ui-readout">{position.value}</span>{#if position.detail}<span class="readout-qualifier" title={position.title}>{position.detail}</span>{/if}</span></div>
           <div class="ui-data-row" data-source="attitude"><span class="ui-label">Pointing data</span>
@@ -722,25 +727,44 @@
       </div>
     {/each}
     {/if}
+    </div>
   </InstrumentPanel>
 {/if}
 
 <style>
-  /* Selected Body inspector (#349): a status band under the header, a lead
-   * pair of physical readouts, then grouped rows. Shared tokens from app.css;
-   * the lead values are the only enlarged type. */
-  /* In the shared panel's secondary header line (InstrumentPanel subheader). */
-  .inspector-status {
+  /* Selected Body inspector (#349): the status phrase in the shared header,
+   * a full-width lead area, then sections divided edge to edge. The panel
+   * body is flush, so every block pads itself with the panel's own inset.
+   * Shared tokens from app.css; the lead values are the only enlarged type. */
+  .inspector { display: flex; flex-direction: column; }
+  .inspector > :global(*) { padding-inline: var(--space-ui-4); }
+  .inspector > :global(:first-child) { padding-top: var(--space-ui-3); }
+  .inspector > :global(:last-child) { padding-bottom: var(--space-ui-3); }
+  /* Edge-to-edge section boundaries, and the shared disclosures with them. */
+  .inspector > :global(.collapsible-section.collapsible-section),
+  .inspector > .inspector-section {
     margin: 0;
-    color: var(--color-text-primary);
-    overflow-wrap: anywhere;
+    padding-block: var(--space-ui-3);
+    border-top: 1px solid var(--color-border-default);
   }
-  .inspector-status.quiet { color: var(--color-text-secondary); }
+  /* Shared sections drawn with a top rule (surface appearance, plugin
+   * sections) take the same boundary and spacing. */
+  .inspector > :global(.border-t) {
+    margin-top: 0;
+    padding-block: var(--space-ui-3);
+    border-color: var(--color-border-default);
+  }
   .inspector-primary {
+    padding-block: var(--space-ui-3) var(--space-ui-3);
+    border-bottom: 1px solid var(--color-border-default);
+    background: var(--color-surface-1);
+  }
+  .inspector > .inspector-primary:first-child { padding-top: var(--space-ui-3); }
+  .inspector-primary + .inspector-section { border-top: 0; }
+  .primary-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
     gap: var(--space-ui-3) var(--space-ui-4);
-    margin-bottom: var(--space-ui-3);
   }
   .primary-readout {
     display: flex;
@@ -770,8 +794,9 @@
     line-height: var(--leading-helper);
   }
   .primary-readout[data-status='pending'] .primary-qualifier { font-style: italic; }
-  .height-reference {
-    margin: 0 0 var(--space-ui-4);
+  .height-reference,
+  .section-note {
+    margin: var(--space-ui-2) 0 0;
     color: var(--color-text-secondary);
     font-size: var(--text-label);
     line-height: var(--leading-helper);
@@ -786,11 +811,10 @@
   .inspector-section {
     display: flex;
     flex-direction: column;
-    margin-bottom: var(--space-ui-4);
   }
   /* Section headings are the shared section label, exactly as the
    * collapsible sections' summaries; only spacing is set here. */
-  .inspector-section h3.ui-section-label { margin: 0 0 var(--space-ui-1); }
+  .inspector-section h3.ui-section-label { margin: 0 0 var(--space-ui-2); }
   /* Rows: the shared data row, with room to pair each label with its value
    * when either wraps. No hover wash and no per-row borders. */
   .inspector-section :global(.ui-data-row),
@@ -809,23 +833,15 @@
     flex-direction: column;
     padding: var(--space-ui-2) 0 var(--space-ui-1);
   }
+  /* Source details stacked: label above value, for long product names. */
+  .source-stack :global(.ui-data-row) { flex-direction: column; align-items: stretch; gap: 1px; padding-block: 4px; }
+  .source-stack :global(.readout-value) { align-items: flex-start; text-align: left; }
+  .reference-rows { padding-bottom: 0; }
   /* Explanatory notes read at the qualifiers' size and contrast. */
   .inspector-details-body .detail-note {
     margin: 0 0 var(--space-ui-2);
     color: var(--color-text-secondary);
     font-size: var(--text-helper);
-    line-height: var(--leading-helper);
-  }
-  .elements-summary { margin-bottom: var(--space-ui-2); }
-  .elements-title {
-    margin: 0;
-    color: var(--color-text-primary);
-    font-size: var(--text-interface);
-  }
-  .elements-detail {
-    margin: 0;
-    color: var(--color-text-secondary);
-    font-size: var(--text-label);
     line-height: var(--leading-helper);
   }
   /* A missing state product: one compact, exceptional notice (#43). */

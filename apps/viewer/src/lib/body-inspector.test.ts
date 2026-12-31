@@ -184,7 +184,7 @@ describe('buildInspector', () => {
     expect(ids(m.primary)).toEqual(['clearance', 'ground-speed']);
     // The Finder's formatter: 234.5 m, not 234 m.
     expect(value(m.primary, 'clearance')).toBe('234.5 m');
-    expect(ids(m.motion)).toEqual(['lat-lon', 'height', 'vertical-speed', 'heading', 'center-distance']);
+    expect(ids(m.motion)).toEqual(['lat-lon', 'height', 'vertical-speed', 'heading']);
     // The height reference is stated once for the panel, not under each height.
     expect(m.motion.find(r => r.id === 'height')?.qualifier).toBeUndefined();
     expect(m.heightReference).toBe("Heights above the Moon's 1,737.4 km reference sphere");
@@ -206,10 +206,12 @@ describe('buildInspector', () => {
     expect(value(m.motion, 'vertical-speed')).toBe('−1.1 m/s');
     expect(value(m.motion, 'heading')).toBe('135° SE');
     // A surface flight gets no orbital elements: its distance from the center
-    // is a position detail, and the elements section is not shown.
+    // is a reference detail, and the elements section is not shown.
     expect(m.elements).toEqual([]);
     expect(m.elementsSummary).toBeNull();
-    expect(ids(m.motion)).toContain('center-distance');
+    expect(ids(m.reference)).toEqual(['center-distance']);
+    // The height note sits with the height row it qualifies.
+    expect(m.heightReferenceAt).toBe('motion');
   });
 
   it('shows clearance quality honestly: held, pending, uncovered, none', () => {
@@ -309,7 +311,22 @@ describe('buildInspector', () => {
     // Elements keep enough digits to show the apsidal range, and are radii from the centre.
     expect(m.elements.map(r => [r.id, r.value])).toEqual([
       ['center-distance', '1,822.7 km'], ['semi-major-axis', '1,823.1 km'], ['eccentricity', '0.00450'], ['inclination', '90.00°'],
-      ['periapsis-radius', '1,814.9 km'], ['apoapsis-radius', '1,831.3 km'], ['period', '1.96 h']]);
+      ['periapsis-radius', '1,814.9 km'], ['apoapsis-radius', '1,831.3 km'], ['period', '1.96 h'], ['elements-frame', 'J2000']]);
+    // On a sphere the shared height note covers the apsides too; no extra note.
+    expect(m.apsisNote).toBeNull();
+    expect(m.heightReferenceAt).toBe('primary');
+  });
+
+  it('states an oblate body\'s apsides once, above its equatorial radius, in one unit', () => {
+    const SATURN = { name: 'Saturn', classification: 'planet', meanRadiusKm: 58232, equatorialRadiusKm: 60268, datumLabel: 'reference ellipsoid' };
+    const m = buildInspector(facts({ name: 'Cassini', surfaceAsset: null, surfaceState: undefined, reference: SATURN,
+      relative: { rangeKm: 81206.2, speedKmS: 30.48, velocitySource: 'state' },
+      conic: conic({ a: 7.63e6, ecc: 0.9895, periapsisKm: 80253.6, apoapsisKm: 1.518e7, periodS: 2.15e7 }),
+      surface: { ...facts().surface!, heightKm: 21500, datumLabel: 'reference ellipsoid' }, clearance: { surface: 'none', valueKm: null, status: 'unavailable' } }));
+    expect(m.motion.filter(r => r.id.endsWith('-altitude')).map(r => [r.label, r.value, r.qualifier])).toEqual([
+      ['Periapsis altitude', '0.020M km', undefined], ['Apoapsis altitude', '15.120M km', undefined]]);
+    expect(m.apsisNote).toBe("Apsides above Saturn's 60,268.0 km equatorial radius");
+    expect(m.elements.filter(r => r.id.endsWith('-radius')).map(r => r.value)).toEqual(['0.080M km', '15.180M km']);
   });
 
   it('prioritises shape clearance near a small body without a clear orbit (TAG)', () => {
@@ -443,9 +460,10 @@ describe('sites, irregular bodies and two-body estimates (#349)', () => {
     expect(m.context).toBe('site');
     expect(m.subtitle).toBe('Surface site on Bennu');
     expect(ids(m.primary)).toEqual(['lat-lon', 'center-distance']);
-    // The nominal-sphere height is a position detail, named as such.
-    expect(ids(m.motion)).toEqual(['height']);
-    expect(m.motion[0].label).toBe('Height above reference sphere');
+    // The nominal-sphere height is a reference detail, named as such, not a lead row.
+    expect(m.motion).toEqual([]);
+    expect(ids(m.reference)).toEqual(['height']);
+    expect(m.reference[0].label).toBe('Height above reference sphere');
     expect(m.elements).toEqual([]);
     expect(m.elementsSummary).toBeNull();
     expect(m.heightReference).toBeNull();
