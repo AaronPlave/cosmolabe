@@ -3,9 +3,11 @@
 The `cassini-v2` build uses the complete SPK inventory of all 21 pinned annual Cassini
 meta-kernels. It keeps original files for all but two sources, preserves their
 furnish precedence, and extracts the two large SPKs with native CSPICE N0067.
-The catalog registry pins [cassini-v2](https://data.aaronplave.com/streamed-kernels/cassini-mission/cassini-v2/coverage.json).
-Restore `cassini-v1` in `scripts/data-hosting/datasets.json` and redeploy the
-viewer to roll back. Both immutable builds remain available on the data host.
+Every result here was measured on [cassini-v2](https://data.aaronplave.com/streamed-kernels/cassini-mission/cassini-v2/coverage.json).
+The catalog registry, `scripts/data-hosting/datasets.json`, has since moved to a
+newer build, for which this comparison has not been recorded.
+To roll back, restore an earlier build there and redeploy the viewer. Published
+builds are immutable and remain on the data host.
 
 ## Build and check
 

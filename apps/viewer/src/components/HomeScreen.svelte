@@ -160,6 +160,7 @@
       <span>Or drop a catalog folder or kernel files anywhere.</span>
       <span class="links">
         <a href="https://github.com/AaronPlave/cosmolabe/tree/main/docs" target="_blank" rel="noopener noreferrer">Docs</a>
+        <a href="https://github.com/AaronPlave/cosmolabe/blob/main/docs/verification-and-validation.md" target="_blank" rel="noopener noreferrer">Validation</a>
         <a href="https://github.com/AaronPlave/cosmolabe" target="_blank" rel="noopener noreferrer">GitHub</a>
       </span>
     </footer>
