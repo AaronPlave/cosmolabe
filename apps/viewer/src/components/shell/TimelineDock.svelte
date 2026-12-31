@@ -34,6 +34,7 @@
   import { untrack } from 'svelte';
   import ProfileRow from './ProfileRow.svelte';
   import TimelineNavigator from './TimelineNavigator.svelte';
+  import TimelineNavigatorEmpty from './TimelineNavigatorEmpty.svelte';
   import MissionOverview, { type OverviewTip } from './MissionOverview.svelte';
   import { isOverviewPhase, overviewMilestone, OVERVIEW_WEIGHT } from '../../lib/mission-overview';
   import TimelineTrackManager from './TimelineTrackManager.svelte';
@@ -1737,8 +1738,14 @@
       {/each}
     </div>
 
-    {#if navTrack}
+    <!-- A steady footer while expanded with tracks to navigate (#344 Dec
+         31): the navigator for the focused track, or the same footer asking
+         for one, so focusing a track never changes the dock's height. None
+         for a scene with nothing to navigate, and none collapsed. -->
+    {#if expanded && navTrack}
       <TimelineNavigator tracks={navTracks} track={navTrack} {compact} onTrackChange={focusTrack} />
+    {:else if expanded && navTracks.length}
+      <TimelineNavigatorEmpty tracks={navTracks} {compact} onTrackChange={focusTrack} />
     {/if}
 
     <!-- One ghost line and one playhead from the ruler through every row,

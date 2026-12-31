@@ -87,7 +87,9 @@ export const MAX_TRACK_HEIGHT = 320;
 export const TRACK_SIZE_SHORTCUTS = { S: 24, M: 46, L: 116 } as const;
 
 const TYPE_LABELS: Record<TrackKind, string> = {
-  activity: 'Activities',
+  // The parent of Encounters, Mission phases and the like (#344 Dec 31),
+  // named apart from any one Activities track.
+  activity: 'Mission activities',
   plugin: 'Observations and tracks',
   event: 'Events',
   profile: 'Profiles',
@@ -172,7 +174,9 @@ export function arrangeTracks(tracks: readonly TrackDescriptor[], layout: TrackL
     groups: list,
     hidden: ordered.filter(t => hiddenIds.has(t.id) && !removedIds.has(t.id)),
     removed: ordered.filter(t => removedIds.has(t.id)),
-    showGroupHeaders: layout.grouping !== 'none' && list.length > 1,
+    // Headers only where they group something: more than one group, and at
+    // least one holding more than one track (#344 Dec 31).
+    showGroupHeaders: layout.grouping !== 'none' && list.length > 1 && list.some(g => g.tracks.length > 1),
   };
 }
 

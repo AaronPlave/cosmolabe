@@ -36,12 +36,17 @@ describe('timeline track model', () => {
 
   it('groups by type in a fixed type order', () => {
     const arranged = arrangeTracks(tracks, setGrouping(defaultTrackLayout(), 'type'));
-    expect(arranged.groups.map(g => g.label)).toEqual(['Activities', 'Observations and tracks', 'Events', 'Profiles']);
+    expect(arranged.groups.map(g => g.label)).toEqual(['Mission activities', 'Observations and tracks', 'Events', 'Profiles']);
   });
 
   it('omits group headers where they would only repeat the scene', () => {
     expect(arrangeTracks(tracks, setGrouping(defaultTrackLayout(), 'none')).showGroupHeaders).toBe(false);
     expect(arrangeTracks(tracks.filter(t => t.entity === 'CASSINI'), defaultTrackLayout()).showGroupHeaders).toBe(false);
+  });
+
+  it('omits group headers when every group holds a single track (#344 Dec 31)', () => {
+    const singles = [tracks.find(t => t.kind === 'event')!, tracks.find(t => t.kind === 'profile')!];
+    expect(arrangeTracks(singles, setGrouping(defaultTrackLayout(), 'type')).showGroupHeaders).toBe(false);
   });
 
   it('hides a track from the rows but keeps it for the manager, and restores it', () => {
