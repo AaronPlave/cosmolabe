@@ -98,6 +98,39 @@ void main() {
 `;
 }
 
+/** Built-in function names and reserved words that GLSL ES 3.00 adds. A 1.00 shader may use them for its own functions and variables. */
+const ES3_FUNCTIONS = 'texture|textureLod|textureProj|textureGrad|textureSize|texelFetch|round|roundEven|trunc|sinh|cosh|tanh|asinh|acosh|atanh|inverse|transpose|determinant|outerProduct|modf|isnan|isinf|dFdx|dFdy|fwidth';
+const ES3_WORDS = 'layout|centroid|flat|smooth|case|switch|default|uint|uvec[234]|sample|patch|filter|common|partition|active|resource|coherent|restrict|readonly|writeonly|subroutine|noperspective';
+
+/**
+ * The same shader in GLSL ES 3.00, so that it can have the second output.
+ * WebGL 2 gives 1.00 shaders no extensions, so what they can say all has a 3.00
+ * spelling. Both shaders of a program must be translated. Names of uniforms and
+ * attributes stay, because the page looks them up; the rest is free to change.
+ */
+export function toGlslEs300(source: string, fragment: boolean): string {
+  let code = source.replace(/^\s*#version[^\n]*\n/, '').replace(/\bgl_FragData\s*\[\s*0\s*\]/g, 'gl_FragColor');
+  const rename = (words: string) => { code = code.replace(new RegExp(`\\b(${words})\\b`, 'g'), 'cosmolabe_$1'); };
+  const own = [...code.matchAll(new RegExp(`\\b(?:void|bool|int|float|[bi]?vec[234]|mat[234])\\s+(${ES3_FUNCTIONS})\\s*\\(`, 'g'))].map(m => m[1]);
+  if (own.length) rename([...new Set(own)].join('|'));
+  const visible = new Set([...code.matchAll(/\b(?:uniform|attribute)\s+(?:(?:highp|mediump|lowp)\s+)?\w+\s+([^;]+);/g)].flatMap(m => m[1].match(/\w+/g) ?? []));
+  const words = [...new Set(code.match(new RegExp(`\\b(?:${ES3_WORDS})\\b`, 'g')) ?? [])].filter(w => !visible.has(w));
+  if (words.length) rename(words.join('|'));
+  // Functions, not macros for `texture`: a sampler of that name is common, and hides the built-in one.
+  const lookups = ([['texture2D', 'sampler2D', 'vec2', 'texture'], ['textureCube', 'samplerCube', 'vec3', 'texture'],
+    ['texture2DProj', 'sampler2D', 'vec3', 'textureProj'], ['texture2DProj', 'sampler2D', 'vec4', 'textureProj']] as const)
+    .filter(([name]) => new RegExp(`\\b${name}(Lod)?\\b`).test(code))
+    .flatMap(([name, sampler, coordinate, now]) => [
+      `highp vec4 ${name}(highp ${sampler} s, highp ${coordinate} p) { return ${now}(s, p); }`,
+      fragment ? `highp vec4 ${name}(highp ${sampler} s, highp ${coordinate} p, highp float bias) { return ${now}(s, p, bias); }`
+        : `highp vec4 ${name}Lod(highp ${sampler} s, highp ${coordinate} p, highp float lod) { return ${now}Lod(s, p, lod); }`]);
+  return `#version 300 es
+${fragment ? '#define varying in\nout highp vec4 cosmolabeColor;\n#define gl_FragColor cosmolabeColor' : '#define attribute in\n#define varying out'}
+${lookups.join('\n')}
+#line 1
+${code}`;
+}
+
 /** CPU twin of `cosmolabeShownOver`. */
 export function displayOver(authored: readonly number[], light: readonly number[]): [number, number, number] {
   const both = displayResponse(authored.map((a, i) => Math.max(0, a + light[i]))), alone = displayResponse(authored);

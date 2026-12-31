@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
-  DISPLAY_DITHER_LEVELS, DISPLAY_KNEE, DISPLAY_RESPONSE_GLSL, displayDitherPattern, displayInverse, displayOver, displayResponse, installSceneExposure, solarDiskResponse, withAuthoredOutput,
+  DISPLAY_DITHER_LEVELS, DISPLAY_KNEE, DISPLAY_RESPONSE_GLSL, displayDitherPattern, displayInverse, displayOver, displayResponse, installSceneExposure, solarDiskResponse, toGlslEs300, withAuthoredOutput,
 } from '../DisplayResponse.js';
 
 const grey = (p: number) => displayResponse([p, p, p])[0];
@@ -118,6 +118,18 @@ describe('authored colour beside light', () => {
     expect(own).toContain('layout(location = 0) out vec4 color;');
     expect(withAuthoredOutput(withAuthoredOutput(three)!)).toBeNull();
     expect(withAuthoredOutput('void main() { gl_FragColor = vec4(1.0); }')).toBeNull();
+    expect(withAuthoredOutput(toGlslEs300('void main() { gl_FragColor = vec4(1.0); }', true))).not.toBeNull();
     expect(withAuthoredOutput('#version 300 es\nout uvec4 id;\nvoid main() { id = uvec4(1u); }')).toBeNull();
+  });
+
+  it('spells a GLSL ES 1.00 shader in 3.00, and keeps the names the page looks up', () => {
+    const code = toGlslEs300('#version 100\nprecision highp float; uniform sampler2D texture; varying vec2 smooth; float round(float x) { return floor(x + 0.5); }\nvoid main() { gl_FragData[0] = texture2D(texture, smooth) * round(0.7); }', true);
+    expect(code.startsWith('#version 300 es\n')).toBe(true);
+    expect(code).not.toContain('#version 100');
+    expect(code).toContain('uniform sampler2D texture;');
+    expect(code).toContain('gl_FragColor = texture2D(texture, cosmolabe_smooth) * cosmolabe_round(0.7)');
+    expect(code).toContain('vec4 texture2D(highp sampler2D s, highp vec2 p, highp float bias)');
+    // The same change on the other side of the varying.
+    expect(toGlslEs300('attribute vec2 uv; varying vec2 smooth; void main() { smooth = uv; }', false)).toContain('varying vec2 cosmolabe_smooth;');
   });
 });

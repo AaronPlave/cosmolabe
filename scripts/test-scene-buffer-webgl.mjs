@@ -662,11 +662,38 @@ const sections = {
     if (process.env.CL_VERBOSE) console.log(JSON.stringify(result, null, 1));
     for (const row of result.rows) assert.ok(row.off <= 1 && row.authored, `photograph behind air: ${JSON.stringify(row)}`);
     assert.equal(result.rows.length, 2 * 2 * 9);
+    // Raw GLSL ES 1.00 is drawn the same beside a photograph as without one, with everything 3.00 says differently.
+    const raw = await inPage(async () => {
+      const T = await import('/current.js'), { THREE } = T, said = []; console.warn = m => said.push(m);
+      const texture = new THREE.DataTexture(new Uint8Array([200, 40, 20, 255, 20, 60, 220, 255, 30, 200, 60, 255, 90, 90, 90, 255]), 2, 2); texture.needsUpdate = true;
+      const sources = {
+        plain: ['varying vec2 at; attribute vec2 uv; void main() { at = uv;', 'varying vec2 at; void main() { gl_FragColor = vec4(at, 0.2, 1.0); }'],
+        renamed: ['varying vec2 smooth; attribute vec2 uv; float round(float x) { return x; } void main() { smooth = uv * round(1.0);', 'uniform sampler2D texture; varying vec2 smooth; vec4 sample(vec2 p) { return texture2D(texture, p, 0.0); } void main() { if (smooth.x > 0.9) discard; gl_FragData[0] = sample(smooth) * 0.5 + texture2D(texture, smooth) * 0.5; }'],
+        vertexLookup: ['uniform sampler2D texture; varying vec3 at; attribute vec2 uv; void main() { at = texture2DLod(texture, uv, 0.0).rgb;', 'varying vec3 at; void main() { gl_FragColor = vec4(at, 0.5); }'],
+      };
+      const rows = {};
+      for (const [name, [vertex, fragment]] of Object.entries(sources)) {
+        const shown = [false, true].map(photo => {
+          const v = window.makeViewer(T, window.globe(), {}, 160); window.look(v, [15000, 0, 12000]);
+          const add = (material, x) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material); m.position.copy(v.camera.position).add(new THREE.Vector3(x, 0, -8).applyQuaternion(v.camera.quaternion)); m.quaternion.copy(v.camera.quaternion); v.scene.add(m); return m; };
+          if (photo) { const m = new THREE.MeshBasicMaterial({ color: 0xff2800 }); T.showAsIs(m); add(m, -3); }
+          add(new THREE.RawShaderMaterial({ transparent: true, depthTest: false, uniforms: { texture: { value: texture } },
+            vertexShader: `precision highp float; attribute vec3 position; uniform mat4 modelViewMatrix, projectionMatrix; ${vertex} gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`, fragmentShader: `precision highp float; ${fragment}` }), 2);
+          v.renderFrame(); v.renderFrame(); const p = window.grab(v.renderer), S = Math.sqrt(p.length / 4), half = []; for (let y = 0; y < S; y++) for (let x = Math.ceil(S / 2); x < S; x++) for (let c = 0; c < 3; c++) half.push(p[(y * S + x) * 4 + c]);
+          const info = v.getSceneBufferInfo(), error = v.renderer.getContext().getError(); v.dispose(); return { half, authored: info.authored, error };
+        });
+        rows[name] = { most: shown[0].half.reduce((m, x, i) => Math.max(m, Math.abs(x - shown[1].half[i])), 0), lit: shown[0].half.filter(x => x > 40).length, authored: shown.map(s => !!s.authored), error: shown.map(s => s.error) };
+      }
+      return { rows, said };
+    });
+    console.log(JSON.stringify(raw));
+    for (const [name, r] of Object.entries(raw.rows)) assert.ok(r.most <= 1 && r.lit > 500 && r.authored[1] && !r.authored[0] && !r.error.some(Boolean), `${name}: ${JSON.stringify(r)}`);
+    assert.deepEqual(raw.said.filter(m => /GLSL ES 1.00/.test(m)), []);
     // The check itself: a shader that cannot have the output is found, WebGL refuses its draw, and the console says so.
     const old = await inPage(async () => {
       const T = await import('/current.js'), { THREE } = T, said = []; console.warn = m => said.push(m);
       const renderer = window.makeRenderer(T), buffer = new T.SceneBuffer(renderer, { samples: 4 }), gl = renderer.getContext();
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.RawShaderMaterial({ vertexShader: 'attribute vec3 position; void main() { gl_Position = vec4(position, 1.0); }', fragmentShader: 'precision highp float; void main() { gl_FragColor = vec4(1.0); }' }));
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.RawShaderMaterial({ vertexShader: 'attribute vec3 position; void main() { gl_Position = vec4(position, 1.0); }', uniforms: { sample: { value: 1 } }, fragmentShader: 'precision highp float; uniform float sample; void main() { gl_FragColor = vec4(sample); }' })); // `sample` is reserved in 3.00, and the page knows the uniform by it.
       mesh.frustumCulled = false; buffer.bind(); renderer.clear(true, true, true); buffer.author(); renderer.render(mesh, new THREE.Camera());
       const at = gl.getFragDataLocation(gl.getParameter(gl.CURRENT_PROGRAM), T.AUTHORED_OUTPUT), error = gl.getError() === gl.INVALID_OPERATION; buffer.present();
       // Disposed and used again, with a shader first compiled after that.

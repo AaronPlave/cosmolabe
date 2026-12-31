@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DISPLAY_FINAL_GLSL, STORE_DISPLAY_DEFINE, withAuthoredOutput, type DisplayStorage } from './DisplayResponse.js';
+import { DISPLAY_FINAL_GLSL, STORE_DISPLAY_DEFINE, toGlslEs300, withAuthoredOutput, type DisplayStorage } from './DisplayResponse.js';
 
 export type SceneBufferLimit = 'samples' | 'resolution' | 'format' | 'effects' | 'memory';
 
@@ -616,21 +616,30 @@ export class SceneBuffer {
    */
   private hookShaders(): () => void {
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
-    const original = gl.shaderSource;
+    const original = gl.shaderSource, link = gl.linkProgram;
     if (!original) return () => {}; // A test's stand-in.
     let warned = false;
-    const paired = (source: string) => {
-      const both = withAuthoredOutput(source);
-      if (!both && !warned && /\bgl_FragColor\b/.test(source) && !/^\s*#version 300 es/.test(source)) {
-        warned = true;
-        console.warn('[Cosmolabe] What a GLSL ES 1.00 fragment shader draws is missing while a photograph, drape or ring is in view; use GLSL ES 3.00.');
-      }
-      return both ?? source;
-    };
-    gl.shaderSource = (shader, source) => original.call(gl, shader, gl.getShaderParameter(shader, gl.SHADER_TYPE) !== gl.FRAGMENT_SHADER ? source
+    const isFragment = (shader: WebGLShader) => gl.getShaderParameter(shader, gl.SHADER_TYPE) === gl.FRAGMENT_SHADER;
+    gl.shaderSource = (shader, source) => original.call(gl, shader, !isFragment(shader) ? source
       : this.stored === 'display' ? source.replace(/^(#version[^\n]*\n)?/, `$1${STORE_DISPLAY_DEFINE}\n`)
-      : paired(source));
-    return () => { gl.shaderSource = original; };
+      : withAuthoredOutput(source) ?? source);
+    // A GLSL ES 1.00 shader cannot have a second output, and its partner has to be of the same version.
+    // Only at the link are both known. Three.js itself compiles 3.00, so this is for raw materials.
+    if (link) gl.linkProgram = program => {
+      const shaders = this.stored === 'display' ? [] : gl.getAttachedShaders(program) ?? [];
+      const sources = shaders.map(shader => gl.getShaderSource(shader) ?? '');
+      if (shaders.length === 2 && sources.every(source => source && !/^\s*#version 300 es/.test(source)) && shaders.every(shader => gl.getShaderParameter(shader, gl.COMPILE_STATUS))) {
+        const compile = (all: string[]) => { shaders.forEach((shader, i) => { original.call(gl, shader, all[i]); gl.compileShader(shader); }); return shaders.every(shader => gl.getShaderParameter(shader, gl.COMPILE_STATUS)); };
+        const translated = shaders.map((shader, i) => { const code = toGlslEs300(sources[i], isFragment(shader)); return isFragment(shader) ? withAuthoredOutput(code) : code; });
+        if (!translated.every(code => code !== null) || !compile(translated as string[])) {
+          compile(sources);
+          if (!warned) console.warn('[Cosmolabe] A GLSL ES 1.00 shader could not be translated: what it draws is missing while a photograph, drape or ring is in view. Use GLSL ES 3.00.');
+          warned = true;
+        }
+      }
+      link.call(gl, program);
+    };
+    return () => { gl.shaderSource = original; if (link) gl.linkProgram = link; };
   }
 
   /** Allocate an optional copy now, so that running out of memory is noticed; null then, until the next size. */
