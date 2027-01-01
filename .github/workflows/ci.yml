@@ -250,6 +250,7 @@ jobs:
               - 'apps/viewer/src/lib/trajectory-display.ts'
               - 'packages/three/src/ReadoutTerrain.ts'
               - 'scripts/capture-inspector-evidence.mjs'
+              - 'scripts/test-inspector-camera-stability.mjs'
               - 'scripts/ci/run-inspector-evidence.sh'
             # Command-line capture (docs/capture.md), beside the shared renderer fallback.
             capture:

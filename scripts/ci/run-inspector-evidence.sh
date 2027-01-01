@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Real-viewer evidence for the Selected Body inspector (#349): starts the
-# viewer and saves panel screenshots and readouts to /tmp/inspector-evidence.
+# viewer, saves panel screenshots and readouts to /tmp/inspector-evidence, and
+# checks camera-height and clearance stability (failing the job on a regression).
 set -euo pipefail
 
 export CL_VIEWER_URL=http://127.0.0.1:5189/
@@ -19,6 +20,9 @@ done
 
 status=0
 CL_OUTPUT=/tmp/inspector-evidence node scripts/capture-inspector-evidence.mjs || status=$?
+# Camera height and clearance stability: paused camera moves near Nightingale
+# and lunar terrain, a slow shape query, playback, and narrow long labels.
+CL_OUTPUT=/tmp/inspector-evidence node scripts/test-inspector-camera-stability.mjs || status=$?
 if [[ "$status" != 0 ]]; then
   echo "--- last lines of the viewer server log ---"
   tail -40 /tmp/inspector-evidence-vite.log || true
