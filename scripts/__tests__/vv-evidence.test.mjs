@@ -1,7 +1,9 @@
-// Keeps docs/verification-and-validation.md honest without measuring anything:
-// its links resolve, every entry says what it must, and the exact source lines
-// that its claims rest on (`<!-- pin: path | text -->`) are still there. A
-// failing pin means "read that source again", not "edit the pin until green".
+// Documentation consistency checks for docs/verification-and-validation.md. They
+// measure nothing and cannot show that a result is still valid: its links
+// resolve, every entry says what it must, the exact source lines that its claims
+// rest on (`<!-- pin: path | text -->`) are still there, and the live data builds
+// it names are the registry's. A failing pin means "read that source again", not
+// "edit the pin until green".
 import { describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -73,6 +75,26 @@ function stalePins(markdown) {
   }).map(([, path, text]) => `${path}: ${text}`);
 }
 
+/** `<!-- build: dataset | live X | measured Y -->`, with the section that holds it. */
+function builds(markdown) {
+  return markdown.split(/^(?=#{2,3} )/m).flatMap((text) =>
+    [...text.matchAll(/^<!-- build: (\S+) \| live (\S+) \| measured (\S+) -->$/gm)].map(([, dataset, live, measured]) => ({ dataset, live, measured, text })));
+}
+
+/** Each streamed mission's live build against its own registry entry, never against another dataset's. */
+function buildProblems(markdown, datasets) {
+  const marked = new Map(builds(markdown).map((b) => [b.dataset, b]));
+  const problems = [...marked.keys()].filter((id) => !datasets[id]).map((id) => `${id}: not in the registry`);
+  for (const [id, { build }] of Object.entries(datasets)) {
+    if (!id.startsWith('streamed-kernels/') || !build) continue;
+    const b = marked.get(id);
+    if (!b) problems.push(`${id}: no build comment`);
+    else if (b.live !== build) problems.push(`${id}: the registry has ${build}, the page says ${b.live}`);
+    else if (![b.live, b.measured].every((name) => b.text.includes(`\`${name}\``))) problems.push(`${id}: its section must name both ${b.live} and ${b.measured}`);
+  }
+  return problems;
+}
+
 /** Vitest name filters in the `npx vitest run` commands. */
 const reproduceFilters = (markdown) => [...markdown.matchAll(/`npx vitest run ([^`]+)`/g)]
   .flatMap((m) => m[1].split(' ').filter((arg, i, all) => !arg.startsWith('--') && all[i - 1] !== '--config'));
@@ -84,7 +106,7 @@ describe('verification and validation page', () => {
 
   it('gives every entry its class, evidence and limits, under a unique ID', () => {
     const all = entries(page);
-    expect(all.length).toBeGreaterThanOrEqual(13);
+    expect(all.length).toBeGreaterThanOrEqual(14);
     expect(new Set(all.map((e) => e.id)).size).toBe(all.length);
     expect(all.flatMap(entryProblems)).toEqual([]);
   });
@@ -93,6 +115,12 @@ describe('verification and validation page', () => {
     // A malformed pin would otherwise check nothing.
     expect(page.match(/^<!-- pin:/gm).length).toBe([...page.matchAll(/^<!-- pin: \S+ \| .+? -->$/gm)].length);
     expect(stalePins(page), `Read these sources again, then update ${PAGE}`).toEqual([]);
+  });
+
+  it('names the live build of every streamed mission, and the build that was measured', () => {
+    expect(page.match(/^<!-- build:/gm).length).toBe(builds(page).length);
+    const { datasets } = JSON.parse(readFileSync(join(ROOT, 'scripts/data-hosting/datasets.json'), 'utf8'));
+    expect(buildProblems(page, datasets), `See "After a data release" in ${PAGE}`).toEqual([]);
   });
 
   it('pins the test behind every command', () => {
@@ -121,6 +149,15 @@ describe('verification and validation page', () => {
     'is linked from %s', (file) => {
       expect(readFileSync(join(ROOT, file), 'utf8')).toContain('verification-and-validation.md');
     });
+
+  it('notices a changed build, a build that belongs to another dataset and an unnamed one', () => {
+    const datasets = { 'streamed-kernels/a': { build: 'a-2' }, 'streamed-kernels/b': { build: 'b-1' }, 'terrain/c': { build: 'c-1' } };
+    const say = (a, b) => `### One\n\`a-1\` \`a-2\` \`b-1\`\n<!-- build: streamed-kernels/a | live ${a} | measured a-1 -->\n<!-- build: streamed-kernels/b | live ${b} | measured b-1 -->\n`;
+    expect(buildProblems(say('a-2', 'b-1'), datasets)).toEqual([]);
+    expect(buildProblems(say('b-1', 'a-2'), datasets)).toHaveLength(2);
+    expect(buildProblems(say('a-2', 'b-1').replace('`a-1`', ''), datasets)).toHaveLength(1);
+    expect(buildProblems('', datasets)).toHaveLength(2);
+  });
 
   it('notices a broken link, a missing field, an unnamed shared input and a changed source', () => {
     expect(brokenLinks(PAGE, '[a](nowhere.md) [b](ci-tiers.md#no-such-heading) [c](ci-tiers.md) [d](https://example.com)'))

@@ -7,8 +7,9 @@ certificate: it makes no general accuracy claim, and Cosmolabe is not certified
 for navigation or operations.
 
 **In short:** given the same SPICE kernels, Cosmolabe reproduces CSPICE and
-archived mission geometry closely. Evidence from independent observations is
-thin: one Cassini image. Nothing here measures how accurate the kernels, maps or
+archived mission geometry closely. Most of that evidence covers the calculations,
+not the picture on screen. Evidence from independent observations is thin: one
+Cassini image. Nothing here measures how accurate the kernels, maps or
 terrain models themselves are.
 
 The layout follows the idea of Mission Widget's public
@@ -38,24 +39,25 @@ the [development setup](../CONTRIBUTING.md#development-setup), which also fetche
 the test kernels.
 
 **Revision.** Results marked † were measured again on 2026-12-31 at `c938333f`
-with the [residual recorder](#refresh-this-page), except where noted. CI passed on
-the same revision, including the tests that need lunar, LRO and Europa Clipper
-kernels. Other results come from the linked reports, with their date or data build
+with the [residual recorder](#refresh-this-page), each on its own test line. The
+changes made since then for this page touch tests and wording, not the
+calculations. CI passed on that revision, including the tests that need lunar, LRO
+and Europa Clipper kernels. Other results come from the linked reports, with their date or data build
 where the report records one.
 
 ## Status by area
 
 | Area | Status | Best class | Main gap |
 | --- | --- | --- | --- |
-| [SPICE, frames and time](#spice-frames-and-time) | Checked | E for Earth frames, P for the rest | No independent ephemeris reference ([#213](https://github.com/AaronPlave/cosmolabe/issues/213)) |
-| [Archived mission geometry](#archived-mission-geometry) | Checked for three days of Cassini | P | Other missions and dates |
+| [SPICE, frames and time](#spice-frames-and-time) | Checked | E for one Earth-fixed position and one matrix, P for the rest | No independent ephemeris reference ([#213](https://github.com/AaronPlave/cosmolabe/issues/213)) |
+| [Archived mission geometry](#archived-mission-geometry) | Calculations checked for three days of Cassini | P | The displayed view and instrument readouts ([#438](https://github.com/AaronPlave/cosmolabe/issues/438), [#439](https://github.com/AaronPlave/cosmolabe/issues/439)), other missions and dates |
 | [Event searches](#event-searches) | Checked for consistency | A | No published event times: eclipses, rise and set ([#213](https://github.com/AaronPlave/cosmolabe/issues/213)) |
 | [Surfaces and maps](#surfaces-and-maps) | Partial | E for distances, P for maps | Absolute placement of Moon and Mars terrain is unknown |
 | [Images on surfaces](#images-on-surfaces) | Partial | E, one frame | No held-out image check of the rendered view ([#438](https://github.com/AaronPlave/cosmolabe/issues/438)) |
 | [Stars](#stars) | Partial | A | One star's position checked; catalog release not pinned |
 | [Light, shadow and atmosphere](#light-shadow-and-atmosphere) | Partial | A | No measured radiance or illumination map ([#208](https://github.com/AaronPlave/cosmolabe/issues/208)) |
-| [Camera and render precision](#camera-and-render-precision) | Partial | A | Phones and integrated GPUs |
-| [Published mission data](#published-mission-data) | Checked against source archives | P | The live Cassini build is newer than the one checked |
+| [Camera and render precision](#camera-and-render-precision) | Partial, mostly on the CPU | A | No position is read back from a GPU ([#438](https://github.com/AaronPlave/cosmolabe/issues/438)) |
+| [Published mission data](#published-mission-data) | Checked against source archives | P | The live Cassini build, `cassini-v4`, is newer than the one checked |
 | Light time and stellar aberration in the scene | Planned | None | Audit not started ([#439](https://github.com/AaronPlave/cosmolabe/issues/439)) |
 | TLE satellites (SGP4) | Barely tested | I | Only plausible altitude and speed are tested, with no reference vectors |
 | Photometry, permanent shadow, illumination time | Not validated | None | Display only |
@@ -67,7 +69,7 @@ where the report records one.
 - **Class:** P. Shared inputs: the same kernel files and NAIF's CSPICE source.
 - **Compared with:** results captured from TimeCraftJS 2.0.0, a separately compiled CSPICE with its own bindings, on 2026-10-15. All ten kernels are [pinned by SHA-256](../packages/frames/src/__fixtures__/reference-kernels.json).
 - **Coverage:** 187 recorded calls: states, attitude, time, surface points, orbital elements and event windows. Mostly Cassini around 2004-07-01, plus Curiosity clock and attitude files.
-- **Result:** identical, or within a relative 1.5 × 10⁻¹⁶ †. The recorder does not read this test, so a temporary copy of it printed the differences.
+- **Result:** identical, or within a relative 1.5 × 10⁻¹⁶ †. The recorder prints them as *relative difference*.
 - **Allowed:** relative 1 × 10⁻¹², which allows only rounding differences. Time strings, UTC conversions and discrete results must be exact.
 - **Reproduce:** `npx vitest run reference-regression`
 - **Limits:** says nothing about whether the kernels are right. Field-of-view ray tests and shape kernels are outside this set. [Details](spice-retirement.md)
@@ -89,17 +91,18 @@ where the report records one.
 <!-- pin: packages/core/src/__tests__/spice-oracle.test.ts | const POLE_TOL_DEG = 1e-3; -->
 <!-- pin: packages/core/src/__tests__/pipeline-reference.test.ts | scene.universe.absolutePositionOf(name, et); -->
 
-### S3. Earth frames match published worked examples
+### S3. Earth-fixed position and frame bias match published values
 
 - **Class:** E, published values rather than observations.
-- **Compared with:** the TEME example of Vallado et al. for 2004-04-06, as quoted in the test, which cites [AIAA 2006-6753](https://celestrak.org/publications/AIAA/2006-6753/), and the frame-bias matrix in the IAU SOFA test suite.
+- **Compared with:** two separate sources. One is the example for 2004-04-06 in Vallado et al., [AIAA 2006-6753, Revision 2](https://celestrak.org/publications/AIAA/2006-6753/AIAA-2006-6753-Rev2.pdf), Appendix C, which prints a TEME position, the Earth-fixed (ITRF) position, UT1−UTC and polar motion. The other is the frame-bias matrix in the IAU SOFA test suite.
 - **Coverage:** one position, about 10,200 km from Earth's center, and one matrix.
-- **Result:** TEME to J2000 within 1.0 m. Earth-fixed, before polar motion, within 0.26 km as used, and 14 mm once UT1−UTC is supplied. The matrix agrees to double precision †.
-- **Allowed:** 5 m, 0.3 km and 5 m, and 1 × 10⁻¹⁴ for the matrix.
+- **Result:** TEME to Earth-fixed within 0.26 km as Cosmolabe uses it, and 14 mm once the published UT1−UTC is supplied. The published polar motion is taken out of the reference first. The matrix agrees to double precision †.
+- **Allowed:** 0.3 km and 5 m, and 1 × 10⁻¹⁴ for the matrix.
 - **Reproduce:** `npx vitest run named-frames`
-- **Limits:** without an Earth orientation kernel, Cosmolabe takes UT1 as UTC. That is the 0.26 km here, and up to about 0.4 km at the equator on other dates. It also leaves out polar motion, about 10 m, which this comparison cannot show. In the same file, precession and nutation agree with CSPICE's own Earth frames within 0.011 arcseconds over four epochs † (P, shared IAU models). Revision 3 of the paper gives the same date and a TEME position 7 cm from the test's. The J2000 and Earth-fixed positions were not traced to it.
+- **Limits:** without an Earth orientation kernel, Cosmolabe takes UT1 as UTC. That is the 0.26 km here, and up to about 0.4 km at the equator on other dates. It also leaves out polar motion, about 10 m. **TEME to J2000 is not externally checked:** the paper prints no J2000 position for this date, and the one in the test has no traced source, so it is listed below as a regression reference. Revision 3 of the paper prints a TEME position 7 cm away from Revision 2's.
 
 <!-- pin: packages/core/src/__tests__/named-frames.test.ts | const rTeme: Vec3 = [5094.1801621, 6127.6446595, 6380.3445327]; -->
+<!-- pin: packages/core/src/__tests__/named-frames.test.ts | const rItrf: Vec3 = [-1033.479383, 7901.2952754, 6380.3565958]; -->
 <!-- pin: packages/core/src/__tests__/named-frames.test.ts | UT1 ≈ UTC costs 0.44 s of Earth rotation here: ~0.26 km at this radius. -->
 
 ### Also recorded: SPICE, frames and time
@@ -107,19 +110,22 @@ where the report records one.
 | Check | Class | Result | Source |
 | --- | --- | --- | --- |
 | UTC to ephemeris time without SPICE, against the NAIF leap-second kernel, 13 epochs from 1972 to 2031 | P: shared leap-second table | Within 1.5 ms †. Before 1972 it is about 1 s off | [`leap-seconds.test.ts`](../packages/core/src/__tests__/leap-seconds.test.ts) |
+| TEME to J2000 against a position with no traced source, 2004-04-06 | I: regression reference, **unverified** | Within 1.0 m †; allowed 5 m | [`named-frames.test.ts`](../packages/core/src/__tests__/named-frames.test.ts) |
+| Precession and nutation against CSPICE's own Earth frames, four epochs | P: same IAU 1976 and 1980 models | Within 0.011 arcseconds † | [`named-frames.test.ts`](../packages/core/src/__tests__/named-frames.test.ts) |
 | LRO state against JPL Horizons, 2025-01-15 | P: both use the same LRO orbit reconstruction | Passes 1 m and 1 cm/s. An earlier run printed zero, which bounds it at 5 cm | [`lro-validation.test.ts`](../packages/frames/src/__tests__/lro-validation.test.ts) |
 
+<!-- pin: packages/core/src/__tests__/named-frames.test.ts | NOT TRACED: the paper gives no J2000 position for this epoch. -->
 <!-- pin: packages/frames/src/__tests__/lro-validation.test.ts | Horizons and this SPK are the same GSFC reconstruction -->
 <!-- pin: packages/core/src/__tests__/leap-seconds.test.ts | expect(ours).toBeCloseTo(truth, 2); -->
 
 ## Archived mission geometry
 
-### G1. Cassini viewing geometry matches the PDS archive
+### G1. Calculated Cassini geometry matches the PDS archive
 
 - **Class:** P. Shared inputs: SPICE kernels, above all the reconstructed Cassini trajectory. The geometry itself was worked out by other people's software, `oops`, at the PDS Ring-Moon Systems Node.
 - **Compared with:** the archive tables behind OPUS for 514 Cassini ISS frames. Tables and trajectory file are [pinned by SHA-256](../packages/core/src/__tests__/__fixtures__/pds-geometry-soi.json) (fixture generated 2026-10-07).
 - **Conventions:** `LT+S`, intercept sub-points, planetocentric latitude, IAU west longitude, mid-exposure time.
-- **Coverage:** 2004 days 183 to 185: 299 Saturn frames, 197 Titan, 18 across six other moons. The table gives the analysis calculator. The same file checks the scene's own positions and rotations, with light time but no stellar aberration: the same ranges, and every angle within 0.0052° †.
+- **Coverage:** 2004 days 183 to 185: 299 Saturn frames, 197 Titan, 18 across six other moons. Two calculations are compared. The table gives the first, the CSPICE calls behind the analysis calculator. The second takes the scene's position and rotation functions, and **the test adds light time to them itself**: the same ranges, and every angle within 0.0052° †.
 - **Result:** the worst of all frames †:
 
   | Target | Range | Sub-spacecraft longitude / latitude | Sub-solar longitude / latitude | Phase |
@@ -130,8 +136,9 @@ where the report records one.
 
 - **Allowed:** just above each measured worst case, for example 0.5 km and 0.01° for Saturn. The archive rounds to 0.001°. Four deliberately wrong conventions must fail, among them no light time and a predicted trajectory (509 km off).
 - **Reproduce:** `npx vitest run pds-geometry-oracle`
-- **Limits:** not evidence that the trajectory is true. Saturn's longitude has a constant 0.007° offset and Titan's sub-solar latitude a constant 0.0019° offset, both unexplained. Planetographic latitude is compared for Saturn only: for the moons it differs by up to 0.1°, put down to different body radii. The viewer's default sub-point is the nearest point, which differs from the archive's by up to 4.15° on Saturn by definition.
+- **Limits:** checks calculations, not the displayed view. The viewer draws positions without light time, so this does not validate what is on screen, the Instrument View, or the instrument and observation readouts ([#438](https://github.com/AaronPlave/cosmolabe/issues/438), [#439](https://github.com/AaronPlave/cosmolabe/issues/439)). It is not evidence that the trajectory is true. Saturn's longitude has a constant 0.007° offset and Titan's sub-solar latitude a constant 0.0019° offset, both unexplained. Planetographic latitude is compared for Saturn only: for the moons it differs by up to 0.1°, put down to different body radii. The viewer's default sub-point is the nearest point, which differs from the archive's by up to 4.15° on Saturn by definition.
 
+<!-- pin: packages/core/src/__tests__/pds-geometry-oracle.test.ts | with light time applied by the test — not the -->
 <!-- pin: packages/core/src/__tests__/pds-geometry-oracle.test.ts | distanceKm: 0.5, // 0.446 km, at 0.09–1.8 Mkm -->
 <!-- pin: packages/core/src/__tests__/pds-geometry-oracle.test.ts | subObserverLonW: 0.01, // 0.0096°: the constant +0.007° offset (see header) -->
 <!-- pin: packages/core/src/__tests__/pds-geometry-oracle.test.ts | distanceKm: 20, // 19.6 km (Iapetus, 1.5 Mkm away) -->
@@ -143,12 +150,18 @@ where the report records one.
 - **Class:** A.
 - **Compared with:** exact times for a rotating sphere under a distant Sun and for a circular orbit over a fixed point.
 - **Coverage:** sunrise, sunset, polar day, upper limb against center, repeated passes, gaps in coverage. Peaks and touches that fall between samples are tested on simple curves.
-- **Result:** rise and set within about 5 microseconds; the edges of a peak hidden between two samples within 0.3 ms †.
-- **Allowed:** 5 ms for these, 36 ms for closest passes, 50 ms for range windows and 0.5 s for the upper limb.
+- **Result:** each quantity on its own †:
+  - Sunrise and sunset times: within 0.1 microseconds.
+  - Highest elevation of the Sun: within 5.2 × 10⁻⁶°.
+  - Both edges of a peak hidden between two samples: within 0.3 ms.
+  - Start and end of a range window: within 2 microseconds.
+- **Allowed:** 5 ms for rise, set and peak edges, 0.005° for the elevation, 36 ms for closest passes, 50 ms for range windows and 0.5 s for the upper limb.
 - **Reproduce:** `npx vitest run site-events.test`
 - **Limits:** the horizon is the tangent plane, not terrain, and no refraction or light time is applied. With real Moon and LRO kernels, dense separate sampling confirms closest passes within 0.5 s, and range windows, sunrise and sunset within 0.05 s (P, shared kernels; `npx vitest run site-events-spice`). Those are limits, not residuals. [Search rules](analysis-context.md)
 
 <!-- pin: packages/core/src/__tests__/site-events.test.ts | expect(windows[0].start).toBeCloseTo(-h, 2); -->
+<!-- pin: packages/core/src/__tests__/site-events.test.ts | expect(metrics.maxElevation).toBeCloseTo(90, 2); -->
+<!-- pin: packages/core/src/__tests__/site-events.test.ts | expect(crossings[1].et).toBeCloseTo(1000 + Math.sqrt(0.5e6), 2); -->
 <!-- pin: packages/core/src/__tests__/site-events-spice.test.ts | expect(found.map(e => e.et)).toEqual(independent.map(t => expect.closeTo(t, 0))); -->
 
 ### Also recorded: event searches
@@ -324,15 +337,15 @@ permanent-shadow, power or thermal studies.
 
 ## Camera and render precision
 
-### D1. Drawn positions stay within single-precision limits
+### D1. CPU replay of the 32-bit rounding before drawing
 
 - **Class:** P. Shared inputs: the kernels and CSPICE.
 - **Compared with:** `spkpos`, after repeating on the CPU the scaling and 32-bit rounding that the GPU receives.
 - **Coverage:** Saturn, six moons and the Sun, seen from Cassini on 2004-07-01.
-- **Result:** the error grows with distance from the tracked body: 2 to 33 m for Saturn and its moons, and 18 km for the Sun, about 9 AU away †.
+- **Result:** the rounding error grows with distance from the tracked body: 2 to 33 m for Saturn and its moons, and 18 km for the Sun, about 9 AU away †.
 - **Allowed:** 1.03 × 10⁻⁷ of the distance, plus 1 mm. That is the rounding limit of 32-bit numbers.
 - **Reproduce:** `npx vitest run spice-oracle`
-- **Limits:** reads nothing back from a GPU. Checking real rendered instrument geometry is [#438](https://github.com/AaronPlave/cosmolabe/issues/438).
+- **Limits:** a calculation on the CPU, not a measured position on screen. It reads nothing back from a GPU. Checking real rendered instrument geometry is [#438](https://github.com/AaronPlave/cosmolabe/issues/438).
 
 <!-- pin: packages/core/src/__tests__/spice-oracle.test.ts | const FLOAT32_REL = Math.sqrt(3) * 2 ** -24; -->
 
@@ -353,7 +366,7 @@ show that preparing the data lost little or nothing. They do not show that the
 archive trajectory or attitude is true, and none of the datasets carries a
 navigation uncertainty.
 
-### M1. Cassini trajectories match the NAIF archive
+### M1. Prepared Cassini trajectories match the NAIF archive in native CSPICE
 
 - **Class:** P. Shared inputs: the original NAIF trajectory files.
 - **Compared with:** all 21 annual NAIF meta-kernels loaded in native CSPICE N0067. The checked manifest's SHA-256 is `39c6acb2…a091a`.
@@ -361,10 +374,27 @@ navigation uncertainty.
 - **Result:** every comparable state identical, with the same gaps. Date not recorded.
 - **Allowed:** 10 micrometers and 10 nanometers per second.
 - **Reproduce:** the [two Python commands](validation/cassini-archive-spks.md#build-and-check). They download the full archive and do not run in CI.
-- **Limits:** the hosted catalog now uses `cassini-v4`, for which no such run is recorded. Attitude is not covered, apart from one image pose.
+- **Limits:** a historical result for `cassini-v2`. The hosted catalog now uses `cassini-v4`, for which no such run is recorded. Attitude is not covered, apart from one image pose. This is a comparison of files in native CSPICE. The viewer's own loading is M2.
 
 <!-- pin: docs/validation/cassini-archive-spks.md | The corrected native pool matched all comparable states exactly across -->
-<!-- pin: scripts/data-hosting/datasets.json | "build": "cassini-v4" -->
+<!-- build: streamed-kernels/cassini-mission | live cassini-v4 | measured cassini-v2 -->
+
+### M2. The viewer and its worker answer like native CSPICE over streamed Cassini data
+
+- **Class:** P. Shared inputs: the same NAIF trajectory files and CSPICE's source, compiled for the browser on one side and native on the other.
+- **Compared with:** native CSPICE with the full archive loaded.
+- **Coverage:** build `cassini-v2` in Chromium, at eight samples run forward and then in reverse: both sides of the 2008 file seam, Daphnis, and a real gap for Jupiter's center at Saturn orbit insertion. Two runtime paths, each loading only the kernels that it needs:
+  - **Playback**, which moves the scene: geometric and `CN+S` states.
+  - **The geometry worker**, which analysis uses: geometric states and the `CN+S` range. It offers no apparent vector to compare.
+- **Result:** both paths passed at all eight samples in both directions, the worker kept the gap and the playhead did not move. This held for prepared files and for the published build over public HTTPS. All 1,431 published kernel files matched the manifest, and public HTTP checks passed for the custom domain, GitHub Pages and localhost. Residuals and date not recorded.
+- **Allowed:** 10 micrometers and 10 nanometers per second, in the [check's script](../scripts/check-cassini-archive-runtime.mjs).
+- **Reproduce:** by hand, with the [Chromium check](validation/cassini-archive-spks.md#build-and-check) and the reference file from M1. It does not run in CI.
+- **Limits:** a historical result for `cassini-v2`, not validation of the deployed `cassini-v4`. Eight samples, not the whole mission. It compares numbers inside the viewer, not rendered pixels. A separate check drew the narrow-angle camera pointing at Iapetus, without comparing it with an image.
+
+<!-- pin: scripts/check-cassini-archive-runtime.mjs | assert.ok(Math.hypot(...errors.slice(0, 3)) <= 1e-8, label + ' position'); -->
+<!-- pin: docs/validation/cassini-archive-spks.md | Playback agreed with native CSPICE for geometric and CN+S states. -->
+<!-- pin: docs/validation/cassini-archive-spks.md | The eight native samples passed in both directions through playback and the independent worker using the published v2 product. -->
+<!-- pin: docs/validation/cassini-archive-spks.md | The publisher verified all 1,431 encoded kernel objects against the manifest. -->
 
 ### Also recorded: published mission data
 
@@ -372,18 +402,36 @@ navigation uncertainty.
 | --- | --- | --- | --- |
 | LRO attitude, build `lro-v1`, 1,366 thinned spacecraft and solar array files | P: made from the archive files | At most 9.0″ for the spacecraft (allowed 10″) and 54″ for the array (allowed 60″). Date not recorded | [LRO report](validation/lro-mission.md) |
 | Europa Clipper attitude, build `2026-12-22`, 165,636 probes | P: made from the archive files | At most 0.005° for the spacecraft and 0.049° for the arrays (allowed 0.005° and 0.05°). This is the error of thinning only: NAIF's clock updates move some records by up to 2.3 s, in which the spacecraft turned by up to 1.7° | [`attitude.json`](validation/europa-clipper/attitude.json) |
-| Europa Clipper flybys against the published tour, 70 flybys | P: same mission design | 68 within 1 s. G01 is 12 s off, and G00 is 691 s off, unexplained | [`navigation.json`](validation/europa-clipper/navigation.json) |
+| Cassini kernels loaded a few at a time against all at once, 2,160 answers | I: same kernels and engine | Identical, errors included. This tests which kernels are in memory, not the archive or the browser | [Kernel residency](kernel-residency.md) |
+| Europa Clipper flybys against the published tour, 70 flybys | P: same mission design, different versions | 68 within 1 s. G01 is 12 s late and G00 is 691 s early, see [below](#the-europa-clipper-g00-difference) | [`navigation.json`](validation/europa-clipper/navigation.json) |
 | OSIRIS-REx compact trajectory, 5,809 states | P: made from the archive files | At most 4.8 m and 0.04 m/s. Date not recorded | [OSIRIS-REx report](validation/osiris-rex/README.md) |
 | A CCSDS OEM file read back against its source trajectory | P: the file was written from it | 14 mm at the file's epochs, 27 m between them † | [`oem-demo-fidelity.test.ts`](../packages/core/src/__tests__/oem-demo-fidelity.test.ts) |
 
 <!-- pin: packages/core/src/__tests__/oem-demo-fidelity.test.ts | Measured 2026-09-02: 14.2 mm at nodes, 27.1 m between. -->
+<!-- pin: docs/kernel-residency.md | all 2,160 answers equal the eager instance's exactly -->
 <!-- pin: docs/validation/lro-mission.md | 8.9969″ / 8.9999″ -->
 <!-- pin: docs/validation/lro-mission.md | 53.9960″ / 53.9981″ -->
-<!-- pin: scripts/data-hosting/datasets.json | "build": "lro-v1" -->
-<!-- pin: scripts/data-hosting/datasets.json | "build": "2026-12-22" -->
+<!-- build: streamed-kernels/lro-mission | live lro-v1 | measured lro-v1 -->
+<!-- build: streamed-kernels/europa-clipper | live 2026-12-22 | measured 2026-12-22 -->
 <!-- pin: docs/validation/europa-clipper/attitude.json | "arraysDegrees": 0.049003 -->
 <!-- pin: docs/validation/europa-clipper/navigation.json | "publishedOffsetSeconds": -691.2 -->
+<!-- pin: docs/validation/europa-clipper/navigation.json | ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp -->
 <!-- pin: docs/validation/osiris-rex/README.md | The largest measured position and speed differences were 4.820 m and 0.0399 m/s. -->
+
+#### The Europa Clipper G00 difference
+
+G00 is the Ganymede flyby just before the arrival at Jupiter. Cosmolabe finds it
+at 2030-04-10 17:11:12.7 UTC, 202.8 km above the surface. The published table has
+it 691 s later. The two describe different versions of the tour:
+
+- **The table:** version 6 of the tour named 21F31, in Table 1 of [Campagnola et al. 2024](https://issfd.org/ISSFD_2024/ISSFD2024_19-3.pdf). A [companion paper](https://link.springer.com/article/10.1007/s11214-025-01140-2) says that version 6 describes a launch on the first day of the launch period, 2024-10-10, and that version 7 is the official baseline and almost identical.
+- **The kernel:** NAIF's version 7, for the actual launch on 2024-10-14.
+
+Both use the same time scale and the same event, closest approach. The differences
+shrink from 691 s at G00 to 12 s at G01, and are under 1 s from G02 on. That is what a different path to Jupiter that rejoins the same tour would
+look like, and a time or frame mistake here would not fade this way. So the likely
+cause is the version and launch day, **not confirmed**: it would take the version 6
+kernel, or a version 7 table, to settle it.
 
 ## Known limits
 
@@ -399,26 +447,33 @@ navigation uncertainty.
 
 ## Refresh this page
 
-`scripts/__tests__/vv-evidence.test.mjs` runs with the normal tests. It fails when
-a link here breaks, an entry or table row lacks a part, or a pinned source line
-changes. Pins are hidden comments beside the claims:
-`<!-- pin: path | exact text in that file -->`. Every cited test and report has at
-least one, but not every number does. A failing pin means the claim needs another
-look, so read the source again before updating it.
+`scripts/__tests__/vv-evidence.test.mjs` runs with the normal tests. It is a
+**documentation consistency check**: it shows that this page still matches the
+files it cites, not that a result is still scientifically valid. It fails when
+
+- a link here breaks, or an entry or table row lacks a part,
+- a pinned source line changes. Pins are hidden comments beside the claims, `<!-- pin: path | exact text in that file -->`. Every cited test and report has at least one, but not every number does, and code can change a result without touching a pinned line,
+- a live data build differs from the one named here for that same dataset: `<!-- build: dataset | live build | measured build -->`.
+
+A failing pin means the claim needs another look, so read the source again before
+updating it.
 
 **After a code change** that touches a cited test or its limits:
 
-1. Run that test with the residual recorder, which prints the largest value beside each numeric limit in the `packages` tests:
+1. Run that test with the residual recorder:
    `npx vitest run --config scripts/vv/residuals.config.mjs pds-geometry-oracle`.
-   A test with its own comparison, like `reference-regression`, needs a temporary printout.
+   It prints the largest value for each test and each `expect` line, with the line itself, so that one number belongs to one quantity. Take the unit from the test. The recorder covers the `packages` tests and upper limits only. A test with its own comparison can report through `recordResidual`, as `reference-regression` does.
 2. Update *Result*, *Allowed* and the pins together. Never loosen a limit only to make the page agree.
 3. Move the revision under [How to read an entry](#how-to-read-an-entry) only after running every entry marked †. Otherwise give the new revision in that entry.
 
-**After a data release**, meaning a new build in `scripts/data-hosting/datasets.json`:
+**After a data release**, meaning a new build of Cassini, LRO or Europa Clipper in
+`scripts/data-hosting/datasets.json`, the check fails until the page is updated:
 
-1. For Cassini, LRO and Europa Clipper the pinned build name fails the check. For other datasets, look for the entries here that cite their reports.
-2. Run the dataset's own comparison on the new build.
-3. If it was run, record the build and the result. If not, keep the old build name and say under *Limits* that the live build is newer.
+1. Change the *live* build in the hidden comment to the new one.
+2. If the dataset's own comparison was run on the new build, record the new result and change the *measured* build as well.
+3. If it was not, leave the *measured* build and its results as they are, and say under *Limits* that they are historical and that the live build is newer. The check requires both names to appear in the entry.
+
+For other datasets, look for the entries here that cite their reports.
 
 **For a new entry**, choose the class by what the reference shares with
 Cosmolabe, not by how well it agrees, and name the shared inputs. Keep detailed
