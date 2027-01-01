@@ -50,7 +50,7 @@ try {
     const v=new UniverseRenderer(document.querySelector('canvas'),u,{scaleFactor:.001,minBodyPixels:0,showStars:false,showLabels:false,showTrajectories:false,modelResolver:x=>x,bloom:{enabled:false}});
     v.timeController.pause();v.cameraController.controls.enableDamping=false;
     const b=v.getBodyMesh('Test planet'),o=b.getSurfaceOverlays()[0],c=v.camera;
-    const pose=(x=0,y=1.2)=>{c.fov=20;c.position.set(x*.001,y*.001,.004);c.up.set(0,1,0);v.cameraController.controls.target.set(0,.001,0);c.lookAt(0,.001,0);c.updateProjectionMatrix();c.updateMatrixWorld(true);};
+    const pose=(x=0,y=1.2,aim=1)=>{c.fov=20;c.position.set(x*.001,y*.001,.004);c.up.set(0,1,0);v.cameraController.controls.target.set(0,aim*.001,0);c.lookAt(0,aim*.001,0);c.updateProjectionMatrix();c.updateMatrixWorld(true);};
     for(let i=0;i<300;i++){pose();v.renderFrame();if(o.tiles.visibleTiles.size&&v.getBodyMesh('Model').hasModel)break;await new Promise(requestAnimationFrame);}
     if(!o.tiles.visibleTiles.size)throw new Error('site failed to load');
     const ridge=new THREE.Mesh(new THREE.PlaneGeometry(.2,.8),new THREE.MeshBasicMaterial({color:0x0000ff,side:THREE.DoubleSide}));
@@ -59,8 +59,8 @@ try {
     const read=()=>{v.renderFrame();gl.readPixels(0,0,768,512,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
       const counts={green:0,blue:0,red:0};for(let i=0;i<pixels.length;i+=4){if(pixels[i+1]>180&&pixels[i]<60&&pixels[i+2]<60)counts.green++;if(pixels[i+2]>180&&pixels[i]<60&&pixels[i+1]<60)counts.blue++;if(pixels[i]>180&&pixels[i+1]<60&&pixels[i+2]<60)counts.red++;}return counts;};
     const rows=[];
-    for(const [x,y] of [[0,1.2],[.15,1.05]]){
-      pose(x,y);ridge.visible=false;const clear=read();ridge.visible=true;const covered=read();
+    for(const [x,y,aim] of [[0,1.2,1],[.15,1.05,1],[.15,1.05,1.001]]){
+      pose(x,y,aim);ridge.visible=false;const clear=read();ridge.visible=true;const covered=read();
       // Use the actual shared viewer discovery path, independent of visual tiles.
       const pick=v._discoverSurface(0,0,false);
       const overlays=b.surfaceOverlays.splice(0);o.group.visible=false;const withoutSite=read();
@@ -84,7 +84,9 @@ try {
     assert.equal(row.source,row.underlyingSource);assert.equal(row.pickDifference,0,'physical discovery ignores visual-only site');
   }
   assert.equal(result.rows[0].source,'ellipsoid');
-  assert.equal(result.rows[1].source,null,'a visible visual-only triangle cannot create a physical hit above the horizon');
+  // This line passes 8 cm under the exact horizon, through the gap above the globe's triangles.
+  assert.equal(result.rows[1].source,'ellipsoid','the ground reaches to its exact horizon');
+  assert.equal(result.rows[2].source,null,'a visible visual-only triangle cannot create a physical hit above the horizon');
   await writeFile(`${out}/acceptance.json`,JSON.stringify({...result,passed:true},null,2)+'\n');
   console.log(JSON.stringify(result));
 }finally{await browser.close();}
