@@ -8,6 +8,8 @@
  *   3. Stars come and go gradually on a tilt, a climb and through sunset: finer frames make smaller changes.
  *   4. A total eclipse, the Moon by day and night, and open space beside and away from a sunlit world.
  *   5. An instrument view has the stars of its own exposure, and leaves those of the main view alone.
+ *   6. The Sun over the ground of Earth and Mars: its true width, no darker than the sky at its edge, redder
+ *      than the noon Sun where the air reddens it, and glare that takes the same colour.
  *
  * `CL_SECTIONS=1,2` picks sections, `CL_GPU=software` software drawing where the default is a real GPU.
  */
@@ -248,6 +250,41 @@ const sections = {
     assert.ok(a.main > 20 && a.feed <= 1 && b.main <= 1 && b.feed > 20, `an instrument view without its own stars: ${JSON.stringify(result)}`);
     assert.ok(a.kept === 0 && b.kept === 0, 'the instrument view changed the main one');
     return result;
+  },
+
+  6: async () => {
+    const rows = (await Promise.all(['Earth', 'Mars'].map(name => inPage(async name => {
+      const T = T_, size = 360, rows = [], v = await makeViewer(T, world(name), [[[1, 0, 0], 6]], { size, bloom: { enabled: true } }), n = size * size;
+      v.getBodyMesh(name).mesh.material.color.setRGB(0.18, 0.18, 0.18);
+      const R = WORLDS[name][0] + 0.002, wide = 2 * Math.asin(695000 / (WORLDS[name][1] * 149597870 - R)) / rad;
+      // The canvas in linear light, with the Sun and without it.
+      const linear = p => Float32Array.from(p, b => { const s = b / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+      for (const sun of [60, 10, 3, 1, 0.3]) for (const fov of [3, 20]) {
+        v.setBloom({ enabled: true });
+        const { eye, up } = standAt(name, sun, 0.002), body = v.getBodyMesh('Sun');
+        look(v, eye, [0, 0, 1], up, fov); grab(v); const on = grab(v), lit = linear(on); body.mesh.visible = false; grab(v); const off = linear(grab(v)); body.mesh.visible = true;
+        v.setBloom({ enabled: false }); grab(v); const bare = linear(grab(v)); // Without glare, for the width.
+        const focal = size / 2 / Math.tan(fov * rad / 2), radius = Math.tan(wide * rad / 2) * focal, d = (i, c) => lit[4 * i + c] - off[4 * i + c];
+        const at = (x, y) => (size / 2 - 1 - y) * size + size / 2 + x; let area = 0, least = 1; const glare = [0, 0, 0];
+        for (let i = 0; i < n; i++) { const x = i % size + 0.5 - size / 2, y = Math.floor(i / size) + 0.5 - size / 2, r = Math.hypot(x, y); if (bare[4 * i] - off[4 * i] > 0.01 || bare[4 * i + 1] - off[4 * i + 1] > 0.01) area++; if (r < radius - 1) least = Math.min(least, 0.2126 * d(i, 0) + 0.7152 * d(i, 1) + 0.0722 * d(i, 2)); if (r > radius + 1.5 && r < radius + 6) for (let c = 0; c < 3; c++) glare[c] += d(i, c); }
+        const centre = [0, 1, 2].map(c => on[4 * at(0, 0) + c]);
+        rows.push({ world: name, sun, fov, 'true width px': +(2 * radius).toFixed(1), 'drawn px': +(2 * Math.sqrt(area / Math.PI)).toFixed(1), 'least over the sky': +least.toFixed(3), centre: centre.join(' '), glare: glare.map(x => +x.toFixed(2)).join(' '), stops: +stopsOf(v).toFixed(2) });
+      }
+      v.dispose(); return rows;
+    }, name)))).flat();
+    console.table(rows);
+    const numbers = text => text.split(' ').map(Number), at = (world, sun, fov) => rows.find(r => r.world === world && r.sun === sun && r.fov === fov);
+    for (const r of rows) {
+      if (r.fov === 3) assert.ok(Math.abs(r['drawn px'] / r['true width px'] - 1) < 0.05, `the Sun's width: ${JSON.stringify(r)}`);
+      assert.ok(r['least over the sky'] >= 0, `the Sun's edge is darker than the sky: ${JSON.stringify(r)}`);
+      assert.ok(numbers(r.glare)[0] > 0, `no glare: ${JSON.stringify(r)}`);
+    }
+    const blue = text => { const [red, , b] = numbers(text); return b / red; };
+    // On Earth a setting Sun is yellow to orange, and its glare with it. Dust on Mars lets blue through best.
+    assert.ok(blue(at('Earth', 0.3, 3).centre) < 0.8 && blue(at('Earth', 60, 3).centre) > 0.97, 'the disk does not redden');
+    assert.ok(blue(at('Earth', 1, 20).glare) < 0.3 * blue(at('Earth', 60, 20).glare), 'the glare does not redden');
+    assert.ok(blue(at('Mars', 0.3, 3).centre) >= 1 && blue(at('Mars', 1, 20).glare) > blue(at('Mars', 60, 20).glare), 'a low Sun on Mars is not bluer');
+    return rows;
   },
 };
 

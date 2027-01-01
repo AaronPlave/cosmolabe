@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { AtmosphereMesh } from './AtmosphereMesh.js';
 import { ATMOSPHERE_PROFILES_GLSL, makeAtmosphereProfileUniforms } from './AtmosphereProfiles.js';
 import { normalizeAtmosphere } from './AtmosphereModel.js';
-import { DISPLAY_RESPONSE_GLSL, SOLAR_DISK_RESPONSE_GLSL } from './DisplayResponse.js';
+import { DISPLAY_RESPONSE_GLSL, SOLAR_DISK_PEAK, SOLAR_DISK_RESPONSE_GLSL } from './DisplayResponse.js';
 import { SOLAR_CENTER_RADIANCE, SOLAR_RADIUS_KM, SOLAR_REFERENCE_DISTANCE_KM, solarRadianceToScene, type ResolvedSolarExposure } from './SolarRadiometry.js';
 
 /** Dedicated disk layer, drawn after atmosphere shells to apply extinction once. */
@@ -138,10 +138,13 @@ export class SunVisual {
               float filterWeight = 1.0 - smoothstep(0.7, 1.5, length(fwidth(p)));
               display *= 1.0 + granulationWeight * filterWeight * (2.0 * cells(p) - 1.0);
             }
+            // Air shines in front of the Sun too: its light shows as far as the disk is not full, toward the limb.
+            // Covered instead, the limb would be darker than the sky around it. In space the disk covers all.
+            float cover = resolvedWeight * (hasAtmosphere ? min(1.0, max(display.r, max(display.g, display.b)) / ${SOLAR_DISK_PEAK}) : 1.0);
             // While the disk fades in, the unresolved core that fades out is added on the canvas in
             // sRGB values. Weight the disk in the same space, then store the light that shows as that.
             display = sRGBTransferEOTF(vec4(sRGBTransferOETF(vec4(display, 1.0)).rgb * resolvedWeight, 1.0)).rgb;
-            gl_FragColor = vec4(cosmolabeDisplayInverse(display), resolvedWeight);
+            gl_FragColor = vec4(cosmolabeDisplayInverse(display), cover);
           }
         }
       `,
