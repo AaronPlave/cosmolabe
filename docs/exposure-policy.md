@@ -222,7 +222,7 @@ view  = max(ground, mean over the picture of: sky / 0.18, or ground below the sk
 light = air x place x (view / place)^0.75
       + (1 - air) x sunlight on the ground
       + other sunlit worlds in the picture, by the share they fill
-stops = weight x min(10, log2(pi / 2) - 0.8 x log2(light)) + compensation
+stops = weight x min(10, log2(pi / 2) - 0.6 x log2(light)) + compensation
 ```
 
 | Term | Meaning |
@@ -230,11 +230,11 @@ stops = weight x min(10, log2(pi / 2) - 0.8 x log2(light)) + compensation
 | `light` | Relative to unshaded sunlight on a surface that faces the Sun |
 | `ground` | Sunlight, dimmed by the air, an eclipse and the horizon, plus skylight. Half the view is gray ground and half is sky, so a sky brighter than what it lights also counts |
 | `place` | The light where the camera stands, the same in every direction |
-| `view` | The light in the picture: 36 directions spread over it, the middle counting most. The skyline is 12° wide, so tilting has no step |
+| `view` | The light in the picture: 96 directions spread over it, closest together in the middle, so that it counts most. The skyline is 12° wide, so tilting has no step |
 | `air` | 0 without an atmosphere, 1 in one, changing smoothly where it gets thin |
 | `weight` | 1 on the ground, falling to 0 in open space, so those views stay as in `normalized` |
 | `log2(pi / 2)` | 0.65 stops at full sunlight |
-| `0.8` | Share of a change in light that exposure makes up for |
+| `0.6` | Share of a change in light that exposure makes up for |
 | `10` | The most it opens |
 
 **Why these numbers.**
@@ -245,30 +245,41 @@ stops = weight x min(10, log2(pi / 2) - 0.8 x log2(light)) + compensation
 - *Partial adaptation.* Daylight is about 100,000 lux, sunset about 400 and the end of
   civil twilight about 3, or 15 stops. Making up for all of it would show noon and dusk
   alike. Photographers underexpose dusk for the same reason, and eyes adapt only in part.
-  0.8 is a display choice within that practice, not a measured constant.
+  0.6 is a display choice within that practice, not a measured constant. At 0.8 Earth's sky
+  toward a Sun 3° down was as bright as at noon (sRGB 124 and 125, 10° up). At 0.6 it is 80, and
+  noon is within 3 levels of what it was.
 - *View.* A level meter let the sky near a low Sun wash out, up to level 216 at Gale with the
   Sun at 14°. With all of the view counted, the ground would change by over two stops in one
   turn on Mars. 0.75 keeps the glow's shape and colour and the ground readable. A sky darker
   than the ground never opens the exposure further.
-- *Other worlds.* A bright Moon or planet counts by the share of the picture it fills, so it
+- *Directions.* They lie in mirrored pairs, each at its own height and distance from the middle.
+  In twilight most light is in a band at the horizon a few degrees high. Six rows of samples, as
+  before, crossed it one after another while the camera tilted, and the exposure changed
+  direction up to seven times in one tilt.
+- *Other worlds.* A bright Moon or planet counts by the share of the picture it fills, weighed
+  as the sky is: nothing at the edge and most in the middle. So it
   matters in a narrow view and hardly in a wide one. One below the horizon, behind another
   body or in shadow does not count.
-- *Limit.* Ten stops is about the end of civil twilight. Beyond it, night gets dark.
+- *Limit.* Earth reaches ten stops with the Sun 7° to 10° down. Beyond it, night gets dark.
 
 An 18% card facing up, seen from straight above, as sRGB levels read from rendered frames,
 `normalized` → `automatic`:
 
 | Sun | Earth | Mars | Titan | Moon |
 | ---: | ---: | ---: | ---: | ---: |
-| 60° | 89 → 120 (+0.9 stops) | 87 → 116 (+0.9) | 84 → 117 (+1.0) | 89 → 116 (+0.8) |
-| 30° | 66 → 109 (+1.3) | 64 → 104 (+1.4) | 59 → 105 (+1.5) | 68 → 109 (+1.4) |
-| 10° | 32 → 86 (+1.9) | 32 → 83 (+2.3) | 28 → 84 (+2.3) | 39 → 90 (+2.3) |
-| 0° | 4 → 64 (+4.2) | 7 → 65 (+4.1) | 12 → 69 (+3.6) | 1 → 1 (+2.8) |
-| −6° | 1 → 20 (+10) | 1 → 54 (+7.3) | 5 → 67 (+5.0) | 1 → 1 (+2.8) |
+| 60° | 89 → 118 (+0.8 stops) | 87 → 114 (+0.8) | 84 → 114 (+0.9) | 89 → 114 (+0.8) |
+| 30° | 66 → 102 (+1.1) | 64 → 98 (+1.2) | 59 → 96 (+1.3) | 68 → 102 (+1.2) |
+| 10° | 32 → 72 (+1.6) | 32 → 70 (+1.9) | 28 → 69 (+1.9) | 39 → 78 (+1.9) |
+| 0° | 4 → 40 (+3.4) | 7 → 45 (+3.2) | 12 → 51 (+2.9) | 1 → 1 (+2.3) |
+| −6° | 1 → 11 (+8.7) | 1 → 28 (+5.7) | 5 → 44 (+3.9) | 1 → 1 (+2.3) |
 
 Below 10° the card is darker because the sky, not the ground, is then the bright part of the
 place. Exposing for the card would make dusk look brighter than noon. Looking toward the
 Sun it is darker still, to keep the sky from burning out.
+
+Dusk on Mars and Titan stays bright longer than on Earth, toward the Sun most of all. Their air
+scatters that light in these models, and exposure alone cannot tell it from day. The models are
+calibrated in a later step of #212.
 
 **Compensation** makes every automatic picture brighter or darker by a number of stops, as
 the dial on a camera does:
@@ -280,7 +291,7 @@ renderer.setSolarExposurePolicy({ mode: 'automatic', compensation: 1 }); // twic
 It takes −10 to 10, is 0 by default, and also applies in open space, where nothing is metered.
 View links and capture records keep it.
 
-**Without air** exposure opens by at most 2.8 stops. Nothing lights the ground in shadow
+**Without air** exposure opens by at most 2.3 stops. Nothing lights the ground in shadow
 there, so more would only burn out sunlit peaks and other bodies in the sky.
 
 **Each view meters for itself.** An instrument in orbit and a main camera on the ground
@@ -301,13 +312,13 @@ dark beside a brighter sky.
 
 - The meter does not know terrain shadows, clouds or relief at the camera. A mountain in front
   of the Moon does not hide it from the meter, which shows only in narrow views.
-- The ground gets a little darker or brighter as the camera turns under a low Sun: by 1 to 2.3
+- The ground gets a little darker or brighter as the camera turns under a low Sun: by 1 to 1.8
   stops on Earth and Mars, with the Sun 14° up or lower. A turn has no steps.
 - The Sun's disk follows the exposure with [its own curve](#exceptions-and-limits), so a
   low Sun looks whiter than in `normalized`.
 - `shadow` and `flood` lighting are not metered. They show as in `normalized`.
 - The first frame inside an atmosphere takes about 20 to 40 ms longer, once. A jump in time or
-  place can add up to 9 ms, playing through a sunset up to 3 ms, and a steady view 0.1 ms.
+  place can add up to 9 ms, playing through a sunset up to 3 ms, and a steady view 0.2 ms.
 - Metered bodies are planets, moons, dwarf planets, asteroids and comets with a radius.
 
 ### Why not a histogram

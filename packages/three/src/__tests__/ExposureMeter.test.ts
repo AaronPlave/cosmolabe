@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { displayResponse } from '../DisplayResponse.js';
 import { getAtmospherePreset } from '../AtmosphereMesh.js';
 import { normalizeAtmosphere } from '../AtmosphereModel.js';
 import { METER_DAYLIGHT_STOPS, METER_MAX_STOPS, SkyMeter, meteredStops, pictureSamples, type MeteredBody } from '../ExposureMeter.js';
@@ -83,7 +84,10 @@ function picture(yaw: number, pitch: number, half = 25): number[] {
 
 it('weighs a picture as a whole, its middle most', () => {
   expect(pictureSamples.reduce((sum, [, , w]) => sum + w, 0)).toBeCloseTo(1, 12);
-  expect(Math.max(...pictureSamples.map(s => s[2]))).toBeGreaterThan(5 * Math.min(...pictureSamples.map(s => s[2])));
+  // By (1 - x²)(1 - y²): the ninth in the middle counts for 23%, and the outer 10% all around, 36% of the picture, for 11%.
+  const share = (inside: (x: number, y: number) => boolean) => pictureSamples.reduce((sum, [x, y, w]) => sum + (inside(x, y) ? w : 0), 0);
+  expect(Math.abs(share((x, y) => Math.max(Math.abs(x), Math.abs(y)) < 1 / 3) - 0.232)).toBeLessThan(0.03);
+  expect(Math.abs(share((x, y) => Math.max(Math.abs(x), Math.abs(y)) > 0.8) - 0.109)).toBeLessThan(0.03);
 });
 
 it.each(['Earth', 'Mars', 'Titan'] as World[])('%s: closes toward a low Sun, opens toward the ground, and turns without a jump', name => {
@@ -128,4 +132,51 @@ it('closes and opens evenly while an eclipse passes beside the picture', () => {
   }
   expect(most).toBeGreaterThan(clear + 1);
   expect(last).toBeCloseTo(clear, 2);
+});
+
+/** Radiance as the picture shows it, in sRGB levels: `light` is what would make a white level surface as bright. */
+const shown = (light: number, stops: number) => { const v = displayResponse(Array(3).fill(2 / Math.PI * 2 ** stops * light))[0]; return 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055); };
+/** A picture 16:9 of any height and roll, tilted up from `el` degrees above the horizon toward the Sun. */
+function tilted(el: number, fov: number, roll: number): number[] {
+  const rad = Math.PI / 180, th = Math.tan(fov / 2 * rad), c = Math.cos(roll * rad), d = Math.sin(roll * rad);
+  return pictureSamples.flatMap(([sx, sy, weight]) => {
+    const u = sx * th * 16 / 9, v = sy * th, x = u * c - v * d, y = u * d + v * c, l = Math.hypot(1, x, y);
+    return [(Math.cos(el * rad) - Math.sin(el * rad) * y) / l, (Math.sin(el * rad) + Math.cos(el * rad) * y) / l, x / l, weight];
+  });
+}
+
+it('tilts from the horizon to the zenith without pumping, at any roll and lens, from day to night', () => {
+  for (const name of ['Earth', 'Mars'] as World[]) {
+    const sky = meter(name);
+    for (const [fov, roll] of [[60, 0], [60, 30], [60, 90], [30, 0], [30, 90], [90, 0], [90, 30], [90, 90]]) for (const sun of [14, 3, 0, -3, -6, -8, -12]) {
+      // Three seconds, 60 pictures a second.
+      const stops = Array.from({ length: 181 }, (_, i) => meteredStops([{ ...stand(name, sky, sun, 0.002), view: tilted(-5 + i / 2, fov, roll) }]));
+      let turns = 0, way = 0, from = stops[0], fastest = 0;
+      stops.forEach((v, i) => {
+        if (i) fastest = Math.max(fastest, 60 * Math.abs(v - stops[i - 1]));
+        if (Math.abs(v - from) > 0.1) { const now = Math.sign(v - from); if (way && now !== way) turns++; way = now; from = v; }
+      });
+      // The Sun's glow goes by once. A narrow lens sees more of it at a time.
+      const about = `${name}, Sun ${sun}, ${fov} degrees, roll ${roll}`;
+      expect(turns, about).toBeLessThanOrEqual(2);
+      expect(fastest, about).toBeLessThan(fov < 60 ? 5 : 3.5);
+    }
+  }
+});
+
+it('on Earth, day, a low Sun, dusk and night are each clearly darker than the one before, and noon is not', () => {
+  const sky = meter('Earth')!, at = (sun: number, yaw: number) => {
+    const mu = Math.sin(sun * Math.PI / 180), stops = meteredStops([{ ...stand('Earth', sky, sun, 0.002), view: picture(yaw, 5, 30) }]), e = 10 * Math.PI / 180;
+    return { sky: shown(sky.skyToward(Math.cos(e) * (yaw ? -1 : 1), Math.sin(e), 0, 0.002, mu), stops),
+      ground: shown(0.18 * (Math.max(0, mu) * sky.sunlightAt(0.002, mu) + sky.skylight(0.002, mu)), stops) };
+  };
+  for (const yaw of [0, 180]) {
+    const [noon, low, dusk, late, night] = [60, 3, -3, -6, -18].map(sun => at(sun, yaw));
+    expect(noon.ground).toBeGreaterThan(100); expect(noon.sky).toBeGreaterThan(95);
+    // Toward a low Sun the sky holds its glow: it is the ground that says how late it is.
+    expect(low.ground).toBeLessThan(0.5 * noon.ground);
+    for (const [a, b] of [[noon, dusk], [dusk, late], [late, night]]) expect(b.sky).toBeLessThan(a.sky - 10);
+    expect(dusk.sky).toBeLessThan(0.75 * noon.sky); expect(dusk.ground).toBeLessThan(low.ground);
+    expect(night.sky).toBeLessThan(2);
+  }
 });

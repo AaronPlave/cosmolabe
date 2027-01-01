@@ -2610,7 +2610,10 @@ export class UniverseRenderer {
     const angle = Math.asin(Math.min(0.98, bm.displayRadius * this.scaleFactor / distance));
     let share = 0;
     if (ahead.z < 0) {
-      const across = (at: number, half: number) => Math.max(0, Math.min(1, at + half) - Math.max(-1, at - half)) / 2;
+      // Weighed as the sky is (`pictureSamples`): the middle most and the edge not at all. By plain area, the
+      // first sliver of a Moon at the edge of a night picture would close the exposure by stops at once.
+      const upTo = (v: number) => { const c = Math.max(-1, Math.min(1, v)); return c * (3 - c * c) / 4; };
+      const across = (at: number, half: number) => upTo(at + half) - upTo(at - half);
       const size = Math.tan(angle);
       share = Math.PI / 4 * across((p[0] * ahead.x + p[8] * ahead.z) / -ahead.z, p[0] * size) * across((p[5] * ahead.y + p[9] * ahead.z) / -ahead.z, p[5] * size);
     }

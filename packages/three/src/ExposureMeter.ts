@@ -9,8 +9,11 @@ import { profileDensity, raySphereInterval, transmittanceToSpace, type Atmospher
  * See docs/exposure-policy.md for the reasons behind the numbers.
  */
 
-/** Share of a change in light that exposure makes up for. The rest is seen as darker or brighter. */
-export const METER_ADAPTATION = 0.8;
+/**
+ * Share of a change in light, in stops, that exposure makes up for. The rest is seen as darker or brighter.
+ * At 0.8 Earth's sky toward a Sun 3 degrees down was as bright as at noon.
+ */
+export const METER_ADAPTATION = 0.6;
 /** The most exposure is opened, in stops over `normalized`. */
 export const METER_MAX_STOPS = 10;
 /**
@@ -54,14 +57,20 @@ const HORIZON: Directions = [5, 15, 30].flatMap(up => [22.5, 67.5, 112.5, 157.5]
   const e = up * Math.PI / 180, a = azimuth * Math.PI / 180;
   return [Math.cos(e) * Math.cos(a), Math.sin(e), Math.cos(e) * Math.sin(a)] as const;
 }));
+const PICTURE_PAIRS = 48;
 /**
  * Where a picture is metered: x and y from -1 to 1, and a weight. The middle counts most and the
- * edge not at all, as in a camera, so nothing jumps as it enters the frame.
+ * edge not at all, as in a camera, so nothing jumps as it enters the frame: by 1 - x² and 1 - y², which
+ * is how close together the samples lie. Their weights are equal.
+ *
+ * Mirrored pairs, each at its own height and its own distance from the middle (golden ratio). In twilight most light
+ * lies in a thin band at the horizon. Rows or columns of samples would cross it together, and the exposure jump with each.
  */
-export const pictureSamples: readonly (readonly [number, number, number])[] = Array.from({ length: 36 }, (_, i) => {
-  const x = (i % 6 + 0.5) / 3 - 1, y = (Math.floor(i / 6) + 0.5) / 3 - 1, across = (v: number) => (1 - v * v) / (6 * (1 - 35 / 108));
-  return [x, y, across(x) * across(y)] as const;
-});
+export const pictureSamples: readonly (readonly [number, number, number])[] = Array.from({ length: PICTURE_PAIRS }, (_, i) => {
+  // Solves v (3 - v²) / 2 = u, the share of the weight between the middle and v.
+  const place = (u: number) => 2 * Math.sin(Math.asin(u) / 3);
+  return [place(((i + 0.5) * 0.61803398875) % 1), place((i + 0.5) / PICTURE_PAIRS * 2 - 1)];
+}).flatMap(([x, y]) => [x, -x].map(side => [side, y, 0.5 / PICTURE_PAIRS] as const));
 const SKY_STEPS = 16, VIEW_STEPS = 8;
 const SKY_COLUMNS = 96, SKY_ROWS = 16;
 const SUN_COLUMNS = 128, SUN_ROWS = 48, SUN_STEPS = 40;
@@ -289,7 +298,7 @@ export interface MeteredBody {
 }
 
 export interface SeenBody {
-  /** Share of the picture its disk covers, 0 to 1. */
+  /** Share of the picture its disk covers, 0 to 1, weighed as `pictureSamples` are. */
   share: number;
   /** Share of the disk that is in sunlight, 0 to 1. */
   lit: number;
