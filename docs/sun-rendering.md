@@ -18,8 +18,8 @@ warm-white linear HDR radiance `(3.2, 3.08, 2.88)`. `mu` is the normal/view cosi
 at the actual sphere surface, including perspective at close range. Direct solar
 and scattered atmospheric radiance use the scene's one unit and exposure, described
 in the [exposure contract](exposure-policy.md). The photosphere has its own display
-curve, `0.94 c / (c + 2)` per channel: the shared response would ease a low,
-reddened Sun to white. The resolved disk applies its limb profile after that curve
+curve, `0.94 c / (c + 2)` per channel. The shared response would ease a low,
+reddened Sun to white: with the Sun 0.3° up on Earth its centre would be (255, 255, 254), and with this curve it is (255, 246, 130). The resolved disk applies its limb profile after that curve
 to preserve visualization contrast. Without this the whole disk would be nearly
 flat. Low-contrast procedural granulation
 fades in between 512 and 1400 physical pixels, with derivative filtering to avoid
@@ -29,7 +29,9 @@ and does not affect the HDR source used for glare.
 `SOLAR_LAYER` draws the disk after atmosphere shells while retaining the opaque
 body depth buffer. The nearest intersected atmosphere supplies its existing RGB
 transmittance LUT and density profiles; transmission is applied before both the
-disk response and optical glare. The shell draws first, so its own RGB transmittance
+disk response and optical glare. Through air the disk covers the sky only as far as it is itself bright, fully at its centre.
+The dark limb of its profile would otherwise cut a grey edge, darker than the sky, into the glow around it.
+The shell draws first, so its own RGB transmittance
 dims the stars and bodies behind it but not the disk: each is attenuated once. The
 numerical profile integration remains available when no LUT exists.
 Direct transmission is extinction only (`atmRayTransmittance`), with no

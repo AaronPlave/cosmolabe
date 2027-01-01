@@ -222,7 +222,7 @@ view  = max(ground, mean over the picture of: sky / 0.18, or ground below the sk
 light = air x place x (view / place)^0.75
       + (1 - air) x sunlight on the ground
       + other sunlit worlds in the picture, by the share they fill
-stops = weight x min(10, log2(pi / 2) - 0.6 x log2(light)) + compensation
+stops = weight x limit(log2(pi / 2) - 0.6 x log2(light)) + open + compensation
 ```
 
 | Term | Meaning |
@@ -232,10 +232,11 @@ stops = weight x min(10, log2(pi / 2) - 0.6 x log2(light)) + compensation
 | `place` | The light where the camera stands, the same in every direction |
 | `view` | The light in the picture: 96 directions spread over it, closest together in the middle, so that it counts most. The skyline is 12° wide, so tilting has no step |
 | `air` | 0 without an atmosphere, 1 in one, changing smoothly where it gets thin |
-| `weight` | 1 on the ground, falling to 0 in open space, so those views stay as in `normalized` |
+| `weight` | 1 on the ground, falling to 0 in open space |
+| `open` | Takes over from `weight` in open space: 0 with anything sunlit in or near the picture, 15 with nothing. See [Open space](#open-space) |
 | `log2(pi / 2)` | 0.65 stops at full sunlight |
 | `0.6` | Share of a change in light that exposure makes up for |
-| `10` | The most it opens |
+| `limit` | At most 15 stops, eased into over the 2 below and above, so there is no corner |
 
 **Why these numbers.**
 
@@ -250,7 +251,7 @@ stops = weight x min(10, log2(pi / 2) - 0.6 x log2(light)) + compensation
   noon is within 3 levels of what it was.
 - *View.* A level meter let the sky near a low Sun wash out, up to level 216 at Gale with the
   Sun at 14°. With all of the view counted, the ground would change by over two stops in one
-  turn on Mars. 0.75 keeps the glow's shape and colour and the ground readable. A sky darker
+  turn on Mars. A share of 0.75 keeps the glow's shape and colour and the ground readable. A sky darker
   than the ground never opens the exposure further.
 - *Directions.* They lie in mirrored pairs, each at its own height and distance from the middle.
   In twilight most light is in a band at the horizon a few degrees high. Six rows of samples, as
@@ -260,7 +261,20 @@ stops = weight x min(10, log2(pi / 2) - 0.6 x log2(light)) + compensation
   as the sky is: nothing at the edge and most in the middle. So it
   matters in a narrow view and hardly in a wide one. One below the horizon, behind another
   body or in shadow does not count.
-- *Limit.* Earth reaches ten stops with the Sun 7° to 10° down. Beyond it, night gets dark.
+- *Limit.* It sets how many stars a night shows. At 10 stops, the limit before stars had their true
+  brightness, a star of magnitude 0 peaked at level 21 of 255, so a true night had next to none. Peak
+  levels in a view 60° and 1080 rows high, with no air in front:
+
+  | Limit | Magnitude 0 | 3 | 5 | 6 |
+  | ---: | ---: | ---: | ---: | ---: |
+  | 10 | 21 | 2 | 0 | 0 |
+  | 13 | 69 | 12 | 2 | 1 |
+  | **15** | **134** | **33** | **8** | **3** |
+  | 17 | 242 | 70 | 25 | 12 |
+
+  Fewer rows, or a wider view, spread a pixel over more sky, and a star in it is darker by as much.
+- *Last light.* The glow left at the horizon is hundreds of times as bright as the sky overhead. So
+  between 7 and 10 stops the share of the view falls from 0.75 to 0.2. A tilt would otherwise open up by 6 stops.
 
 An 18% card facing up, seen from straight above, as sRGB levels read from rendered frames,
 `normalized` → `automatic`:
@@ -288,11 +302,30 @@ the dial on a camera does:
 renderer.setSolarExposurePolicy({ mode: 'automatic', compensation: 1 }); // twice as bright
 ```
 
-It takes −10 to 10, is 0 by default, and also applies in open space, where nothing is metered.
+It takes −10 to 10, is 0 by default, and also applies in open space.
 View links and capture records keep it.
 
-**Without air** exposure opens by at most 2.3 stops. Nothing lights the ground in shadow
-there, so more would only burn out sunlit peaks and other bodies in the sky.
+**Without air** the ground opens exposure by at most 2.3 stops. Nothing lights the ground in shadow
+there, so more would only burn out sunlit peaks and other bodies in the sky. In the dark, with nothing
+sunlit in the picture, it opens as in open space: the Moon has no stars by day over sunlit ground, and
+has them by day in a picture of its black sky alone.
+
+### Open space
+
+A photograph of a sunlit planet has no stars, and one of empty sky has. So exposure opens fully only when
+nothing sunlit is in the picture or near it. What counts as sunlit:
+
+| In the picture | Counts |
+| --- | --- |
+| A planet, moon or small body | Its brightest lit part, less what an eclipse or a body in front takes. From half a pixel in radius, fully from five |
+| Its air, and the twilight past the terminator | By its light |
+| Rings, except in the planet's shadow; spacecraft | Yes |
+| The Sun | Out to 100 AU, until it is well behind a body |
+
+Exposure is already closed when such a thing enters. It closes over half the picture's height around the
+frame, as a photographer shades a lens from a light just outside it. So nothing jumps, and no earlier frame
+is remembered. It knows nothing of terrain at the camera: a mountain in front of a sunlit moon does not open it.
+A catalog without a Sun stays at 0.
 
 **Each view meters for itself.** An instrument in orbit and a main camera on the ground
 stand in different light, and an instrument picture must not change with where the user
@@ -304,7 +337,7 @@ Fixed, with stops. Automatic has a compensation slider of ±5 stops and a reset.
 Automatic. It is not a saved preference; view links carry it.
 
 **What does not get brighter.** Ambient fill light and city lights are divided by the
-multiplier, and boosted stars never had it, so all three look as in `normalized`.
+multiplier, and enhanced stars never have it, so all three look as in `normalized`.
 Annotations and as-is photographs keep their colours, so photographed ground can look
 dark beside a brighter sky.
 
@@ -364,15 +397,25 @@ applied in the same frame, without easing. There should be only one meter, not t
 
 ### Stars
 
-| Policy | Star policy | Meaning |
-| --- | --- | --- |
-| `automatic`, `normalized` | `display-boost` | Magnitude 0 integrates to 0.6 CSS pixels of linear light. A legibility choice, far brighter than physical next to a sunlit surface. |
-| `fixed-reference` | `physical-flux` | V magnitude against the Sun's −26.74, divided by the solid angle of the pixel, times the multiplier. |
+The same in every exposure policy:
+
+| Star policy | Meaning |
+| --- | --- |
+| `physical-flux`, the default | V magnitude against the Sun's −26.74, divided by the solid angle of the pixel, times the multiplier |
+| `display-boost`, **Enhanced stars** | An option, off by default. Magnitude 0 integrates to 0.6 CSS pixels of linear light at any exposure: far brighter than physical next to a sunlit surface, and not dimmed by day |
+
+Turn the option on in Display settings, with `renderer.enhancedStars = true` or with `?enhancedStars=1`. View links carry it.
 
 Physical flux is conserved across pixel ratio, field of view and position in the
-frame. At the exposure of a sunlit surface no star is visible; the bright ones
-appear about 10 stops up. Sky brightness still fades stars by one scalar
-([#219](https://github.com/AaronPlave/cosmolabe/issues/219)).
+frame. At the exposure of a sunlit surface no star is visible, so `normalized` shows none.
+
+Nothing fades stars by day. They are in the picture, far darker than the sky in front of them. The air
+dims them once: the shell, drawn after them, multiplies what is behind it by its transmittance, by direction and
+colour ([#219](https://github.com/AaronPlave/cosmolabe/issues/219)). That is within 5% of an integral along the
+ray, from the zenith to the horizon and from the ground to orbit, and the edge of the shell is no step.
+`scripts/test-star-visibility-webgl.mjs` checks it. `AtmosphereMesh.getDaytimeSkyBrightness` and `StarField.setSkyBrightness` are gone.
+
+An instrument view draws stars at its own exposure.
 
 ### Metadata
 
@@ -397,7 +440,7 @@ appear about 10 stops up. Sky brightness still fades stars by one scalar
 | `AerialPerspective` | Adds linear haze to transmitted surface light in the same shader | With its surface |
 | `AtmosphereMesh` | `2 / E` conversion at its body | Two draws: the light behind × RGB transmittance, then scattered light added. Final pass |
 | `RingMesh` | Sunlit colour | Blended as if in sRGB, reading the buffer under it. Authored target. Final pass |
-| `StarField` | Display boost or physical flux | Added as light, before the shells. Final pass |
+| `StarField` | Physical flux, or display boost as an option | Added as light, before the shells. Final pass |
 | `SunVisual`, unresolved Sun core | Photosphere radiance through the atmosphere | Its own curve and limb profile, stored as the light that the final pass shows that way (exception) |
 | `SunGlareEffect`, `BloomEffect` | Linear half-float sources | Shared response, added in display space (exception) |
 | `InstrumentView`, window or full screen | Same materials, renderer and policy; metered at its own camera in `automatic` | Same response |
@@ -443,7 +486,7 @@ appear about 10 stops up. Sky brightness still fades stars by one scalar
 ## Migration notes
 
 - **The default is now `automatic`.** Pass `{ mode: 'normalized' }` for the former look.
-  Views in open space do not change.
+  Views in open space do not change while anything sunlit is in or near them.
 - A shared view carries its exposure. One made before, without it, opens in `normalized`
   and looks the same. Catalogs, viewpoints and scripts carry none and open in the default.
 - `{ mode: 'legacy-observer-adapted' }` is still accepted and means `normalized`.
@@ -451,7 +494,9 @@ appear about 10 stops up. Sky brightness still fades stars by one scalar
   an inner planet's haze is no longer brightened. Metadata reports `normalized`.
 - `{ mode: 'fixed-reference', exposure }` still works and is deprecated. It is
   divided by 5760.9, the former 1 AU exposure. Use `multiplier` or `stops`.
-- Fixed mode now dims surfaces and draws stars at physical flux.
+- Fixed mode now dims surfaces.
+- **Stars have their physical brightness in every mode.** `normalized` therefore shows none. `enhancedStars` brings back the
+  brighter ones, which nothing fades by day any more. A view shared before has them off too.
 - Metadata: `radianceUnits` is replaced by `unit`, and `response` is no longer
   `reinhard-0.94`.
 - Material brightness has not moved below 0.8. Skies and haze are about twice as

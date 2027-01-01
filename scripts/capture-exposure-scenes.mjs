@@ -6,12 +6,19 @@
  *   npm run dev -w apps/viewer &
  *   node scripts/capture-exposure-scenes.mjs SITE [URL] [--out DIR]
  *
- * SITE: gale, jezero, earth, earth-streamed, titan, moon, moon-terrain, nadir (an instrument looking
+ * SITE: gale, jezero, earth, earth-streamed, titan, moon, moon-terrain, saturn, space, nadir (an instrument looking
  * straight down at streamed terrain), bennu, or one of the real mission scenes: earth-ground, titan-cassini,
  * lro and bennu-mission. earth-ground stands on the flat east of Dante's View, Death Valley, on real elevation and imagery, which no catalog
  * here ships: build them once with scripts/build-earth-ground.sh and pass the folder with --earth. VIEWS picks others at the two Mars sites, as JSON:
  * [["low", ["sunward", "away"]]], of noon, low, three, dusk, six, twelve and night (Sun 14, 3, -3, -6, -12 and -30 degrees up). ONLY=name,name picks views elsewhere.
  * POLICY=default leaves the page's own policy, for a build from before `automatic`.
+ *
+ * --cameras FILE takes the time and camera of each view from the JSON of an earlier run, so that two builds are
+ * shot from exactly the same place. A view that file does not have is an error.
+ *
+ * saturn is atmosphere-saturn-shadow, whose Sun lights the rings from one side: the limb, the rings in front of
+ * and behind it, and the shadow of the rings on the clouds and the air. space is earth-moon seen from open space:
+ * beside the sunlit Earth, turned away from it, and its night side.
  *
  * The scenes are drawn as a user sees them: stars, antialiasing and bloom are on. `--test-mode` opens
  * the page with `?test=1`, which has none of the three, and marks every file `-testmode`.
@@ -38,7 +45,7 @@ import { viewerBrowserOptions } from './lib/viewer-browser.mjs';
 import { galeCatalog, galeView, jezeroCatalog, placeJezeroCamera } from './lib/mars-ground-poses.mjs';
 import { parseArgs } from 'node:util';
 
-const { values, positionals: [site, base = 'http://127.0.0.1:5173'] } = parseArgs({ allowPositionals: true, options: { out: { type: 'string', default: '/tmp/exposure-scenes' }, wait: { type: 'string', default: '45' }, 'test-mode': { type: 'boolean', default: false }, earth: { type: 'string' } } });
+const { values, positionals: [site, base = 'http://127.0.0.1:5173'] } = parseArgs({ allowPositionals: true, options: { out: { type: 'string', default: '/tmp/exposure-scenes' }, wait: { type: 'string', default: '45' }, 'test-mode': { type: 'boolean', default: false }, cameras: { type: 'string' }, earth: { type: 'string' } } });
 const tag = process.env.POLICY ?? '', out = values.out, testMode = values['test-mode'], problems = [];
 await mkdir(out, { recursive: true });
 const browser = await chromium.launch(viewerBrowserOptions());
@@ -47,6 +54,7 @@ page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if 
 // The same decoder as the hosted one the viewer asks for, for a machine that cannot reach it.
 const draco = join(createRequire(import.meta.url).resolve('three/examples/jsm/libs/draco/gltf/draco_decoder.js'), '..');
 await page.route('https://www.gstatic.com/draco/**', async route => route.fulfill({ body: await readFile(join(draco, new URL(route.request().url()).pathname.split('/').at(-1))), headers: { 'access-control-allow-origin': '*' } }));
+const saved = values.cameras ? JSON.parse(await readFile(values.cameras, 'utf8')) : null;
 const rows = [], motions = [], drawn = [], t0 = Date.now();
 async function open(catalog, view) {
   const u = new URL(base); u.searchParams.set('catalog', catalog); if (testMode) u.searchParams.set('test', '1'); if (view) u.searchParams.set('view', JSON.stringify(view));
@@ -90,6 +98,10 @@ async function settled(mode, seconds) {
 }
 const luminance = v => (v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
 async function shoot(body, name, instrument) {
+  if (saved) {
+    const row = saved.find(r => r.name === name); if (!row) throw new Error(`${values.cameras} has no view ${name}`);
+    await page.evaluate(([b, { et, camera }]) => { const c = window.renderer.camera; if (c.fov !== camera.fov) { c.fov = camera.fov; c.updateProjectionMatrix(); } window.skyCap.setEt(b, camera, et); }, [body, row.info ?? row]);
+  }
   const ready = await settle(instrument ? 'instrument' : 'scene'); if (ready.state === 'incomplete') problems.push(`${site} ${name}: ${ready.missing.join(' ')}`);
   const modes = tag ? [tag] : process.env.MODES ? process.env.MODES.split(',') : ['titan', 'earth', 'earth-streamed'].includes(site) ? ['normalized', 'automatic', 'fixed-reference'] : ['normalized', 'automatic'];
   // All of them in one task with the surfaces held as the first frame left them, so that no finer tile can appear
@@ -285,11 +297,19 @@ else {
     'earth-streamed': ['test-catalogs/earth-gibs-daily', 'Earth', [['noon-sunward-3km', 60, 'sunward', 3, -12], ['low-sunward-3km', 14, 'sunward', 3, -8], ['three-sunward-3km', 3, 'sunward', 3, -5], ['down-10km', 40, 'across', 10, -80], ['orbit-400km', 30, 'across', 400, -8]]],
     'titan-cassini': ['test-catalogs/cassini-soi', 'Titan', [['noon-sunward', 60, 'sunward', .002], ['noon-away', 60, 'anti-sun', .002], ['three-sunward', 3, 'sunward', .002], ['dusk-sunward', -3, 'sunward', .002], ['six-sunward', -6, 'sunward', .002], ['twelve-sunward', -12, 'sunward', .002], ['night-sunward', -30, 'sunward', .002], ['orbit-1500km', 30, 'across', 1500, -8], ['disc', 40, 'across', 9000, -10]]],
     titan: ['test-catalogs/atmosphere-titan', 'Titan', [['noon-sunward', 60, 'sunward', .002], ['low-sunward', 14, 'sunward', .002], ['three-away', 3, 'anti-sun', .002], ['dusk-sunward', -3, 'sunward', .002], ['orbit-1500km', 30, 'across', 1500, -8]]],
+    // Saturn's equatorial radius is 60268 km, the rings reach from 74660 to 140220.
+    saturn: ['test-catalogs/atmosphere-saturn-shadow', 'Saturn', [['rings-and-shadow', { eye: [135000, 15000, 65000], target: [0, 0, 0] }], ['limb', { eye: [90000, 60000, 30000], target: [14900, 9800, 51700], fov: 12 }], ['limb-behind-rings', { eye: [-60000, 190000, -24000], target: [-8000, 20000, 40000], fov: 30 }],
+      ['ring-shadow', { eye: [110000, 30000, 30000], target: [57000, 17000, -14000], fov: 25 }], ['dark-side', { eye: [-170000, 50000, 60000], target: [0, 0, 0] }], ['clouds-noon', 60, 'across', 300, -8], ['clouds-dusk', -3, 'sunward', 300]]],
+    space: ['test-catalogs/earth-moon', 'Earth', [['beside-the-day-side', 60, 'across', 20000, 25], ['away-from-the-day-side', 60, 'anti-sun', 20000, 76], ['night-side', -60, 'across', 20000, 0], ['crescent', -30, 'sunward', 20000, 0]]],
     moon: ['test-catalogs/earth-moon', 'Moon', [['noon', 60, 'across', 2], ['low-sunward', 10, 'sunward', 2], ['low-away', 10, 'anti-sun', 2], ['night', -10, 'across', 2], ['orbit-300km', 5, 'across', 300, -8]]],
     'moon-terrain': ['test-catalogs/experiments/moon-terrain-cube', 'Moon', [['noon', 60, 'across', 8], ['low-sunward', 8, 'sunward', 8], ['low-away', 8, 'anti-sun', 8]]],
     bennu: ['test-catalogs/osiris-rex', 'Bennu', [['noon', 60, 'across', 0.12, -25], ['low-sunward', 12, 'sunward', 0.12, -20], ['low-away', 12, 'anti-sun', 0.12, -20], ['away-3km', 40, 'across', 3, -5]]] }[site];
   await open(catalog);
-  for (const [name, el, look, alt, pitch] of views) if (!process.env.ONLY || process.env.ONLY.split(',').includes(name)) { await page.evaluate(([b, ...a]) => window.skyCap.applyCamera(b, window.skyCap.eyeLevel(b, ...a)), [body, el, look, alt, pitch ?? -5]); await shoot(body, name); }
+  const fov = await page.evaluate(() => window.renderer.camera.fov);
+  for (const [name, el, look, alt, pitch] of views) if (!process.env.ONLY || process.env.ONLY.split(',').includes(name)) {
+    await page.evaluate(([b, pose, fov, ...a]) => { const h = window.skyCap, c = window.renderer.camera; c.fov = pose?.fov ?? fov; c.updateProjectionMatrix(); h.applyCamera(b, pose ? { up: [0, 0, 1], ...pose } : h.eyeLevel(b, ...a)); }, [body, typeof el === 'object' ? el : null, fov, el, look, alt, pitch ?? -5]);
+    await shoot(body, name);
+  }
 }
 await writeFile(join(out, `${site}${tag && '-' + tag}.json`), JSON.stringify(rows, null, 1)); if (motions.length) await writeFile(join(out, `${site}-motion.json`), JSON.stringify(motions, null, 1)); if (drawn.length) await writeFile(join(out, `${site}-drawn.json`), JSON.stringify(drawn)); await browser.close();
 if (errors.length) throw new Error(errors.slice(0, 3).join('\n'));

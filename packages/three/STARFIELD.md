@@ -35,7 +35,12 @@ reduces flux by a factor of 10. All catalog stars use a **common normalized
 Gaussian PSF**, without a cosmetic minimum visible disc, magnitude-based size
 boost, synthetic scintillation, or diffraction spikes.
 
-For the current display sampling contract, a star contributes total
+Two policies share that PSF (`docs/exposure-policy.md#stars`). By default a star has its
+**physical flux**: `stellarIrradiance(m)`, over the solid angle of the pixel, times the exposure of the
+view. The rest of this section, and the calibration below, is about **enhanced stars**, an option that is off
+by default (`UniverseRenderer.enhancedStars`).
+
+An enhanced star contributes total
 **pre-tone linear signal per CSS-pixel image** of
 `linearFluxScale * F(m)`. The default provisional scale is `0.6`, selected
 by the fixed-output calibration below; explicit caller values still override it.
@@ -54,15 +59,11 @@ before GPU upload. Relative flux calculations remain magnitude-based and are
 not changed by the PSF's footprint.
 
 The `setLinearFluxScale` hook is deliberately **fixed and global**; it does
-not adapt to camera orientation, FOV, or bright surfaces. It must be connected
-to #212's common exposure/radiance-to-display contract rather than growing
-into a second star-only exposure algorithm. The shader uses Three's regular
-tone-mapping/output color-space chunks; **this does not by itself provide
-the shared linear HDR accumulation/blend pipeline** requested by #212.
-For now, comparisons of true integrated flux use the **pre-tone** analytic
-kernel, not additive pixels read back from a tone-mapped sRGB framebuffer.
-`setSkyBrightness` remains the previous scalar atmospheric fade to avoid
-breaking current scenes; direction-dependent extinction is tracked in #219.
+not adapt to camera orientation, FOV, or bright surfaces.
+
+Both kinds are added as light to the scene buffer, before the atmosphere shells. A shell multiplies
+what is behind it by its transmittance, so the air dims and reddens stars once, by direction and colour (#219).
+Nothing else fades them: by day physical stars are far darker than the sky, and enhanced ones still show.
 
 Stars are inertial camera-translation-free points at the far depth, leaving
 physical geometry to occlude them via the depth buffer. SunVisual and its
@@ -195,6 +196,7 @@ Manual GPU/visual acceptance still needed on a real browser/WebGL device:
   catalog on desktop/mobile WebGL. The renderer batches one point per star,
   and only updates a DPR uniform once per draw, not per star.
 
-**Open scope boundaries:** #212 handles shared HDR/exposure and blending;
-#219 handles direction-dependent atmospheric extinction; #194 governs
-instrument image authority. Do not call this a calibrated camera image.
+Stars through air, by day, in twilight, at night and in an instrument view are checked by
+`scripts/test-star-visibility-webgl.mjs`.
+
+**Open scope boundary:** #194 governs instrument image authority. Do not call this a calibrated camera image.

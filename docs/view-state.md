@@ -33,6 +33,7 @@ no upload or bookmark service. A link does not bundle catalogs, kernels, or file
 - `exposure` (optional): the [exposure policy](exposure-policy.md#exposure-policies),
   `{ mode: 'normalized' }`, `{ mode: 'automatic', compensation? }` or `{ mode: 'fixed-reference', stops }`. A view
   without it was saved before automatic exposure and opens in `normalized`, as it looked.
+- `enhancedStars` (optional, `true` only): stars drawn brighter than they are. A view without it has them off.
 
 Restoration waits for catalog assets, validates entity/view/frame references, and
 calls the same typed control methods used by the UI and scripts. An unavailable

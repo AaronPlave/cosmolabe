@@ -47,7 +47,7 @@ jobs:
     if: ${{ !cancelled() }}
     name: Scenes at ${{ matrix.site }}${{ matrix.part && format(', {0}', matrix.part) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -81,6 +81,8 @@ jobs:
           - site: lro
             assets: models/lro/bus.glb models/lro/hga.glb models/lro/sa.glb textures/moon-16k.jpg textures/moon-normal-16k.jpg
           - site: bennu-mission
+          - site: saturn
+          - site: space
     steps:
       - uses: actions/checkout@v4
         with:
@@ -131,10 +133,9 @@ jobs:
           (cd apps/viewer && exec npx vite --host 127.0.0.1 --port 5183 --strictPort) > /tmp/scene-set/vite-branch.log 2>&1 &
           for port in 5183 5184; do timeout 120 bash -c "until curl -sf -o /dev/null http://127.0.0.1:$port/; do sleep 1; done"; done
           status=0
-          POLICY=default node scripts/capture-exposure-scenes.mjs "$SITE" http://127.0.0.1:5184 --earth "$HOME/earth" --wait 300 --out /tmp/scene-set/main > /tmp/scene-set/main.log 2>&1 & main=$!
-          MODES=automatic MOTION=1 SEQUENCE="$DRAWN" SEQUENCE_MOVES=tilt,sunset-600x SEQUENCE_RATE=10 node scripts/capture-exposure-scenes.mjs "$SITE" http://127.0.0.1:5183 --earth "$HOME/earth" --wait 300 --out /tmp/scene-set/branch > /tmp/scene-set/branch.log 2>&1 & branch=$!
-          wait $main || status=1
-          wait $branch || status=1
+          # One after the other: the branch takes its times and cameras from the run on main.
+          POLICY=default node scripts/capture-exposure-scenes.mjs "$SITE" http://127.0.0.1:5184 --earth "$HOME/earth" --wait 300 --out /tmp/scene-set/main > /tmp/scene-set/main.log 2>&1 || status=1
+          MODES=automatic MOTION=1 SEQUENCE="$DRAWN" SEQUENCE_MOVES=tilt,sunset-600x SEQUENCE_RATE=10 node scripts/capture-exposure-scenes.mjs "$SITE" http://127.0.0.1:5183 --earth "$HOME/earth" --wait 300 --cameras "/tmp/scene-set/main/$SITE-default.json" --out /tmp/scene-set/branch > /tmp/scene-set/branch.log 2>&1 || status=1
           cat /tmp/scene-set/main.log /tmp/scene-set/branch.log
           exit $status
       - name: Upload the pictures and their settings
