@@ -28,7 +28,7 @@ export interface ClearanceReading extends ClearanceFact {
  * the hold time. It is shown as measured there, the subject's radius then
  * against the surface then, never a new radius against an old direction.
  */
-const SHAPE_REACH_FRACTION = 0.5;
+const SHAPE_REACH_FRACTION = 0.25;
 /** The smallest such reach, km: close to the surface the clearance itself is not a useful scale. */
 const SHAPE_MIN_REACH_KM = 0.01;
 const SHAPE_HOLD_MAX_MS = 30_000;

@@ -138,8 +138,8 @@
   // shared bounded readout, a shape model through its own resident or
   // streamed queries. Re-read when an asynchronous shape query lands.
   let shapeSettled = $state(0);
-  /** A lead label longer than this takes the full width rather than wrapping beside its neighbour. */
-  const LEAD_LABEL_CHARS = 22;
+  /** A lead label longer than this (about what fits half of a phone-width panel) takes the full width rather than wrapping beside its neighbour. */
+  const LEAD_LABEL_CHARS = 18;
   const shapeClearance = new ShapeClearance(() => shapeSettled++);
   // The camera's own height above a shape model, kept apart from the subject's.
   const cameraShape = new ShapeClearance(() => shapeSettled++);
@@ -451,7 +451,7 @@
 
 {#snippet readoutRows(list: readonly Readout[])}
   {#each list as r (r.id)}
-    <div class="ui-data-row" data-readout={r.id} data-readout-kind={r.height ? 'height' : undefined} data-status={r.status} data-wide={r.wide ? '' : undefined}>
+    <div class="ui-data-row" data-readout={r.id} data-readout-kind={r.height ? 'height' : undefined} data-status={r.status} data-reading={r.reading} data-wide={r.wide ? '' : undefined}>
       <span class="ui-label" title={r.help}>{r.label}</span>
       <span class="readout-value">
         <span class="ui-readout" data-readout-value>{@render readoutValue(r)}</span>
@@ -594,7 +594,7 @@
         <section class="inspector-primary" aria-label="Key measurements">
           <div class="primary-grid">
             {#each model.primary as r (r.id)}
-              <div class="primary-readout" class:wide={r.wide || r.label.length > LEAD_LABEL_CHARS} data-readout={r.id} data-readout-kind={r.height ? 'height' : undefined} data-status={r.status}>
+              <div class="primary-readout" class:wide={r.wide || r.label.length > LEAD_LABEL_CHARS} data-readout={r.id} data-readout-kind={r.height ? 'height' : undefined} data-status={r.status} data-reading={r.reading}>
                 <span class="ui-label" title={r.help}>{r.label}</span>
                 <span class="primary-value" data-readout-value>{@render readoutValue(r)}</span>
                 {#if reserveLeadQualifier}<span class="primary-qualifier" title={r.qualifier}>{r.qualifier ?? '\u00a0'}</span>{/if}

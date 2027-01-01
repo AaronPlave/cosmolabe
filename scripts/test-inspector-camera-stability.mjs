@@ -66,7 +66,8 @@ const read = (page) => page.evaluate(() => {
     const r = root?.querySelector(`[data-readout="${id}"]`);
     if (!r) return null;
     const value = text(r.querySelector('[data-readout-value]'));
-    return { value: value && value !== '—' ? value : null, status: r.getAttribute('data-status'), qualifier: text(r.querySelector('.readout-qualifier, .primary-qualifier')) };
+    return { value: value && value !== '—' ? value : null, status: r.getAttribute('data-status'), reading: r.getAttribute('data-reading'),
+      qualifier: text(r.querySelector('.readout-qualifier, .primary-qualifier')) };
   };
   return { camera: row('camera-height'), clearance: row('clearance'), panelHeight: Math.round(root?.getBoundingClientRect().height ?? 0) };
 });
@@ -89,33 +90,39 @@ const statusChanges = (rows) => rows.slice(1).filter((r, i) => (r?.status ?? 'mi
 
 /**
  * Checks for a camera move with the clock paused: the row is present in
- * every sample; once it has a value it keeps one; its qualifier always names
- * the datum (with "delayed" at most); the panel height holds; the status
- * changes at most twice (a first reading landing, a delay and its end).
+ * every sample; once it has a value it keeps it, but for at most one sample
+ * (a camera close to the surface can outrun a reading's reach while a query
+ * is in flight; the row then says it is querying, for a moment); its
+ * qualifier always names the datum (with "delayed" at most); the panel
+ * height holds; the status changes at most twice.
  */
 function checkCameraSegment(name, samples, datum) {
   const rows = samples.map((s) => s.camera);
   check(rows.every(Boolean), `${name}: camera-height row missing in ${rows.filter((r) => !r).length} of ${rows.length} samples`);
   const first = rows.findIndex((r) => r?.value != null);
   const dropped = first < 0 ? rows.length : rows.slice(first).filter((r) => r?.value == null).length;
-  check(dropped === 0, `${name}: camera height lost its value in ${dropped} samples after the first reading`);
+  check(dropped <= 1, `${name}: camera height lost its value in ${dropped} samples after the first reading`);
   const datums = new Set(rows.filter((r) => r?.value != null).map((r) => r.qualifier?.replace(/ · delayed$/, '')));
   check(datums.size <= 1 && (datums.size === 0 || datums.has(datum)), `${name}: camera height datum changed: ${[...datums].join(' | ')}`);
   check(!rows.some((r) => r?.qualifier?.includes('reference figure')), `${name}: camera height fell back to the reference figure`);
   const heights = samples.map((s) => s.panelHeight);
   check(Math.max(...heights) - Math.min(...heights) <= 1, `${name}: panel height moved between ${Math.min(...heights)} and ${Math.max(...heights)} px`);
   const changes = statusChanges(rows);
-  check(changes <= 2, `${name}: camera height status changed ${changes} times`);
+  check(changes <= (dropped ? 3 : 2), `${name}: camera height status changed ${changes} times`);
   say(`${name}: ${rows.length} samples, first value at ${first}, ${dropped} dropped, datums ${[...datums].join(' | ') || 'none'}, ${changes} status changes, panel ${Math.min(...heights)}–${Math.max(...heights)} px`);
 }
 
-/** Wait for the camera height to settle (same value, plain status, three reads running), then compare it with the rendered surface straight below. */
+/**
+ * Wait for the camera height to settle: a reading taken where the camera is
+ * (not the latest one nearby), with the same value three reads running. Then
+ * compare it with the rendered surface straight below the camera.
+ */
 async function settle(page, name, bodyName) {
   let last = null, same = 0, reading = null;
   for (let i = 0; i < 80 && same < 3; i++) {
     await page.waitForTimeout(300);
     reading = (await read(page)).camera;
-    same = reading?.status === 'ok' && reading.value != null && reading.value === last ? same + 1 : 0;
+    same = reading?.status === 'ok' && reading.reading === 'current' && reading.value != null && reading.value === last ? same + 1 : 0;
     last = reading?.value ?? null;
   }
   if (!check(same >= 3, `${name}: camera height did not settle (last ${JSON.stringify(reading)})`)) return;
@@ -151,8 +158,11 @@ async function cameraMoves(page, name, datum, bodyName, scaleKm) {
   checkCameraSegment(`${name} orbit`, await sample(page, `${name} orbit`, () => window.cosmo.circleCenter('right', 45, { seconds: 4 }), 4), datum);
   await settle(page, `${name} after orbit`, bodyName);
   checkCameraSegment(`${name} crane`, await sample(page, `${name} crane`, new Function(`window.cosmo.crane(${scaleKm / 2}, { seconds: 3 })`), 3), datum);
+  await settle(page, `${name} after crane`, bodyName);
   checkCameraSegment(`${name} zoom out`, await sample(page, `${name} zoom out`, new Function(`window.cosmo.dolly(${scaleKm}, { seconds: 3 })`), 3), datum);
-  checkCameraSegment(`${name} zoom in`, await sample(page, `${name} zoom in`, new Function(`window.cosmo.dolly(${-scaleKm}, { seconds: 3 })`), 3), datum);
+  await settle(page, `${name} after zoom out`, bodyName);
+  // In by less than out, so the camera stays clear of the surface.
+  checkCameraSegment(`${name} zoom in`, await sample(page, `${name} zoom in`, new Function(`window.cosmo.dolly(${-0.7 * scaleKm}, { seconds: 3 })`), 3), datum);
   await settle(page, `${name} after zoom`, bodyName);
 }
 

@@ -43,6 +43,12 @@ export interface Readout {
   readonly height?: boolean;
   /** Needs the full panel width in the lead grid (coordinates). */
   readonly wide?: boolean;
+  /**
+   * For a surface reading, the reading behind the value (`data-reading`):
+   * taken here now, or the latest one taken nearby. Not shown; it lets checks
+   * and diagnostics tell a settled reading from one still being refreshed.
+   */
+  readonly reading?: SurfaceReadingStatus;
 }
 
 /** Clearance to the reference body's physical surface, straight down. */
@@ -506,7 +512,7 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
       + `While the object moves the surface is re-read continuously, so the value is the latest completed reading, taken a moment ago nearby, and the ± is not a total bound. `
       + `"Delayed" means no newer reading has landed for over ${SURFACE_DELAY_MS / 1000} s.` + (freshness === 'delayed' ? readingAge(c.ageMs) : '');
     const label = c.surface === 'shape' ? 'Shape clearance' : 'Terrain clearance';
-    const base = { height: true as const };
+    const base = { height: true as const, reading: c.status };
     if (!live) return readout('clearance', label, null, help, { ...base, qualifier: noPosition });
     // The ± is the surface model's own error here, not the object's navigation
     // uncertainty; below a decimetre it is stated as a bound, never ±0.0 m.
@@ -671,7 +677,7 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
       : freshness === 'delayed' ? { status: 'approximate' as const, qualifier: `${datum} · delayed` }
         : freshness === 'pending' ? { status: 'pending' as const, qualifier: h.surface === 'shape' ? 'querying shape model' : 'sampling terrain' }
           : { status: 'unavailable' as const, qualifier: h.reason ?? (h.surface === 'terrain' ? 'no terrain data here' : 'unavailable') };
-    return readout('camera-height', label, freshness === 'ok' || freshness === 'delayed' ? formatKm(h.valueKm!) : null, help, presentation);
+    return readout('camera-height', label, freshness === 'ok' || freshness === 'delayed' ? formatKm(h.valueKm!) : null, help, { ...presentation, reading: h.status });
   };
   const view: Readout[] = [
     readout('camera-distance', 'Camera distance', facts.camera.rangeKm != null ? formatKm(facts.camera.rangeKm) : null, 'Distance from the camera to this object. A view setting, not the object\'s state.'),

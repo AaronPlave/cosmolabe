@@ -31,7 +31,7 @@ const REFRESH_MS = 50;
  */
 export const READOUT_JUMP_DEG = 0.1;
 /** A held reading applies while the subject stays within this fraction of its sampled height of where it was sampled. */
-export const READOUT_REACH_FRACTION = 0.5;
+export const READOUT_REACH_FRACTION = 0.25;
 /** The smallest such reach, km: close to the ground the sampled height itself is not a useful scale. */
 export const READOUT_MIN_REACH_KM = 0.01;
 /** A held reading from another position is never kept longer than this, ms, however close the subject stays. */
