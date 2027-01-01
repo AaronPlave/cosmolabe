@@ -53,12 +53,13 @@ No Cassini photograph of Titan's limb with stated conditions has been found yet.
 | --- | --- | --- | --- | --- | --- | --- |
 | 45° to 85° | 0.1 | 0.7 | 0.1 | 0 | 0 | 0.02 |
 | 14° | 0.6 | 1.7 | 0.5 | 0 | 0.01 | 2.2 |
-| 3° | 0.6 | 2.1 | 0.6 | 0 | 0.06 | 2.2 |
-| −3° | 0.8 | 2.9 | 1.3 | 0 | 0.3 | 2.2 |
+| 3° | 0.8 | 3.4 | 0.6 | 0 | 0.1 | 2.8 |
+| −3° | 0.8 | 5.4 | 1.3 | 0 | 0.3 | 2.8 |
 
-At no speed does the exposure flicker or hunt: it follows the view, and turns around at most twice in one movement.
-Under a low Sun, though, tilting or zooming changes the brightness by one to two stops within a second, which can be
-seen. At 600× night falls in seconds, and the picture is brightened against it. These are computed steps, not a
+The exposure turns around at most twice in one movement, except in one case: on Earth with the Sun at −3°, it changes
+direction five times (swings above 0.1 stop, between 5.5 and 6.9) during a 3-second tilt to the zenith. That can show as
+pumping; its cause has not been looked into. The highest tilt rates at 3° and −3° are Earth's; Mars stays at or below 2.9.
+Under a low Sun, tilting or zooming can be seen to change the brightness. At 600× night falls in seconds, and the picture is brightened against it. These are computed steps, not a
 recording, so they say nothing about dropped frames.
 
 ## Stage log
