@@ -6,6 +6,7 @@ import type { BodyMesh } from '../BodyMesh.js';
 import type { SurfacePoint } from '../SceneHit.js';
 import { GeographicIndex, VECTOR_RENDER_PAGE_LIMIT, VECTOR_HALO_PX, type GeographicFeatureRef, type GeographicRenderDiagnostic, type GeographicStyleResolver } from './GeographicIndex.js';
 import { GeographicMaterial } from './GeographicMaterial.js';
+import { GlobeLimb } from '../GlobeLimb.js';
 import { footprintScreenRect, layerFootprint, meshHeightRange, type GeographicFootprint } from './GeographicFootprint.js';
 import { tileFade, TILE_FADE_TESTED_VERSION } from './TileFade.js';
 
@@ -366,6 +367,10 @@ export class GeographicVectorLayer {
       for (const root of roots) root.traverseVisible(object => {
         if (object instanceof THREE.Mesh && object.geometry instanceof THREE.BufferGeometry) sources.add(object);
       });
+      // A globe's ground goes on past its triangles, out to the true horizon. Its vertices move with the camera, so
+      // a layer held at an offset, which keeps its own copy of the surface, ends with the triangles.
+      const limb = overlays || batch.placement.mode === 'terrain-relative' ? null : bm.drawnLimb?.(camera);
+      if (limb) sources.add(limb);
       // The budget counts every mesh; the ones culled below only make it cheaper.
       if (this.budgeted + sources.size * this.drawMaterials(batch).length > VECTOR_FRAME_DRAW_LIMIT) {
         this.diagnose(batch, 'vector-draw-budget', `Frame would exceed ${VECTOR_FRAME_DRAW_LIMIT} vector surface draws. Remaining drawing and picking for this group are suppressed this frame; reduce visible layers or terrain detail.`);
@@ -435,6 +440,8 @@ export class GeographicVectorLayer {
     const radius = shape.kind === 'sphere' ? shape.radiusKm : shape.radiiKm[0];
     for (const [source, proxy] of batch.proxies) {
       if (!proxy.seen || !sources.has(source as THREE.Mesh<THREE.BufferGeometry>)) continue;
+      // On the datum itself, and refitted to every view: bounded by the globe it belongs to.
+      if (source instanceof GlobeLimb) continue;
       const sourceMaterial = (Array.isArray(source.material) ? source.material[0] : source.material) as THREE.MeshStandardMaterial;
       if (footprint.kind === 'polar-cap' && sourceMaterial.displacementMap) { bounded = false; continue; }
       const range = meshHeightRange(proxy.sourceGeometry, proxy.localToBody, batch.datum, footprint);

@@ -37,9 +37,14 @@ export function viewAngles(projection: THREE.Matrix4, heightPx: number): { pixel
   return { pixel: 2 / (e[5] * Math.max(1, heightPx)), corner: Math.atan(Math.hypot((1 + Math.abs(e[8])) / e[0], (1 + Math.abs(e[9])) / e[5])) };
 }
 
+const exactGlobes = new WeakSet<THREE.Object3D>();
+/** Whether `pickExactHorizon` was asked of this mesh: where a ray misses its triangles, the ellipsoid is the ground. */
+export const hasExactHorizon = (mesh: THREE.Object3D): boolean => exactGlobes.has(mesh);
+
 const _all = new THREE.Raycaster();
 /** Make rays meet a globe out to its exact horizon, as it is drawn: on its triangles where they are, beyond them on the ellipsoid. */
 export function pickExactHorizon(globe: THREE.Mesh): void {
+  exactGlobes.add(globe);
   const triangles = globe.raycast;
   globe.raycast = function (this: THREE.Mesh, raycaster, hits) {
     const before = hits.length;
@@ -63,7 +68,8 @@ export function pickExactHorizon(globe: THREE.Mesh): void {
  * ground the horizon falls more than a degree too low, where the air then has nothing behind it.
  * This mesh covers that strip and nothing else: for each camera it finds the triangles' edge and samples
  * the exact ellipsoid's near side from there to the horizon, so that depth, normal and map position are
- * those of the ground. The triangles, and anything draped on them, are seen wherever they are drawn.
+ * those of the ground. The triangles, and anything draped on them, are seen wherever they are drawn. Geographic
+ * layers are draped on the strip too (`BodyMesh.drawnLimb`); labels and markers are hidden by it (`ContourOcclusion`).
  *
  * It shares the globe's material, hence its light, eclipses and air. Rays are not tested against it:
  * `pickExactHorizon` lets the globe answer for it. One strip serves one camera.

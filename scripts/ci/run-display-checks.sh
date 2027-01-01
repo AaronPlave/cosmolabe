@@ -26,6 +26,7 @@ case "${1:-}" in
       'exposure-views CL_SECTIONS=6,7 node scripts/test-automatic-exposure-webgl.mjs /tmp/display-path/exposure-views'
       'stars-air CL_SECTIONS=1,2,5 node scripts/test-star-visibility-webgl.mjs /tmp/display-path/stars-air'
       'stars-night CL_SECTIONS=3,4,6 node scripts/test-star-visibility-webgl.mjs /tmp/display-path/stars-night'
+      'horizon-overlays node scripts/test-horizon-overlays-webgl.mjs /tmp/display-path/horizon-overlays'
       'sun-viewer node scripts/test-sun-viewer-gpu.mjs'
       'sun-terrain node scripts/test-sun-terrain-gpu.mjs'
       'sun node scripts/test-sun-gpu.mjs'

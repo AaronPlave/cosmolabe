@@ -1419,6 +1419,12 @@ export class BodyMesh extends THREE.Object3D {
     this.limb = limb;
   }
 
+  /** The strip between this globe's triangles and its horizon, if the last `updateLimb` for this camera draws one. */
+  drawnLimb(camera: THREE.Camera): GlobeLimb | null {
+    const limb = this.limbs.get(camera);
+    return limb?.visible && this.mesh.visible ? limb : null;
+  }
+
   /** How far below the reference surface this body's drawn ground can lie in the view last given to `updateLimb`, km. Real basins: Mars 8.2, Earth 11, the Moon 9. */
   get surfaceDepthKm(): number {
     return this.mesh.visible && !this.body.geometryData?.displacementMap ? this.limb?.overlap ?? 0 : 0.0025 * this.displayRadius;
