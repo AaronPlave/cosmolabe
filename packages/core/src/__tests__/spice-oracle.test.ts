@@ -104,7 +104,8 @@ describe('SPICE oracle: saturn-soi', () => {
  * origin), scales km to scene units, and the GPU holds the result in float32.
  * This replays that step — (abs(body) − abs(origin)) × scale, rounded to
  * float32 — and checks it against SPICE's own origin-relative position, so a
- * regression anywhere between the frame registry and the vertex shows up here.
+ * regression between the frame registry and that rounding shows up here. It runs
+ * on the CPU and reads nothing back from a GPU.
  *
  * The budget is float32 rounding (≤ √3·2⁻²⁴ ≈ 1.03e-7 of the distance) plus
  * the 1 mm core bound above. That is the rendering-accuracy contract: bodies
@@ -112,7 +113,7 @@ describe('SPICE oracle: saturn-soi', () => {
  * grows with distance from it (Saturn from Cassini: tens of metres; the Sun:
  * ~140 km, sub-pixel at that range).
  */
-describe('SPICE oracle: rendered position (floating origin, float32)', () => {
+describe('SPICE oracle: CPU replay of the renderer’s float32 rounding (floating origin)', () => {
   let scene: BuiltScene;
   const SCALE = 1e-6; // UniverseRenderer's default km → scene units
   const ORIGIN = { name: 'Cassini', spice: 'CASSINI' };

@@ -88,15 +88,12 @@ describe('TLE propagation uses the TDB epoch', () => {
     expect(r).toBeLessThan(6950);
   });
 
-  it('still carries the leap seconds accrued since 2000 as a residual', () => {
-    // Documented, not fixed: five leap seconds have been inserted since 2000,
-    // so ET→UTC via a fixed constant is ~5 s off in 2024 — about 38 km for the
-    // ISS. Closing that needs a leap-second table, or SPICE's et2utc where an
-    // instance is available. Pinned so the remaining error is on the record
-    // rather than folklore.
-    const leapSecondsSince2000 = 5;
-    const issSpeedKmS = 7.66;
-    expect(leapSecondsSince2000 * issSpeedKmS).toBeGreaterThan(30);
-    expect(leapSecondsSince2000 * issSpeedKmS).toBeLessThan(45);
+  it('counts the leap seconds inserted since 2000, so no 5 s residual is left', () => {
+    // A fixed offset from J2000 would be 5 s late in 2024, about 38 km for the
+    // ISS. TAI − UTC has been 37 s since 2017, so TT − UTC is 69.184 s at the
+    // TLE epoch; TDB stays within 2 ms of TT.
+    const noonUtc = Date.UTC(2024, 0, 1, 12, 0, 0);
+    const et = (noonUtc - Date.UTC(2000, 0, 1, 12, 0, 0)) / 1000 + 32.184 + 37;
+    expect(Math.abs(etToDate(et).getTime() - noonUtc), 'UTC error (ms)').toBeLessThanOrEqual(2);
   });
 });

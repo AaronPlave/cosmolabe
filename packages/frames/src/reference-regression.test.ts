@@ -61,7 +61,11 @@ function relClose(actual: number, expected: number, rel = REL): boolean {
   if (actual === expected) return true;
   const scale = Math.max(Math.abs(actual), Math.abs(expected));
   if (scale === 0) return true;
-  return Math.abs(actual - expected) / scale <= rel;
+  const delta = Math.abs(actual - expected) / scale;
+  // Set only by scripts/vv/residuals.setup.mjs, which prints the worst value.
+  (globalThis as { recordResidual?: (quantity: string, value: number, bound: number) => void })
+    .recordResidual?.('relative difference', delta, rel);
+  return delta <= rel;
 }
 
 /** Compare number trees (scalars, arrays, nested arrays) elementwise. */
