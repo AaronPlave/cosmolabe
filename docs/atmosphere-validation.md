@@ -31,7 +31,8 @@ surface, are computed in 64 bits, since 32 resolve half a metre at Earth's radiu
 
 **Horizon.** The triangles of a globe lie up to 3 km inside Earth's ellipsoid. From the ground its
 horizon was therefore more than a degree low, with a dark band above it. `GlobeLimb` draws the strip
-between the triangles and the true horizon, for the current camera, from the exact ellipsoid. The air
+between the triangles' edge and the true horizon, for the current camera, on the near side of the exact
+ellipsoid, so depth is that of the ground. Rays meet the ellipsoid there too (`pickExactHorizon`). The air
 ends three quarters of a pixel below that horizon, so no pixel falls between.
 `planetCapBias` is now only a floor for that overlap. It defaults to 0 and no built-in
 preset sets it. A catalog whose body has visible relief below the reference surface may raise it.
