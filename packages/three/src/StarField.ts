@@ -14,10 +14,10 @@ export interface StarFieldOptions {
   /** Faintest apparent magnitude to decode (default: catalog limit). */
   magLimit?: number;
   /**
-   * Magnitude-zero linear-light signal in CSS-pixel units for the default
-   * `display-boost` star policy. Default 0.6: chosen so stars are legible, far
-   * brighter than their physical flux next to a sunlit surface. It does not
-   * depend on FOV. Unused under `physical-flux`.
+   * Magnitude-zero linear-light signal in CSS-pixel units of enhanced stars
+   * (`display-boost`). Default 0.6: chosen so stars are legible, far brighter
+   * than their physical flux next to a sunlit surface. It does not depend on
+   * FOV or exposure. Unused under `physical-flux`.
    */
   linearFluxScale?: number;
 }
@@ -37,20 +37,23 @@ export type StarCatalogStatus =
  * detector/spectral flux.
  *
  * Two star policies (#212):
- * - `display-boost` (default): the CSS-pixel integral of a star's signal is
- *   relativeFlux * linearFluxScale, independent of DPR, FOV and subpixel phase.
- * - `physical-flux`: V magnitudes against the Sun's -26.74 give a scene-linear
- *   irradiance; dividing by the solid angle of the pixel it lands on gives
- *   radiance in the unit surfaces and sky use, times the scene exposure. Its
+ * - `physical-flux` (default): V magnitudes against the Sun's -26.74 give a
+ *   scene-linear irradiance; dividing by the solid angle of the pixel it lands on
+ *   gives radiance in the unit surfaces and sky use, times the view's exposure. Its
  *   integral over solid angle is the star's irradiance at any DPR and FOV.
+ * - `display-boost`, "enhanced stars", an option: the CSS-pixel integral of a star's
+ *   signal is relativeFlux * linearFluxScale, whatever the exposure, DPR and FOV.
+ *
+ * The air in front dims and reddens both, once: the atmosphere shell, drawn after the
+ * stars, multiplies what is behind it by its transmittance in each direction and channel
+ * (#219). Nothing else fades them. By day physical stars vanish because the sky is bright.
  *
  * No Milky Way, twinkle, speculative stars, or Sun/bloom routing.
  */
 export class StarField extends THREE.Object3D {
   private points: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial> | null = null;
-  private skyBrightness = 0;
   private fluxScale: number;
-  private physicalExposure: number | null = null;
+  private physicalExposure: number | null = 1;
   private readonly psfSigmaCss: number;
   private readonly magLimit: number | undefined;
   private requestId = 0;
@@ -83,28 +86,17 @@ export class StarField extends THREE.Object3D {
   }
 
   /**
-   * `null` draws the default display boost; a number draws physical flux times
-   * that scene exposure multiplier.
+   * The exposure multiplier of the view about to be drawn, for physical flux;
+   * `null` draws enhanced stars, the same at any exposure.
    */
   setPhysicalExposure(multiplier: number | null): void {
     this.physicalExposure = multiplier;
   }
 
-  /** Magnitude-zero signal of the default display boost, in CSS-pixel units. */
+  /** Magnitude-zero signal of enhanced stars, in CSS-pixel units. */
   setLinearFluxScale(value: number): void {
     this.fluxScale = StarField.safeFluxScale(value);
     if (this.points) this.points.material.uniforms.uLinearFluxScale.value = value;
-  }
-
-  /**
-   * Transitional scalar atmospheric attenuation, retained for compatibility.
-   * Replacing this with direction-dependent extinction is owned by #219.
-   */
-  setSkyBrightness(value: number): void {
-    this.skyBrightness = Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
-    if (this.points) {
-      this.points.material.uniforms.uSkyBrightness.value = this.skyBrightness;
-    }
   }
 
   /**
@@ -149,7 +141,6 @@ export class StarField extends THREE.Object3D {
         uLinearFluxScale: { value: this.fluxScale },
         uPhysicalSignal: { value: 0 },
         uPhysicalStars: { value: false },
-        uSkyBrightness: { value: this.skyBrightness },
       },
       vertexShader: /* glsl */ `
         attribute float aMagnitude;
@@ -158,7 +149,6 @@ export class StarField extends THREE.Object3D {
         uniform float uLinearFluxScale;
         uniform float uPhysicalSignal; // exposed radiance of V = 0 over one axial pixel
         uniform bool uPhysicalStars;
-        uniform float uSkyBrightness;
         varying vec3 vColor;
         varying float vSignal;
         varying float vSigmaPx;
@@ -174,7 +164,7 @@ export class StarField extends THREE.Object3D {
           float cosine = max(-direction.z, 1e-3);
           float scale = uPhysicalStars ? uPhysicalSignal / (cosine * cosine * cosine)
             : uLinearFluxScale * uPixelRatio * uPixelRatio;
-          vSignal = scale * pow(10.0, -0.4 * aMagnitude) * (1.0 - uSkyBrightness);
+          vSignal = scale * pow(10.0, -0.4 * aMagnitude);
           vSigmaPx = uSigmaCss * uPixelRatio;
           // A 4-sigma footprint + guard pixels avoids clipping PSF energy.
           // The hardware point size is *support*, not apparent star diameter.

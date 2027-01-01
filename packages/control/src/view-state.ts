@@ -23,6 +23,8 @@ export interface ViewStateV1 {
   display: Partial<Record<typeof LAYERS[number]['id'], boolean>>;
   /** How light is exposed. Views from before `automatic` have none, and are shown as they were: `normalized`. */
   exposure?: ViewExposure;
+  /** Stars drawn brighter than they are. Left out when off. */
+  enhancedStars?: boolean;
 }
 
 /** The display exposure of a view, as the renderer's policy: `stops` only with `fixed-reference`, `compensation` only with `automatic`. */
@@ -106,10 +108,11 @@ export function validateViewState(value: unknown): ViewStateV1 {
       exposure = { mode: e.mode, stops: e.stops };
     }
   }
+  check(s.enhancedStars === undefined || typeof s.enhancedStars === 'boolean', 'Invalid enhanced stars option.');
   return { version: 1, catalog: name(c.catalog) ? { catalog: c.catalog } : { entry: c.entry as string },
     time: t.kind === 'fixed' ? { kind: 'fixed', source: 'ET', et: t.et as number } : t.kind === 'system' ? { kind: 'system', source: 'UTC' } : { kind: 'preserve' },
     view, navigation: { selected: n.selected as string | null, tracked: n.tracked as string | null, lookAt: n.lookAt as string | null, mode: n.mode as string },
-    playback: { playing: p.playing, rate: p.rate as number }, display, ...(exposure && { exposure }) };
+    playback: { playing: p.playing, rate: p.rate as number }, display, ...(exposure && { exposure }), ...(s.enhancedStars ? { enhancedStars: true } : {}) };
 }
 
 /** JSON is encoded by URLSearchParams at the browser boundary, without DOM or
@@ -133,7 +136,7 @@ export function viewStateAtEpoch(state: ViewStateV1, et: number, selected = stat
     navigation: { ...state.navigation, selected }, playback: { ...state.playback, playing: false } });
 }
 
-/** Restores all but `exposure`, which a host applies to its renderer. Calls the same typed verbs as UI/scripts. Resolve names before changing the
+/** Restores all but `exposure` and `enhancedStars`, which a host applies to its renderer. Calls the same typed verbs as UI/scripts. Resolve names before changing the
  * scene, and report refusals instead of silently displaying another view. */
 export function applyViewState(host: ViewerControl, input: ViewStateV1, options: { systemTime?: string; afterSeek?: () => void } = {}): void {
   const s = validateViewState(input);

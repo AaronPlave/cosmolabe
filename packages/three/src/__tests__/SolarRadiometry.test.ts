@@ -79,7 +79,7 @@ it('describes the exposure contract in metadata', () => {
   const common = { response: 'peak-shoulder-0.8', unit: 'white-lambertian-normal-incidence=2/pi',
     compensation: 0, referenceDistanceKm: SOLAR_REFERENCE_DISTANCE_KM, rendering: 'display' };
   expect(solarExposureMetadata({ mode: 'legacy-observer-adapted' })).toEqual({ ...common,
-    mode: 'normalized', policy: 'normalized', multiplier: 1, stops: 0, starPolicy: 'display-boost', exposure: null });
+    mode: 'normalized', policy: 'normalized', multiplier: 1, stops: 0, starPolicy: 'physical-flux', exposure: null });
   expect(solarExposureMetadata({ mode: 'fixed-reference', stops: 1 })).toEqual({ ...common,
     mode: 'fixed-reference', policy: 'fixed-reference', multiplier: 2, stops: 1, starPolicy: 'physical-flux',
     exposure: 2 * FIXED_REFERENCE_SOLAR_EXPOSURE });

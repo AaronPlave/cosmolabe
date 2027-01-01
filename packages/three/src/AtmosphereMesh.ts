@@ -10,7 +10,7 @@ import { buildTransmittanceLUT } from './TransmittanceLUT.js';
 import { buildSkyIrradianceLUT } from './SkyIrradianceLUT.js';
 import { SkyMeter } from './ExposureMeter.js';
 import { AtmosphereLUTAtlas } from './AtmosphereLUTAtlas.js';
-import { SkyViewLUT, SKY_VIEW_BASIS_GLSL } from './SkyViewLUT.js';
+import { SkyViewLUT, SKY_VIEW_BASIS_GLSL, SKY_VIEW_SCALE } from './SkyViewLUT.js';
 import { SCENE_SOLAR_IRRADIANCE, solarIlluminance, type ResolvedSolarExposure } from './SolarRadiometry.js';
 
 /**
@@ -195,7 +195,7 @@ void main() {
     gl_FragColor = texture2D(uSkyViewLUT, vec2(
       (azimuth + 3.14159265358979) / (2.0 * 3.14159265358979),
       skyVFromTheta(theta, skyHorizonTheta(uAtmEye, uAtmPlanetR))));
-    gl_FragColor.rgb *= lightColor;
+    gl_FragColor.rgb *= lightColor / ${SKY_VIEW_SCALE}.0;
   } else {
     // From outside, the limb is too sharp for any table: integrate each pixel's own ray.
     vec3 nearest = atmNearest(atmRayAnchor(uAtmEye, vObjPos, 1.0), viewDir);
@@ -276,17 +276,11 @@ export class AtmosphereMesh extends THREE.Mesh {
   readonly planetRadius: number;
   /** Atmosphere shell radius in km */
   readonly shellRadius: number;
-  /** Atmosphere parameters used for cheap CPU brightness estimation and AP uniform setup. */
+  /** The parameters it was made from. */
   readonly params: AtmosphereParams;
   readonly model: AtmosphereModel;
   /** Multiplies what is behind the shell by the atmosphere's transmittance to space, per channel. */
   readonly transmittance: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
-  /** Most recent normalized camera altitude (0 surface, 1 at/above shell). */
-  private _camAltitudeNorm = 1;
-  /** Most recent local sun direction (object space). */
-  private readonly _sunLocal = new THREE.Vector3();
-  /** Most recent local camera direction (object space, normalized). */
-  private readonly _camDirLocal = new THREE.Vector3();
 
   private readonly _invModelMatrix = new THREE.Matrix4();
   private readonly _lightLocal = new THREE.Vector3();
@@ -439,21 +433,13 @@ export class AtmosphereMesh extends THREE.Mesh {
       u.lightColor.value.setScalar(SCENE_SOLAR_IRRADIANCE * solarIlluminance(exposurePolicy, distanceKm));
     }
 
-    // Cache camera altitude + local-space directions for getDaytimeSkyBrightness()
-    // (CPU-side StarField fade) and AP strength gating (UniverseRenderer).
-    // Object space: shell = 1.0, planet = planetR. Normalized altitude is 0 at
-    // surface, 1 at the shell, > 1 outside.
+    // Object space: shell = 1.0, planet = planetR.
     this._camLocal.copy(cameraWorldPos).applyMatrix4(this._invModelMatrix);
     u.uAtmEye.value.copy(this._camLocal);
     const camObjR = this._camLocal.length();
     const planetR = u.uAtmPlanetR.value as number;
     u.uAtmEyeAbove.value = aboveSurface(this._camLocal, planetR);
-    const altitudeNorm = (camObjR - planetR) / Math.max(1e-6, 1.0 - planetR);
-    this._camAltitudeNorm = Math.max(0, Math.min(1, altitudeNorm));
     u.uUseSkyViewLUT.value = this._skyView !== null && camObjR < 1;
-    if (camObjR > 1e-6) this._camDirLocal.copy(this._camLocal).divideScalar(camObjR);
-    else this._camDirLocal.set(0, 1, 0);
-    this._sunLocal.copy(this._lightLocal);
 
     u.uSunWorldPos.value.copy(sunWorldPos);
     if (occluders && planetWorldPos != null && shellSceneScale != null) {
@@ -504,40 +490,6 @@ export class AtmosphereMesh extends THREE.Mesh {
   private rebuilt(table: SkyViewLUT): SkyViewLUT {
     table.dispose();
     return new SkyViewLUT((this.material as THREE.ShaderMaterial).uniforms, (this.material as THREE.ShaderMaterial).defines);
-  }
-
-  /**
-   * Cheap CPU proxy for daytime sky brightness at the camera, in 0..1.
-   * Returns 0 when the camera is at/above the shell (no atmosphere overhead),
-   * or when the sun is below the local horizon (night). Uses the cached state
-   * from the most recent update() call — no SPICE access, no GPU readback.
-   *
-   * Used to fade the StarField when the camera is under a sunlit atmosphere.
-   */
-  getDaytimeSkyBrightness(): number {
-    // Outside the shell — sky doesn't fade stars (orbital view).
-    if (this._camAltitudeNorm >= 1) return 0;
-    // Sun above horizon: max(0, dot(camera-up, sun-dir)) in local space.
-    const sunUp = Math.max(0, this._camDirLocal.dot(this._sunLocal));
-    if (sunUp <= 0) return 0;
-    // Atmosphere transmittance through one full thickness — luminous coupling.
-    // This also encodes per-body color: a thick atmosphere (Earth) blocks more
-    // stars at noon than a thin one (Mars), per its preset extinction.
-    const model = this.model;
-    const mean = (rgb: [number, number, number]) => (rgb[0] + rgb[1] + rgb[2]) / 3;
-    const absorptionColumn = model.absorption.profile.type === 'tent'
-      ? model.absorption.profile.halfWidthKm
-      : model.absorption.profile.scaleHeightKm *
-        (1 - Math.exp(-model.heightKm / model.absorption.profile.scaleHeightKm));
-    const totalExt = mean(model.rayleigh.scattering) * model.rayleigh.scaleHeightKm *
-      (1 - Math.exp(-model.heightKm / model.rayleigh.scaleHeightKm)) +
-      mean(model.mie.extinction) * model.mie.scaleHeightKm *
-      (1 - Math.exp(-model.heightKm / model.mie.scaleHeightKm)) +
-      mean(model.absorption.extinction) * absorptionColumn;
-    const opacity = 1 - Math.exp(-totalExt);
-    // Fade toward 0 as camera rises from surface to shell.
-    const altFade = 1 - this._camAltitudeNorm;
-    return sunUp * opacity * altFade;
   }
 
   dispose(): void {

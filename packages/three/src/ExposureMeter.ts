@@ -14,8 +14,19 @@ import { profileDensity, raySphereInterval, transmittanceToSpace, type Atmospher
  * At 0.8 Earth's sky toward a Sun 3 degrees down was as bright as at noon.
  */
 export const METER_ADAPTATION = 0.6;
-/** The most exposure is opened, in stops over `normalized`. */
-export const METER_MAX_STOPS = 10;
+/**
+ * The most exposure is opened, in stops over `normalized`: in true night, and in open space with nothing sunlit near
+ * the picture. In a view 60 degrees and 1080 rows high, a star of magnitude 0 then peaks at level 134 of 255, and
+ * the faintest to be seen are of magnitude 5. At 10 stops, the limit before stars had their true flux, it was level 21.
+ */
+export const METER_MAX_STOPS = 15;
+/** Stops below and above the limit over which the exposure eases into it. Twilight up to there is as metered. */
+const LIMIT_EASE = 2;
+/** `stops` eased into `METER_MAX_STOPS`, with no corner on the way. */
+export function limitStops(stops: number): number {
+  const over = METER_MAX_STOPS + LIMIT_EASE - stops;
+  return over <= 0 ? METER_MAX_STOPS : over >= 2 * LIMIT_EASE ? stops : METER_MAX_STOPS - over * over / (4 * LIMIT_EASE);
+}
 /**
  * Stops at full sunlight on the ground: log2(π / 2). A card facing the Sun is
  * then shown at its own reflectance, as in a correctly exposed photograph, so
@@ -29,6 +40,11 @@ const LOW_SUN = 0.15;
  * all around. At 1, turning toward a low Sun on Mars would darken the ground by over 2 stops.
  */
 const VIEW_SHARE = 0.75;
+/**
+ * The same in the last light, and the stops of the place between which it takes over. The glow left at the horizon is
+ * then hundreds of times as bright as the sky overhead: a tilt would otherwise open up by 6 stops in a second.
+ */
+const LAST_LIGHT_VIEW_SHARE = 0.2, LAST_LIGHT = [7, 10] as const;
 /** Half the height, in radians, over which a sample of the picture turns from ground to sky. */
 const SKYLINE_HALF_WIDTH = 6 * Math.PI / 180;
 /** Reflectance of the ground a picture is metered for: the standard gray card. */
@@ -310,16 +326,18 @@ const smoothstep = (a: number, b: number, x: number) => { const t = Math.min(1, 
 
 /**
  * The light a camera's picture is metered at, and how far the ground and air there set the exposure (0 in open space).
+ * `air` is how far it is air that lights the place, 0 without an atmosphere.
  */
-export function meterBody(body: MeteredBody): { light: number; weight: number } {
+export function meterBody(body: MeteredBody): { light: number; weight: number; air: number } {
   const h = Math.max(0, body.altitudeKm), near = Math.exp(-h / (GROUND_FADE * body.radiusKm));
   const air = body.sky ? 1 - Math.exp(-((body.sky.depthAbove(h) / AIR_DEPTH) ** 2)) : 0;
   const weight = 1 - (1 - near) * (1 - air);
-  if (weight < 1e-4) return { light: 1, weight: 0 };
+  if (weight < 1e-4) return { light: 1, weight: 0, air };
   // A meter held level, but never blind to what faces the Sun.
   const facing = Math.sqrt(LOW_SUN ** 2 + (1 - LOW_SUN ** 2) * Math.max(0, body.sunUp) ** 2);
-  // Without air there is no light in a shadow, and none is drawn: opening up would show nothing new, and
-  // burn out the sunlit peaks and the Earth in the sky. So the meter stays with what the Sun does light.
+  // Without air there is no light in a shadow, and none is drawn: opening up for it would show nothing new, and
+  // burn out the sunlit peaks and the Earth in the sky. So the meter stays with what the Sun does light. With
+  // nothing sunlit in the picture, `openSky` opens it for the stars (`meteredStops`).
   let light = (1 - air) * facing;
   const horizon = -Math.sqrt(Math.max(0, 1 - (body.radiusKm / (body.radiusKm + h)) ** 2));
   if (air > 0) {
@@ -346,7 +364,8 @@ export function meterBody(body: MeteredBody): { light: number; weight: number } 
         }
         sum += view[i + 3] * seen;
       }
-      metered = place * (Math.max(ground, sum) / place) ** VIEW_SHARE;
+      const late = smoothstep(...LAST_LIGHT, METER_DAYLIGHT_STOPS - METER_ADAPTATION * Math.log2(place));
+      metered = place * (Math.max(ground, sum) / place) ** (VIEW_SHARE + (LAST_LIGHT_VIEW_SHARE - VIEW_SHARE) * late);
     }
     light += air * metered;
   }
@@ -356,15 +375,22 @@ export function meterBody(body: MeteredBody): { light: number; weight: number } 
     const reaching = lit * smoothstep(horizon, horizon + 0.02, up) * (body.sky ? body.sky.sunlightAt(h, up) : 1);
     light += Math.min(1, share) * Math.max(0, reaching - light);
   }
-  return { light, weight };
+  return { light, weight, air };
 }
 
-/** Exposure over `normalized`, in stops: a continuous function of the camera, the Sun, the bodies and their air. */
-export function meteredStops(bodies: Iterable<MeteredBody>): number {
-  let stops = 0;
+/**
+ * Exposure over `normalized`, in stops: a continuous function of the camera, the Sun, the bodies and their air.
+ * `openSky` is what the picture would be opened to without them (`openSkyStops`): it sets the exposure as far as no
+ * ground or air does. On ground without air it also applies, when it is more: there, the sky is as dark as in space.
+ */
+export function meteredStops(bodies: Iterable<MeteredBody>, openSky = 0): number {
+  let stops = 0, open = 1;
   for (const body of bodies) {
-    const { light, weight } = meterBody(body);
-    if (weight > 0) stops += weight * Math.min(METER_MAX_STOPS, METER_DAYLIGHT_STOPS - METER_ADAPTATION * Math.log2(Math.max(light, 1e-12)));
+    const { light, weight, air } = meterBody(body);
+    if (weight <= 0) continue;
+    const metered = limitStops(METER_DAYLIGHT_STOPS - METER_ADAPTATION * Math.log2(Math.max(light, 1e-12)));
+    stops += weight * (metered + (1 - air) * Math.max(0, openSky - metered));
+    open *= 1 - weight;
   }
-  return Math.min(METER_MAX_STOPS, stops);
+  return Math.min(METER_MAX_STOPS, stops + open * openSky);
 }

@@ -12,7 +12,7 @@ export function checkExposureMetadata(metadata, mode) {
   // Metered for each view, so only its range and its multiplier are known here.
   const stops = automatic ? metadata?.stops : 0;
   if (automatic) {
-    assert.ok(Number.isFinite(stops) && stops >= 0 && stops <= 10, 'Expected 0 to 10 metered stops');
+    assert.ok(Number.isFinite(stops) && stops >= 0 && stops <= 15, 'Expected 0 to 15 metered stops');
     // The browser's power function and Node's can differ in the last digit.
     assert.ok(Math.abs(metadata.multiplier / 2 ** stops - 1) < 1e-12, 'Expected the multiplier of the metered stops');
   }
@@ -26,7 +26,7 @@ export function checkExposureMetadata(metadata, mode) {
     exposure: fixed ? metadata.exposure : null,
     response: 'peak-shoulder-0.8',
     unit: 'white-lambertian-normal-incidence=2/pi',
-    starPolicy: fixed ? 'physical-flux' : 'display-boost',
+    starPolicy: 'physical-flux',
     referenceDistanceKm: distance,
     rendering: 'display',
   }, 'Live exposure metadata must match the requested reference contract');

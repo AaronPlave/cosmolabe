@@ -32,6 +32,7 @@ export interface SceneState {
   timeline: Pick<typeof vs, typeof TIMELINE[number]>;
   /** A view request may set it. */
   exposure: SolarExposurePolicy;
+  enhancedStars: boolean;
   /** Null unless something is drawing a detector's view. */
   instrument: string | null;
   /** The viewer's own snapshot script: imagery, basemaps, grids, places, measurements, searches and the like. */
@@ -53,6 +54,7 @@ export function sceneState(): SceneState {
     sensorFrustumMode: vs.sensorFrustumMode,
     timeline: Object.fromEntries(TIMELINE.map(k => [k, vs[k]])) as SceneState['timeline'],
     exposure: exposurePolicy(r.getSolarExposureMetadata()),
+    enhancedStars: r.enhancedStars,
     instrument: r.getInstrumentViewInfo()?.sensor ?? null,
     everythingElse: createViewerControl().snapshot().split('\n').filter(line => !/^(setTime|setCamera|setFov) /.test(line)).join('\n'),
   };
@@ -67,6 +69,7 @@ export function restoreScene(state: SceneState): void {
   selectBody(state.selected);
   vs.bodyInfoOpen = state.bodyInfoOpen;
   r.setSolarExposurePolicy(state.exposure);
+  r.enhancedStars = state.enhancedStars;
   for (const id of DISPLAY_OPTIONS) if (vs[LAYER_STATE[id]] !== state.layers[id]) setDisplayOption(id, state.layers[id], { persist: false });
   if (vs.sensorFrustumMode !== state.sensorFrustumMode) {
     r.setSensorFrustumMode(state.sensorFrustumMode);

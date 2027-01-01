@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// GPU regression for PR #203: separate observer LUTs, star fade, stitched DDS mips.
+// GPU regression for PR #203: separate observer LUTs, star exposure, stitched DDS mips.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 const browser = await chromium.launch({ headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
@@ -23,12 +23,12 @@ try {
     instrument.lookAt(sun);
     const oldInstrument = r.instrumentView;
     const oldStars = r.starField;
-    // Test mode disables stars; record the same brightness input used by their shader.
-    let brightness = 0;
-    r.starField = { setSkyBrightness: value => { brightness = value; } };
+    // Test mode disables stars; record the same exposure input used by their shader.
+    let exposure = 0;
+    r.starField = { setPhysicalExposure: value => { exposure = value; } };
     const passes = [];
     r.instrumentView = { camera: instrument, render(renderer, scene) {
-      passes.push({ brightness, expected: atm.getDaytimeSkyBrightness() });
+      passes.push({ exposure, expected: 2 ** r.getSolarExposureMetadata('instrument').stops });
       renderer.render(scene, instrument);
     } };
     const states = [];
@@ -37,8 +37,8 @@ try {
         r.camera.position.copy(earth.position).addScaledVector(direction,
           (earth.displayRadius + (inside ? 5 : 500)) * r.scaleFactor);
         r.camera.lookAt(sun);
-        const mainBrightness = r.updateAtmospheres(r.camera);
-        r.starField.setSkyBrightness(mainBrightness);
+        r.updateAtmospheres(r.camera);
+        const mainExposure = exposure;
         const texture = atm.material.uniforms.uSkyViewLUT.value;
         const mainVersion = atm._skyView.target.texture.version;
         const pixels = new Uint16Array(192 * 108 * 4);
@@ -52,7 +52,7 @@ try {
         try { r.renderInstrumentScene(); } finally { r.renderer.render = render; }
         const after = new Uint16Array(pixels.length);
         if (inside) r.renderer.readRenderTargetPixels(atm._skyView.target, 0, 0, 192, 108, after);
-        states.push({ inside, mainBrightness, restoredBrightness: brightness, lutDraws,
+        states.push({ inside, mainExposure, restoredExposure: exposure, lutDraws,
           textureRestored: texture === atm.material.uniforms.uSkyViewLUT.value,
           pixelsUnchanged: pixels.every((v, i) => v === after[i]),
           mainVersionUnchanged: mainVersion === atm._skyView.target.texture.version });
@@ -92,16 +92,15 @@ try {
       pixel: [...pixel], complete: status === gl.FRAMEBUFFER_COMPLETE }, glError: gl.getError() };
   });
   for (const state of result.states) {
-    assert.equal(state.restoredBrightness, state.mainBrightness);
+    assert.equal(state.restoredExposure, state.mainExposure);
     assert.equal(state.textureRestored, true);
     assert.equal(state.pixelsUnchanged, true);
     assert.equal(state.mainVersionUnchanged, true);
     assert.equal(state.lutDraws, 1, 'instrument integrates once; restoration integrates zero times');
   }
-  assert.equal(result.states[0].mainBrightness, 0);
   for (const pass of result.passes) {
-    assert.ok(pass.brightness > 0);
-    assert.equal(pass.brightness, pass.expected);
+    assert.ok(pass.exposure >= 1);
+    assert.equal(pass.exposure, pass.expected);
   }
   assert.equal(result.stitched.generateMipmaps, true);
   assert.equal(result.stitched.minFilter, 1008); // LinearMipmapLinearFilter

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ANGULAR_GRID_STEPS } from '@cosmolabe/control';
-  import { vs, setGridSettings, setDisplayOption, setSensorFrustumMode, setObservationDisplay, setImageryLighting, setLighting, setExposure, setTerrainShadowMode } from '../lib/viewer-state.svelte';
+  import { vs, setGridSettings, setDisplayOption, setSensorFrustumMode, setObservationDisplay, setImageryLighting, setLighting, setExposure, setEnhancedStars, setTerrainShadowMode } from '../lib/viewer-state.svelte';
 
   import { observationControl } from '../lib/observation-control.svelte';
   import { getRenderer } from '../lib/viewer-state.svelte';
@@ -96,6 +96,10 @@
     return e ? `${e.mode}|${Math.round(e.stops * 10) / 10}|${e.compensation}` : '';
   });
   const exposure = $derived({ mode: exposureKey.split('|')[0] as 'automatic' | 'normalized' | 'fixed-reference', stops: Number(exposureKey.split('|')[1]), compensation: Number(exposureKey.split('|')[2]) });
+  const enhancedStars = $derived.by(() => {
+    void vs.frameTick;
+    return getRenderer()?.enhancedStars ?? false;
+  });
   const stopsText = (stops: number) => `${stops > 0 ? '+' : stops < 0 ? '−' : ''}${Math.abs(stops).toFixed(1)} ${Math.abs(stops) === 1 ? 'stop' : 'stops'}`;
   const exposureText = $derived(exposure.mode === 'automatic'
     ? vs.lightingMode === 'natural' ? `Adjusts to the light in view, like a camera. Now ${stopsText(exposure.stops)}.` : 'Adjusts only with Natural lighting.'
@@ -343,6 +347,13 @@
       {/if}
       <p class="ui-meta text-text-secondary px-3 pb-1" id="exposure-help" data-testid="exposure-status">{exposureText}
         {#if exposure.mode !== 'automatic'}<button class="ui-meta underline cursor-pointer text-text-primary" onclick={() => setExposure('automatic')}>Back to automatic</button>{/if}</p>
+      <label class="option-row ui-body flex items-center gap-2 px-3 py-1 cursor-pointer hover:bg-surface-3 transition-colors">
+        <Checkbox checked={enhancedStars} aria-describedby="enhanced-stars-help" onCheckedChange={() => setEnhancedStars(!enhancedStars)} class="h-3.5 w-3.5" />
+        <span class="flex-1 text-text-primary">Enhanced stars</span>
+      </label>
+      <p class="ui-meta text-text-secondary px-3 pb-1" id="enhanced-stars-help">{enhancedStars
+        ? 'Brighter than real, at any exposure, and also in a daytime sky.'
+        : 'Stars have their real brightness, so they show only in the dark.'}</p>
     {/if}
 
     {#if hasAcquiredImagery}

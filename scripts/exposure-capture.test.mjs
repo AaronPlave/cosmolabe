@@ -15,7 +15,7 @@ test('accepts the default, metered at any view, and nothing else in its place', 
   checkExposureMetadata(solarExposureMetadata(DEFAULT_SOLAR_EXPOSURE_POLICY), 'automatic');
   checkExposureMetadata(metered, 'automatic');
   for (const metadata of [undefined, fixed, normalized, { ...metered, multiplier: 1 }, { ...metered, stops: NaN },
-    solarExposureMetadata({ mode: 'automatic' }, 11)]) {
+    solarExposureMetadata({ mode: 'automatic' }, 16)]) {
     assert.throws(() => checkExposureMetadata(metadata, 'automatic'));
   }
   assert.throws(() => checkExposureMetadata(metered, 'normalized'));

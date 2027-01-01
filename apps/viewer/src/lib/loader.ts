@@ -1064,6 +1064,8 @@ function initScene(
     // so bodies dim with their distance from the Sun; =normalized exposes every
     // view the same. The default exposes for the light at the camera.
     // See docs/exposure-policy.md.
+    // ?enhancedStars=1 draws stars brighter than they are.
+    enhancedStars: new URLSearchParams(location.search).get('enhancedStars') === '1',
     solarExposure: ({ fixed: { mode: 'fixed-reference' }, normalized: { mode: 'normalized' } } as Record<string, SolarExposurePolicy>)[
       new URLSearchParams(location.search).get('solarExposure') ?? ''],
   });

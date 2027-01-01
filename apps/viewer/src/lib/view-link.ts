@@ -52,7 +52,7 @@ export function captureViewState(pageUrl = location.href): ViewerViewState {
     playback: { playing: host.isPlaying(), rate: host.getRate() },
     display: { trajectories: vs.showTrajectories, labels: vs.showLabels, grid: vs.showGrid,
       axes: vs.showAxes, sensors: vs.showSensors, sensorLabels: vs.showSensorLabels },
-    exposure: sharedExposure(r),
+    exposure: sharedExposure(r), ...(r.enhancedStars && { enhancedStars: true }),
   });
   const events = captureSharedEvents();
   const profiles = configuredProfiles();
@@ -108,9 +108,10 @@ export async function restoreView(state: ViewerViewState, signal?: AbortSignal, 
   for (const bodies of [...(eventState?.queries.map(q => q.query.bodies) ?? []), ...(profileState?.profiles.map(p => p.profile.bodies ?? {}) ?? [])]) {
     for (const body of Object.values(bodies)) if (!getUniverse()?.getBody(body!)) throw new ViewStateError(`Analysis context: body "${body}" is unavailable in this catalog.`);
   }
-  // A view shared before `automatic` existed looks as it did. A page opened with a fixed exposure keeps it.
+  // A view shared before `automatic` existed looks as it did, brighter stars included. A page opened with a fixed exposure keeps it.
   if (state.exposure) r?.setSolarExposurePolicy(state.exposure);
   else if (r?.getSolarExposureMetadata().mode === 'automatic') r.setSolarExposurePolicy({ mode: 'normalized' });
+  if (r) r.enhancedStars = state.enhancedStars ?? state.exposure === undefined;
   // Searches may take time; keep the encoded epoch paused while rebuilding.
   applyViewState(createViewerControl(), { ...state, playback: { ...state.playback, playing: false } }, { afterSeek: () => r?.renderFrame() });
   try {

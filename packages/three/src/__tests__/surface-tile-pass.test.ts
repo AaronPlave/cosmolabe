@@ -114,7 +114,7 @@ describe('instrument surface pass order', () => {
     const state = {
       bodyMeshes: new Map([['Moon', { beginSurfaceView: vi.fn(), endSurfaceView: vi.fn() }]]),
       camera, renderer: {}, scene: {}, starField: null,
-      updateAtmospheres: vi.fn(() => 0),
+      updateAtmospheres: vi.fn(),
       observationProjections: { renderInstrument: vi.fn(() => calls.push('projections')) },
       renderSurfaceTiles: vi.fn((cam: THREE.Camera, main: Main, drape: boolean) => {
         calls.push(`tiles ${cam === instrumentCamera} ${main} ${drape}`);

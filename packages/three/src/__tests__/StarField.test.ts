@@ -187,9 +187,10 @@ describe('StarField lifecycle and output convention', () => {
     expect(points.material.vertexShader).toContain('pow(10.0, -0.4 * aMagnitude)');
     expect(points.material.fragmentShader).toContain('#include <colorspace_fragment>');
     field.setLinearFluxScale(0.1);
-    field.setSkyBrightness(0.5);
     expect(points.material.uniforms.uLinearFluxScale.value).toBe(0.1);
-    expect(points.material.uniforms.uSkyBrightness.value).toBe(0.5);
+    // Nothing fades the stars as a whole: only the air in front of each does.
+    expect(Object.keys(points.material.uniforms)).not.toContain('uSkyBrightness');
+    expect('setSkyBrightness' in field).toBe(false);
     field.dispose();
     expect(field.children).toHaveLength(0);
   });

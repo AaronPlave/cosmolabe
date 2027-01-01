@@ -6,6 +6,13 @@ import { SHELL_AIR_GLSL } from './ShellAir.js';
 const WIDTH = 192;
 const HEIGHT = 108;
 
+/**
+ * What the table's radiance is multiplied by, and divided by on read. A half float has no steps finer than 6e-8:
+ * unscaled, the last light of dusk, opened up by 15 stops, would show in bands of 13 levels. Sky radiance stays
+ * far below the 16 this leaves room for.
+ */
+export const SKY_VIEW_SCALE = 4096;
+
 /** Camera-up and sun-azimuth coordinates shared by the LUT writer and shell reader. */
 export const SKY_VIEW_BASIS_GLSL = /* glsl */ `
 void skyBasis(vec3 eye, vec3 sun, out vec3 up, out vec3 towardSun, out vec3 side) {
@@ -106,7 +113,7 @@ export class SkyViewLUT {
           // Store radiance per unit solar irradiance; the shell applies
           // lightColor on read. Absolute outer-system radiance (~1e-6) falls
           // in the half-float subnormal range and posterizes into bands.
-          gl_FragColor = vec4(radiance, dot(transmission, vec3(0.3333333)));
+          gl_FragColor = vec4(min(radiance * ${SKY_VIEW_SCALE}.0, vec3(65000.0)), dot(transmission, vec3(0.3333333)));
         }
       `,
       depthTest: false,

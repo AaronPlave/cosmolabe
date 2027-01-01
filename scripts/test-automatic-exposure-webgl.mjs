@@ -8,7 +8,7 @@
  *   2. The way from noon to night, from the ground to orbit and into an eclipse has
  *      no steps: with four times as many frames, the largest change between two is under half.
  *   3. Seeking, replaying and a new viewer give the same pixels.
- *   4. Fill light, city lights, stars and photographs shown as-is stay as they are.
+ *   4. Fill light, city lights, enhanced stars and photographs shown as-is stay as they are.
  *   5. An instrument view is exposed for its own place.
  *   6. Every way a camera can look, with a high, low and set Sun: the picture closes toward the
  *      glow around a low Sun, the ground stays visible, and a turn of the head has no steps.
@@ -125,7 +125,7 @@ const sections = {
       // Facing away from the Sun, so its glow does not count. A picture, not only the card, darkens towards night.
       const seen = rows.map(r => r.automaticPicture);
       assert.ok(at[0].automaticPicture < at[60].automaticPicture && at[-6].automaticPicture <= at[0].automaticPicture, `${at[60].world}: dusk looks brighter than noon: ${seen}`);
-      for (const r of rows) assert.ok(r.stops >= 0 && r.stops <= 10 && r.automatic >= r.normalized, JSON.stringify(r));
+      for (const r of rows) assert.ok(r.stops >= 0 && r.stops <= 15 && r.automatic >= r.normalized, JSON.stringify(r));
     }
     return perWorld.flat();
   },
@@ -205,10 +205,10 @@ const sections = {
       look(v, p.eye, p.eye.map((x, i) => x - p.up[i]), p.sunward); place(patch);
       add('city lights', v, 9);
       v.dispose();
-      v = makeViewer(T, world('Earth'), { showStars: true, starFieldOptions: { catalogUrl: 'http://exposure.test/stars.bin' } });
+      v = makeViewer(T, world('Earth'), { showStars: true, enhancedStars: true, starFieldOptions: { catalogUrl: 'http://exposure.test/stars.bin' } });
       look(v, p.eye, p.eye.map((x, i) => x + p.up[i]), p.sunward);
       for (let i = 0; i < 80 && sum(grab(v)) < 1000; i++) await new Promise(r => setTimeout(r, 25));
-      add('stars', v, 9);
+      add('enhanced stars', v, 9);
       v.dispose();
       // A photograph on the ground at dusk.
       v = makeViewer(T, world('Earth')); p = standAt('Earth', -3, 0.05);

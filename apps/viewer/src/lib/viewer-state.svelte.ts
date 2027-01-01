@@ -2226,6 +2226,11 @@ export function setExposure(mode: 'automatic' | 'normalized' | 'fixed-reference'
   _renderer?.setSolarExposurePolicy(mode === 'fixed-reference' ? { mode, stops } : mode === 'automatic' ? { mode, compensation: stops } : { mode });
 }
 
+/** Stars brighter than they are, in the open scene. Like the exposure, a view link carries it and the next scene starts without. */
+export function setEnhancedStars(on: boolean) {
+  if (_renderer) _renderer.enhancedStars = on;
+}
+
 /**
  * Switch camera mode on the controller's `modeSubject` — the same body the `M`
  * cycle uses, so the two agree after a free look lets go of the tracked body.

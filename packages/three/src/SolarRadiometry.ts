@@ -18,19 +18,19 @@ export const SCENE_SOLAR_IRRADIANCE = 2;
 
 /**
  * Presentation exposure for everything the scene lights or emits: surfaces,
- * models, rings, sky, haze, the Sun and, in fixed mode, stars.
+ * models, rings, sky, haze, the Sun and stars.
  *
  * - `automatic` (default): lit as in `normalized`, and exposed as a camera on the
  *   spot would be, from the sunlight and skylight that reach it (`ExposureMeter`):
- *   more as the Sun sinks or haze thickens, about as `normalized` in open space.
+ *   more as the Sun sinks or haze thickens, as `normalized` in open space beside
+ *   anything sunlit, and wide open for the stars with nothing sunlit near the picture.
  *   It follows from the camera, the Sun and the bodies of that frame alone.
  *   `compensation` stops are added to what is metered, like a camera's +/- dial.
  * - `normalized`: each body and its atmosphere are lit as at their own
  *   distance from the Sun, so Titan and Earth are equally bright. Nothing
  *   depends on where the camera is. The multiplier is 1.
  * - `fixed-reference`: one multiplier for the whole scene. Surfaces, sky and the
- *   Sun keep their physical ratios (surfaces dim by (1 AU / d)²) and stars use
- *   their physical flux. The effective multiplier is `multiplier * 2^stops`; 1
+ *   Sun keep their physical ratios (surfaces dim by (1 AU / d)²). The effective multiplier is `multiplier * 2^stops`; 1
  *   shows a body at 1 AU exactly as `normalized` does.
  *
  * `legacy-observer-adapted` is accepted as an alias of `normalized`. The old
@@ -131,7 +131,7 @@ export interface SolarExposureMetadata {
   response: typeof DISPLAY_RESPONSE_NAME;
   /** Scene-linear unit the multiplier applies to. */
   unit: 'white-lambertian-normal-incidence=2/pi';
-  /** `display-boost`: today's legible stars, not physical. `physical-flux`: V magnitudes against the Sun, times the multiplier. */
+  /** `physical-flux` (default): V magnitudes against the Sun, times the multiplier. `display-boost`: enhanced stars, legible at any exposure and not physical. */
   starPolicy: 'display-boost' | 'physical-flux';
   /** The multiplier in the old relative-solar-centre units; null outside `fixed-reference`. */
   exposure: number | null;
@@ -140,8 +140,8 @@ export interface SolarExposureMetadata {
   rendering: 'display';
 }
 
-/** Data to attach to a screenshot or export. Only `automatic` depends on the camera and the time: `shown` is its stops there, compensation included. */
-export function solarExposureMetadata(policy: SolarExposurePolicy, shown?: number): SolarExposureMetadata {
+/** Data to attach to a screenshot or export. Only `automatic` depends on the camera and the time: `shown` is its stops there, compensation included. `enhancedStars`: the view draws `display-boost` stars. */
+export function solarExposureMetadata(policy: SolarExposurePolicy, shown?: number, enhancedStars = false): SolarExposureMetadata {
   let resolved = resolveSolarExposure(policy);
   if (resolved.policy === 'automatic' && shown !== undefined) resolved = { ...resolved, multiplier: 2 ** shown, stops: shown };
   const fixed = resolved.policy === 'fixed-reference';
@@ -150,7 +150,7 @@ export function solarExposureMetadata(policy: SolarExposurePolicy, shown?: numbe
     ...resolved,
     response: DISPLAY_RESPONSE_NAME,
     unit: 'white-lambertian-normal-incidence=2/pi',
-    starPolicy: fixed ? 'physical-flux' : 'display-boost',
+    starPolicy: enhancedStars ? 'display-boost' : 'physical-flux',
     exposure: fixed ? resolved.multiplier * FIXED_REFERENCE_SOLAR_EXPOSURE : null,
     referenceDistanceKm: SOLAR_REFERENCE_DISTANCE_KM,
     rendering: 'display',

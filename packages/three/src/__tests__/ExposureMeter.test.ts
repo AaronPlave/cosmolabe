@@ -53,7 +53,8 @@ it('follows an eclipse from nothing to totality, and stays the same where no sha
 it('reports the mode and what it was metered at', () => {
   expect(resolveSolarExposure({ mode: 'automatic' })).toEqual({ policy: 'automatic', multiplier: 1, stops: 0, compensation: 0 });
   expect(resolveSolarExposure({ mode: 'automatic', compensation: -1 })).toEqual({ policy: 'automatic', multiplier: 0.5, stops: -1, compensation: -1 });
-  expect(solarExposureMetadata({ mode: 'automatic' }, 3)).toMatchObject({ mode: 'automatic', stops: 3, multiplier: 8, exposure: null, starPolicy: 'display-boost', compensation: 0 });
+  expect(solarExposureMetadata({ mode: 'automatic' }, 3)).toMatchObject({ mode: 'automatic', stops: 3, multiplier: 8, exposure: null, starPolicy: 'physical-flux', compensation: 0 });
+  expect(solarExposureMetadata({ mode: 'automatic' }, 3, true)).toMatchObject({ stops: 3, starPolicy: 'display-boost' });
   // The stops shown include the compensation, which is also reported by itself.
   expect(solarExposureMetadata({ mode: 'automatic', compensation: 1 }, 4)).toMatchObject({ stops: 4, multiplier: 16, compensation: 1 });
   expect(solarExposureMetadata({ mode: 'normalized' }, 3)).toMatchObject({ mode: 'normalized', stops: 0, multiplier: 1 });
@@ -114,7 +115,7 @@ it('exposes a lit world for itself when it fills the picture, not when it is a d
   expect(moon(0.8)).toBeLessThan(2);
   expect(moon(0.8, -0.5)).toBe(METER_MAX_STOPS);
   let last = moon(0);
-  for (let share = 1e-5; share < 1; share *= 1.1) { const stops = moon(share); expect(last - stops).toBeGreaterThanOrEqual(0); expect(last - stops).toBeLessThan(0.2); last = stops; }
+  for (let share = 1e-11; share < 1; share *= 1.1) { const stops = moon(share); expect(last - stops).toBeGreaterThanOrEqual(0); expect(last - stops).toBeLessThan(0.2); last = stops; }
 });
 
 it('closes and opens evenly while an eclipse passes beside the picture', () => {
@@ -149,7 +150,7 @@ it('tilts from the horizon to the zenith without pumping, at any roll and lens, 
   const lenses = [[60, 0], [60, 30], [60, 90], [30, 0], [30, 90], [90, 0], [90, 30], [90, 90]];
   for (const [name, some] of [['Earth', lenses], ['Mars', [lenses[0], lenses[6]]]] as [World, number[][]][]) {
     const sky = meter(name);
-    for (const [fov, roll] of some) for (const sun of [14, 3, 0, -3, -6, -8, -12]) {
+    for (const [fov, roll] of some) for (const sun of [14, 3, 0, -3, -6, -8, -10, -12, -14, -16, -18, -24]) {
       // Three seconds, 60 pictures a second.
       const stops = Array.from({ length: 181 }, (_, i) => meteredStops([{ ...stand(name, sky, sun, 0.002), view: tilted(-5 + i / 2, fov, roll) }]));
       let turns = 0, way = 0, from = stops[0], fastest = 0;

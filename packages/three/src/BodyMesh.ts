@@ -457,6 +457,14 @@ export class BodyMesh extends THREE.Object3D {
   get hasMeasuredRadius(): boolean { return this._hasMeasuredRadius; }
   get hasAerialPerspective(): boolean { return this.aerialPerspectiveEnabled; }
 
+  /** Radius, in scene units, of a sphere around what is drawn for this body: its model, or else its globe or placeholder. */
+  get renderedRadius(): number {
+    const box = this.isModelVisible ? this.modelLocalBox : null;
+    if (!box) return this.displayRadius * this.mesh.scale.x;
+    const far = (lo: number, hi: number) => Math.max(Math.abs(lo), Math.abs(hi));
+    return Math.hypot(far(box.min.x, box.max.x), far(box.min.y, box.max.y), far(box.min.z, box.max.z)) * this.modelContainer!.scale.x;
+  }
+
   /** Apply a multiplier on top of the model's base scale (for minBodyPixels) */
   setModelScale(multiplier: number): void {
     if (this.modelContainer) {

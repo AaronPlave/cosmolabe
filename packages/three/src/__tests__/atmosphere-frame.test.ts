@@ -14,18 +14,23 @@ import { makeAerialPerspectiveUniforms } from '../AerialPerspective.js';
 // The shell, globe hierarchy and aerial-perspective uniforms are real
 // Three.js objects; no WebGL context is required for the per-view refresh.
 describe('atmosphere planet frame', () => {
-  it.each([false, true])('uses instrument star brightness and restores main state (draw throws: %s)', throws => {
+  it.each([false, true])('exposes stars for the instrument view and restores the main one (draw throws: %s)', throws => {
     const camera = new THREE.PerspectiveCamera();
     const instrumentCamera = new THREE.PerspectiveCamera();
-    let brightness = 0;
-    const setSkyBrightness = vi.fn((value: number) => { brightness = value; });
+    let exposure: number | null = 1;
+    const setPhysicalExposure = vi.fn((value: number | null) => { exposure = value; });
     const beginSurfaceView = vi.fn(), endSurfaceView = vi.fn();
     const state = {
       bodyMeshes: new Map([['Bennu', { beginSurfaceView, endSurfaceView }]]),
-      camera, starField: { setSkyBrightness }, renderer: {}, scene: {},
-      updateAtmospheres: vi.fn((observer: THREE.Camera) => observer === camera ? 0 : 0.8),
+      camera, starField: { setPhysicalExposure }, renderer: {} as { toneMappingExposure?: number }, scene: {},
+      atmosphereMeshes: new Map(), _shownStops: { main: 0, instrument: 0 }, _lightingMode: 'natural', _enhancedStars: false,
+      solarExposure: resolveSolarExposure({ mode: 'automatic' }),
+      meteredBodies: () => [], openSkyFor: (observer: THREE.Camera) => (observer === camera ? 2 : 9),
+      exposeFor: (UniverseRenderer.prototype as unknown as { exposeFor: (camera: THREE.Camera) => void }).exposeFor,
+      updateAtmospheres: vi.fn((observer: THREE.Camera, _renderSkyView?: boolean) => { state.exposeFor(observer); }),
       instrumentView: { camera: instrumentCamera, render: vi.fn(() => {
-        expect(brightness).toBe(0.8);
+        expect(exposure).toBe(2 ** 9);
+        expect(state.renderer.toneMappingExposure).toBe(2 ** 9);
         if (throws) throw new Error('instrument draw failed');
       }) },
     };
@@ -35,8 +40,12 @@ describe('atmosphere planet frame', () => {
     expect(state.updateAtmospheres.mock.calls).toEqual([[instrumentCamera], [camera, false]]);
     expect(beginSurfaceView.mock.calls).toEqual([[instrumentCamera]]);
     expect(endSurfaceView.mock.calls).toEqual([[camera]]);
-    expect(brightness).toBe(0);
-    expect(setSkyBrightness).toHaveBeenLastCalledWith(0);
+    expect(exposure).toBe(4);
+    expect(state._shownStops).toEqual({ main: 2, instrument: 9 });
+    // Enhanced stars are the same in both, whatever either is exposed at.
+    state._enhancedStars = true;
+    state.exposeFor(instrumentCamera);
+    expect(exposure).toBeNull();
   });
 
   it('restores the main sky texture without reintegrating either observer lookup', () => {
@@ -86,7 +95,7 @@ describe('atmosphere planet frame', () => {
       aerialPerspectiveUniforms: new Map([['Saturn', ap]]),
       exposeFor: () => {}, _shadowOccluderCache: new Map(), _sunRadiusKm: 695000 };
     const refresh = (UniverseRenderer.prototype as unknown as {
-      updateAtmospheres: (camera: THREE.Camera) => number;
+      updateAtmospheres: (camera: THREE.Camera) => void;
     }).updateAtmospheres;
     try {
       body.updatePosition([100000, 200000, -300000], 0, scaleFactor);
