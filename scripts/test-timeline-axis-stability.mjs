@@ -1,105 +1,138 @@
-/** #344 Dec 31 browser regression: the timeline's plot boundaries never move.
+/** #344 browser regression (Dec 31, strengthened Jan 1): the timeline's plot
+ * boundaries and the dock's footer never move for the wrong reason.
  *
- * On the real catalog (Cassini by default), expanded on a desktop at 1600,
- * 1440, 1280 and 1024 px, through public entry points only:
+ * On real catalogs (Cassini by default; CL_CATALOGS a comma list, e.g.
+ * Cassini, OSIRIS-REx, Ingenuity and a minimal scene), collapsed and
+ * expanded, at 1600, 1440, 1280 and 1024 px, through public entry points:
  *
- * - the ruler's track and every visible row's plot share one left edge and
- *   one width (within half a pixel);
- * - those bounds stay put while the window zooms in and out by the keys
- *   (the range name changing from "Mission" to spans like "55 d"), while the
- *   playback rate steps up and down, and while the clock ticks;
- * - the dock's height stays put while a track gains and loses focus (the
- *   navigator footer is always there with tracks to navigate).
+ * - every visible plot (the ruler and every `[data-tl-plot]`: event,
+ *   activity, plugin, profile and coverage lanes) shares one left edge and
+ *   one width with the ruler, within half a pixel;
+ * - the zoom keys really change the window (`cosmo.getTimelineWindow`) and
+ *   the rate keys really change the rate (`cosmo.getRate`), and neither
+ *   moves the ruler or any plot; nor does the clock running;
+ * - focusing a navigable track (an activity or event lane's name) and
+ *   clearing it (Escape) keeps the dock and the navigator footer the same
+ *   height.
  *
- * CL_VIEWER_URL selects an already-running checkout; CL_CATALOG another
- * catalog. No screenshots.
+ * CL_VIEWER_URL selects an already-running checkout. Prints a JSON report;
+ * exits non-zero on the first failed assertion. No screenshots.
  */
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 
 const base = process.env.CL_VIEWER_URL ?? 'http://127.0.0.1:5199/';
-const catalog = process.env.CL_CATALOG ?? 'test-catalogs/cassini-mission';
+const catalogs = (process.env.CL_CATALOGS ?? process.env.CL_CATALOG ?? 'test-catalogs/cassini-mission').split(',').map(s => s.trim()).filter(Boolean);
+const widths = [1600, 1440, 1280, 1024];
 const browser = await chromium.launch({ headless: true, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const report = { passed: false, checks: [], errors: [] };
 const EPS = 0.5;
 
-/** The ruler's track and each visible row plot, as left and width. */
-async function bounds(page) {
+async function measure(page) {
   return page.evaluate(() => {
     const box = el => { const r = el.getBoundingClientRect(); return { left: r.left, width: r.width }; };
     const ruler = document.querySelector('[data-tl-row="transport"] [data-tl-plot]');
-    const plots = [...document.querySelectorAll('.tl-row [data-tl-plot]')].filter(el => el.getBoundingClientRect().width > 0);
+    const plots = [...document.querySelectorAll('[data-tl-plot]')]
+      .filter(el => !el.closest('[data-tl-row="transport"]') && el.getBoundingClientRect().width > 0)
+      .map(el => ({ ...box(el), kind: el.className.toString().split(' ').find(c => /plot|axis/.test(c)) ?? el.tagName }));
     const dock = document.querySelector('[role="region"][aria-label="Timeline"]');
-    return { ruler: ruler ? box(ruler) : null, plots: plots.map(box), dockHeight: dock?.getBoundingClientRect().height ?? 0 };
+    const footer = document.querySelector('[role="toolbar"][aria-label="Timeline navigator"]');
+    return {
+      ruler: ruler ? box(ruler) : null, plots,
+      dockHeight: dock?.getBoundingClientRect().height ?? 0,
+      footerHeight: footer ? footer.getBoundingClientRect().height : null,
+    };
   });
 }
+const near = (a, b) => Math.abs(a - b) <= EPS;
 function sameBox(a, b, label) {
-  assert.ok(Math.abs(a.left - b.left) <= EPS && Math.abs(a.width - b.width) <= EPS,
+  assert.ok(near(a.left, b.left) && near(a.width, b.width),
     `${label}: expected left ${b.left.toFixed(1)} width ${b.width.toFixed(1)}, got left ${a.left.toFixed(1)} width ${a.width.toFixed(1)}`);
 }
-function aligned(b, label) {
-  assert.ok(b.ruler, `${label}: the ruler is drawn`);
-  assert.ok(b.plots.length > 0, `${label}: at least one row plot is drawn`);
-  for (const p of b.plots) sameBox(p, b.ruler, `${label}: a row plot aligns with the ruler`);
+function aligned(m, label, expanded) {
+  assert.ok(m.ruler, `${label}: the ruler is drawn`);
+  if (!expanded) return;
+  assert.ok(m.plots.length > 0, `${label}: at least one row plot is drawn`);
+  for (const p of m.plots) sameBox(p, m.ruler, `${label}: a ${p.kind} aligns with the ruler`);
+}
+async function stableThrough(page, label, expanded, start) {
+  const w0 = await page.evaluate(() => window.cosmo.getTimelineWindow());
+  for (const key of ['=', '=', '-', '-', '-']) {
+    const before = await page.evaluate(() => window.cosmo.getTimelineWindow());
+    await page.keyboard.press(key);
+    await page.waitForTimeout(150);
+    const after = await page.evaluate(() => window.cosmo.getTimelineWindow());
+    assert.ok(Math.abs((after.end - after.start) - (before.end - before.start)) > 1e-6, `${label}: zoom key ${key} changed the window's span`);
+    const m = await measure(page);
+    aligned(m, `${label}, after zoom key ${key}`, expanded);
+    sameBox(m.ruler, start.ruler, `${label}, ruler after zoom key ${key}`);
+  }
+  await page.evaluate(w => window.cosmo.setTimelineWindow(w.start, w.end), w0);
+  report.checks.push(`${label}: zoom keys change the window, never the plot bounds`);
+  for (const key of ['ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown', 'ArrowDown']) {
+    const r0 = await page.evaluate(() => window.cosmo.getRate());
+    await page.keyboard.press(key);
+    await page.waitForTimeout(100);
+    const r1 = await page.evaluate(() => window.cosmo.getRate());
+    assert.notEqual(r1, r0, `${label}: rate key ${key} changed the rate`);
+    sameBox((await measure(page)).ruler, start.ruler, `${label}, ruler after rate key ${key}`);
+  }
+  report.checks.push(`${label}: rate keys change the rate, never the plot bounds`);
+  await page.evaluate(() => window.cosmo.setPlaying(true));
+  const t0 = await page.evaluate(() => window.cosmo.getTime());
+  for (let i = 0; i < 4; i++) {
+    await page.waitForTimeout(250);
+    sameBox((await measure(page)).ruler, start.ruler, `${label}, ruler while the clock runs`);
+  }
+  assert.notEqual(await page.evaluate(() => window.cosmo.getTime()), t0, `${label}: the clock ran`);
+  await page.evaluate(() => window.cosmo.setPlaying(false));
+  report.checks.push(`${label}: the clock running never moves the plot bounds`);
 }
 
 try {
-  for (const width of [1600, 1440, 1280, 1024]) {
-    const label = `${width} px`;
-    const page = await browser.newPage({ viewport: { width, height: 900 } });
-    page.on('pageerror', e => report.errors.push(`${label}: ${e.message}`));
-    await page.goto(new URL(`?catalog=${catalog}&test=1`, base).href, { waitUntil: 'domcontentloaded', timeout: 180000 });
-    await page.waitForFunction(() => window.cosmo?.getScene()?.ready, null, { timeout: 180000 });
-    await page.evaluate(() => window.cosmo.setPlaying(false));
-    await page.click('button[aria-label="Expand timeline"]');
-    await page.waitForSelector('.tl-row [data-tl-plot]', { timeout: 60000 });
-    await page.waitForTimeout(300);
-    const start = await bounds(page);
-    aligned(start, `${label}, at rest`);
+  for (const catalog of catalogs) {
+    for (const width of widths) {
+      const page = await browser.newPage({ viewport: { width, height: 900 } });
+      const tag = `${catalog.split('/').pop()} ${width} px`;
+      page.on('pageerror', e => report.errors.push(`${tag}: ${e.message}`));
+      await page.goto(new URL(`?catalog=${catalog}&test=1`, base).href, { waitUntil: 'domcontentloaded', timeout: 180000 });
+      await page.waitForFunction(() => window.cosmo?.getScene()?.ready, null, { timeout: 180000 });
+      await page.evaluate(() => window.cosmo.setPlaying(false));
+      await page.mouse.move(width / 2, 880);
 
-    // Zoom by the keys: the range name changes, the plot does not.
-    await page.mouse.move(width / 2, 860);
-    for (const key of ['=', '=', '=', '-', '-', '-', '-']) {
-      await page.keyboard.press(key);
-      await page.waitForTimeout(120);
-      const b = await bounds(page);
-      aligned(b, `${label}, after zoom key ${key}`);
-      sameBox(b.ruler, start.ruler, `${label}, ruler after zoom key ${key}`);
-    }
-    report.checks.push(`${label}: zooming by the keys never moves the plot boundaries`);
+      // Collapsed.
+      const collapsed = await measure(page);
+      aligned(collapsed, `${tag}, collapsed`, false);
+      await stableThrough(page, `${tag}, collapsed`, false, collapsed);
 
-    // Rate steps: a longer or shorter rate label moves nothing.
-    for (const key of ['ArrowUp', 'ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown']) {
-      await page.keyboard.press(key);
-      await page.waitForTimeout(80);
-      sameBox((await bounds(page)).ruler, start.ruler, `${label}, ruler after rate key ${key}`);
-    }
-    report.checks.push(`${label}: rate changes never move the plot boundaries`);
+      // Expanded.
+      await page.click('button[aria-label="Expand timeline"]');
+      await page.waitForSelector('[data-tl-plot]:not([data-tl-row="transport"] *)', { timeout: 60000 });
+      await page.waitForTimeout(300);
+      const expanded = await measure(page);
+      aligned(expanded, `${tag}, expanded`, true);
+      report.checks.push(`${tag}, expanded: ${expanded.plots.length} plots (${[...new Set(expanded.plots.map(p => p.kind))].join(', ')}) align with the ruler`);
+      await stableThrough(page, `${tag}, expanded`, true, expanded);
 
-    // The clock ticking: play for a moment.
-    await page.evaluate(() => window.cosmo.setPlaying(true));
-    for (let i = 0; i < 5; i++) {
-      await page.waitForTimeout(250);
-      sameBox((await bounds(page)).ruler, start.ruler, `${label}, ruler while the clock runs`);
+      // Focus a navigable track and clear it: the footer and the dock keep their height.
+      const name = await page.$('.activity-lane .tl-label-main, [data-tl-row^="event:"] .tl-label-main');
+      if (expanded.footerHeight != null && name) {
+        await name.click();
+        await page.waitForTimeout(200);
+        const focused = await measure(page);
+        assert.ok(focused.footerHeight != null && near(focused.footerHeight, expanded.footerHeight), `${tag}: the footer stays ${expanded.footerHeight}px with a track focused (got ${focused.footerHeight})`);
+        assert.ok(near(focused.dockHeight, expanded.dockHeight), `${tag}: the dock stays ${expanded.dockHeight}px with a track focused (got ${focused.dockHeight})`);
+        await page.keyboard.press('Escape');
+        await page.waitForTimeout(200);
+        const cleared = await measure(page);
+        assert.ok(cleared.footerHeight != null && near(cleared.footerHeight, expanded.footerHeight), `${tag}: the footer stays after clearing focus (got ${cleared.footerHeight})`);
+        assert.ok(near(cleared.dockHeight, expanded.dockHeight), `${tag}: the dock stays after clearing focus (got ${cleared.dockHeight})`);
+        report.checks.push(`${tag}: footer and dock height steady through focus and clear`);
+      } else {
+        report.checks.push(`${tag}: no navigable track, so no footer to check (${expanded.footerHeight == null ? 'none shown' : 'no lane name found'})`);
+      }
+      await page.close();
     }
-    await page.evaluate(() => window.cosmo.setPlaying(false));
-    report.checks.push(`${label}: the clock running never moves the plot boundaries`);
-
-    // Focusing a track and clearing focus keeps the dock's height.
-    const before = (await bounds(page)).dockHeight;
-    const name = await page.$('.tl-row .tl-label-main');
-    if (name) {
-      await name.click();
-      await page.waitForTimeout(200);
-      const focused = (await bounds(page)).dockHeight;
-      assert.ok(Math.abs(focused - before) <= EPS, `${label}: the dock height stays ${before} with a track focused (got ${focused})`);
-      await page.keyboard.press('Escape');
-      await page.waitForTimeout(200);
-      const cleared = (await bounds(page)).dockHeight;
-      assert.ok(Math.abs(cleared - before) <= EPS, `${label}: the dock height stays ${before} after clearing focus (got ${cleared})`);
-      report.checks.push(`${label}: the dock height is steady as track focus changes`);
-    }
-    await page.close();
   }
   assert.deepEqual(report.errors, []);
   report.passed = true;
