@@ -63,6 +63,8 @@ npm run test:atmosphere-geometry:webgl      # --root TREE runs it on another che
 | Ring and eclipse shadows on the air, models behind it | 7 levels: worst in an eclipse's edge on the air, 6.1 |
 
 A grazing line takes 16 steps and a steep one 8. The number changes smoothly, so it leaves no contour.
+The sky table always takes 16. Sight lines count from the camera, so that the horizon stays still for a
+standing eye: turning by 1e-7 rad must change no pixel by more than one level.
 
 The `atmosphere-*` test catalogs fix the planet, Sun, clock, and camera.
 They need no SPICE kernels. The textured variants load the shipped Earth and Mars maps. The Earth and Mars catalogs use
