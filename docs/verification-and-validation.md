@@ -57,7 +57,7 @@ where the report records one.
 | [Stars](#stars) | Partial | A | One star's position checked; catalog release not pinned |
 | [Light, shadow and atmosphere](#light-shadow-and-atmosphere) | Partial | A | No measured radiance or illumination map ([#208](https://github.com/AaronPlave/cosmolabe/issues/208)) |
 | [Camera and render precision](#camera-and-render-precision) | Partial, mostly on the CPU | A | No position is read back from a GPU ([#438](https://github.com/AaronPlave/cosmolabe/issues/438)) |
-| [Published mission data](#published-mission-data) | Checked against source archives | P | The live Cassini build, `cassini-v4`, is newer than the one checked |
+| [Published mission data](#published-mission-data) | Checked against source archives | P | The live Cassini build, `cassini-v4`, is newer than the one checked ([#513](https://github.com/AaronPlave/cosmolabe/issues/513)) |
 | Light time and stellar aberration in the scene | Planned | None | Audit not started ([#439](https://github.com/AaronPlave/cosmolabe/issues/439)) |
 | TLE satellites (SGP4) | Barely tested | I | Only plausible altitude and speed are tested, with no reference vectors |
 | Photometry, permanent shadow, illumination time | Not validated | None | Display only |
@@ -325,7 +325,7 @@ The lighting is a display model. Most surfaces, the Moon included, scatter light
 evenly, with no opposition effect. The atmosphere presets scatter too little light
 compared with [typical real conditions](validation/209-sky-irradiance.md#1-the-atmosphere-presets-are-optically-thin-134--208).
 Eclipse shading is approximate: on the axis of an annular eclipse it removes all
-sunlight, although part of the Sun stays visible there. Use none of this for
+sunlight, although part of the Sun stays visible there ([#512](https://github.com/AaronPlave/cosmolabe/issues/512)). Use none of this for
 permanent-shadow, power or thermal studies.
 
 <!-- pin: docs/surface-illumination.md | `cos(incidence)` within 0.004 -->
@@ -374,7 +374,7 @@ navigation uncertainty.
 - **Result:** every comparable state identical, with the same gaps. Date not recorded.
 - **Allowed:** 10 micrometers and 10 nanometers per second.
 - **Reproduce:** the [two Python commands](validation/cassini-archive-spks.md#build-and-check). They download the full archive and do not run in CI.
-- **Limits:** a historical result for `cassini-v2`. The hosted catalog now uses `cassini-v4`, for which no such run is recorded. Attitude is not covered, apart from one image pose. This is a comparison of files in native CSPICE. The viewer's own loading is M2.
+- **Limits:** a historical result for `cassini-v2`. The hosted catalog now uses `cassini-v4`, for which no such run is recorded ([#513](https://github.com/AaronPlave/cosmolabe/issues/513)). Attitude is not covered, apart from one image pose. This is a comparison of files in native CSPICE. The viewer's own loading is M2.
 
 <!-- pin: docs/validation/cassini-archive-spks.md | The corrected native pool matched all comparable states exactly across -->
 <!-- build: streamed-kernels/cassini-mission | live cassini-v4 | measured cassini-v2 -->
@@ -389,7 +389,7 @@ navigation uncertainty.
 - **Result:** both paths passed at all eight samples in both directions, the worker kept the gap and the playhead did not move. This held for prepared files and for the published build over public HTTPS. All 1,431 published kernel files matched the manifest, and public HTTP checks passed for the custom domain, GitHub Pages and localhost. Residuals and date not recorded.
 - **Allowed:** 10 micrometers and 10 nanometers per second, in the [check's script](../scripts/check-cassini-archive-runtime.mjs).
 - **Reproduce:** by hand, with the [Chromium check](validation/cassini-archive-spks.md#build-and-check) and the reference file from M1. It does not run in CI.
-- **Limits:** a historical result for `cassini-v2`, not validation of the deployed `cassini-v4`. Eight samples, not the whole mission. It compares numbers inside the viewer, not rendered pixels. A separate check drew the narrow-angle camera pointing at Iapetus, without comparing it with an image.
+- **Limits:** a historical result for `cassini-v2`, not validation of the deployed `cassini-v4` ([#513](https://github.com/AaronPlave/cosmolabe/issues/513)). Eight samples, not the whole mission. It compares numbers inside the viewer, not rendered pixels. A separate check drew the narrow-angle camera pointing at Iapetus, without comparing it with an image.
 
 <!-- pin: scripts/check-cassini-archive-runtime.mjs | assert.ok(Math.hypot(...errors.slice(0, 3)) <= 1e-8, label + ' position'); -->
 <!-- pin: docs/validation/cassini-archive-spks.md | Playback agreed with native CSPICE for geometric and CN+S states. -->
@@ -431,7 +431,7 @@ Both use the same time scale and the same event, closest approach. The differenc
 shrink from 691 s at G00 to 12 s at G01, and are under 1 s from G02 on. That is what a different path to Jupiter that rejoins the same tour would
 look like, and a time or frame mistake here would not fade this way. So the likely
 cause is the version and launch day, **not confirmed**: it would take the version 6
-kernel, or a version 7 table, to settle it.
+kernel, or a version 7 table, to settle it ([#514](https://github.com/AaronPlave/cosmolabe/issues/514)).
 
 ## Known limits
 
