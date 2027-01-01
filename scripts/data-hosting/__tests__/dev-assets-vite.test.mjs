@@ -113,3 +113,26 @@ it('keeps the local prepared Cassini manifest in local mode', async () => {
   expect(catalog.kernelStreaming.manifest).toBe('cassini-mission.prepared.kernels.json');
   expect(requests).toHaveLength(0);
 }, 30000);
+
+it('serves one primary streamed mission per family from the development catalog picker', async () => {
+  const { base } = await fixture();
+  const response = await fetch(base + 'index.json');
+  expect(response.status).toBe(200);
+  const index = await response.json();
+  expect(index.catalogs).toHaveLength(13);
+  for (const id of ['cassini-mission', 'lro-mission', 'europa-clipper']) {
+    const entries = index.catalogs.filter(entry => entry.id === id);
+    expect(entries).toHaveLength(1);
+    expect(entries[0].group).toBe('Missions');
+    const catalog = await (await fetch(new URL(entries[0].catalog, base))).json();
+    const build = datasetRegistry.datasets[`streamed-kernels/${id}`].build;
+    expect(catalog.kernelStreaming.manifest).toBe(`/viewer/test-catalogs/__hosted/streamed-kernels/${id}/${build}/coverage.json`);
+  }
+  for (const path of ['cassini-soi.json', 'cassini-observations.json', 'lro-moon.json']) {
+    expect(index.catalogs.some(entry => entry.catalog === `./${path}`)).toBe(false);
+    // A direct load remains possible, regardless of discovery.
+    const direct = await fetch(base + path);
+    expect(direct.status).toBe(200);
+    expect((await direct.json()).name).toBeTruthy();
+  }
+}, 30000);

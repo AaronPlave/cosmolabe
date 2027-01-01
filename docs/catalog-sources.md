@@ -118,12 +118,22 @@ development. Directly loading an example uses that same namespace, for example
 
 ## Public curation and developer discovery
 
-`test-catalogs/index.json` offers 12 experiences in Explore, Missions and
+`test-catalogs/index.json` offers 13 experiences in Explore, Missions and
 Tours. The canonical public Solar System remains
 `base/solarsys` (SPICE/composed library), with an Earth–Moon System viewpoint.
 The older `solar-system.json` keeps its different analytical trajectories,
 Ceres and synthetic Explorer arcs as a technical example. Paths and scene
 provenance are preserved.
+
+The ordinary local and Pages picker lists **Cassini Full Mission**,
+**LRO Full Mission** and **Europa Clipper** under Missions. These use the
+published, coverage-indexed kernel loader. The old eager
+`cassini-soi.json`, `cassini-observations.json` (299 fixed exposures),
+and `lro-moon.json` are retained as direct-load regression/rollback fixtures,
+not additional mission choices. Existing direct catalog and saved view URLs
+continue to refer to their original data. The hosted builder suppresses
+streamed catalog entries without a pinned build; it does not silently replace
+them with a different eager scene.
 
 `test-catalogs/dev-index.json` is a separate opt-in **local development**
 source. To browse it alongside the public lineup, put this in

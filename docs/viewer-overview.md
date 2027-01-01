@@ -25,9 +25,9 @@ workflow limits, local assets and embedding options.
   shadowed regions, Diviner brightness temperature and regional Mini-RF
   delta-CPR alongside the authored hopper timeline. The datasets have different
   coverage, resolution and physical meanings. [Source and units](validation/moonfall-science-integration.md).
-- **Inspect observations.** In **Cassini at Saturn**, expand the exposure count
-  on the timeline, select a campaign or exposure, and inspect the footprint in
-  3D. Archive target, available surface coverage and instrument pointing are
+- **Inspect observations.** In **Cassini Full Mission**, use the observation archive browser to
+  discover ISS acquisitions, replay covered observations, and inspect their
+  geometry in 3D. Archive target, available surface coverage and instrument pointing are
   related but distinct. Instrument View reconstructs the pointing from the
   available data; it does not show the archived image. [Cassini replay and geometry limits](catalog-format.md#observations-surface-placement).
 - **Analyze an encounter.** Run Event Finder for closest approaches, range
