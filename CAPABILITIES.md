@@ -4,7 +4,9 @@ Use this inventory to choose a workflow and check its prerequisites. See the
 [viewer guide](docs/viewer-overview.md) for where to start, the
 [embedding guide](docs/embedding.md) for host contracts and the [roadmap](ROADMAP.md)
 for remaining work. For machine-readable operations and permissions, use
-[capability discovery](docs/discoverable-capabilities.md).
+[capability discovery](docs/discoverable-capabilities.md). For what the results have
+been checked against, and what is unchecked, see
+[verification and validation](docs/verification-and-validation.md).
 
 The standalone viewer and embedded workspace use the same Three.js shell.
 Optional services and adapters depend on the host configuration. The

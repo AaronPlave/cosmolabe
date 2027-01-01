@@ -3,6 +3,7 @@
  * catalog name or detail line change, and a long filename must never hide the
  * numeric progress beside it. Drives the real loading state through the app's
  * own viewer-state module (no kernel downloads), at desktop and narrow widths.
+ * The home screen that comes before it gets a check of its footer links (#437).
  *
  * CI: runs in the geographic viewer smoke (scripts/ci/run-viewer-smoke.sh).
  *   npx vite dev --port 5194 (in apps/viewer)  &&  node scripts/test-loading-layout.mjs
@@ -13,7 +14,8 @@ import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright';
 
 const base = process.env.CL_VIEWER_URL ?? 'http://localhost:5194/';
-const shots = process.env.CL_SHOTS_DIR;
+// In CI, a directory that the geographic smoke uploads.
+const shots = process.env.CL_SHOTS_DIR ?? (process.env.CI && '/tmp/geographic-global-smoke/layout');
 if (shots) mkdirSync(shots, { recursive: true });
 
 const LONG_NAME = 'Voyager 1 & 2 grand tour of the outer solar system with every encounter kernel and a deliberately overlong catalog title';
@@ -38,6 +40,18 @@ try {
     const page = await (await browser.newContext({ viewport })).newPage();
     await page.goto(`${base}?test`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => performance.getEntriesByType('resource').some((e) => e.name.includes('viewer-state')));
+    const links = page.locator('footer .links a');
+    await links.first().waitFor();
+    assert.deepEqual(await links.evaluateAll((all) => all.map((a) => [a.textContent, a.href, a.target, a.rel])), [
+      ['Docs', 'https://github.com/AaronPlave/cosmolabe/tree/main/docs', '_blank', 'noopener noreferrer'],
+      ['Validation', 'https://github.com/AaronPlave/cosmolabe/blob/main/docs/verification-and-validation.md', '_blank', 'noopener noreferrer'],
+      ['GitHub', 'https://github.com/AaronPlave/cosmolabe', '_blank', 'noopener noreferrer'],
+    ]);
+    await links.last().scrollIntoViewIfNeeded();
+    const boxes = await links.evaluateAll((all) => all.map((a) => { const r = a.getBoundingClientRect(); return { x: r.x, y: r.y, right: r.right }; }));
+    assert.ok(boxes.every((b, i) => b.y === boxes[0].y && b.right <= viewport.width && (!i || b.x >= boxes[i - 1].right)), `footer links wrap, overlap or leave the page: ${JSON.stringify(boxes)}`);
+    if (shots) await page.screenshot({ path: `${shots}/${viewport.width}-home.png` });
+
     await page.evaluate(async () => {
       const url = performance.getEntriesByType('resource').map((e) => e.name).find((u) => new URL(u).pathname.includes('/lib/viewer-state.svelte'));
       window.__vs = await import(url);

@@ -12,7 +12,8 @@ call results captured on 2026-10-15 from **TimeCraftJS 2.0.0**, through the form
 wrapper at commit `8f8af27fd04475f4b219cbe31f905d3dd443a223`.
 This is a separately compiled CSPICE implementation and binding layer, not output
 from the engine under test. These are regression references, not a claim of
-independent physical truth: existing authoritative NAIF and Horizons checks remain.
+independent physical truth. The existing NAIF and Horizons checks remain; they share
+kernels or orbit solutions with Cosmolabe, so they are not independent truth either.
 
 Capture procedure: at that commit, furnish the original differential suite's
 kernel lists in their original order, wrap only the legacy engine's synchronous

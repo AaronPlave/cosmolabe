@@ -10,7 +10,8 @@ mission application, or build on the TypeScript libraries.
 
 **[Try the viewer](https://aaronplave.com/cosmolabe/)** ·
 **[Capabilities](CAPABILITIES.md)** · **[Viewer guide](docs/viewer-overview.md)** ·
-**[Embed Cosmolabe](docs/embedding.md)**
+**[Embed Cosmolabe](docs/embedding.md)** ·
+**[Validation](docs/verification-and-validation.md)**
 
 <a href="https://pub-45f254f8b4eb457cbb976eef69d77878.r2.dev/showcase/readme/clipper-a1822b324dc14e3c/index.html"><img src="docs/img/mission-flyby.png" width="640" alt="Play the Europa Clipper flyby: instrument cones, a rendered wide-angle instrument view and Jupiter emerging behind Europa"></a>
 
@@ -118,8 +119,8 @@ through `@cosmolabe/frames`**, [Three.js](https://threejs.org/),
 [3DTilesRendererJS](https://github.com/NASA-AMMOS/3DTilesRendererJS),
 [CesiumJS](https://cesium.com/platform/cesiumjs/) and
 [satellite.js](https://github.com/shashwatak/satellite-js).
-Independent SPICE expectations and test coverage are documented in
-[SPICE validation](docs/spice-retirement.md). Component and data attribution,
+What its results have been checked against, and what is still unchecked, is in
+[verification and validation](docs/verification-and-validation.md). Component and data attribution,
 including historical reference provenance, is retained in [NOTICE](NOTICE).
 
 [Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) ·

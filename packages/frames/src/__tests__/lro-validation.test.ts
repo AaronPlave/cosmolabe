@@ -1,8 +1,9 @@
 /**
  * LRO Position Validation Test
  *
- * Compares LRO state vectors from our SPICE kernels against
- * JPL Horizons as an independent reference.
+ * Compares LRO state vectors from our SPICE kernels against JPL Horizons.
+ * Horizons serves the same GSFC orbit reconstruction as these kernels, so this
+ * checks our processing (frames, time, interpolation), not LRO's true orbit.
  *
  * Test epoch: 2025-01-15 00:03:26 UTC (matches NASA Eyes screenshot)
  *
