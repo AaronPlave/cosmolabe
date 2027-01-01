@@ -10,7 +10,7 @@
  * straight down at streamed terrain), bennu, or one of the real mission scenes: earth-ground, titan-cassini,
  * lro and bennu-mission. earth-ground stands on the flat east of Dante's View, Death Valley, on real elevation and imagery, which no catalog
  * here ships: build them once with scripts/build-earth-ground.sh and pass the folder with --earth. VIEWS picks others at the two Mars sites, as JSON:
- * [["low", ["sunward", "away"]]], of noon, low, three and dusk. ONLY=name,name picks views elsewhere.
+ * [["low", ["sunward", "away"]]], of noon, low, three, dusk, six, twelve and night (Sun 14, 3, -3, -6, -12 and -30 degrees up). ONLY=name,name picks views elsewhere.
  * POLICY=default leaves the page's own policy, for a build from before `automatic`.
  *
  * The scenes are drawn as a user sees them: stars, antialiasing and bloom are on. `--test-mode` opens
@@ -21,6 +21,8 @@
  * `incomplete`. The state is in the JSON, and in the file name unless complete. Incomplete views fail the
  * run. So does a pair whose level of detail changed between the two exposures.
  * MOTION=1 also pans, zooms and plays at normal speeds, 60 steps a second, and records how the exposure moves.
+ * SEQUENCE=1 draws a tilt, a pan, a zoom and a sunset toward the Sun, 30 pictures a second, and measures them: a strip of each,
+ * its numbers in a JSON, and a film where ffmpeg is installed.
  * Set CL_GPU=software to use SwiftShader on a Mac.
  */
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -28,6 +30,7 @@ import { join } from 'node:path';
 import { chromium } from 'playwright';
 import sharp from 'sharp';
 import { createServer } from 'node:http';
+import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import { installHelpers } from './lib/ground-view-page.mjs';
@@ -44,7 +47,7 @@ page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if 
 // The same decoder as the hosted one the viewer asks for, for a machine that cannot reach it.
 const draco = join(createRequire(import.meta.url).resolve('three/examples/jsm/libs/draco/gltf/draco_decoder.js'), '..');
 await page.route('https://www.gstatic.com/draco/**', async route => route.fulfill({ body: await readFile(join(draco, new URL(route.request().url()).pathname.split('/').at(-1))), headers: { 'access-control-allow-origin': '*' } }));
-const rows = [], motions = [], t0 = Date.now();
+const rows = [], motions = [], drawn = [], t0 = Date.now();
 async function open(catalog, view) {
   const u = new URL(base); u.searchParams.set('catalog', catalog); if (testMode) u.searchParams.set('test', '1'); if (view) u.searchParams.set('view', JSON.stringify(view));
   await page.goto(u.href, { waitUntil: 'domcontentloaded' });
@@ -184,6 +187,32 @@ async function motion(body, name, pose) {
   }, [body, pose]);
   motions.push({ name, ...found }); for (const [k, v] of Object.entries(found)) console.log('motion', name, k, `${v.least.toFixed(2)}..${v.most.toFixed(2)} stops, fastest ${v.fastestStopsPerSecond.toFixed(2)}/s, reversals ${v.reversals}`);
 }
+/** The same movements, drawn: what a picture a thirtieth of a second later really looks like. Ground that is still loading is held. */
+async function sequences(body, name, pose) {
+  if (!process.env.SEQUENCE || tag) return;
+  for (const [move, seconds] of [['tilt', 3], ['pan', 3], ['zoom', 3], ['sunset-600x', 4]]) {
+    const frames = [], count = seconds * 30;
+    for (let i = 0; i <= count; i++) {
+      const { url, stops, sun } = await page.evaluate(([b, pose, move, t]) => {
+        const h = window.skyCap, r = window.renderer, c = r.camera, V = c.position.constructor, s = window.sequence ??= { et: r.timeController.et, fov: c.fov };
+        const eye = new V().fromArray(pose.eye), up = new V().fromArray(pose.up), dir = new V().fromArray(pose.target).sub(eye), side = dir.clone().cross(up).normalize();
+        const turn = (axis, angle) => h.applyCamera(b, { ...pose, target: eye.clone().add(dir.clone().applyAxisAngle(axis, angle)).toArray() });
+        if (move === 'tilt') turn(side, t * Math.PI / 6); else if (move === 'pan') turn(up, t * Math.PI / 6);
+        else if (move === 'zoom') { c.fov = s.fov * 2 ** -t; c.updateProjectionMatrix(); } else { r.timeController.setTime(s.et + t * 600); r.renderFrame(); h.applyCamera(b, pose); }
+        r.renderFrame(); return { url: r.renderer.domElement.toDataURL('image/jpeg', .9), stops: r.getSolarExposureMetadata().stops, sun: h.state(b).sunElevationDeg };
+      }, [body, pose, move, i / 30]);
+      const jpg = Buffer.from(url.split(',')[1], 'base64'), { data } = await sharp(jpg).resize(32, 18, { fit: 'fill' }).greyscale().raw().toBuffer({ resolveWithObject: true });
+      frames.push({ jpg, stops, sun, level: data.reduce((a, v) => a + v, 0) / data.length });
+    }
+    await page.evaluate(([b, pose]) => { const r = window.renderer, s = window.sequence; r.camera.fov = s.fov; r.camera.updateProjectionMatrix(); r.timeController.setTime(s.et); r.renderFrame(); window.skyCap.applyCamera(b, pose); r.renderFrame(); delete window.sequence; }, [body, pose]);
+    const of = (key, least) => { const v = frames.map(f => f[key]); let fastest = 0, turns = 0, last = 0, from = v[0]; v.forEach((x, i) => { if (i) fastest = Math.max(fastest, 30 * Math.abs(x - v[i - 1])); if (Math.abs(x - from) > least) { const d = Math.sign(x - from); if (last && d !== last) turns++; last = d; from = x; } }); return { from: v[0], to: v.at(-1), fastestPerSecond: fastest, reversals: turns }; };
+    const found = { name, move, sun: [frames[0].sun, frames.at(-1).sun], stops: of('stops', .1), level: of('level', 2), levels: frames.map(f => +f.level.toFixed(1)), exposures: frames.map(f => +f.stops.toFixed(3)) }; drawn.push(found);
+    const file = join(out, `${site}-${name}-${move}`), at = Array.from({ length: 8 }, (_, i) => Math.round(i * count / 7));
+    await sharp({ create: { width: 4 * 320 + 12, height: 2 * 180 + 4, channels: 3, background: '#fff' } }).composite(await Promise.all(at.map(async (n, i) => ({ input: await sharp(frames[n].jpg).resize(320, 180).toBuffer(), left: i % 4 * 324, top: Math.floor(i / 4) * 184 })))).png().toFile(`${file}.png`);
+    const film = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', '30', '-i', '-', '-vf', 'scale=960:540', '-pix_fmt', 'yuv420p', '-crf', '20', `${file}.mp4`], { input: Buffer.concat(frames.map(f => f.jpg)), maxBuffer: 1e9 });
+    console.log('drawn', name, move, `stops ${found.stops.from.toFixed(2)}..${found.stops.to.toFixed(2)}, fastest ${found.stops.fastestPerSecond.toFixed(2)}/s, reversals ${found.stops.reversals}; level ${found.level.from.toFixed(0)}..${found.level.to.toFixed(0)}, fastest ${found.level.fastestPerSecond.toFixed(0)}/s, reversals ${found.level.reversals}`, film.status === 0 ? '' : 'no film');
+  }
+}
 const apply = (body, pose, et) => page.evaluate(([b, p, t]) => window.skyCap.setEt(b, p, t), [body, pose, et]);
 if (site === 'gale' || site === 'jezero') {
   if (site === 'gale') await open(galeCatalog, galeView);
@@ -195,9 +224,9 @@ if (site === 'gale' || site === 'jezero') {
     if (last && Math.hypot(...eye.map((v, k) => v - last[k])) < .001) break;
     if (i === 7) throw new Error('the ground at Jezero never settled'); last = eye; await settle('scene', 60);
   }
-  const pose = await page.evaluate(() => window.skyCap.saveCamera('Mars')), e = await epochs('Mars', pose, await page.evaluate(() => window.renderer.timeController.et), { low: 14, three: 3, dusk: -3 }, 88775);
+  const pose = await page.evaluate(() => window.skyCap.saveCamera('Mars')), e = await epochs('Mars', pose, await page.evaluate(() => window.renderer.timeController.et), { low: 14, three: 3, dusk: -3, six: -6, twelve: -12, night: -30 }, 88775);
   for (const [time, views] of JSON.parse(process.env.VIEWS ?? '[["low",["sunward","away"]],["three",["sunward","away"]],["dusk",["sunward","away"]],["noon",["sunward"]]]'))
-    for (const look of views) { await apply('Mars', pose, e[time]); await apply('Mars', look === 'pose' ? pose : await turned('Mars', pose, look), e[time]); await shoot('Mars', `${time}-${look}`); if (look === 'sunward') await motion('Mars', time, await turned('Mars', pose, look)); }
+    for (const look of views) { await apply('Mars', pose, e[time]); await apply('Mars', look === 'pose' ? pose : await turned('Mars', pose, look), e[time]); await shoot('Mars', `${time}-${look}`); if (look === 'sunward') { await motion('Mars', time, await turned('Mars', pose, look)); await sequences('Mars', time, await turned('Mars', pose, look)); } }
 } else if (site === 'nadir') await nadir();
 else if (site === 'earth-ground') {
   if (!values.earth) throw new Error('earth-ground needs --earth DIR (scripts/build-earth-ground.sh)');
@@ -217,12 +246,12 @@ else if (site === 'earth-ground') {
   await open(catalog);
   await page.waitForFunction(() => { window.renderer.renderFrame(); return window.renderer.getBodyMesh('Earth').terrainManager?.cube; }, null, { timeout: 120000 });
   const place = [36.23, -116.62], ratio = 6356.752314245 / 6378.137, stand = await standAt('Earth', ...place, .002, ratio), et0 = await page.evaluate(() => window.renderer.timeController.et);
-  const e = await epochs('Earth', stand, et0 - 43200, { low: 14, three: 3, dusk: -3 }, 86400);
+  const e = await epochs('Earth', stand, et0 - 43200, { low: 14, three: 3, dusk: -3, six: -6, twelve: -12, night: -30 }, 86400);
   for (const [time, views] of JSON.parse(process.env.VIEWS ?? '[["noon",["sunward","across","away","zenith"]],["low",["sunward","away"]],["three",["sunward","away"]],["dusk",["sunward","away"]]]'))
     for (const look of views) { await apply('Earth', stand, e[time]);
       // Over ground still coarse the viewer lifts the camera, by 133 m once: stand again when the ground is there.
       if (!rows.length) { await settle('scene'); await apply('Earth', stand, e[time]); }
-      const pose = await turned('Earth', stand, look); await apply('Earth', pose, e[time]); await shoot('Earth', `${time}-${look}`); if (look === 'sunward') await motion('Earth', time, pose); }
+      const pose = await turned('Earth', stand, look); await apply('Earth', pose, e[time]); await shoot('Earth', `${time}-${look}`); if (look === 'sunward') { await motion('Earth', time, pose); await sequences('Earth', time, pose); } }
   // One climb at one time, looking the same way.
   for (const km of (process.env.CLIMB ?? '1,12,100,400').split(',').filter(Boolean).map(Number)) {
     await apply('Earth', stand, e.low); const up = stand.vertical, eye = stand.eye.map((v, i) => v + up[i] * km), pose = await turned('Earth', { eye, vertical: up }, 'cross');
@@ -253,7 +282,7 @@ else if (site === 'earth-ground') {
 else {
   const [catalog, body, views] = { earth: ['test-catalogs/atmosphere-earth-textured', 'Earth', [['noon-sunward', 60, 'sunward', .002], ['noon-away', 60, 'anti-sun', .002], ['noon-zenith', 60, 'zenith', .002], ['low-sunward', 14, 'sunward', .002], ['low-away', 14, 'anti-sun', .002], ['three-sunward', 3, 'sunward', .002], ['three-away', 3, 'anti-sun', .002], ['dusk-sunward', -3, 'sunward', .002], ['dusk-away', -3, 'anti-sun', .002], ['climb-30km', 20, 'across', 30], ['orbit-400km', 30, 'across', 400, -8]]],
     'earth-streamed': ['test-catalogs/earth-gibs-daily', 'Earth', [['noon-sunward-3km', 60, 'sunward', 3, -12], ['low-sunward-3km', 14, 'sunward', 3, -8], ['three-sunward-3km', 3, 'sunward', 3, -5], ['down-10km', 40, 'across', 10, -80], ['orbit-400km', 30, 'across', 400, -8]]],
-    'titan-cassini': ['test-catalogs/cassini-soi', 'Titan', [['noon-sunward', 60, 'sunward', .002], ['noon-away', 60, 'anti-sun', .002], ['three-sunward', 3, 'sunward', .002], ['dusk-sunward', -3, 'sunward', .002], ['orbit-1500km', 30, 'across', 1500, -8], ['disc', 40, 'across', 9000, -10]]],
+    'titan-cassini': ['test-catalogs/cassini-soi', 'Titan', [['noon-sunward', 60, 'sunward', .002], ['noon-away', 60, 'anti-sun', .002], ['three-sunward', 3, 'sunward', .002], ['dusk-sunward', -3, 'sunward', .002], ['six-sunward', -6, 'sunward', .002], ['twelve-sunward', -12, 'sunward', .002], ['night-sunward', -30, 'sunward', .002], ['orbit-1500km', 30, 'across', 1500, -8], ['disc', 40, 'across', 9000, -10]]],
     titan: ['test-catalogs/atmosphere-titan', 'Titan', [['noon-sunward', 60, 'sunward', .002], ['low-sunward', 14, 'sunward', .002], ['three-away', 3, 'anti-sun', .002], ['dusk-sunward', -3, 'sunward', .002], ['orbit-1500km', 30, 'across', 1500, -8]]],
     moon: ['test-catalogs/earth-moon', 'Moon', [['noon', 60, 'across', 2], ['low-sunward', 10, 'sunward', 2], ['low-away', 10, 'anti-sun', 2], ['night', -10, 'across', 2], ['orbit-300km', 5, 'across', 300, -8]]],
     'moon-terrain': ['test-catalogs/experiments/moon-terrain-cube', 'Moon', [['noon', 60, 'across', 8], ['low-sunward', 8, 'sunward', 8], ['low-away', 8, 'anti-sun', 8]]],
@@ -261,6 +290,6 @@ else {
   await open(catalog);
   for (const [name, el, look, alt, pitch] of views) if (!process.env.ONLY || process.env.ONLY.split(',').includes(name)) { await page.evaluate(([b, ...a]) => window.skyCap.applyCamera(b, window.skyCap.eyeLevel(b, ...a)), [body, el, look, alt, pitch ?? -5]); await shoot(body, name); }
 }
-await writeFile(join(out, `${site}${tag && '-' + tag}.json`), JSON.stringify(rows, null, 1)); if (motions.length) await writeFile(join(out, `${site}-motion.json`), JSON.stringify(motions, null, 1)); await browser.close();
+await writeFile(join(out, `${site}${tag && '-' + tag}.json`), JSON.stringify(rows, null, 1)); if (motions.length) await writeFile(join(out, `${site}-motion.json`), JSON.stringify(motions, null, 1)); if (drawn.length) await writeFile(join(out, `${site}-drawn.json`), JSON.stringify(drawn)); await browser.close();
 if (errors.length) throw new Error(errors.slice(0, 3).join('\n'));
 if (problems.length) { console.error(`Not usable as evidence:\n${problems.join('\n')}`); process.exitCode = 1; }
