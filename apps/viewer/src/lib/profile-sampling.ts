@@ -15,6 +15,7 @@
  */
 import { surfacePointTargetGeometry, type EtInterval, type SurfacePointEndpoint, type Universe } from '@cosmolabe/core';
 import { formatKm } from './event-query';
+import { aggregateSpans, type AggregatedMark } from './timeline-aggregate';
 
 /** Absolute position lookup, in km. `Universe.absolutePositionOf` in the app. */
 export type PositionOf = (body: string, et: number) => readonly [number, number, number];
@@ -329,6 +330,20 @@ export function profileAnnotations<T extends { participants: Readonly<Record<str
   if (mode === 'none') return [];
   if (mode === 'all') return [...events];
   return events.filter(e => e.selected || e.previewed || (bodies != null && eventRelevantToProfile(e.participants, bodies)));
+}
+
+/**
+ * A profile's own marks, after `profileAnnotations` (#344 Jan 1): events the
+ * plot can't tell apart at its pixel width become one quiet density mark at
+ * their true extent, so All on thousands of events stays legible and cheap.
+ * A selected or previewed event always stays its own mark. The row's hover
+ * targets are its single marks, the same membership it draws.
+ */
+export function profileTickMarks<T extends { fraction: number; endFraction: number; selected: boolean; previewed: boolean }>(
+  ticks: readonly T[], widthPx: number,
+): AggregatedMark<T>[] {
+  return aggregateSpans(ticks.map(t => ({ item: t, start: t.fraction, end: Math.max(t.fraction, t.endFraction) })),
+    { widthPx: Math.max(1, widthPx), keep: t => t.selected || t.previewed });
 }
 
 /**

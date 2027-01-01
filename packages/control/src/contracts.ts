@@ -651,6 +651,11 @@ export interface ScriptTimelineLayout {
   dockHeight: number | null;
   /** Entities with a source and coverage track; `@tracked` follows the tracked entity. */
   sources: string[];
+  /**
+   * Which timeline events each profile track (by track id) draws behind its
+   * trace: `related` (the default, omitted here), `all` or `none`.
+   */
+  annotations?: Record<string, 'related' | 'all' | 'none'>;
   tracks: { id: string; kind: string; label: string; entity: string | null; state: 'shown' | 'hidden' | 'removed' }[];
   shared: boolean;
 }

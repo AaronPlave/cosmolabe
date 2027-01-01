@@ -28,7 +28,7 @@
   import {
     timeline, rowHover, isClusterId, publishRowHover, timelineSurface, ghostEt, timelineFraction, clockLines, pointerTimestamp, zoomTimeline, stepZoomAnchor, TIMELINE_ZOOM_STEP,
     eventKey, eventHoverTargets, focusTrack, registerTimelineNavigator, registerRecordChooser, chooseTimelineRecord, profileRowHeight, selectTimelineInterval,
-    profileAnnotationModes, type ProfileEventTick, type TimelineGestureOptions,
+    type ProfileEventTick, type TimelineGestureOptions,
   } from '../../lib/timeline.svelte';
   import { eventEnd, eventStart } from '@cosmolabe/core';
   import { untrack } from 'svelte';
@@ -66,7 +66,7 @@
   import { aggregateSpans, clusterClick, clusterZoomWindow, clusterHint, unionSpans, type AggregatedMark } from '../../lib/timeline-aggregate';
   import { extentText, checkCustomRange } from '../../lib/timeline-range';
   import { catalogs } from '../../lib/catalogs.svelte';
-  import { profileQuantity, profileAnnotations } from '../../lib/profile-sampling';
+  import { profileQuantity, profileAnnotations, profileTickMarks } from '../../lib/profile-sampling';
   import SelectedEventInspector from './SelectedEventInspector.svelte';
   import RangeControl, { type RangeControlProps } from '../RangeControl.svelte';
   import { shell, setTimelineDepth, isToolOpen } from '../../lib/shell.svelte';
@@ -742,8 +742,9 @@
     const observer = r.observer ?? vs.trackedBodyName ?? '';
     const target = r.target ?? '';
     const bodies = observer && target && observer !== target ? { observer, target } : null;
-    const shown = profileAnnotations(profileTicks, bodies, profileAnnotationModes[item.id] ?? 'related');
-    return [`profile:${item.id}` as string, { snapTargets: eventHoverTargets(shown).snapTargets } as TimelineGestureOptions] as const;
+    const shown = profileAnnotations(profileTicks, bodies, trackLayout.layout.annotations[`profile:${item.id}`] ?? 'related');
+    const singles = profileTickMarks(shown, axis.width || 1000).flatMap(m => (m.kind === 'one' ? [m.item] : []));
+    return [`profile:${item.id}` as string, { snapTargets: eventHoverTargets(singles).snapTargets } as TimelineGestureOptions] as const;
   })));
   /** Whether the ruler draws marks: collapsed, or expanded without grouped rows. */
   const rulerMarksShown = $derived(!(expanded && arranged.groups.length));

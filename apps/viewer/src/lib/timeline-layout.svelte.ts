@@ -17,7 +17,7 @@
  */
 import {
   defaultTrackLayout, parseTrackLayout, trackLayoutKey, moveTrack, moveGroup, placeTrackInGroup, overlayTrackLayout, setDockHeight, setTrackHidden,
-  setTrackHeight, setTrackRemoved, setGroupCollapsed, setGrouping, type TrackDescriptor, type TrackGrouping, type TrackLayout,
+  setTrackHeight, setTrackRemoved, setGroupCollapsed, setGrouping, setTrackAnnotation, type ProfileAnnotation, type TrackDescriptor, type TrackGrouping, type TrackLayout,
 } from './timeline-tracks';
 
 export const trackLayout = $state({
@@ -154,6 +154,11 @@ export function setTimelineTrackHeight(id: string, px: number | null) {
 
 export function setTimelineDockHeight(px: number | null) {
   commit(setDockHeight(trackLayout.layout, px), null);
+}
+
+/** A profile track's event annotation: Related (default), All or None (#344 Jan 1). */
+export function setTimelineProfileAnnotation(id: string, mode: ProfileAnnotation) {
+  commit(setTrackAnnotation(trackLayout.layout, id, mode), null);
 }
 
 export function setTimelineGroupCollapsed(key: string, collapsed: boolean) {

@@ -440,16 +440,25 @@ height and which track has focus; the components only draw what it returns.
   metadata names both of the profile's bodies, in any role, plus any
   selected or previewed event: a heuristic on the metadata the events carry,
   which infers no missing participants and claims nothing about other
-  events. The filter runs on every event record in view before any
-  aggregation, so a related event never vanishes for having clustered with
-  an unrelated one on the ruler, and the row's hover targets are exactly the
-  events it draws.
+  events; events with incomplete participant data may be left out. The
+  filter runs on every event record in view before any aggregation, so a
+  related event never vanishes for having clustered with an unrelated one on
+  the ruler; then the row aggregates by its own pixel width, drawing events
+  it can't tell apart as one quiet density mark (a selected or previewed
+  event always stays its own mark), and its hover targets are its single
+  marks. The mode is part of the track layout (`annotations`, by track id;
+  Related is the default and not stored), so it is saved per catalog,
+  cleared by Reset, carried by shared views and read and written by the host
+  (`getTimelineLayout`, `setTimelineLayout`).
 - **Groups.** Grouped by type, Encounters, Mission phases and other
   activity tracks share a "Mission activities" group that collapses
   together. Group headers show only where they group something: more than
   one group, at least one with more than one track. A group header has the
   structural divider; peer tracks a subtle one; Position and Attitude
-  channels read as children by their indent alone.
+  channels read as children by their indent alone. The rules belong to the
+  layout (`.track-slot`, `.track-group`), not to any one kind of row, so
+  activity lanes, event lanes, plugin tracks, profiles and coverage share
+  them.
 - **Window-limited tracks.** A plugin or host track whose records can only
   be fetched over a bounded window declares `bounded` (`PluginTimelineTrack`):
   it is never asked for more than `maxSpan` at once or for the whole

@@ -5,6 +5,7 @@ import {
   profilePath,
   pendingRuns,
   profileAnnotations,
+  profileTickMarks,
   profileQuantity,
   quantityAt,
   sampleCountFor,
@@ -175,5 +176,21 @@ describe('profileAnnotations', () => {
   });
   it('shows only selected or previewed records when the profile has no two bodies yet', () => {
     expect(profileAnnotations(dense, null, 'related')).toEqual([]);
+  });
+});
+
+describe('profileTickMarks', () => {
+  const tick = (id: string, f: number, extra: Partial<{ selected: boolean; previewed: boolean }> = {}) =>
+    ({ id, fraction: f, endFraction: f, selected: false, previewed: false, ...extra });
+  it('folds thousands of events the plot cannot tell apart into density marks', () => {
+    const many = Array.from({ length: 5000 }, (_, i) => tick(`e${i}`, i / 5000));
+    const marks = profileTickMarks(many, 800);
+    expect(marks.length).toBeLessThan(800);
+    expect(marks.reduce((n, m) => n + (m.kind === 'one' ? 1 : m.items.length), 0)).toBe(5000);
+  });
+  it('keeps a selected or previewed event its own mark inside a dense stretch', () => {
+    const dense = [tick('a', 0.5), tick('b', 0.5001, { selected: true }), tick('c', 0.5002), tick('d', 0.5003, { previewed: true })];
+    const singles = profileTickMarks(dense, 800).flatMap(m => (m.kind === 'one' ? [m.item.id] : []));
+    expect(singles).toEqual(expect.arrayContaining(['b', 'd']));
   });
 });

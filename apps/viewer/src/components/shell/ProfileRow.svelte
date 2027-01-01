@@ -24,12 +24,12 @@
   import { vs, getRenderer } from '../../lib/viewer-state.svelte';
   import { resolveProfile } from '../../lib/analysis.svelte';
   import {
-    timeline, timelineFraction, toggleRowExpanded, ghostEt, TL_HEAD_PX, profileAnnotationModes,
+    timeline, timelineFraction, toggleRowExpanded, ghostEt, TL_HEAD_PX,
     type ProfileEventTick,
   } from '../../lib/timeline.svelte';
   import {
     profileQuantity, sampleProfile, sampleCountFor, profilePath, pendingRuns, quantityAt, valueY, gridValues,
-    seriesValueAt, profileAnnotations,
+    seriesValueAt, profileAnnotations, profileTickMarks,
     type PositionOf, type ProfileBodies,
   } from '../../lib/profile-sampling';
   import { inWindow } from '../../lib/scrubber-math';
@@ -44,6 +44,7 @@
   import * as Popover from '$lib/components/ui/popover';
   import ProfileConfig from './ProfileConfig.svelte';
   import SegmentedControl from '$lib/components/ui/segmented-control.svelte';
+  import { trackLayout, setTimelineProfileAnnotation } from '../../lib/timeline-layout.svelte';
 
   interface Props {
     item: ConfiguredContinuousProfile;
@@ -273,8 +274,14 @@
   // dock's hover targets for this row are exactly these marks
   // (`profileTickRelevant`), so hovering the trace reads a value, not an
   // unrelated event's card.
-  const annotationMode = $derived(profileAnnotationModes[item.id] ?? 'related');
+  // Saved with the track layout and shared views (#344 Jan 1).
+  const annotationMode = $derived(trackLayout.layout.annotations[`profile:${item.id}`] ?? 'related');
   const shownTicks = $derived(profileAnnotations(ticks, bodies, annotationMode));
+  // Then this row's own pixel aggregation: singles drawn as before, the rest
+  // as quiet density marks at their true extent (#344 Jan 1).
+  const tickMarks = $derived(profileTickMarks(shownTicks, axisWidth || W));
+  const singleTicks = $derived(tickMarks.flatMap(m => (m.kind === 'one' ? [m.item] : [])));
+  const clusterTicks = $derived(tickMarks.flatMap(m => (m.kind === 'cluster' ? [{ start: m.start, end: m.end, count: m.items.length }] : [])));
 
   let configOpen = $state(false);
 
@@ -326,8 +333,8 @@
             <span class="ui-meta">Events on this profile</span>
             <SegmentedControl label="Events on this profile"
               options={[{ value: 'related', label: 'Related' }, { value: 'all', label: 'All' }, { value: 'none', label: 'None' }]}
-              value={annotationMode} onValueChange={v => { profileAnnotationModes[item.id] = v as 'related' | 'all' | 'none'; }} />
-            {#if annotationMode === 'related'}<p class="ui-meta text-muted-foreground">Events whose participants include both bodies, plus any selected event.</p>{/if}
+              value={annotationMode} onValueChange={v => setTimelineProfileAnnotation(`profile:${item.id}`, v as 'related' | 'all' | 'none')} />
+            {#if annotationMode === 'related'}<p class="ui-meta text-muted-foreground">Events whose listed participants include both bodies, in any role, plus any selected or previewed event. Events with incomplete participant data may be left out.</p>{/if}
           </div>
           {/if}
         </Popover.Content>
@@ -367,7 +374,14 @@
         <!-- Events behind the trace, in the shared vocabulary but quiet, so
              the trace stays the row's content. Relationship-aware: see
              `shownTicks`. -->
-        {#each shownTicks as tick (tick.id)}
+        {#each clusterTicks as c, k (k)}
+          {#if c.end * W - c.start * W >= 2}
+            <rect class="event-density" x={c.start * W} y="0" width={(c.end - c.start) * W} height={PH} />
+          {:else}
+            <line class="event-density-line" x1={c.start * W} x2={c.start * W} y1="0" y2={PH} />
+          {/if}
+        {/each}
+        {#each singleTicks as tick (tick.id)}
           {#if tick.endFraction > tick.fraction}
             <!-- An interval is its two edges, never a fill: a long phase
                  stays out of the way of the values being read. -->
@@ -557,6 +571,9 @@
     font-size: var(--text-metadata);
     color: var(--color-text-muted);
   }
+  /* Events too close to tell apart at this width: one quiet mark. */
+  .event-density { fill: var(--color-text-muted); opacity: 0.1; }
+  .event-density-line { stroke: var(--color-text-muted); stroke-width: 1; opacity: 0.35; vector-effect: non-scaling-stroke; }
   /* Pending samples: a quiet hatch, never a fill that reads as data. */
   .pending-hatch { stroke: var(--color-text-muted); stroke-width: 1; opacity: 0.28; vector-effect: non-scaling-stroke; }
   .pending-span { pointer-events: none; }

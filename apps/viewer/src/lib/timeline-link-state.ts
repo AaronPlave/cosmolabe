@@ -27,6 +27,8 @@ export interface TimelineLinkTracks {
   overview?: boolean;
   dockHeight?: number;
   sources?: string[];
+  /** Profile tracks' event annotation, by track ref: `all` or `none`. */
+  annotations?: Record<string, 'all' | 'none'>;
 }
 
 export interface TimelineLinkState {
@@ -91,6 +93,15 @@ export function validateTimelineLinkState(value: unknown): TimelineLinkState {
         tracks.heights[id] = Math.round(Math.max(MIN_TRACK_HEIGHT, Math.min(MAX_TRACK_HEIGHT, px)));
       }
     }
+    if (t.annotations !== undefined) {
+      const a = t.annotations as Record<string, unknown> | null;
+      check(a && typeof a === 'object' && !Array.isArray(a) && Object.keys(a).length <= MAX_REFS, 'invalid profile annotations.');
+      tracks.annotations = {};
+      for (const [id, mode] of Object.entries(a)) {
+        check(ref(id) && (mode === 'all' || mode === 'none' || mode === 'related'), 'invalid profile annotation.');
+        if (mode !== 'related') tracks.annotations[id] = mode;
+      }
+    }
     out.tracks = tracks;
   }
   return out;
@@ -140,6 +151,9 @@ export function shareTrackLayout(layout: TrackLayout, map: TrackRefMap): Timelin
   if (layout.sources.length) out.sources = layout.sources.slice(0, MAX_REFS);
   const heights = Object.entries(layout.heights).map(([id, px]) => [map.toRef(id), px] as const).filter(([r]) => !!r).slice(0, MAX_REFS);
   if (heights.length) out.heights = Object.fromEntries(heights) as Record<string, number>;
+  const annotations = Object.entries(layout.annotations).map(([id, mode]) => [map.toRef(id), mode] as const)
+    .filter((e): e is readonly [string, 'all' | 'none'] => !!e[0] && e[1] !== 'related').slice(0, MAX_REFS);
+  if (annotations.length) out.annotations = Object.fromEntries(annotations);
   return out;
 }
 
@@ -160,6 +174,13 @@ export function sharedTrackOverlay(tracks: TimelineLinkTracks, map: TrackRefMap)
     for (const [r, px] of Object.entries(tracks.heights)) {
       const id = map.toId(r);
       if (id) out.heights[id] = px;
+    }
+  }
+  if (tracks.annotations) {
+    out.annotations = {};
+    for (const [r, mode] of Object.entries(tracks.annotations)) {
+      const id = map.toId(r);
+      if (id) out.annotations[id] = mode;
     }
   }
   return out;

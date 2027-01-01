@@ -51,14 +51,22 @@ export interface TrackLayout {
   /** Entities with a source and coverage track, in the order added;
    *  `@tracked` follows the camera's tracked entity. Off by default. */
   sources: string[];
+  /**
+   * Profile tracks' event annotation, by track id (#344 Jan 1): `all` or
+   * `none`; absent is `related`, the default.
+   */
+  annotations: Record<string, ProfileAnnotation>;
 }
 
+export type ProfileAnnotation = 'related' | 'all' | 'none';
+const isAnnotation = (v: unknown): v is ProfileAnnotation => v === 'related' || v === 'all' || v === 'none';
+
 export const DEFAULT_TRACK_LAYOUT: Readonly<TrackLayout> = Object.freeze({
-  order: [], hidden: [], removed: [], heights: {}, grouping: 'entity', collapsed: [], overview: null, dockHeight: null, sources: [],
+  order: [], hidden: [], removed: [], heights: {}, grouping: 'entity', collapsed: [], overview: null, dockHeight: null, sources: [], annotations: {},
 });
 
 export function defaultTrackLayout(): TrackLayout {
-  return { order: [], hidden: [], removed: [], heights: {}, grouping: 'entity', collapsed: [], overview: null, dockHeight: null, sources: [] };
+  return { order: [], hidden: [], removed: [], heights: {}, grouping: 'entity', collapsed: [], overview: null, dockHeight: null, sources: [], annotations: {} };
 }
 
 /** The track region's height limits, px. */
@@ -316,14 +324,34 @@ export function parseTrackLayout(raw: unknown): TrackLayout {
       }
     }
   }
+  layout.annotations = parseAnnotations(r.annotations);
   return layout;
+}
+
+/** Profile annotation modes, validated; `related` (the default) is not stored. */
+export function parseAnnotations(raw: unknown): Record<string, ProfileAnnotation> {
+  const out: Record<string, ProfileAnnotation> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [id, mode] of Object.entries(raw as Record<string, unknown>).slice(0, MAX_IDS)) {
+    if (id.length > 0 && id.length <= MAX_ID_LENGTH && isAnnotation(mode) && mode !== 'related') out[id] = mode;
+  }
+  return out;
+}
+
+/** Set one profile track's annotation mode; `related` clears it back to the default. */
+export function setTrackAnnotation(layout: TrackLayout, id: string, mode: ProfileAnnotation): TrackLayout {
+  const annotations = { ...layout.annotations };
+  if (mode === 'related') delete annotations[id];
+  else annotations[id] = mode;
+  return { ...layout, annotations };
 }
 
 /** Whether a layout differs from the catalog default (for "Reset" affordances). */
 export function isDefaultTrackLayout(layout: TrackLayout): boolean {
   return layout.order.length === 0 && layout.hidden.length === 0 && layout.removed.length === 0
     && Object.keys(layout.heights).length === 0 && layout.grouping === 'entity' && layout.collapsed.length === 0
-    && layout.overview == null && layout.dockHeight == null && layout.sources.length === 0;
+    && layout.overview == null && layout.dockHeight == null && layout.sources.length === 0
+    && Object.keys(layout.annotations).length === 0;
 }
 
 /** The storage key for a catalog's personal layout. */

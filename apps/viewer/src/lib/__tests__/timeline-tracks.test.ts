@@ -3,7 +3,7 @@ import {
   arrangeTracks, defaultTrackLayout, isDefaultTrackLayout, moveTrack, orderTracks, parseTrackLayout,
   setGroupCollapsed, setGrouping, setTrackHeight, setTrackHidden, trackLayoutKey, visibleTrackIds,
   setTrackRemoved, setDockHeight, overlayTrackLayout, MAX_DOCK_HEIGHT, MIN_DOCK_HEIGHT,
-  MAX_TRACK_HEIGHT, MIN_TRACK_HEIGHT, placeTrackInGroup, moveGroup, type TrackDescriptor,
+  MAX_TRACK_HEIGHT, MIN_TRACK_HEIGHT, placeTrackInGroup, moveGroup, setTrackAnnotation, type TrackDescriptor,
 } from '../timeline-tracks';
 
 const tracks: TrackDescriptor[] = [
@@ -165,5 +165,20 @@ describe('reordering within a group', () => {
     expect(arrange(l).map(([k]) => k)).toEqual(['entity:CASSINI', 'entity:Perseverance', 'entity:Ingenuity', 'entity:']);
     const type = setGrouping(defaultTrackLayout(), 'type');
     expect(moveGroup(type, tracks, 'type:event', -1)).toBe(type);
+  });
+});
+
+describe('profile annotation modes in the track layout (#344 Jan 1)', () => {
+  it('stores All and None, drops Related as the default, and validates stored values', () => {
+    let l = setTrackAnnotation(defaultTrackLayout(), 'profile:p1', 'all');
+    l = setTrackAnnotation(l, 'profile:p2', 'none');
+    expect(l.annotations).toEqual({ 'profile:p1': 'all', 'profile:p2': 'none' });
+    expect(isDefaultTrackLayout(l)).toBe(false);
+    l = setTrackAnnotation(setTrackAnnotation(l, 'profile:p1', 'related'), 'profile:p2', 'related');
+    expect(l.annotations).toEqual({});
+    expect(isDefaultTrackLayout(l)).toBe(true);
+    expect(parseTrackLayout({ annotations: { 'profile:a': 'all', 'profile:b': 'bogus', 'profile:c': 'related', '': 'none' } }).annotations)
+      .toEqual({ 'profile:a': 'all' });
+    expect(parseTrackLayout({ annotations: ['all'] }).annotations).toEqual({});
   });
 });

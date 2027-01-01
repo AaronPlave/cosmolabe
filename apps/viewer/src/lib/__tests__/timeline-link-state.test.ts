@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   sharedTrackOverlay, shareTrackLayout, trackRefMap, validateTimelineLinkState,
 } from '../timeline-link-state';
-import { defaultTrackLayout, setGrouping, setTrackHeight, setTrackHidden, setTrackRemoved } from '../timeline-tracks';
+import { defaultTrackLayout, setGrouping, setTrackAnnotation, setTrackHeight, setTrackHidden, setTrackRemoved } from '../timeline-tracks';
 
 describe('timeline link state', () => {
   it('names analysis tracks by place, catalog tracks by id, and maps them back', () => {
@@ -59,5 +59,20 @@ describe('timeline link state', () => {
     const link = validateTimelineLinkState(JSON.parse(JSON.stringify({ version: 1, tracks })));
     expect(sharedTrackOverlay(link.tracks!, map)).toEqual({ sources: ['@tracked', 'Cassini'] });
     expect(() => validateTimelineLinkState({ version: 1, tracks: { sources: [3] } })).toThrow(/source tracks/);
+  });
+});
+
+describe('profile annotations in a shared view (#344 Jan 1)', () => {
+  it('carry each profile track\'s mode by its place and restore it onto the recipient\'s copy', () => {
+    const sender = trackRefMap([], ['p-x', 'p-y']);
+    const layout = setTrackAnnotation(setTrackAnnotation(defaultTrackLayout(), 'profile:p-y', 'none'), 'profile:gone', 'all');
+    const shared = shareTrackLayout(layout, sender)!;
+    expect(shared.annotations).toEqual({ 'profile#1': 'none' });
+    const valid = validateTimelineLinkState({ version: 1, tracks: shared });
+    const overlay = sharedTrackOverlay(valid.tracks!, trackRefMap([], ['new-x', 'new-y']));
+    expect(overlay.annotations).toEqual({ 'profile:new-y': 'none' });
+  });
+  it('refuses a malformed annotation', () => {
+    expect(() => validateTimelineLinkState({ version: 1, tracks: { annotations: { 'profile#0': 'some' } } })).toThrow();
   });
 });

@@ -86,12 +86,6 @@ export function eventKey(event: { id: string; queryId: string }): string {
 }
 
 /** An event as a profile row draws it: fractions of the zoomed window. */
-/**
- * Each profile row's event annotation mode, by profile id (#344 Dec 31):
- * related events by default. Kept for the session.
- */
-export const profileAnnotationModes = $state<Record<string, 'related' | 'all' | 'none'>>({});
-
 export interface ProfileEventTick {
   /** `eventKey` of the event. */
   id: string;
