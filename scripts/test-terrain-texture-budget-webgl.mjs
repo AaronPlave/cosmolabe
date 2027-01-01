@@ -30,7 +30,7 @@ import { createServer } from 'vite';
 import { chromium } from 'playwright';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const server = await createServer({ configFile: false, root, logLevel: 'warn', server: { host: '127.0.0.1', port: 0 }, appType: 'custom' });
+const server = await createServer({ configFile: false, root, cacheDir: `${root}/node_modules/.vite-texture-budget`, logLevel: 'warn', server: { host: '127.0.0.1', port: 0 }, appType: 'custom' });
 // (6)'s stream: one real quantized-mesh tile for every address, five levels deep, and one small image for every overlay tile.
 const terrainTile = readFileSync(new URL('../packages/three/src/__tests__/fixtures/marshub-6-63-31.terrain', import.meta.url));
 const MAX_ZOOM = 4;

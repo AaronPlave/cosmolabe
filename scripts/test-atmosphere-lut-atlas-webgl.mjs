@@ -34,7 +34,7 @@ import { chromium } from 'playwright';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const output = process.env.CL_ATLAS_OUTPUT ?? '/tmp/atmosphere-lut-atlas';
 await mkdir(output, { recursive: true });
-const server = await createServer({ configFile: false, root, logLevel: 'warn', server: { host: '127.0.0.1', port: 0 }, appType: 'custom' });
+const server = await createServer({ configFile: false, root, cacheDir: `${root}/node_modules/.vite-lut-atlas`, logLevel: 'warn', server: { host: '127.0.0.1', port: 0 }, appType: 'custom' });
 server.middlewares.use(async (req, res, next) => {
   if (req.url !== '/') return next();
   const html = await server.transformIndexHtml('/', `<link rel="icon" href="data:,"><canvas width="64" height="64"></canvas><script type="module">

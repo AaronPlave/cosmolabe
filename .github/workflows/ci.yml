@@ -412,15 +412,7 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: StarField readback and normal-viewer calibration
         run: bash scripts/ci/run-viewer-smoke.sh stars pr
-      - name: Site mesh and solar depth GPU regressions
-        run: |
-          node scripts/test-sun-gpu.mjs
-          node scripts/test-sun-viewer-gpu.mjs
-          node scripts/test-sun-terrain-gpu.mjs
-          node scripts/test-site-mesh-depth-gpu.mjs /tmp/site-mesh-depth
-      - name: Observation surface placement GPU regression
-        run: node scripts/test-observation-placement-gpu.mjs
-      - name: Atmosphere twilight, shared display path and sky-to-ground brightness (#212)
+      - name: GPU regressions for Sun, sky, display path, shadows, site meshes and texture units (#204, #205, #212, #428)
         run: |
           # Side by side, longest first: each keeps about one core busy, and one after another they do not fit in this job on a slow runner.
           mkdir -p /tmp/display-path
@@ -437,15 +429,16 @@ jobs:
             'buffer-memory CL_SECTIONS=6,7 node scripts/test-scene-buffer-webgl.mjs /tmp/display-path/scene-buffer-memory' \
             'exposure-views CL_SECTIONS=6,7 node scripts/test-automatic-exposure-webgl.mjs /tmp/display-path/exposure-views' \
             'exposure-steps CL_SECTIONS=2 node scripts/test-automatic-exposure-webgl.mjs /tmp/display-path/exposure-steps' \
+            'sun-viewer node scripts/test-sun-viewer-gpu.mjs' \
+            'sun-terrain node scripts/test-sun-terrain-gpu.mjs' \
+            'sun node scripts/test-sun-gpu.mjs' \
+            'illumination node scripts/test-surface-illumination-webgl.mjs' \
+            'solar-shadow CL_SHADOW_QUICK=1 node scripts/test-terrain-solar-shadow-webgl.mjs' \
+            'site-mesh node scripts/test-site-mesh-depth-gpu.mjs /tmp/site-mesh-depth' \
+            'texture-budget node scripts/test-terrain-texture-budget-webgl.mjs' \
+            'lut-atlas node scripts/test-atmosphere-lut-atlas-webgl.mjs' \
+            'placement node scripts/test-observation-placement-gpu.mjs' \
             | xargs -P 4 -I{} bash -c 'run {}'
-      - name: Physical Sun illumination of terrain tiles (#204)
-        run: node scripts/test-surface-illumination-webgl.mjs
-      - name: Terrain solar shadows and their texture units (#205, #428)
-        run: CL_SHADOW_QUICK=1 node scripts/test-terrain-solar-shadow-webgl.mjs
-      - name: Terrain texture budget under WebGL (#428)
-        run: node scripts/test-terrain-texture-budget-webgl.mjs
-      - name: Atmosphere tables in one atlas, pixel parity and texture units (#428)
-        run: node scripts/test-atmosphere-lut-atlas-webgl.mjs
       - name: Upload StarField evidence
         if: always()
         uses: actions/upload-artifact@v4
