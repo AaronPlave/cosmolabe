@@ -36,6 +36,7 @@ async function open(viewport, options = {}, record = null) {
   const page = await context.newPage();
   page.setDefaultTimeout(30_000);
   current = page;
+  page.size = viewport;
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(new URL(`?catalog=${catalog}`, base).href, { waitUntil: 'domcontentloaded' });
@@ -64,6 +65,10 @@ const check = async (name, fn) => {
     console.log(`  ✗   ${name}\n${String(error.stack ?? error).split('\n').slice(0, 14).join('\n')}`);
     await current?.screenshot({ path: `${out}/failed-${report.failed.length}.png` }).catch(() => {});
     await current?.keyboard.press('Escape').catch(() => {});
+    // As the next check expects to find it, so that one failure is one failure.
+    const collapse = current && toolNav(current).getByRole('button', { name: 'Collapse the tool rail' });
+    if (await collapse?.count().catch(() => 0)) await collapse.click({ timeout: 2_000 }).catch(() => {});
+    await current?.setViewportSize(current.size ?? current.viewportSize()).catch(() => {});
   }
 };
 /** Once it has stopped moving, which is when its place means something. */
@@ -445,7 +450,7 @@ try {
       const gaps = (xs) => nav.evaluate((el, xs) => {
         const box = el.getBoundingClientRect(), found = [];
         const buttons = [...el.querySelectorAll('button')].map((b) => b.getBoundingClientRect()).filter((r) => r.height);
-        const first = Math.min(...buttons.map((r) => r.top)), last = Math.min(box.bottom, Math.max(...buttons.map((r) => r.bottom)));
+        const first = Math.min(...buttons.map((r) => r.top)), last = Math.min(box.top + el.clientTop + el.clientHeight, Math.max(...buttons.map((r) => r.bottom)));
         for (const x of xs) for (let y = Math.ceil(first); y < last; y++) {
           const at = document.elementFromPoint(box.left + x, y + 0.5);
           if (!at?.closest('button')) found.push([x, y, at?.closest('.caption') ? 'caption' : at?.className ?? null]);
