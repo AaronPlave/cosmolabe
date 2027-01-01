@@ -38,7 +38,7 @@ try {
             r.stop(); r.timeController.setTime(epoch);
             window.cosmo.untrack(); r.applyNamedViewpoint(viewpoint); r.renderFrame();
             r.cameraController.controls.staticMoving = true;
-            r.renderer.toneMappingExposure = 1;
+            r.setSolarExposurePolicy({ mode: 'normalized' }); // Exposure 1 in every pose. The default opens in a dark sky.
             r.enhancedStars = true; // The option this calibrates. Physical stars have no scale to choose.
             if (body === 'Moon') {
               for (const id of ['jezero-science', 'moon-science']) r.geographicVectors.setVisible(id, false);
