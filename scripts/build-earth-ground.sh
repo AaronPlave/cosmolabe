@@ -30,6 +30,8 @@ def tile(t):
 m = np.empty((n * 256, n * 256), np.float32)
 with cf.ThreadPoolExecutor(16) as pool:
     for x, y, a in pool.map(tile, [(x, y) for x in range(n) for y in range(n)]): m[y * 256:y * 256 + 256, x * 256:x * 256 + 256] = a
+# The sea's surface, not its floor: air would fill the kilometres of water. This also fills the dry basins beyond the detail.
+m[m < -10] = 0
 H, W = 2160, 4320  # 5 arc minutes; Mercator's last row covers the caps
 lat = np.clip(np.radians(90 - (np.arange(H) + .5) / 12), -1.4835, 1.4835)
 v, u = (1 - np.log(np.tan(lat) + 1 / np.cos(lat)) / np.pi) / 2 * len(m) - .5, (np.arange(W) + .5) / W * len(m) - .5

@@ -36,6 +36,9 @@ ends three quarters of a pixel below that horizon, so no pixel falls between.
 `planetCapBias` is now only a floor for that overlap. It defaults to 0 and no built-in
 preset sets it. A catalog whose body has visible relief below the reference surface may raise it.
 
+**Water.** A sight line ends at the drawn surface. Terrain that shows the sea floor therefore gets kilometres
+of air where there is water, and looks too bright from orbit. Use heights of the sea's surface. No catalog here ships such terrain.
+
 **Bodies without this.** Shape models (Bennu, Eros) keep their own surface; no ellipsoid is fitted to them.
 
 **Compared with Takram's `three-atmosphere` 0.19.1.** Its atmosphere is a sphere between the

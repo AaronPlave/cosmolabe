@@ -219,7 +219,10 @@ else if (site === 'earth-ground') {
   const place = [36.23, -116.62], ratio = 6356.752314245 / 6378.137, stand = await standAt('Earth', ...place, .002, ratio), et0 = await page.evaluate(() => window.renderer.timeController.et);
   const e = await epochs('Earth', stand, et0 - 43200, { low: 14, three: 3, dusk: -3 }, 86400);
   for (const [time, views] of JSON.parse(process.env.VIEWS ?? '[["noon",["sunward","across","away","zenith"]],["low",["sunward","away"]],["three",["sunward","away"]],["dusk",["sunward","away"]]]'))
-    for (const look of views) { await apply('Earth', stand, e[time]); const pose = await turned('Earth', stand, look); await apply('Earth', pose, e[time]); await shoot('Earth', `${time}-${look}`); if (look === 'sunward') await motion('Earth', time, pose); }
+    for (const look of views) { await apply('Earth', stand, e[time]);
+      // Over ground still coarse the viewer lifts the camera, by 133 m once: stand again when the ground is there.
+      if (!rows.length) { await settle('scene'); await apply('Earth', stand, e[time]); }
+      const pose = await turned('Earth', stand, look); await apply('Earth', pose, e[time]); await shoot('Earth', `${time}-${look}`); if (look === 'sunward') await motion('Earth', time, pose); }
   // One climb at one time, looking the same way.
   for (const km of (process.env.CLIMB ?? '1,12,100,400').split(',').filter(Boolean).map(Number)) {
     await apply('Earth', stand, e.low); const up = stand.vertical, eye = stand.eye.map((v, i) => v + up[i] * km), pose = await turned('Earth', { eye, vertical: up }, 'cross');
