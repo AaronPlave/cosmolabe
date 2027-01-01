@@ -193,7 +193,8 @@
   /* Layout only: the control's look is the shared Button's toolbar size. */
   :global(.range-btn) { flex: none; justify-content: flex-start; }
   .range-slot { display: inline-flex; flex: none; justify-content: flex-start; }
-  :global(.range-btn) .range-name { white-space: nowrap; text-align: left; color: var(--color-text-secondary); }
+  /* The same foreground as the speed and Tracks labels (#344 Jan 1). */
+  :global(.range-btn) .range-name { white-space: nowrap; text-align: left; }
   .range-icon { display: none; }
   /* On a phone the collapsed ruler needs the room: beside it the range is
      an icon (its name is in the label and the popover). */

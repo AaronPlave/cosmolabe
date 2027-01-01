@@ -217,6 +217,9 @@
       : drag.mode === 'range' ? overviewWindow(base, drag.window, { kind: 'range', from: drag.fromEt, to: at }, minSpan)
       : overviewWindow(base, drag.window, { kind: 'edge', edge: drag.mode, to: at + drag.offset }, minSpan);
     onWindow(next.start, next.end);
+    // Moving or resizing the window names where it now runs (#344 Jan 1),
+    // in the one timeline tooltip, above the strip.
+    tip({ title: `${timelineTimestamp(next.start)} – ${timelineTimestamp(next.end)}`, lines: ['Visible window'], timestamp: true, x: e.clientX, y: plot!.getBoundingClientRect().top - 14 });
   }
   let lastClick: { t: number; phase: string } | null = null;
   function up(e: PointerEvent) {
@@ -224,7 +227,7 @@
     const d = drag;
     finish(e);
     if (d.mode === 'seek' && !d.moved) onSeek?.(etAt(e.clientX, d.rect));
-    if (d.mode === 'seek') tip(null);
+    if (d.mode === 'seek' || d.moved) tip(null);
     // A click on an event or its label seeks to that record's exact time.
     if (d.mode === 'event' && !d.moved && d.eventEt != null) { jump(d.eventEt, d.eventId ?? null); return; }
     const click = d.mode === 'pending' || (d.mode === 'pan' && !d.moved);
@@ -247,6 +250,7 @@
     if (!drag || drag.id !== e.pointerId) return;
     const d = drag;
     finish(e);
+    tip(null);
     if (d.mode === 'seek') { if (d.moved) onSeekCancel?.(); return; }
     if (d.mode !== 'pending' && d.moved) onWindow(d.window.start, d.window.end);
   }

@@ -945,10 +945,27 @@
   // readiness strip — shows in this one tooltip, never two at once. A
   // surface with its own hover (the overview, the readiness strip) owns the
   // tooltip while the pointer is on it; elsewhere an event preview does.
-  // Nothing shows while a drag pans or scrubs. The selected-event inspector
-  // is persistent and separate.
+  // A pan shows nothing; a scrub shows the requested UTC time at the
+  // playhead, in the same place, even while streamed data catches up, and
+  // never a stale event card (#344 Jan 1). The selected-event inspector is
+  // persistent and separate.
   const tooltip = $derived.by(() => {
-    if (timeline.dragMode) return null;
+    if (timeline.dragMode === 'pan') return null;
+    if (timeline.dragMode === 'scrub') {
+      const et = vs.kernelRequestedEt ?? vs.et;
+      const box = trackEl?.getBoundingClientRect();
+      if (!box) return null;
+      const half = (calloutSize.w || 160) / 2;
+      const f = Math.max(0, Math.min(1, timelineFraction(et)));
+      const at = toWorkspace(box.left + f * box.width, box.top);
+      const { y, below } = calloutY(at.y, calloutSize.h || 28);
+      const spp = currentRange / Math.max(1, box.width);
+      return {
+        title: pointerTimestamp(et, spp), time: undefined, lines: vs.kernelRequestedEt != null ? ['Requested time'] : [], members: undefined, more: 0, below,
+        x: Math.max(half + 8, Math.min(workspaceSize().width - half - 8, at.x)),
+        y, kind: null, state: undefined, color: undefined, timestamp: true,
+      };
+    }
     if (hoverTip) {
       const half = (calloutSize.w || 160) / 2;
       const at = toWorkspace(hoverTip.x, hoverTip.y);
@@ -1396,7 +1413,7 @@
   let tracksLabelledWidth = $state(0);
   $effect(() => { if (!tracksCompact && tracksWidth > 0) tracksLabelledWidth = tracksWidth; });
   const tracksCompact = $derived(controlsWidth > 0 && playbackWidth > 0
-    && playbackWidth + 2 + (tracksLabelledWidth || 110) > controlsWidth);
+    && playbackWidth + 16 + (tracksLabelledWidth || 110) > controlsWidth);
   const clockRoom = $derived.by(() => {
     // Collapsed on a desktop the axis comes first: the clock drops its
     // " UTC" suffix (the readout's label and the go-to dialog say it).
@@ -1572,9 +1589,15 @@
           <!-- The closed trigger shows the direction and the whole rate, in a
                slot wide enough for every supported rate: a new rate never
                truncates or moves the timeline. -->
+          <!-- Collapsed, the controls are content-sized, so the speed keeps a
+               slot as wide as its longest rate and the ruler never moves with
+               it; the button itself stays natural, chevron beside the rate
+               (#344 Jan 1). Expanded, the fixed gutter holds the axis. -->
+          <span class="speed-slot" class:reserved={!gridded && !compact}>
           <Popover.Trigger class={cn(buttonVariants({ variant: 'toolbar', size: 'toolbar' }), 'speed-btn')} aria-label="Playback speed {rateLabel(Math.abs(vs.rate))}, {vs.rate < 0 ? 'reverse' : 'forward'}{vs.playing ? '' : ', paused'}" title="Playback speed and direction">
             <span class="speed-text">{speedText}</span><ChevronDown class="text-muted-foreground" />
           </Popover.Trigger>
+          </span>
           <Popover.Portal>
             <!-- Built from the shared primitives (#344 Dec 29): sized to its
                  content within the viewport, scrolling at short heights. -->
@@ -1601,6 +1624,9 @@
       {#if gridded}
         <!-- One toolbar: Tracks ends the label gutter, apart from playback,
              so no second row is spent on it; a narrow gutter keeps its icon. -->
+        <!-- Two restrained, inset dividers in the toolbar (#344 Jan 1): here,
+             between playback and Tracks, and between the range and the clock. -->
+        <Separator orientation="vertical" class="toolbar-sep" />
         <span class="transport-add" bind:clientWidth={tracksWidth}><TimelineTrackManager bind:this={trackManager} tracks={trackDescriptors} {arranged} {sourceEntities} compact={tracksCompact} onAddSource={id => setTimelineSourceTrack(id, true)} /></span>
       {/if}
     </div>
@@ -1634,6 +1660,7 @@
         <!-- The span, with the exact extent in its menu, beside the clock:
              never under the playhead's line. -->
         <RangeControl {...rangeProps} variant="caption" />
+        <Separator orientation="vertical" class="toolbar-sep" />
       {/if}
       <Popover.Root bind:open={gotoTimeOpen} onOpenChange={onGotoOpen}>
         <Popover.Trigger
@@ -1958,9 +1985,9 @@
     padding-left: 6px;
   }
   /* Tracks follows the speed picker with a modest group gap (#344 Dec 31). */
-  /* With the controls' own 6 px gap: 8 px after the speed picker. */
+  /* After the divider, with the controls' own gap. */
   .transport.gridded .transport-add {
-    margin-left: 2px;
+    margin-left: 0;
     padding-left: 0;
     padding-right: 6px;
   }
@@ -2144,6 +2171,11 @@
   :global(.speed-btn) {
     justify-content: flex-start;
   }
+  .speed-slot { display: inline-flex; flex: none; justify-content: flex-start; }
+  /* The longest supported rate ("−100 yr/s") plus the chevron and padding. */
+  .speed-slot.reserved { min-width: calc(9ch + 30px); }
+  /* The toolbar's two dividers: inset, the shared structural token. */
+  :global(.toolbar-sep[data-orientation='vertical']) { height: 16px; align-self: center; margin: 0 4px; background: var(--color-divider-structural); }
   :global(.speed-btn .speed-text) { flex: none; white-space: nowrap; }
   :global(.current-time.compact-current) {
     font-size: 12px;
