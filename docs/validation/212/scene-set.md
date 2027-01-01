@@ -64,3 +64,4 @@ recording, so they say nothing about dropped frames.
 ## Stage log
 
 - Stage 2, 84aee5e6: first set.
+- Stage 3, geometry: the horizon band of Titan and Earth, haze in front of models and rings, and the limb.

@@ -428,8 +428,6 @@ appear about 10 stops up. Sky brightness still fades stars by one scalar
 - **Instrument window.** The dither follows canvas pixels, so a window whose origin
   is offset from the main view can differ by one level. Differences in what the two
   views draw belong to [#194](https://github.com/AaronPlave/cosmolabe/issues/194).
-- **Very distant bodies.** The shell's ray test uses 32-bit floats and loses its
-  shape when a telephoto camera is more than about 0.02 AU away.
 
 ## Migration notes
 

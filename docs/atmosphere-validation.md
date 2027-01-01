@@ -1,5 +1,69 @@
 # Atmosphere validation (issue #134)
 
+The next section describes the current geometry. The sections after it are the record of earlier
+steps: where they speak of an inset planet cap, a separate shell integral, a 256×128 proxy, a haze
+that fades in with distance, or ring shadows missing from the limb, the current geometry replaces them.
+
+## One geometry for ground, limb and sky (#210, #211)
+
+**Decision.** Air stays part of each surface's own shader, with the shell drawn behind everything
+for sight lines that meet no ground. All of them call one function, `atmViewIntegral`
+(`packages/three/src/AtmosphereView.ts`), and differ only in where the sight line ends. The
+alternative was a full-screen pass that adds air by depth. It was not chosen because a drape,
+photograph or line would lose its authored colour, transparent layers have no single depth, and
+several atmospheres and instrument views would each need the depth again. There is no second compositor.
+
+**Order of drawing.**
+
+1. Shell: light of the air and dimming of what lies beyond, only where the line misses the ground
+   or the eye is in the air. The sky from inside comes from the 192×108 table, made with the same function.
+2. Globe, its limb strip, terrain, models, rings: each with its light, shadows, then the air in front of it.
+   Depth decides between them. Air is never added twice, as the shell lies behind them.
+3. Drapes, lines and labels as [exposure-policy.md](exposure-policy.md) describes.
+
+A plugin's own object gets no haze unless its material is given the injection.
+
+**Coordinates.** Air is computed in the body-fixed frame, with the ellipsoid scaled to a sphere.
+Heights, picking and drapes use the real ellipsoid and are not moved. A sight line is described from its
+point nearest to the planet's centre, which keeps its shape in a telephoto view from 1 AU: squared
+distances from the eye lose their last correct digit at about 0.02 AU. The eye, and its height above the
+surface, are computed in 64 bits, since 32 resolve half a metre at Earth's radius.
+
+**Horizon.** The triangles of a globe lie up to 3 km inside Earth's ellipsoid. From the ground its
+horizon was therefore more than a degree low, with a dark band above it. `GlobeLimb` draws the strip
+between the triangles and the true horizon, for the current camera, from the exact ellipsoid. The air
+ends three quarters of a pixel below that horizon, so no pixel falls between.
+`planetCapBias` is now only a floor for that overlap. It defaults to 0 and no built-in
+preset sets it. A catalog whose body has visible relief below the reference surface may raise it.
+
+**Bodies without this.** Shape models (Bennu, Eros) keep their own surface; no ellipsoid is fitted to them.
+
+**Compared with Takram's `three-atmosphere` 0.19.1.** Its atmosphere is a sphere between the
+ellipsoid's two radii. `correctAltitude` moves that sphere to touch the ellipsoid under the camera, to
+remove an error that its README puts above 10 km at worst. Here the ellipsoid is scaled to a sphere
+instead, so no such error arises. `correctGeometricError` blends surface normals towards a sphere's to hide coarse tiles, and
+its README advises turning it off for objects in space. Here terrain keeps its relief and normals, and
+only a globe without terrain takes the ellipsoid's.
+
+**Check.** On Earth, Mars, Titan and Saturn, against a separate integral in double precision:
+
+```sh
+npm run test:atmosphere-geometry:webgl      # --root TREE runs it on another checkout
+```
+
+| What | Limit |
+| --- | --- |
+| Drawn edge against the ellipsoid, 2 m to 1 AU, equator to pole | 1 pixel |
+| Globe, terrain, model and sky at one distance | 1 level |
+| That air against the integral | 2 levels |
+| Limb and disc across the tangent | 3.5 levels: the kinks of the ozone layer, in 16 steps |
+| Limb through longer lenses | 1 level |
+| Horizon darker than both the sky and ground beside it | 3 levels |
+| Poles, map seam, edge between two terrain tiles | 2 levels |
+| Ring and eclipse shadows on the air, models behind it | 7 levels: worst in an eclipse's edge on the air, 6.1 |
+
+A grazing line takes 16 steps and a steep one 8. The number changes smoothly, so it leaves no contour.
+
 The `atmosphere-*` test catalogs fix the planet, Sun, clock, and camera.
 They need no SPICE kernels. The textured variants load the shipped Earth and Mars maps. The Earth and Mars catalogs use
 surface, horizon, ascent, orbit, and whole-disc viewpoints. The twilight
