@@ -45,7 +45,7 @@ jobs:
     needs: earth-ground
     # The other sites do not use the ground, so they are shot even when its build fails.
     if: ${{ !cancelled() }}
-    name: Scenes at ${{ matrix.site }}
+    name: Scenes at ${{ matrix.site }}${{ matrix.part && format(', {0}', matrix.part) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
@@ -53,7 +53,17 @@ jobs:
       matrix:
         # With the large textures and models each catalog draws: without them the viewer gets a git-lfs pointer.
         include:
+          # Earth in three parts: in one, a slow runner does not finish it within the time limit.
           - site: earth-ground
+            part: noon
+            views: '[["noon",["sunward","across","away","zenith"]]]'
+          - site: earth-ground
+            part: low-sun
+            views: '[["low",["sunward","away"]],["three",["sunward","away"]]]'
+          - site: earth-ground
+            part: twilight-and-climb
+            views: '[["dusk",["sunward","away"]]]'
+            climb: '1,12,100,400'
           - site: gale
             assets: models/Curiosity_static.glb
           - site: jezero
@@ -105,7 +115,10 @@ jobs:
         env:
           CL_GPU: software
           SITE: ${{ matrix.site }}
+          PART_VIEWS: ${{ matrix.views }}
+          PART_CLIMB: ${{ matrix.climb }}
         run: |
+          if [ -n "$PART_VIEWS" ]; then export VIEWS="$PART_VIEWS" CLIMB="$PART_CLIMB"; fi
           mkdir -p /tmp/scene-set/main /tmp/scene-set/branch
           (cd "$RUNNER_TEMP/base/apps/viewer" && exec npx vite --host 127.0.0.1 --port 5184 --strictPort) > /tmp/scene-set/vite-main.log 2>&1 &
           (cd apps/viewer && exec npx vite --host 127.0.0.1 --port 5183 --strictPort) > /tmp/scene-set/vite-branch.log 2>&1 &
@@ -121,7 +134,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: scene-set-${{ matrix.site }}
+          name: scene-set-${{ matrix.site }}${{ matrix.part && format('-{0}', matrix.part) }}
           path: /tmp/scene-set/
           if-no-files-found: ignore
           retention-days: 30
