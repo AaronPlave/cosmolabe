@@ -461,17 +461,6 @@
     --tl-z-label: 10;
     --tl-z-callout: 40; /* portalled to the page; popovers (50) stay above */
   }
-  /* The navigator footer, focused or empty, one layout (#344 Jan 1): the
-     same height either way, and selectors sized to their contents within
-     a responsive allowance, so "OSIRIS-REx · Observations" fits. */
-  .navigator { display:flex; align-items:center; gap:3px; min-width:0; min-height:36px; padding:3px 6px; border-top:1px solid var(--color-divider-structural); font-size:var(--text-label); }
-  .navigator .nav-track { flex:0 1 auto; width:auto; max-width:min(360px, 32%); }
-  .navigator .nav-record { flex:1 1 240px; max-width:520px; min-width:0; justify-content:flex-start; }
-  .navigator.compact .nav-record { flex-basis:120px; }
-  @media (max-width: 719px) {
-    .navigator { flex-wrap:wrap; }
-    .navigator.compact .nav-track { max-width:110px; }
-  }
   .tl-row {
     position: relative;
     display: grid;

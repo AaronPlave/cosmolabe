@@ -2075,16 +2075,23 @@
     touch-action: none;
   }
 
-  /* One separator policy for every track type (#344 Jan 1): a structural
-     rule above each group, a quiet rule between peer tracks, none between a
-     group's header and its first track. Nested channels (Position, Attitude)
-     are inside their track's slot and read by indent alone. */
+  /* One boundary policy for every track type (#344 Jan 1, second review),
+     each boundary drawn once, as the top rule of what follows it:
+     - a structural rule at each group boundary (the header's top) and
+       between a group's heading and its first track;
+     - a subtle rule between peer tracks, and between a track's nested
+       channels (SourceTrackLane);
+     - a subtle closing rule below whatever comes last, track or collapsed
+       header. The navigator footer draws no rule of its own over it. */
   .track-slot {
     position: relative;
     border-top: 1px solid var(--color-divider-subtle);
   }
   .track-group + .track-slot {
-    border-top-color: transparent;
+    border-top-color: var(--color-divider-structural);
+  }
+  .lane-region > :last-child:is(.track-slot, .track-group) {
+    border-bottom: 1px solid var(--color-divider-subtle);
   }
   .track-resize {
     position: absolute;

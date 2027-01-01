@@ -1,4 +1,5 @@
 <script lang="ts">
+  import TimelineNavigatorFooter from './TimelineNavigatorFooter.svelte';
   /**
    * The navigator's footer when no track has focus (#344 Dec 31): the same
    * shell and primitives as `TimelineNavigator`, so the dock's height never
@@ -22,7 +23,7 @@
     ? `${t.descriptor.entity} · ${t.descriptor.label}` : t.descriptor.label;
 </script>
 
-<div class="navigator" class:compact role="toolbar" aria-label="Timeline navigator" data-tl-no-axis>
+<TimelineNavigatorFooter {compact}>
   <Select.Root type="single" value="" onValueChange={v => { if (v) onTrackChange(v); }}>
     <Select.Trigger size="sm" class="nav-track" aria-label="Choose a track to navigate">
       <span class="truncate text-muted-foreground">Choose track</span>
@@ -36,7 +37,7 @@
   <button class={cn(buttonVariants({ variant: 'ghost', size: 'icon-row' }), 'text-muted-foreground')} aria-label="Previous record" disabled><ChevronLeft /></button>
   <span class="nav-empty">No activity selected</span>
   <button class={cn(buttonVariants({ variant: 'ghost', size: 'icon-row' }), 'text-muted-foreground')} aria-label="Next record" disabled><ChevronRight /></button>
-</div>
+</TimelineNavigatorFooter>
 
 <style>
   /* The footer's shell is shared with TimelineNavigator (app.css). */

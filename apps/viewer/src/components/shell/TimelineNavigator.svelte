@@ -1,4 +1,5 @@
 <script lang="ts">
+  import TimelineNavigatorFooter from './TimelineNavigatorFooter.svelte';
   /**
    * The timeline's one contextual navigator (#344): its own bar under the
    * expanded tracks, for whichever track has focus. It names the track and
@@ -189,7 +190,22 @@
   const plural = $derived(track.noun === 'activity' ? 'activities' : `${track.noun}s`);
 </script>
 
-<div class="navigator" class:compact role="toolbar" aria-label="Timeline navigator" data-tl-no-axis>
+{#snippet actionBtns()}
+    {#if canFit}<button class={cn(buttonVariants({ variant: 'ghost', size: 'toolbar' }), 'nav-btn')} onclick={fit} title="Fit the window to the selected {track.noun}">Fit</button>{/if}
+    {#if track.actions.includes('fly')}
+      <button class={cn(buttonVariants({ variant: 'ghost', size: 'toolbar' }), 'nav-btn')} disabled={!selected || pending === 'replay'} aria-busy={pending === 'fly'}
+        onclick={() => pending === 'fly' ? cancelAction() : act(selected, 'fly')}
+        title="Fly the camera to the selected {track.noun}">{pending === 'fly' ? 'Flying…' : 'Fly to'}</button>
+    {/if}
+    {#if track.actions.includes('replay')}
+      <button class={cn(buttonVariants({ variant: 'ghost', size: 'toolbar' }), 'nav-btn')} disabled={!selected} aria-busy={pending === 'replay'}
+        aria-label={pending === 'replay' ? 'Cancel replay' : undefined}
+        onclick={() => pending === 'replay' ? cancelAction() : act(selected, 'replay')}
+        title={pending === 'replay' ? 'Preparing the replay · click to cancel' : `Replay the selected ${track.noun}`}>{pending === 'replay' ? 'Preparing…' : 'Replay'}</button>
+    {/if}
+  {/snippet}
+
+<TimelineNavigatorFooter {compact}>
   {#if tracks.length > 1}
     <Select.Root type="single" value={track.descriptor.id} onValueChange={v => { if (v) onTrackChange(v); }}>
       <Select.Trigger size="sm" class="nav-track" aria-label="Track to navigate">
@@ -232,20 +248,7 @@
   <button class={cn(buttonVariants({ variant: 'ghost', size: 'icon-row' }), 'text-muted-foreground')} aria-label={`Next ${track.noun}`} title={`Next ${track.noun}: select it and move the clock to it (])`}
     disabled={!position.next && !track.stepBeyond} onclick={() => step(1)}><ChevronRight /></button>
 
-  {#snippet actionBtns()}
-    {#if canFit}<button class={cn(buttonVariants({ variant: 'ghost', size: 'toolbar' }), 'nav-btn')} onclick={fit} title="Fit the window to the selected {track.noun}">Fit</button>{/if}
-    {#if track.actions.includes('fly')}
-      <button class={cn(buttonVariants({ variant: 'ghost', size: 'toolbar' }), 'nav-btn')} disabled={!selected || pending === 'replay'} aria-busy={pending === 'fly'}
-        onclick={() => pending === 'fly' ? cancelAction() : act(selected, 'fly')}
-        title="Fly the camera to the selected {track.noun}">{pending === 'fly' ? 'Flying…' : 'Fly to'}</button>
-    {/if}
-    {#if track.actions.includes('replay')}
-      <button class={cn(buttonVariants({ variant: 'ghost', size: 'toolbar' }), 'nav-btn')} disabled={!selected} aria-busy={pending === 'replay'}
-        aria-label={pending === 'replay' ? 'Cancel replay' : undefined}
-        onclick={() => pending === 'replay' ? cancelAction() : act(selected, 'replay')}
-        title={pending === 'replay' ? 'Preparing the replay · click to cancel' : `Replay the selected ${track.noun}`}>{pending === 'replay' ? 'Preparing…' : 'Replay'}</button>
-    {/if}
-  {/snippet}
+  
   {#if hasActions}
     {#if compact}
       <span class="nav-actions">
@@ -270,7 +273,7 @@
   {/if}
   {#if actionError || timelineStep.message}<span class="nav-error" role="status">{actionError || timelineStep.message}</span>{/if}
 
-</div>
+</TimelineNavigatorFooter>
 
 <style>
   /* The footer's shell and selector widths are shared with the empty state
