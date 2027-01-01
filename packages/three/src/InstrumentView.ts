@@ -260,6 +260,8 @@ export class InstrumentView {
    */
   get imageHeight(): number { return this.layout?.image.h ?? 0; }
 
+  /** Height of the drawn image in device pixels, in a window or full screen; null before there is one. */
+  imageHeightPx(pixelRatio: number): number | null { return this.layout ? this.layout.image.h * pixelRatio : null; }
   get imageRect(): Rect | null { return this.layout && !this.fullScreen ? this.layout.fit : null; }
 
   private get presentSurface(): HTMLCanvasElement { return this.surface ?? this.defaultSurface; }

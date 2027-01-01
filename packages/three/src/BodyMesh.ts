@@ -34,7 +34,7 @@ import { injectMatteSurfaceIntoShader, MATTE_SURFACE_CACHE_KEY, usesMatteSurface
  */
 export type SurfaceTransitionState = 'static' | 'preloading' | 'waiting' | 'streamed' | 'fallback';
 import { injectShadowIntoShader, makeShadowUniforms, MAX_SHADOW_OCCLUDERS, type ShadowUniforms } from './EclipseShadow.js';
-import { GlobeLimb } from './GlobeLimb.js';
+import { GlobeLimb, pickExactHorizon } from './GlobeLimb.js';
 import { aerialPerspectiveCacheKey, injectAerialPerspectiveIntoShader, injectAtmosphericLightingIntoShader, type AerialPerspectiveUniforms } from './AerialPerspective.js';
 import { injectRingShadowIntoShader, makeRingShadowUniforms, type RingShadowUniforms } from './RingShadow.js';
 import { BLOOM_LAYER } from './BloomEffect.js';
@@ -524,6 +524,7 @@ export class BodyMesh extends THREE.Object3D {
     this.sunVisual = body.name === 'Sun' ? new SunVisual() : null;
     this.mesh = new THREE.Mesh(geometry, this.sunVisual?.material ?? material);
     this.lunarGlobeLighting = isGlobe && body.name === 'Moon' ? createSurfaceAsIsUniforms() : null;
+    if (isGlobe && !this.sunVisual && !hasDisplacement) pickExactHorizon(this.mesh);
     const matte = isGlobe && !isEmissive
       && usesMatteSurface(body.geometryData?.surfaceMaterial, body.name === 'Moon' || body.name === 'Mars');
     const lighting = this.lunarGlobeLighting;
@@ -1388,6 +1389,8 @@ export class BodyMesh extends THREE.Object3D {
     });
   }
 
+  /** One strip per camera: the main view and an instrument's alternate every frame. */
+  private readonly limbs = new Map<THREE.Camera, GlobeLimb>();
   private limb: GlobeLimb | null = null;
 
   /**
@@ -1396,8 +1399,16 @@ export class BodyMesh extends THREE.Object3D {
    */
   updateLimb(camera: THREE.Camera, pixelAngle: number, viewAngle: number): void {
     if (this.body.geometryType !== 'Globe' || this.sunVisual || this.body.geometryData?.displacementMap) return;
-    if (!this.limb) this.add(this.limb = new GlobeLimb(this.mesh));
-    this.limb.update(camera, pixelAngle, viewAngle);
+    let limb = this.limbs.get(camera);
+    if (!limb) {
+      // An instrument view that was closed and opened again has another camera: the oldest strip goes.
+      if (this.limbs.size > 1) { const [old, strip] = this.limbs.entries().next().value!; this.limbs.delete(old); this.remove(strip); strip.dispose(); }
+      this.limbs.set(camera, limb = new GlobeLimb(this.mesh));
+      this.add(limb);
+    }
+    for (const other of this.limbs.values()) other.visible = false;
+    limb.update(camera, pixelAngle, viewAngle);
+    this.limb = limb;
   }
 
   /** How far below the reference surface this body's drawn ground can lie in the view last given to `updateLimb`, km. Real basins: Mars 8.2, Earth 11, the Moon 9. */
@@ -3529,7 +3540,7 @@ export class BodyMesh extends THREE.Object3D {
     this.globeBaseTarget?.dispose();
     this.globeBaseTarget = null;
     this.globeResidency = null;
-    this.limb?.dispose();
+    for (const limb of this.limbs.values()) limb.dispose();
     this.mesh.geometry.dispose();
     (this.mesh.material as THREE.Material).dispose();
     if (this.axesHelper) {

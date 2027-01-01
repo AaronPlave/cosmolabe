@@ -9,6 +9,8 @@
  *   5. The horizon from the ground: no band darker than both the ground and the sky beside it.
  *      Steady there, too, when the camera turns by a hair.
  *   6. The pole, the map's seam, and the edge between two terrain tiles.
+ *   8. Between the globe's triangles and its horizon: what a click finds is the ellipsoid's near side, and the
+ *      drawn depth is there too, so a thing in front of the ground shows and one behind it does not.
  *   7. Ring and eclipse shadows on the air of the limb and in front of the disc; models in shadow.
  *
  *   node scripts/test-atmosphere-geometry-webgl.mjs [--root TREE]
@@ -32,12 +34,13 @@ server.middlewares.use(async (req, res, next) => {
     import * as THREE from 'three';
     import { Body, FixedPointTrajectory } from '/packages/core/src/index.ts';
     import { BodyMesh } from '/packages/three/src/BodyMesh.ts';
+    import * as Query from '/packages/three/src/RenderedSurfaceQuery.ts';
     import { RingMesh } from '/packages/three/src/RingMesh.ts';
     import { extinctionAt } from '/packages/three/src/AtmosphereModel.ts';
     import { AtmosphereMesh, getAtmospherePreset } from '/packages/three/src/AtmosphereMesh.ts';
     import * as AP from '/packages/three/src/AerialPerspective.ts';
     import { injectShadowIntoShader, makeShadowUniforms } from '/packages/three/src/EclipseShadow.ts';
-    window.T = { THREE, Body, FixedPointTrajectory, BodyMesh, RingMesh, extinctionAt, AtmosphereMesh, getAtmospherePreset, AP, injectShadowIntoShader, makeShadowUniforms };
+    window.T = { Query, THREE, Body, FixedPointTrajectory, BodyMesh, RingMesh, extinctionAt, AtmosphereMesh, getAtmospherePreset, AP, injectShadowIntoShader, makeShadowUniforms };
   </script>`));
 });
 
@@ -300,6 +303,34 @@ try {
     return rows;
   });
 
+  // 8. Depth and picking where the triangles end and the ellipsoid does not.
+  out.depth = await page.evaluate(() => {
+    const { THREE, World, V, place, edge } = window.G, { castRenderedSurfaces } = window.T.Query, rows = [];
+    for (const name of ['Earth', 'Mars', 'Saturn']) for (const alt of [.002, 10, 400, 10000]) for (const lat of [0, 45]) {
+      const world = new World(name, { air: false, color: 0x404040 }), { p, n, north } = place(world.radii, lat), eye = p.clone().addScaledVector(n, alt), limb = edge(world, eye, north);
+      world.light.intensity = 0; world.scene.updateMatrixWorld(true);
+      // Sight lines between the horizon and the first triangle under it, solved here on their own.
+      const axis = new V().crossVectors(limb.dir, limb.down).normalize(), scale = new V(...world.radii), caster = new THREE.Raycaster();
+      const meets = dir => { const o = eye.clone().divide(scale), q = dir.clone().divide(scale), a = q.dot(q), b = o.dot(q), c = o.dot(o) - 1, s = b * b - a * c; return s < 0 ? null : (-b - Math.sqrt(s)) / a; };
+      const turned = angle => limb.dir.clone().applyAxisAngle(axis, angle);
+      const onTriangle = angle => { caster.set(eye.clone().multiplyScalar(world.sf), turned(angle)); const hits = []; THREE.Mesh.prototype.raycast.call(world.body.mesh, caster, hits); return hits.length > 0; };
+      let low = 0, high = 1e-6; while (!onTriangle(high)) { low = high; high *= 1.5; } for (let k = 0; k < 30; k++) { const mid = (low + high) / 2; if (onTriangle(mid)) high = mid; else low = mid; }
+      for (const at of [.1, .5, .9]) {
+        const dir = turned(low * at), f = { dir, t: meets(dir) };
+        const point = eye.clone().addScaledVector(f.dir, f.t), want = point.clone().divide(scale).divide(scale).normalize();
+        caster.set(eye.clone().multiplyScalar(world.sf), f.dir); const hit = castRenderedSurfaces(caster, [world.body], world.sf);
+        const off = hit ? hit.worldPoint.clone().divideScalar(world.sf).distanceTo(point) / f.t : null, tilt = hit?.normal ? hit.normal.angleTo(want) : null;
+        // A plate facing the eye, a hundredth of the way in front of the ground and behind it.
+        const fov = low / 20 * 180 / Math.PI; world.aim(eye, eye.clone().addScaledVector(f.dir, 1000), n, fov, 9, 9);
+        const seen = factor => { const plate = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+          plate.position.copy(eye).addScaledVector(f.dir, f.t * factor).multiplyScalar(world.sf); plate.quaternion.copy(world.camera.quaternion);
+          plate.scale.setScalar(2 * f.t * factor * Math.tan(fov * Math.PI / 360) * world.sf / 3); world.scene.add(plate); const v = world.draw()(4, 4)[0]; world.scene.remove(plate); plate.geometry.dispose(); plate.material.dispose(); return v; };
+        rows.push({ world: name, alt, lat, at, distance: f.t, off, tilt, front: seen(.99), behind: seen(1.01) });
+      }
+      world.dispose();
+    }
+    return rows;
+  });
   // 6. The pole and the seam of an evenly coloured globe, and at the limb.
   out.seams = await page.evaluate(() => {
     const { THREE, World, V, place, edge, levels } = window.G, rows = [];
@@ -395,6 +426,7 @@ try {
   check('Globe, terrain, model and sky agree within one level at one distance', out.same, r => Math.max(r.sky, r.terrain, r.model) <= 1);
   check('That air is the integral, within two levels', out.same, r => r.truth <= 2);
   // Sixteen steps round the sharp edges of the ozone layer by up to three levels, smoothly.
+  check('Beyond the triangles a click finds the near side of the ellipsoid, and depth is there', out.depth, r => r.off !== null && r.off < 1e-5 && r.tilt < 1e-5 && r.front > .5 && r.behind < .1);
   check('Limb and disc follow the integral within 3.5 levels, in, out and far', out.limb.filter(r => !r.label.includes('against')), r => r.worst <= 3.5);
   check('The limb keeps its shape in longer lenses, within one level', out.limb.filter(r => r.label.includes('against')), r => r.worst <= 1);
   check('No band at the horizon darker than its surroundings by three levels', out.horizon, r => r.band <= 3);

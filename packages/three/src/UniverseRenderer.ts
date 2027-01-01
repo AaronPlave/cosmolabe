@@ -56,6 +56,7 @@ import {
 import { siteFrameToBodyFrame, type SurfacePointAnchor } from '@cosmolabe/core';
 import { siteSelfToleranceKm, surfaceHitHides } from './site-occlusion.js';
 import { BodyMesh, type SurfaceBasemapOptions } from './BodyMesh.js';
+import { viewAngles } from './GlobeLimb.js';
 import type { DskBaseMapDetails } from './DskBaseMap.js';
 import { patchLogDepthCoverage, patchLogDepthPrecision } from './LogDepth.js';
 import { applySceneExposure } from './DisplayResponse.js';
@@ -2477,10 +2478,10 @@ export class UniverseRenderer {
   /** Refresh observer state; restoration reuses the main observer's sky LUT. */
   private updateAtmospheres(camera: THREE.Camera, renderSkyView = true): number {
     let maxSkyBrightness = 0;
-    const lens = camera as THREE.PerspectiveCamera, halfHeight = Math.tan(THREE.MathUtils.degToRad(lens.fov) / 2) / lens.zoom;
-    const pixel = 2 * halfHeight / Math.max(1, this.renderer?.getDrawingBufferSize(this._labelBufferSize).y ?? 1);
-    const halfDiagonal = Math.atan(halfHeight * Math.hypot(1, lens.aspect));
-    for (const bm of this.bodyMeshes.values()) if (bm.visible) bm.updateLimb(camera, pixel, halfDiagonal);
+    const instrument = camera === this.instrumentView?.camera ? this.instrumentView : null;
+    const height = instrument?.imageHeightPx(this.renderer.getPixelRatio()) ?? this.renderer?.getDrawingBufferSize(this._labelBufferSize).y ?? 1;
+    const { pixel, corner } = viewAngles(camera.projectionMatrix, height);
+    for (const bm of this.bodyMeshes.values()) if (bm.visible) bm.updateLimb(camera, pixel, corner);
     if (this.atmosphereMeshes.size > 0) {
       const sunBm = this.bodyMeshes.get('Sun');
       const sunPos = sunBm ? sunBm.position : new THREE.Vector3(0, 0, 0);
