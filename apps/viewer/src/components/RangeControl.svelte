@@ -21,7 +21,7 @@
     onRecenter?: () => void;
     onSetZoom?: (seconds: number) => void;
     onResetZoom?: () => void;
-    /** Zoom in or out a step, about the playhead if it's in view, else the window's centre. */
+    /** Zoom in or out a step, about the playhead if it's in view, else the window's center. */
     onZoom?: (direction: 'in' | 'out') => void;
     canZoomIn?: boolean;
     canZoomOut?: boolean;

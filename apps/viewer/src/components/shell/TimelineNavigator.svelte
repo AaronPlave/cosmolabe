@@ -79,7 +79,7 @@
   }
 
   // Fly to and Replay can take a while (archive replay prepares geometry
-  // first) and can fail or be cancelled. One request at a time; stepping to
+  // first) and can fail or be canceled. One request at a time; stepping to
   // another record or track cancels it, so a superseded replay never
   // activates late. Failure shows here, next to the action, until the next
   // action or selection.
@@ -122,7 +122,7 @@
   /**
    * Previous / next: select the record and move the clock to it. Past the
    * loaded span of a window-limited track, ask its provider for the next
-   * record (cancelled by the next step; a failure shows beside the bar).
+   * record (canceled by the next step; a failure shows beside the bar).
    */
   export function step(direction: -1 | 1) {
     const record = direction < 0 ? position.previous : position.next;

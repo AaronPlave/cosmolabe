@@ -17,7 +17,7 @@ describe('band label contrast', () => {
         expect(contrastRatio(rgb(fill), hexRgb(ink)!)).toBeGreaterThanOrEqual(4.5);
       }
   });
-  it('falls back to a neutral band for an unknown colour', () => {
+  it('falls back to a neutral band for an unknown color', () => {
     expect(bandPaint('not-a-colour', 0.3)).toEqual(bandPaint('#8a96a8', 0.3));
   });
 });

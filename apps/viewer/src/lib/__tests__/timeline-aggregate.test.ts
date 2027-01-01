@@ -10,7 +10,7 @@ describe('semantic zoom aggregation (#344)', () => {
     const c = marks[0]!;
     if (c.kind !== 'cluster') throw new Error('expected a cluster');
     expect([c.start, c.end]).toEqual([0.1, 0.101]);
-    // A count capsule fits here: 16 px (one digit) centred on the members' extent.
+    // A count capsule fits here: 16 px (one digit) centered on the members' extent.
     expect(c.display).toBe('capsule');
     expect(c.boxStart).toBeCloseTo(0.0925, 9);
     expect(c.boxEnd).toBeCloseTo(0.1085, 9);

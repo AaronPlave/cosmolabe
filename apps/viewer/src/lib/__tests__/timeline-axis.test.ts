@@ -80,7 +80,7 @@ describe('windowDuringPlayback', () => {
     expect(windowDuringPlayback(1800, win, base, 1)).toEqual(win);
     expect(windowDuringPlayback(1200, win, base, -1)).toEqual(win);
   });
-  it('then slides by just the overshoot, at the same scale, never to centre', () => {
+  it('then slides by just the overshoot, at the same scale, never to center', () => {
     expect(windowDuringPlayback(1850, win, base, 1)).toEqual({ min: 1050, max: 2050 });
     expect(windowDuringPlayback(1150, win, base, -1)).toEqual({ min: 950, max: 1950 });
     // A fast step that leaves the window still lands at the leading edge.

@@ -182,7 +182,7 @@ export interface RowCluster {
   readonly members: readonly string[];
   /** What a click does: zoom in, or choose (for an accessible name; the tooltip doesn't repeat it). */
   readonly hint: string;
-  /** The members' colour as the row draws them, or their event kind for the CSS palette. */
+  /** The members' color as the row draws them, or their event kind for the CSS palette. */
   readonly color?: string;
   readonly kind?: string;
 }
@@ -488,7 +488,7 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
   // The axis a drag started on is the one it keeps, wherever it wanders.
   let drag: { id: number; x: number; mode: 'pan' | 'scrub'; bounds: AxisBounds } | null = null;
   /**
-   * The time a scrub drag last asked for. A cancelled scrub withdraws it if
+   * The time a scrub drag last asked for. A canceled scrub withdraws it if
    * the clock is still holding for it (a streamed seek not yet shown); a seek
    * already shown stays, as a released one would. The window never moves on
    * cancel, and Follow is left as the scrub set it.
@@ -612,7 +612,7 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
     if (!touch) {
       if (!mark) {
         e.preventDefault();
-        // The default focus change is cancelled with it, so a control
+        // The default focus change is canceled with it, so a control
         // clicked before (the speed or range button) would keep focus and
         // take the next key. A press on the plot leaves focus nowhere in
         // the dock instead (#344 Dec 30).
@@ -846,7 +846,7 @@ export const TIMELINE_ZOOM_STEP = 2;
 /**
  * Where a zoom step anchors: the time under the pointer on the timeline, as
  * the wheel would; else the playhead while it's in view; else the window's
- * centre.
+ * center.
  */
 export function stepZoomAnchor(): number {
   if (timeline.hoverEt != null) return timeline.hoverEt;

@@ -1,8 +1,8 @@
 /**
- * Readable label colour on a timeline band (#344 re-review). A band is drawn
- * as an opaque blend of its colour into the dark chrome, and its label takes
+ * Readable label color on a timeline band (#344 re-review). A band is drawn
+ * as an opaque blend of its color into the dark chrome, and its label takes
  * whichever of dark or light ink contrasts more with that actual fill, so a
- * label is never dimmed with its band and never grey on grey-blue.
+ * label is never dimmed with its band and never gray on gray-blue.
  */
 
 /** The dark chrome a band is blended into. */
@@ -17,7 +17,7 @@ export function hexRgb(color: string): [number, number, number] | null {
   return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16)) as [number, number, number];
 }
 
-/** WCAG relative luminance of an sRGB colour. */
+/** WCAG relative luminance of an sRGB color. */
 export function luminance([r, g, b]: readonly [number, number, number]): number {
   const lin = (c: number) => { const s = c / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
   return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
@@ -30,7 +30,7 @@ export function contrastRatio(a: readonly [number, number, number], b: readonly 
 
 /**
  * The opaque fill of `color` at `strength` (0–1) over the chrome, and the ink
- * that reads best on it. An unparseable colour falls back to a neutral grey.
+ * that reads best on it. An unparseable color falls back to a neutral gray.
  */
 export function bandPaint(color: string | undefined, strength: number, surface = CHROME_SURFACE): { fill: string; ink: string } {
   const c = hexRgb(color ?? '') ?? hexRgb('#8a96a8')!;

@@ -4,7 +4,7 @@ import { isOverviewPhase, missionOverviewModel, overviewMilestone, overviewWindo
 const base = { start: 0, end: 1000 };
 
 describe('mission overview model (#344)', () => {
-  it('draws phases as bands, labelled where they have room', () => {
+  it('draws phases as bands, labeled where they have room', () => {
     const m = missionOverviewModel({ ...base, phases: [
       { id: 'cruise', label: 'Cruise', start: 0, end: 600 },
       { id: 'soi', label: 'Saturn orbit insertion', start: 600, end: 605 },
@@ -18,7 +18,7 @@ describe('mission overview model (#344)', () => {
   it('labels the weightiest encounters that fit, ticks the rest, and runs edge labels inward', () => {
     const m = missionOverviewModel({ ...base, phases: [], activityEts: [], observationEts: [], encounters: [
       { id: 'a', label: 'Ta', et: 200, weight: 1 }, { id: 'b', label: 'Huygens probe release', short: 'Huygens', et: 210, weight: 5 }, { id: 'c', label: 'T95', et: 800 },
-      // Near the ends: labelled, running inward rather than dropped.
+      // Near the ends: labeled, running inward rather than dropped.
       { id: 'd', label: 'End', et: 995, weight: 9 }, { id: 'l', label: 'Launch', et: 1, weight: 8 },
     ] }, 500);
     expect(m.encounters.map(e => [e.id, e.labelled, e.anchor])).toEqual([
@@ -108,7 +108,7 @@ describe('overview window gestures', () => {
     expect(overviewWindow(base, win, { kind: 'edge', edge: 'end', to: 700 }, 2)).toEqual({ start: 400, end: 700 });
     expect(overviewWindow(base, win, { kind: 'edge', edge: 'start', to: 499.5 }, 2)).toEqual({ start: 498, end: 500 });
   });
-  it('centres on a click and frames a dragged range', () => {
+  it('centers on a click and frames a dragged range', () => {
     expect(overviewWindow(base, win, { kind: 'center', at: 100 }, 2)).toEqual({ start: 50, end: 150 });
     expect(overviewWindow(base, win, { kind: 'range', from: 300, to: 200 }, 2)).toEqual({ start: 200, end: 300 });
   });

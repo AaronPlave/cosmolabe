@@ -8,9 +8,9 @@
     /** A pin's other records, listed short, and how many more. */
     members?: { label: string; color?: string; kind?: string }[];
     more?: number;
-    /** The record a pin stands for, so its tooltip takes the record's colour. */
+    /** The record a pin stands for, so its tooltip takes the record's color. */
     recordId?: string;
-    /** A phase's colour. */
+    /** A phase's color. */
     color?: string;
     /** Client coordinates of the anchor: the pointer's x, just above the strip. */
     x: number;
@@ -34,10 +34,10 @@
    * mission's lifetime.
    *
    * Gestures, each with its own target: drag the brush to pan, its handles to
-   * resize, click elsewhere to centre the window there (twice on a phase to
+   * resize, click elsewhere to center the window there (twice on a phase to
    * fit it), wheel or pinch to zoom the same window the ruler zooms, and drag
    * the playhead's grip (the cap above the strip) to seek. Only the grip
-   * moves the clock. A cancelled gesture puts back what it changed.
+   * moves the clock. A canceled gesture puts back what it changed.
    */
   import { bandPaint } from '../../lib/label-contrast';
   import { missionOverviewModel, overviewWindow, type OverviewInput } from '../../lib/mission-overview';
@@ -69,7 +69,7 @@
     /** A deliberate jump to an event's exact time (click or Enter on its tick or label). */
     /** An event tick activated: its time, and its record when the tick is exactly one. */
     onJump?: (et: number, recordId: string | null) => void;
-    /** A seek drag was cancelled. */
+    /** A seek drag was canceled. */
     onSeekCancel?: () => void;
     /** The hover readout, drawn by the dock in the shared callout. */
     onTip?: (tip: OverviewTip | null) => void;
@@ -89,7 +89,7 @@
   const hasPhases = $derived(model.phases.length > 0);
   const hasActivity = $derived(model.activityCounts.some(c => c > 0));
   const hasObs = $derived(model.observationCounts.some(c => c > 0) || model.notQueried.length > 0);
-  const labelled = $derived(model.encounters.filter(t => t.labelled));
+  const labeled = $derived(model.encounters.filter(t => t.labelled));
   const PHASE_H = 12, LABEL_H = 11, AXIS_H = 12, GAP = 2;
   const densityH = $derived(hasActivity && hasObs ? 10 : hasActivity || hasObs ? 18 : 0);
   /**
@@ -109,7 +109,7 @@
     if (obs) y += densityH;
     if (y - marksTop < MARKS_MIN_H) y = marksTop + MARKS_MIN_H;
     const marks = { top: marksTop, h: y - marksTop };
-    const labels = labelled.length ? { top: y + 1, h: LABEL_H } : null;
+    const labels = labeled.length ? { top: y + 1, h: LABEL_H } : null;
     if (labels) y += LABEL_H + 1;
     const axis = { top: y + 1, h: AXIS_H };
     y += AXIS_H + 1;
@@ -232,7 +232,7 @@
     if (d.mode === 'event' && !d.moved && d.eventEt != null) { jump(d.eventEt, d.eventId ?? null); return; }
     const click = d.mode === 'pending' || (d.mode === 'pan' && !d.moved);
     if (!click) return;
-    // A click: centre the window there (outside it); a second click on the
+    // A click: center the window there (outside it); a second click on the
     // same phase fits the phase.
     const ph = phaseAt(e);
     if (ph && lastClick && lastClick.phase === ph.id && e.timeStamp - lastClick.t < 400) {
@@ -245,7 +245,7 @@
     const next = overviewWindow(base, d.window, { kind: 'center', at: d.fromEt }, minSpan);
     onWindow(next.start, next.end);
   }
-  /** A cancelled gesture changes nothing: the window goes back, a seek is withdrawn. */
+  /** A canceled gesture changes nothing: the window goes back, a seek is withdrawn. */
   function cancel(e: PointerEvent) {
     if (!drag || drag.id !== e.pointerId) return;
     const d = drag;
@@ -414,10 +414,10 @@
       </div>
     {/if}
     {#if layout.labels}
-      <!-- Each labelled event is a control: hover and focus show it, a click
+      <!-- Each labeled event is a control: hover and focus show it, a click
            or Enter seeks to its exact time. -->
       <div class="mo-labels" style="top:{layout.labels.top}px; height:{layout.labels.h}px">
-        {#each labelled as t (t.id)}<button type="button" class="mo-label" data-anchor={t.anchor} data-mo-event={t.id} data-mo-et={t.et} style="left:{t.x * 100}%; max-width:{t.labelWidth}px"
+        {#each labeled as t (t.id)}<button type="button" class="mo-label" data-anchor={t.anchor} data-mo-event={t.id} data-mo-et={t.et} style="left:{t.x * 100}%; max-width:{t.labelWidth}px"
           aria-label="{t.label}, {etToUtcString(t.et)}: go to this time"
           onfocus={() => tip({ title: t.label, time: etToUtcString(t.et), lines: [], recordId: t.id, x: (plot?.getBoundingClientRect().left ?? 0) + t.x * width, y: (plot?.getBoundingClientRect().top ?? 0) - 14 })}
           onblur={() => tip(null)}
@@ -477,7 +477,7 @@
   .mo-unqueried { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, rgb(255 255 255 / 9%) 0 2px, transparent 2px 5px); }
   .mo-unqueried.partly { background: repeating-linear-gradient(135deg, rgb(255 255 255 / 5%) 0 1px, transparent 1px 6px); }
   .mo-unqueried.failed { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--color-error) 30%, transparent) 0 2px, transparent 2px 5px); }
-  /* Encounters: thin full-height pins, brighter where labelled. */
+  /* Encounters: thin full-height pins, brighter where labeled. */
   .mo-ticks { position: absolute; left: 0; right: 0; pointer-events: none; }
   /* An event's tick is a target: a few px either side, hover and focus. */
   .mo-tick { pointer-events: auto; cursor: pointer; }

@@ -32,7 +32,7 @@ export interface CoverageSpan {
   readonly sourceId?: string;
   /**
    * The body this span's positions are relative to, where it differs by time
-   * (a composed trajectory's arc centre). Absent: the body's own parent.
+   * (a composed trajectory's arc center). Absent: the body's own parent.
    */
   readonly center?: string;
   /** The supplying product's declared classification; absent when not specified. */
@@ -51,7 +51,7 @@ export interface CoverageInventory {
    * `bounds`: only a start and end are declared; nothing shows the data is held.
    * `analytic`: the model evaluates in closed form at any time (a uniform or
    * fixed rotation, Keplerian elements, a fixed point): there is no data to
-   * load. Stated by the model itself; dependencies (its centre or frame) are
+   * load. Stated by the model itself; dependencies (its center or frame) are
    * judged on their own.
    * `continuous`: the model reports no coverage at all; whether it has data
    * at a time is not established from metadata.
@@ -140,7 +140,7 @@ export function subtractCoverage(from: readonly CoverageInterval[], cut: readonl
 
 /**
  * A composed model's inventory: each part's own inventory over the part's
- * window, partitioned at the boundaries, with the part's centre on every span.
+ * window, partitioned at the boundaries, with the part's center on every span.
  * Before the first part and after the last, the nearest part answers, as the
  * composed model's reads do. Time a part's inventory leaves open is filled
  * with what that part's basis says it is: a gap when its basis is complete,

@@ -39,7 +39,7 @@
   const heading = $derived(grouped ? label : kinds[label] ?? label);
   const color = $derived(laneColor(items, label));
   // Opaque fills with the ink that reads on each: dim for the rest, the
-  // lane's full colour for what is current (#344 re-review: no faded labels).
+  // lane's full color for what is current (#344 re-review: no faded labels).
   const paint = $derived({ dim: bandPaint(color, 0.3), on: bandPaint(color, 1) });
   let menu = $state<ReturnType<typeof TrackMenu>>();
   const vehicleLabel = $derived(items[0]?.vehicle);

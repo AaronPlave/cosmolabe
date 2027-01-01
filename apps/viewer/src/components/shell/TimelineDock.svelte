@@ -880,7 +880,7 @@
   // event's card or a synthetic date (#344 Dec 27).
   const hoveredCluster = $derived(isClusterId(timeline.previewEventId) ? rowHover.clusters[timeline.previewEventId!] : undefined);
   // One content model for every hover (`timeline-tooltip.ts`): title and
-  // category colour, when, a few facts, and for a cluster its members.
+  // category color, when, a few facts, and for a cluster its members.
   // No hint about clicking, and no "at its start or end" (#344 Dec 29).
   const callout = $derived.by(() => {
     if (!timeline.anchor) return null;
@@ -917,7 +917,7 @@
     mark.onSelect();
     return true;
   }
-  /** An overview tip's glyph: its phase's colour, or the colour of the record its pin stands for. */
+  /** An overview tip's glyph: its phase's color, or the color of the record its pin stands for. */
   function overviewRecordPaint(tip: OverviewTip): { kind: string | null; color: string | undefined } {
     if (tip.color) return { kind: null, color: tip.color };
     const id = tip.recordId;
@@ -931,7 +931,7 @@
     }
     return { kind: null, color: undefined };
   }
-  /** An event's colour as its own lane draws it: an activity in its lane's colour, others by kind (CSS). */
+  /** An event's color as its own lane draws it: an activity in its lane's color, others by kind (CSS). */
   function eventColor(event: GeometryEvent): string | undefined {
     if (event.kind !== 'mission-activity') return undefined;
     const series = missionActivitySeries.find(s => s.items.some(a => a.id === event.id));
@@ -1407,7 +1407,7 @@
   // Tracks keeps its label unless the gutter truly can't hold it beside
   // playback and speed: measured, not a width threshold (#344 Dec 31).
   let playbackWidth = $state(0);
-  // The labelled Tracks button's own rendered width, measured while it shows
+  // The labeled Tracks button's own rendered width, measured while it shows
   // its label and kept while it is an icon, so the choice never flickers.
   let tracksWidth = $state(0);
   let tracksLabelledWidth = $state(0);
@@ -1583,7 +1583,7 @@
 
       {#if !secondaryHidden}
         <!-- Speed and reverse in one menu, collapsed and expanded alike: a
-             button of fixed width labelled with the rate, with a chevron. A
+             button of fixed width labeled with the rate, with a chevron. A
              phone's collapsed bar keeps play alone. -->
         <Popover.Root bind:open={speedOpen}>
           <!-- The closed trigger shows the direction and the whole rate, in a
@@ -1793,7 +1793,7 @@
       <!-- The requested time, while the clock holds for data: one dashed
            line from the ruler through every row (and on the overview, at its
            own scale), from the same held seek the clock reports. Gone when
-           the seek is shown, cancelled or superseded. -->
+           the seek is shown, canceled or superseded. -->
       {#if requestedFraction != null && inWindow(requestedFraction)}
         <div
           class="axis-line requested"
@@ -1877,7 +1877,7 @@
     transition: color var(--duration-chrome) var(--ease-chrome), background var(--duration-chrome) var(--ease-chrome);
   }
   /* Opaque in every state (#344 Dec 29): the tab floats over the scene, so
-     the hover tint is layered over the panel colour, never instead of it. */
+     the hover tint is layered over the panel color, never instead of it. */
   .edge-tab:hover, .edge-tab:focus-visible {
     border-color: rgba(220, 224, 232, 0.32);
     color: var(--color-text-primary);

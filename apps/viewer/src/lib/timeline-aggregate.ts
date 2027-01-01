@@ -24,7 +24,7 @@ export type AggregatedMark<T> =
     /**
      * How the renderer draws it, decided here with the same pixel budget the
      * grouping used: `capsule` where a readable count fits between its
-     * neighbours (`boxStart`..`boxEnd`, fractions, centred on the extent);
+     * neighbours (`boxStart`..`boxEnd`, fractions, centered on the extent);
      * `density` (a low-profile mark at the true extent, count on hover)
      * where it doesn't. Never an unlabelled blob standing in for one record.
      */

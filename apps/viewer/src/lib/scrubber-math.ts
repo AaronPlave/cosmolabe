@@ -50,7 +50,7 @@ export const FOLLOW_LEAD = 0.8;
  * The window during playback with Follow on (#344 re-review): the playhead
  * moves freely until it reaches the leading edge (80% of the window going
  * forward, 20% in reverse), then the window slides by just enough to keep it
- * there, at the user's scale. No jump to centre while playback runs. A time
+ * there, at the user's scale. No jump to center while playback runs. A time
  * far outside the window (more than one span away) is a jump, not playback:
  * that recentres like a seek. Clamped to the base range; null outside it.
  */

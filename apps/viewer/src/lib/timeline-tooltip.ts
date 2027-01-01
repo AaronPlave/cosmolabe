@@ -3,7 +3,7 @@
  * parts in the same order wherever a hover lands, on the overview, the
  * collapsed ruler, a track or the plain time axis.
  *
- *   title    what it is (with a glyph in its category's colour)
+ *   title    what it is (with a glyph in its category's color)
  *   time     when: one epoch, or start – end with UTC said once
  *   lines    a few facts (a metric, a duration), never a hint about clicking
  *   members  for a cluster, a short list of what it holds, then a count

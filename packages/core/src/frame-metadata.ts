@@ -57,7 +57,7 @@ const CK = 3;
 /**
  * Whether a frame's orientation is a closed-form model that evaluates at any
  * time with no data to load, from its definition alone (#344 Dec 27): an
- * inertial frame, or a PCK frame whose class id is its own centre body (the
+ * inertial frame, or a PCK frame whose class id is its own center body (the
  * text PCK rotation elements of IAU_SATURN, IAU_MOON). A PCK frame with any
  * other class id reads a binary PCK (MOON_PA_DE421, ITRF93), whose segments
  * have finite coverage: that is never analytic, and one good evaluation does

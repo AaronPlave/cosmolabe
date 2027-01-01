@@ -10,15 +10,15 @@
  *   buffer or host data change. Nothing is evaluated, sampled or fetched.
  * - At the inspected time (readout): the viewer's own exact availability
  *   (`Universe.stateAvailability`), one bounded read per time, which follows
- *   the active arc's centre and frame chain. The inventory state at that time
+ *   the active arc's center and frame chain. The inventory state at that time
  *   is shown beside it as context.
  *
  * Inventory states claim no more than metadata: loaded (the model holds
  * data), expected coverage (a range the catalog or the model declares,
  * not verified as held), not loaded, loading, failed, no data, and unknown
  * where metadata can't establish it. A body whose own data is loaded but
- * whose centre at that time has none is a dependency state of its own,
- * naming the centre and its state (checked one level, against the centre
+ * whose center at that time has none is a dependency state of its own,
+ * naming the center and its state (checked one level, against the center
  * active in that span).
  *
  * Provenance is what the product declares (`classification`); a product that
@@ -46,9 +46,9 @@ export interface Band {
   merged?: boolean;
   /** Internal to `toPixels`: the band holding the playhead, kept as itself. */
   pinned?: boolean;
-  /** The body positions are relative to here (a composite arc's centre). */
+  /** The body positions are relative to here (a composite arc's center). */
   center?: string;
-  /** For `dependency`: the centre's own state there. */
+  /** For `dependency`: the center's own state there. */
   centerState?: CoverageState;
 }
 
@@ -57,13 +57,13 @@ export interface Band {
  * re-review): Loaded, Not loaded (known data, not asked for), Loading (an
  * actual request), No data (a known gap), Expected coverage (a declared
  * range not verified as held), Coverage unknown, Load failed. Analytic
- * models, and data whose centre is missing, are named for what they are.
+ * models, and data whose center is missing, are named for what they are.
  */
 export const STATE_LABELS: Record<CoverageState, string> = {
   usable: 'Loaded',
   analytic: 'Analytic, always available',
   declared: 'Expected coverage',
-  dependency: 'Centre missing',
+  dependency: 'Center missing',
   'not-loaded': 'Not loaded',
   loading: 'Loading',
   problem: 'Load failed',
@@ -93,9 +93,9 @@ export interface CoverageContext {
   streaming: boolean;
   /** The body's own existence window. */
   existence?: { start?: number; end?: number };
-  /** The body's static parent, the centre where a span names none. */
+  /** The body's static parent, the center where a span names none. */
   center?: string | null;
-  /** A centre's position inventory, from the shared cache (one level of the chain). */
+  /** A center's position inventory, from the shared cache (one level of the chain). */
   inventoryOf?: (body: string) => CoverageInventory | null;
 }
 
@@ -136,10 +136,10 @@ function withFallback(band: Band, inv: CoverageInventory): Band {
   return { ...band, message: `No data here; the scene shows the fallback frame ${inv.fallbackFrame} instead.` };
 }
 
-/** The centre a band's positions are relative to: the span's own (the active arc's), else the parent. */
+/** The center a band's positions are relative to: the span's own (the active arc's), else the parent. */
 const centerOf = (band: Band, ctx: CoverageContext) => band.center ?? ctx.center ?? null;
 
-/** The centre's own state at `et`, from its inventory: what a dependency band names. */
+/** The center's own state at `et`, from its inventory: what a dependency band names. */
 function centerStateAt(inv: CoverageInventory, et: number): CoverageState {
   const s = inv.spans.find(x => x.start <= et && et <= x.end);
   if (s) return fromSpan(s, inv.basis).state;
@@ -153,11 +153,11 @@ const CENTER_WORDS: Partial<Record<CoverageState, string>> = {
 function dependencyBand(band: Band, name: string, state: CoverageState): Band {
   return {
     ...band, state: 'dependency', centerState: state,
-    message: `Loaded, but its centre here, ${name}, ${CENTER_WORDS[state] ?? 'has no data loaded'}.`,
+    message: `Loaded, but its center here, ${name}, ${CENTER_WORDS[state] ?? 'has no data loaded'}.`,
   };
 }
 
-/** Loaded data for a body whose active centre has none there is a dependency state, naming the centre and its state. */
+/** Loaded data for a body whose active center has none there is a dependency state, naming the center and its state. */
 function withCenter(band: Band, et: number, ctx: CoverageContext): Band {
   const name = centerOf(band, ctx);
   if (band.state !== 'usable' || !name || !ctx.inventoryOf) return band;
@@ -197,7 +197,7 @@ export function channelBands(inv: CoverageInventory | null | undefined, start: n
   return clipExistence(splitByCenter(out, ctx), ctx, start, end).filter(b => b.end > b.start).map(b => withFallback(b, inv));
 }
 
-/** Loaded stretches whose active centre holds nothing are drawn as a dependency, as `exactAt` reads them. */
+/** Loaded stretches whose active center holds nothing are drawn as a dependency, as `exactAt` reads them. */
 function splitByCenter(bands: Band[], ctx: CoverageContext): Band[] {
   if (!ctx.inventoryOf) return bands;
   const out: Band[] = [];
@@ -206,8 +206,8 @@ function splitByCenter(bands: Band[], ctx: CoverageContext): Band[] {
     const inv = b.state === 'usable' && name ? ctx.inventoryOf(name) : null;
     if (!inv || inv.basis === 'continuous' || inv.basis === 'undetermined' || inv.basis === 'analytic') { out.push(b); continue; }
     const held = inv.spans.filter(s => s.state === 'usable' || s.state === 'analytic');
-    // The missing stretch, split where the centre's own state changes, so a
-    // centre that is loading reads apart from one that is not loaded.
+    // The missing stretch, split where the center's own state changes, so a
+    // center that is loading reads apart from one that is not loaded.
     const missing = (from: number, to: number) => {
       const cuts = [from, ...inv.spans.flatMap(s => [s.start, s.end]).filter(t => t > from && t < to), to];
       for (let i = 0; i + 1 < cuts.length; i++) {

@@ -45,6 +45,21 @@ async function measure(page) {
   });
 }
 const near = (a, b) => Math.abs(a - b) <= EPS;
+/** The desktop navigator footer: every control on one row, nothing overflowing or clipped. */
+async function footerOneRow(page, label) {
+  const f = await page.evaluate(() => {
+    const el = document.querySelector('[role="toolbar"][aria-label="Timeline navigator"]');
+    if (!el) return null;
+    const kids = [...el.children].filter(k => k.getBoundingClientRect().width > 0);
+    const tops = kids.map(k => Math.round(k.getBoundingClientRect().top + k.getBoundingClientRect().height / 2));
+    const cs = getComputedStyle(el);
+    return { display: cs.display, wrap: cs.flexWrap, spread: Math.max(...tops) - Math.min(...tops), overflow: el.scrollWidth - el.clientWidth, n: kids.length };
+  });
+  assert.ok(f, `${label}: the navigator footer is shown`);
+  assert.equal(f.display, 'flex', `${label}: the footer's computed display is flex (got ${f.display})`);
+  assert.ok(f.spread <= 2, `${label}: the footer's ${f.n} controls share one row (vertical spread ${f.spread}px)`);
+  assert.ok(f.overflow <= 0, `${label}: the footer does not overflow (by ${f.overflow}px)`);
+}
 function sameBox(a, b, label) {
   assert.ok(near(a.left, b.left) && near(a.width, b.width),
     `${label}: expected left ${b.left.toFixed(1)} width ${b.width.toFixed(1)}, got left ${a.left.toFixed(1)} width ${a.width.toFixed(1)}`);
@@ -116,8 +131,17 @@ try {
 
       // Focus a navigable track and clear it: the footer and the dock keep their height.
       const name = await page.$('.activity-lane .tl-label-main, [data-tl-row^="event:"] .tl-label-main');
+      if (expanded.footerHeight != null) await footerOneRow(page, `${tag}, empty footer`);
       if (expanded.footerHeight != null && name) {
         await name.click();
+        await page.waitForTimeout(200);
+        await footerOneRow(page, `${tag}, focused footer`);
+        // A selected record: step to the next one.
+        await page.click('[aria-label^="Next "]').catch(() => {});
+        await page.waitForTimeout(300);
+        await footerOneRow(page, `${tag}, footer with a record selected`);
+        const selected = await measure(page);
+        assert.ok(near(selected.footerHeight, expanded.footerHeight), `${tag}: the footer stays ${expanded.footerHeight}px with a record selected (got ${selected.footerHeight})`);
         await page.waitForTimeout(200);
         const focused = await measure(page);
         assert.ok(focused.footerHeight != null && near(focused.footerHeight, expanded.footerHeight), `${tag}: the footer stays ${expanded.footerHeight}px with a track focused (got ${focused.footerHeight})`);
@@ -125,6 +149,7 @@ try {
         await page.keyboard.press('Escape');
         await page.waitForTimeout(200);
         const cleared = await measure(page);
+        await footerOneRow(page, `${tag}, cleared footer`);
         assert.ok(cleared.footerHeight != null && near(cleared.footerHeight, expanded.footerHeight), `${tag}: the footer stays after clearing focus (got ${cleared.footerHeight})`);
         assert.ok(near(cleared.dockHeight, expanded.dockHeight), `${tag}: the dock stays after clearing focus (got ${cleared.dockHeight})`);
         report.checks.push(`${tag}: footer and dock height steady through focus and clear`);

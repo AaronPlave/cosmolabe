@@ -4,7 +4,7 @@ import { filterNavRecords, navigatorCountText, navigatorPosition, nearestAcrossT
 const records: NavRecord[] = sortNavRecords([
   { id: 'c', label: 'Third hop', et: 300 },
   { id: 'a', label: 'First hop', et: 100, end: 150 },
-  { id: 'b', label: 'Second hop (cancelled)', et: 200, enabled: false },
+  { id: 'b', label: 'Second hop (canceled)', et: 200, enabled: false },
   { id: 'd', label: 'Fourth hop', et: 400 },
 ]);
 

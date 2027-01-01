@@ -1150,7 +1150,7 @@ function followClock(et: number) {
   else if (et < vs.scrubBaseMin || et > vs.scrubBaseMax) extendTimelineBase(et, et);
 }
 
-/** Playback with Follow on: slide at the leading edge, never jump to centre. */
+/** Playback with Follow on: slide at the leading edge, never jump to center. */
 function slideWithPlayhead(et: number, direction: 1 | -1) {
   const next = windowDuringPlayback(et, { min: vs.scrubMin, max: vs.scrubMax }, { min: vs.scrubBaseMin, max: vs.scrubBaseMax }, direction);
   if (!next) return keepPlayheadInWindow(et);
@@ -1233,7 +1233,7 @@ export function scrubToEt(newEt: number) {
 
 /**
  * A deliberate jump to `et` (an overview event, #344): when `et` is outside
- * the detail window, the window moves to it, same span, centred; then the
+ * the detail window, the window moves to it, same span, centered; then the
  * clock seeks there. Follow is left exactly as it was (Aaron's choice on
  * Dec 24): only this jump moves the window, and playback or scrubbing
  * afterwards does not start following. Returns the requested time.
@@ -1346,7 +1346,7 @@ export function panScrubberBy(seconds: number) {
 
 /** Set the scrubber to a specific duration (in seconds) centered on current time */
 export function setZoomDuration(seconds: number) {
-  // A named range is centred on the playhead, which it then follows.
+  // A named range is centered on the playhead, which it then follows.
   vs.followPlayhead = true;
   vs.rangeChoice = seconds;
   const half = seconds / 2;
@@ -1376,7 +1376,7 @@ export function detachTimelineFollow() {
   if (vs.followPlayhead) vs.followPlayhead = false;
 }
 
-/** Centre the window on the playhead, keeping its span, and follow again. */
+/** Center the window on the playhead, keeping its span, and follow again. */
 export function recenterOnPlayhead() {
   const span = vs.scrubMax - vs.scrubMin;
   vs.followPlayhead = true;

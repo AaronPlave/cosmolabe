@@ -14,7 +14,7 @@ export interface OverviewInput {
    */
   start: number;
   end: number;
-  /** Phase spans (mission activities of kind phase), drawn as labelled bands. */
+  /** Phase spans (mission activities of kind phase), drawn as labeled bands. */
   phases: readonly { id: string; label: string; start: number; end: number; color?: string }[];
   /** Candidate encounters: point-like activities and event results. */
   /**
@@ -54,7 +54,7 @@ export interface OverviewModel {
   /**
    * Encounter ticks, one per pixel: the weightiest candidate there stands for
    * it (`label`, `short`), and `members` names every candidate at that pixel,
-   * heaviest first, so none is hidden behind it. `labelled` where its label
+   * heaviest first, so none is hidden behind it. `labelled` (the field) where its label
    * fits; `anchor` says which way the label runs from the tick (inward at
    * the overview's ends rather than dropped).
    */
@@ -157,7 +157,7 @@ export function missionOverviewModel(input: OverviewInput, widthPx: number): Ove
     }
   }
   const ticks = [...byPx.values()];
-  // Each label at its own estimated width, centred on its tick where it fits,
+  // Each label at its own estimated width, centered on its tick where it fits,
   // else running inward from a tick near either end; never over another or
   // over the extent's dates.
   const widthOf = (label: string) => Math.min(LABEL_MAX_PX, Math.ceil(label.length * LABEL_CHAR_PX) + 6);

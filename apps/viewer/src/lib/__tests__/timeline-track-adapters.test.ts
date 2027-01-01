@@ -290,7 +290,7 @@ describe('timeline track adapters', () => {
     expect(calls).toEqual(['observationInterval undefined', `selectInterval ${track.records[0]!.id}`, 'seekTo 20']);
   });
 
-  it('passes a signal to Replay, so a superseded request can be cancelled', () => {
+  it('passes a signal to Replay, so a superseded request can be canceled', () => {
     const { adapters, calls } = setup();
     adapters[0]!.run('obs3:0', 'replay', { signal: new AbortController().signal });
     expect(calls).toEqual(['replay Image 3 with signal']);

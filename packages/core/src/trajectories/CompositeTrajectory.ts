@@ -51,7 +51,7 @@ export class CompositeTrajectory implements Trajectory {
 
   /**
    * Coverage from each arc's own trajectory, clipped at the arc boundaries,
-   * each span carrying the arc's centre (Cassini: the Sun in cruise, Saturn
+   * each span carrying the arc's center (Cassini: the Sun in cruise, Saturn
    * after). An arc whose trajectory reports no inventory but declares bounds
    * is `declared` there; one that reports nothing is `unknown`.
    */

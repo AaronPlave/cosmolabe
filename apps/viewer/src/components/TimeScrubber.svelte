@@ -56,7 +56,7 @@
     nowFraction?: number | null;
     /**
      * The local time ruler (#344 re-review): the visible window in ET and the
-     * ET→Unix offset there. Calendar ticks across the track; labelled when
+     * ET→Unix offset there. Calendar ticks across the track; labeled when
      * the track carries no marks of its own.
      */
     ruler?: { start: number; end: number; unixOffset: number } | null;
@@ -212,7 +212,7 @@
                  interval, on the same baseline and height at every zoom.
                  An instant is a thin tick; an interval its true width; a
                  cluster is drawn where its members fall (unioned spans),
-                 never a badge-sized box. Colour says the family; hover,
+                 never a badge-sized box. Color says the family; hover,
                  current and selection change brightness or outline only.
                  Marks take no pointer events: the ruler resolves a press
                  to the same target its hover shows (`timelineSurface`). -->
@@ -426,7 +426,7 @@
      height for instants, intervals and density at every zoom. The pointer
      goes to the ruler, which resolves it to what the hover shows. */
   /* A 9 px band right under the date labels, at full contrast in the
-     family's colour (#344 Dec 30): readable at rest, not only on hover. */
+     family's color (#344 Dec 30): readable at rest, not only on hover. */
   .event-marker {
     position: absolute;
     top: 10px;
@@ -473,7 +473,7 @@
     z-index: 1;
   }
   /* Overlapping events on the collapsed ruler: a restrained density mark in
-     the family's colour, never a badge or a target. */
+     the family's color, never a badge or a target. */
   .event-marker.density-mark {
     min-width: 1px;
     opacity: 0.6;

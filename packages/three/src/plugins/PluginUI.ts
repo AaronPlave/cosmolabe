@@ -73,7 +73,7 @@ export interface BoundedTrackSource {
   /**
    * The nearest record starting strictly after (`direction` 1) or before (-1)
    * `et`, outside what has been loaded; null at either end. May be async;
-   * honour `signal`, which is aborted when the request is superseded.
+   * honor `signal`, which is aborted when the request is superseded.
    */
   neighbor?(et: number, direction: -1 | 1, ctx: RendererContext, signal: AbortSignal): TimeInterval | null | Promise<TimeInterval | null>;
 }

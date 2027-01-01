@@ -32,12 +32,12 @@ describe('channelBands', () => {
     expect(c.map(x => [x.start, x.end, x.state])).toEqual([[0, 10, 'usable'], [10, 40, 'gap']]);
   });
 
-  it('clips to the body\'s existence and checks the centre active in each span', () => {
-    const centres: Record<string, CoverageInventory> = {
+  it('clips to the body\'s existence and checks the center active in each span', () => {
+    const centers: Record<string, CoverageInventory> = {
       Sun: inv([{ start: -1e9, end: 1e9, state: 'usable' }], 'complete'),
       Saturn: inv([{ start: 12, end: 100, state: 'usable' }], 'complete'),
     };
-    const ctx = { streaming: false, existence: { end: 30 }, center: 'Saturn', inventoryOf: (n: string) => centres[n] ?? null };
+    const ctx = { streaming: false, existence: { end: 30 }, center: 'Saturn', inventoryOf: (n: string) => centers[n] ?? null };
     // Cruise relative to the Sun (always loaded), then Saturn (loaded from 12).
     const own = inv([{ start: 0, end: 10, state: 'usable', center: 'Sun' }, { start: 10, end: 20, state: 'usable', center: 'Saturn' }], 'complete');
     const b = channelBands(own, 0, 40, ctx);
@@ -137,10 +137,10 @@ describe('readouts', () => {
     expect(primaryText({ available: false, reason: 'not-loaded' }, null)).toBe('Not loaded');
     expect(exactText({ available: false, reason: 'load-failed' })).toBe('Load failed');
     expect(primaryText(null, null)).toBe('Coverage unknown');
-    expect(exactText({ available: false, reason: 'dependency' })).toBe('Centre missing');
+    expect(exactText({ available: false, reason: 'dependency' })).toBe('Center missing');
     // A dependency names the body that fails and its own state.
     expect(exactText({ available: false, reason: 'dependency', dependency: { body: 'Saturn', answer: { available: false, reason: 'not-loaded' } } }))
-      .toBe('Centre missing: Saturn not loaded');
+      .toBe('Center missing: Saturn not loaded');
     // An attitude shown only in a fallback frame says so, never a bare "Loaded".
     expect(exactText({ available: true, fallbackFrame: 'J2000' })).toBe('Fallback frame J2000');
     expect(exactText(ok, { start: 0, end: 1, state: 'analytic' })).toBe('Analytic, always available');
@@ -216,14 +216,14 @@ describe('states the browser pass could not reach (#344)', () => {
     expect(exactText({ available: true, fallbackFrame: 'J2000' })).toBe('Fallback frame J2000');
   });
 
-  it('names a missing centre and its own state', () => {
-    const centres: Record<string, CoverageInventory> = { Saturn: inv([{ start: 0, end: 50, state: 'not-loaded' }, { start: 50, end: 100, state: 'usable' }], 'declared') };
-    const ctx = { streaming: true, center: 'Saturn', inventoryOf: (n: string) => centres[n] ?? null };
+  it('names a missing center and its own state', () => {
+    const centers: Record<string, CoverageInventory> = { Saturn: inv([{ start: 0, end: 50, state: 'not-loaded' }, { start: 50, end: 100, state: 'usable' }], 'declared') };
+    const ctx = { streaming: true, center: 'Saturn', inventoryOf: (n: string) => centers[n] ?? null };
     const own = inv([{ start: 0, end: 100, state: 'usable' }], 'complete');
     const b = channelBands(own, 0, 100, ctx);
     expect(b.map(x => [x.start, x.end, x.state, x.centerState])).toEqual([[0, 50, 'dependency', 'not-loaded'], [50, 100, 'usable', undefined]]);
-    expect(bandText(b[0]!)).toBe('Centre missing');
-    expect(b[0]!.message).toBe('Loaded, but its centre here, Saturn, is not loaded.');
+    expect(bandText(b[0]!)).toBe('Center missing');
+    expect(b[0]!.message).toBe('Loaded, but its center here, Saturn, is not loaded.');
   });
 
   it('never reads "Loaded" beside an unknown band, and an analytic attitude does not make "Attitude only"', () => {

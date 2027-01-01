@@ -13,8 +13,8 @@ export interface ActivityProvenance {
 }
 /**
  * How an activity is curated in the mission overview. `landmark`: always a
- * labelled candidate first (launch, arrival, end of mission); `major`: before
- * ordinary records; `minor`: a mark, labelled only where nothing else wants
+ * labeled candidate first (launch, arrival, end of mission); `major`: before
+ * ordinary records; `minor`: a mark, labeled only where nothing else wants
  * the room. `shortLabel` is the overview label where room is tight; the full
  * name stays in hover and everywhere else.
  */

@@ -392,7 +392,7 @@
 </Popover.Root>
 
 <style>
-  /* The shared ghost button; only the timeline's colour and the phone's
+  /* The shared ghost button; only the timeline's color and the phone's
      touch size are local. */
   /* The shared outline button: a real control, not floating text. */
   .manager { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; font-size: var(--text-body, 13px); }

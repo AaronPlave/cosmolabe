@@ -180,7 +180,7 @@ describe('timeline surface gestures', () => {
     expect(timeline.dragMode).toBeNull();
   });
 
-  it('withdraws a scrub\'s held request when the drag is cancelled, leaving the window alone', () => {
+  it('withdraws a scrub\'s held request when the drag is canceled, leaving the window alone', () => {
     vs.et = 1500;
     scrubTo.mockReturnValue(1700);
     const ruler = fakeTarget(transport, 'plot');
@@ -192,7 +192,7 @@ describe('timeline surface gestures', () => {
     expect([vs.scrubMin, vs.scrubMax]).toEqual([1000, 2000]);
     expect(timeline.dragMode).toBeNull();
 
-    // A cancelled pan withdraws no seek.
+    // A canceled pan withdraws no seek.
     cancelScrub.mockClear();
     vs.et = 0;
     pointer(dock, 'pointerdown', 50, 5, 'mouse', 1, ruler);

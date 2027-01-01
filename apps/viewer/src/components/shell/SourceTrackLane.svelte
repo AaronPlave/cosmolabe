@@ -63,13 +63,13 @@
     return u && body && u.getBody(body) ? coverageCache.get(u, body, revision) : null;
   });
   // How to read time an inventory doesn't cover: a streamed scene's loaded
-  // pool isn't the archive; the body's existence and its centre's own
+  // pool isn't the archive; the body's existence and its center's own
   // coverage (one level, from the same cache) bound what is held.
   const ctx = $derived.by((): CoverageContext => {
     const revision = coverageRevision();
     return {
       streaming: !!vs.kernelBuffer, existence: inventory?.existence, center: inventory?.center ?? null,
-      // A span's own centre (a composite arc's) wins over the parent; each is
+      // A span's own center (a composite arc's) wins over the parent; each is
       // read from the shared cache, one level deep.
       inventoryOf: name => { const u = getUniverse(); return u && u.getBody(name) ? coverageCache.get(u, name, revision).position : null; },
     };
@@ -115,7 +115,7 @@
   const atP = $derived(inventory ? exactAt(inventory.position, et, ctx) : null);
   const atA = $derived(inventory ? (inventory.attitude ? exactAt(inventory.attitude, et, attitudeCtx) : undefined) : null);
   // The exact answer at the inspected time: the viewer's own availability,
-  // which follows the active arc's centre and frame chain. One read per
+  // which follows the active arc's center and frame chain. One read per
   // inspected time and revision, shared by the row and its channels.
   const exact = $derived.by(() => {
     const revision = coverageRevision();
@@ -129,7 +129,7 @@
   const combined = $derived(!body ? 'Nothing tracked' : !inventory ? 'No such body' : primaryText(exact?.position ?? null, exact ? exact.attitude : null, atA));
   const fullDetail = $derived(!inventory ? [] : [`${body}`, whenLine, ...detailLines(exact?.position ?? null, exact ? exact.attitude : null, atP, atA)]);
   /** A readout worth drawing the eye: anything but plain loaded or analytic data. */
-  const exceptional = (text: string) => /^(Load failed|Loading|Not loaded|Centre missing|No data|Coverage unknown|Fallback)/.test(text);
+  const exceptional = (text: string) => /^(Load failed|Loading|Not loaded|Center missing|No data|Coverage unknown|Fallback)/.test(text);
   const channelText = (ch: 'position' | 'attitude') => ch === 'attitude' && !inventory?.attitude ? 'No attitude model'
     : exactText(ch === 'position' ? exact?.position : exact?.attitude, ch === 'position' ? atP : atA);
   const channelLines = (ch: 'position' | 'attitude') => {
@@ -150,7 +150,7 @@
     { key: 'usable-hatched', cls: 's-usable hatched', text: 'Loaded, declared predicted or simulated' },
     { key: 'analytic', cls: 's-analytic', text: 'Analytic model, always available' },
     { key: 'declared', cls: 's-declared', text: 'Expected coverage: a declared range, not verified as loaded' },
-    { key: 'dependency', cls: 's-dependency', text: 'Loaded, but the centre it is placed relative to is missing here' },
+    { key: 'dependency', cls: 's-dependency', text: 'Loaded, but the center it is placed relative to is missing here' },
     { key: 'not-loaded', cls: 's-not-loaded', text: 'Not loaded (known data, not asked for)' },
     { key: 'loading', cls: 's-loading', text: 'Loading (requested)' },
     { key: 'problem', cls: 's-problem', text: 'Load failed' },
@@ -318,7 +318,7 @@
   :global(.cov-legend) .cov-legend-head { margin: 0; color: var(--color-text-muted); }
   .swatch { position: relative; display: inline-block; width: 26px; height: 10px; flex: none; }
   /* Readouts are quieter than the track names; an exceptional state (load
-     failed, loading, not loaded, centre missing) is emphasized. */
+     failed, loading, not loaded, center missing) is emphasized. */
   :global(.cov-readout) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 2px; border-radius: 3px; cursor: help; color: var(--color-text-muted); background: none; border: none; font-family: var(--font-sans); font-size: var(--text-metadata); text-align: right; }
   :global(.cov-readout.exceptional) { color: var(--color-text-secondary); font-weight: 500; }
   /* Never narrower than its Tracked badge: the body name gives way, the badge never clips (#344 Dec 30). */

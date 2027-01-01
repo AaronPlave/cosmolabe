@@ -83,12 +83,12 @@ height and which track has focus; the components only draw what it returns.
   least 16 px wide) to pan; its resize handles sit on the true edges,
   reaching outward, with grip blocks on the outline shown on hover or focus
   of the brush, and an edge keeps the pointer's offset so it never jumps;
-  click elsewhere to centre the window there without seeking, click a phase
+  click elsewhere to center the window there without seeking, click a phase
   twice to fit it,
   wheel or pinch to zoom the same window the ruler zooms (`zoomScrubberBy`,
   anchored at the pointer clamped to the window), swipe to pan. Only the
   playhead's grip, a cap above the strip, seeks, through the transport's own
-  scrub path (`scrubToEt`, `cancelScrub`). A cancelled gesture puts back what
+  scrub path (`scrubToEt`, `cancelScrub`). A canceled gesture puts back what
   it changed. Hover is band-aware and uses the timeline's one tooltip: a
   phase and its interval, a milestone with its exact time, a short list of
   the other records at that pixel and what a click does, a bin's interval and what it counts where it counts
@@ -104,7 +104,7 @@ height and which track has focus; the components only draw what it returns.
 - **Speed.** One button shows the whole rate, plain forward (`1 day/s`)
   and with a minus in reverse (`−1 day/s`), in a slot wide enough for every
   supported rate; the play glyph points backward in reverse. Its menu has a
-  Playback speed heading, a labelled Forward / Reverse selector, the clock's
+  Playback speed heading, a labeled Forward / Reverse selector, the clock's
   own rates to pick from directly (the current one checked) and the keys
   (↑ ↓ step the rate, R reverses); it fits its content within the viewport
   and scrolls at short heights. Choosing a speed or a direction, from the
@@ -135,12 +135,22 @@ height and which track has focus; the components only draw what it returns.
   grabbing it anywhere scrubs, with data ready or a seek pending. The ruler
   draws no playhead of its own there. Collapsed, the mission strip under the
   ruler is passive context (where the window sits), never a drag target.
+- **Tooltip while dragging.** A scrub shows the requested UTC time at the
+  playhead in the one timeline tooltip, in its usual place, even while
+  streamed data catches up (marked "Requested time"), and never a stale
+  event card; a pan shows nothing; moving or resizing the overview window
+  shows the window's start and end. Release or cancel clears it.
+- **Toolbar dividers.** Two inset dividers with the structural token: between
+  playback and Tracks, and between the range and the clock. Speed, range and
+  Tracks labels share one foreground; the clock is the prominent readout.
+  Collapsed, the speed keeps a slot as wide as its longest rate, so a rate
+  change never moves the ruler.
 - **One gesture contract.** The ruler and every track plot share one
   interaction plane (`timelineSurface`): a click seeks (snapped to a nearby
   event), a background drag pans the window, a drag from the playhead (a
   thin line with a wider grab target) scrubs the clock, and a press on a
   mark waits for intent so a drag from it pans and never selects. Collapsed
-  or expanded, the ruler is the same. A cancelled or interrupted scrub
+  or expanded, the ruler is the same. A canceled or interrupted scrub
   withdraws the seek it was holding for (a streamed seek not yet shown); a
   seek already shown stays, the window never moves on cancel, and Follow
   is left as the scrub set it. The readiness strip is part of the same axis:
@@ -159,7 +169,7 @@ height and which track has focus; the components only draw what it returns.
   every zoom: an instant is a thin, high-contrast tick, an interval its true
   width and at least 2 px, hover brightens only the mark it names, and overlapping
   records a quiet density mark drawn where its members actually fall
-  (`unionSpans`), never a badge-sized box. Colour gives the family, and
+  (`unionSpans`), never a badge-sized box. Color gives the family, and
   hover, current and selection change brightness or outline, never a mark's
   height or place, so marks only move with time as the window pans or
   zooms. A wheel zoom or pan clears the hover and reads it again at the
@@ -178,14 +188,14 @@ height and which track has focus; the components only draw what it returns.
   while a drag pans or scrubs, always a small gap above the dock, expanded
   or collapsed, following the time across and clamped to the window's
   edges. Its content has one model everywhere (`timeline-tooltip.ts`): a
-  title with a glyph in the record's own colour (an activity in its lane's
-  colour), then when (one epoch, or start – end with UTC once and both dates
+  title with a glyph in the record's own color (an activity in its lane's
+  color), then when (one epoch, or start – end with UTC once and both dates
   only when they differ), then a few facts such as a metric or Duration, and
-  for a cluster its first few members, each in its colour, then "and N
+  for a cluster its first few members, each in its color, then "and N
   more". No line about what a click does. The overview draws its own faint
   hover line. The selected-event inspector is persistent and separate.
 - **Transport.** The local window's scrubber and its time ruler: UTC ticks
-  aligned to whole hours, days, months or years (`time-ruler.ts`), labelled
+  aligned to whole hours, days, months or years (`time-ruler.ts`), labeled
   throughout (quieter where marks share the track). The scene's readiness
   (loaded, loading, failed, not loaded; amber where no attitude kernel has
   data) has its own thin strip under the ruler with a hover readout in the
@@ -193,7 +203,7 @@ height and which track has focus; the components only draw what it returns.
   direct; speed and reverse are one menu with a chevron, the same collapsed
   and expanded. The range popover (about 320 px) is built from the shared
   UI parts: a Time range header with the exact extent in quieter tabular
-  type, labelled Zoom out and Zoom in buttons with one quiet hint under
+  type, labeled Zoom out and Zoom in buttons with one quiet hint under
   them for the keys, scrolling and pinching, the
   named ranges as one grouped selection in a three-column grid, a Custom
   range (UTC) section (the fields don't repeat UTC; Start and End labels over
@@ -210,7 +220,7 @@ height and which track has focus; the components only draw what it returns.
   range buttons. Every zoom (wheel, pinch, keys, the
   menu, the overview) goes through `zoomTimeline`: a step of two, about the
   pointer's time when it's on the timeline, else the playhead in view, else
-  the window's centre, and a zoom that changes the window turns Follow off.
+  the window's center, and a zoom that changes the window turns Follow off.
   None of them moves the time. The local playhead runs as one line from the ruler through every
   row. Marks that the screen can't separate become clusters laid out with
   the renderer's own budget (`timeline-aggregate.ts`): a count capsule sized
@@ -267,7 +277,7 @@ height and which track has focus; the components only draw what it returns.
 - **Instants and intervals.** An instantaneous activity is a diamond in
   every state: hover, focus, current time and selection change the diamond
   itself (brighter, outlined, larger), never add a rectangle around its
-  invisible hit target. An interval is a band, and selection emphasises the
+  invisible hit target. An interval is a band, and selection emphasizes the
   band.
 - **Overview events.** An event's tick and label on the mission overview
   have hover and focus, and a click or Enter seeks to the record's exact
@@ -293,6 +303,8 @@ height and which track has focus; the components only draw what it returns.
   through one mapping (`markRecord`), so both choose the same record.
 - **Navigator.** Expanded with tracks to navigate, one footer under the
   tracks is always there, so the dock's height never jumps as focus changes.
+  Both states render into one footer component (`TimelineNavigatorFooter`),
+  which owns its layout: one line on a desktop, the same height either way.
   With a track focused (`TimelineNavigator`) it steps through that track's
   records; with none (`TimelineNavigatorEmpty`) it offers Choose track and
   says no activity is selected, its arrows off, and nothing is selected for
@@ -344,7 +356,7 @@ height and which track has focus; the components only draw what it returns.
   committed clock (solid playhead), a seek still loading in a streamed
   scene (one dashed requested line through the ruler and every track, and
   on the overview at its own scale, from the clock's own held seek, gone
-  when the seek is shown, cancelled or superseded; the clock holds at the
+  when the seek is shown, canceled or superseded; the clock holds at the
   last time that can be shown), the hover preview (ghost line), and
   wall-clock Now (a
   restrained dashed red line labeled Now, only when it falls inside the
@@ -392,7 +404,7 @@ height and which track has focus; the components only draw what it returns.
   fetched). Exact readouts (`exactAt`) read the cached spans at the
   inspected time, independent of the window and zoom; drawing merges what
   is narrower than a pixel and never feeds a readout. States claim no more
-  than the metadata: data held (one level of centre checked; deeper chains
+  than the metadata: data held (one level of center checked; deeper chains
   are not); declared only (trajectory bounds, or a catalog's pointing
   windows no loaded C-kernel holds); not loaded, meaning known to the
   archive and nobody has asked for it; loading, only where a request is
@@ -403,14 +415,14 @@ height and which track has focus; the components only draw what it returns.
   streamed scene's loaded files. Hovering never starts a load, and the exact
   answer says Not loaded, not Loading, until a request is out (the
   `not-loaded` reason, apart from `pending`). A composite model (Cassini's arcs from the Sun to Saturn)
-  composes its arcs' inventories, each with its own active centre, so the
+  composes its arcs' inventories, each with its own active center, so the
   rows follow the arcs rather than one static parent. Statuses are plain
   and the same on bands, legend and readouts: Loaded, Not loaded, Loading,
   No data, Expected coverage (a declared range not verified as loaded),
   Coverage unknown, Load failed, plus Analytic where it applies, drawn as
   quiet solid fills (no periodic patterns that read as ruler ticks). Loaded
-  data whose centre at that time has none is its own state, Centre missing,
-  naming the centre and its own state (not loaded, loading, failed, no
+  data whose center at that time has none is its own state, Center missing,
+  naming the center and its own state (not loaded, loading, failed, no
   data). A streamed source's spans follow its index's own readiness,
   split at every indexed kernel's start and end (`ArchiveIndex.boundaries`),
   so a file inside one union window still shows. A composite trajectory
@@ -454,17 +466,18 @@ height and which track has focus; the components only draw what it returns.
   activity tracks share a "Mission activities" group that collapses
   together. Group headers show only where they group something: more than
   one group, at least one with more than one track. A group header has the
-  structural divider; peer tracks a subtle one; Position and Attitude
-  channels read as children by their indent alone. The rules belong to the
-  layout (`.track-slot`, `.track-group`), not to any one kind of row, so
-  activity lanes, event lanes, plugin tracks, profiles and coverage share
-  them.
+  structural rule above it and another between it and its first track;
+  peer tracks, and a track's nested Position and Attitude channels, a subtle
+  one; and whatever comes last closes with a subtle rule. Each boundary is
+  drawn once. The rules belong to the layout (`.track-slot`, `.track-group`),
+  not to any one kind of row, so activity lanes, event lanes, plugin tracks,
+  profiles and coverage share them.
 - **Window-limited tracks.** A plugin or host track whose records can only
   be fetched over a bounded window declares `bounded` (`PluginTimelineTrack`):
   it is never asked for more than `maxSpan` at once or for the whole
   mission, the navigator counts what is loaded ("3 of 12 loaded · 340
   known"), Previous / Next past the loaded span ask its `neighbor`
-  (cancelled by the next step, failures shown beside the navigator), and its
+  (canceled by the next step, failures shown beside the navigator), and its
   selection is kept while the window moves away. A provider that fails for
   a window stays listed and says so on its row, and the overview tints that
   span as failed: unknown, which is neither "not asked" nor "none found".

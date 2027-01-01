@@ -6,7 +6,7 @@
  * ungrouped, on a wide desktop and a phone, with mouse and keyboard, through
  * public entry points only (the Expand control and `window.cosmo`):
  *
- * - what the browser hit-tests at the chevron's centre is the chevron;
+ * - what the browser hit-tests at the chevron's center is the chevron;
  * - a chevron press shows and hides both the Position and the Attitude rows
  *   and sets aria-expanded, without selecting the track or changing the
  *   exact clock;
@@ -47,7 +47,7 @@ async function checkRow(page, entity, label) {
     const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     return { toggle: !!at?.closest('.src-toggle'), name: !!at?.closest('.tl-label-main'), tag: at?.tagName, cls: at?.className?.baseVal ?? at?.className };
   }, toggle);
-  assert.ok(hit.toggle && !hit.name, `${label}: the chevron is the hit target at its centre (got ${hit.tag}.${hit.cls})`);
+  assert.ok(hit.toggle && !hit.name, `${label}: the chevron is the hit target at its center (got ${hit.tag}.${hit.cls})`);
   const t0 = await page.evaluate(() => window.cosmo.getTime());
   // Mouse: open, then close.
   await page.click(toggle);

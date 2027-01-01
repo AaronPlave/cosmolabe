@@ -119,7 +119,7 @@ describe('subtractCoverage', () => {
 });
 
 describe('composed coverage (#344: Cassini Sun then Saturn arcs)', () => {
-  it('partitions each arc\'s own inventory at the boundary, with the arc\'s centre, never treating "no inventory" as no data', async () => {
+  it('partitions each arc\'s own inventory at the boundary, with the arc\'s center, never treating "no inventory" as no data', async () => {
     const { CompositeTrajectory } = await import('../trajectories/CompositeTrajectory.js');
     const cruise = { stateAt: () => ({ position: [0, 0, 0], velocity: [0, 0, 0] }), coverageInventory: () => ({ basis: 'complete' as const, revision: 'a', spans: [{ start: 0, end: 80, state: 'usable' as const, classification: 'reconstructed' as const }] }) };
     const tour = { stateAt: () => ({ position: [0, 0, 0], velocity: [0, 0, 0] }) }; // reports nothing
