@@ -59,7 +59,7 @@ Earth scene, in stops a second:
 
 No movement turns the exposure around more than once (swings above 0.1 stop). Gale at −3° is as calm: 1.0 on a tilt.
 
-`SEQUENCE=dusk` draws the movements, 30 pictures a second, and measures the pictures too. The 3-second tilt toward the zenith
+`SEQUENCE=dusk` draws the movements, 30 pictures a second, and measures the pictures too. CI draws the tilt and a sunset at Gale, 10 a second. The 3-second tilt toward the zenith
 over Earth's ground with the Sun at −3°, before and after the change of the meter:
 
 | | Six rows of samples, 0.8 | 48 pairs, 0.6 |
@@ -69,6 +69,7 @@ over Earth's ground with the Sun at −3°, before and after the change of the m
 | Mean level of the picture, fastest | 79 levels a second | 28 |
 | Mean level, changes of direction (above 2 levels) | 4 | 1 |
 
+A sunset at Gale from −3° to −13° in 4 seconds (600×) gets darker all the way, with no change of direction in the exposure or the picture.
 At 600× night falls in seconds, and the picture is brightened against it. These are computed steps and single pictures, not a
 recording of a running viewer, so they say nothing about dropped frames.
 

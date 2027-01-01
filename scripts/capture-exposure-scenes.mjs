@@ -22,7 +22,7 @@
  * run. So does a pair whose level of detail changed between the two exposures.
  * MOTION=1 also pans, zooms and plays at normal speeds, 60 steps a second, and records how the exposure moves.
  * SEQUENCE=dusk,three draws, at those times, a tilt, a pan, a zoom and a sunset toward the Sun, 30 pictures a second, and measures them: a strip of each,
- * its numbers in a JSON, and a film where ffmpeg is installed.
+ * its numbers in a JSON, and a film where ffmpeg is installed. SEQUENCE_MOVES=tilt,sunset-600x picks some, SEQUENCE_RATE=10 draws fewer a second.
  * Set CL_GPU=software to use SwiftShader on a Mac.
  */
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -187,11 +187,12 @@ async function motion(body, name, pose) {
   }, [body, pose]);
   motions.push({ name, ...found }); for (const [k, v] of Object.entries(found)) console.log('motion', name, k, `${v.least.toFixed(2)}..${v.most.toFixed(2)} stops, fastest ${v.fastestStopsPerSecond.toFixed(2)}/s, reversals ${v.reversals}`);
 }
-/** The same movements, drawn: what a picture a thirtieth of a second later really looks like. Ground that is still loading is held. */
+/** The same movements, drawn: what the next picture really looks like. Ground that is still loading is held. */
 async function sequences(body, name, pose) {
   if (!process.env.SEQUENCE?.split(',').includes(name) || tag) return;
-  for (const [move, seconds] of [['tilt', 3], ['pan', 3], ['zoom', 3], ['sunset-600x', 4]]) {
-    const frames = [], count = seconds * 30;
+  const rate = +(process.env.SEQUENCE_RATE ?? 30), only = process.env.SEQUENCE_MOVES?.split(',');
+  for (const [move, seconds] of [['tilt', 3], ['pan', 3], ['zoom', 3], ['sunset-600x', 4]].filter(([move]) => !only || only.includes(move))) {
+    const frames = [], count = seconds * rate;
     for (let i = 0; i <= count; i++) {
       const { url, stops, sun } = await page.evaluate(([b, pose, move, t]) => {
         const h = window.skyCap, r = window.renderer, c = r.camera, V = c.position.constructor, s = window.sequence ??= { et: r.timeController.et, fov: c.fov };
@@ -200,16 +201,16 @@ async function sequences(body, name, pose) {
         if (move === 'tilt') turn(side, t * Math.PI / 6); else if (move === 'pan') turn(up, t * Math.PI / 6);
         else if (move === 'zoom') { c.fov = s.fov * 2 ** -t; c.updateProjectionMatrix(); } else { r.timeController.setTime(s.et + t * 600); r.renderFrame(); h.applyCamera(b, pose); }
         r.renderFrame(); return { url: r.renderer.domElement.toDataURL('image/jpeg', .9), stops: r.getSolarExposureMetadata().stops, sun: h.state(b).sunElevationDeg };
-      }, [body, pose, move, i / 30]);
+      }, [body, pose, move, i / rate]);
       const jpg = Buffer.from(url.split(',')[1], 'base64'), { data } = await sharp(jpg).resize(32, 18, { fit: 'fill' }).greyscale().raw().toBuffer({ resolveWithObject: true });
       frames.push({ jpg, stops, sun, level: data.reduce((a, v) => a + v, 0) / data.length });
     }
     await page.evaluate(([b, pose]) => { const r = window.renderer, s = window.sequence; r.camera.fov = s.fov; r.camera.updateProjectionMatrix(); r.timeController.setTime(s.et); r.renderFrame(); window.skyCap.applyCamera(b, pose); r.renderFrame(); delete window.sequence; }, [body, pose]);
-    const of = (key, least) => { const v = frames.map(f => f[key]); let fastest = 0, turns = 0, last = 0, from = v[0]; v.forEach((x, i) => { if (i) fastest = Math.max(fastest, 30 * Math.abs(x - v[i - 1])); if (Math.abs(x - from) > least) { const d = Math.sign(x - from); if (last && d !== last) turns++; last = d; from = x; } }); return { from: v[0], to: v.at(-1), fastestPerSecond: fastest, reversals: turns }; };
-    const found = { name, move, sun: [frames[0].sun, frames.at(-1).sun], stops: of('stops', .1), level: of('level', 2), levels: frames.map(f => +f.level.toFixed(1)), exposures: frames.map(f => +f.stops.toFixed(3)) }; drawn.push(found);
+    const of = (key, least) => { const v = frames.map(f => f[key]); let fastest = 0, turns = 0, last = 0, from = v[0]; v.forEach((x, i) => { if (i) fastest = Math.max(fastest, rate * Math.abs(x - v[i - 1])); if (Math.abs(x - from) > least) { const d = Math.sign(x - from); if (last && d !== last) turns++; last = d; from = x; } }); return { from: v[0], to: v.at(-1), fastestPerSecond: fastest, reversals: turns }; };
+    const found = { name, move, rate, sun: [frames[0].sun, frames.at(-1).sun], stops: of('stops', .1), level: of('level', 2), levels: frames.map(f => +f.level.toFixed(1)), exposures: frames.map(f => +f.stops.toFixed(3)) }; drawn.push(found);
     const file = join(out, `${site}-${name}-${move}`), at = Array.from({ length: 8 }, (_, i) => Math.round(i * count / 7));
     await sharp({ create: { width: 4 * 320 + 12, height: 2 * 180 + 4, channels: 3, background: '#fff' } }).composite(await Promise.all(at.map(async (n, i) => ({ input: await sharp(frames[n].jpg).resize(320, 180).toBuffer(), left: i % 4 * 324, top: Math.floor(i / 4) * 184 })))).png().toFile(`${file}.png`);
-    const film = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', '30', '-i', '-', '-vf', 'scale=960:540', '-pix_fmt', 'yuv420p', '-crf', '20', `${file}.mp4`], { input: Buffer.concat(frames.map(f => f.jpg)), maxBuffer: 1e9 });
+    const film = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(rate), '-i', '-', '-vf', 'scale=960:540', '-pix_fmt', 'yuv420p', '-crf', '20', `${file}.mp4`], { input: Buffer.concat(frames.map(f => f.jpg)), maxBuffer: 1e9 });
     console.log('drawn', name, move, `stops ${found.stops.from.toFixed(2)}..${found.stops.to.toFixed(2)}, fastest ${found.stops.fastestPerSecond.toFixed(2)}/s, reversals ${found.stops.reversals}; level ${found.level.from.toFixed(0)}..${found.level.to.toFixed(0)}, fastest ${found.level.fastestPerSecond.toFixed(0)}/s, reversals ${found.level.reversals}`, film.status === 0 ? '' : 'no film');
   }
 }

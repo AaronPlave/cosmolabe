@@ -65,7 +65,11 @@ jobs:
             views: '[["dusk",["sunward","away"]],["six",["sunward"]],["twelve",["sunward"]],["night",["sunward"]]]'
             climb: '1,12,100,400'
           - site: gale
-            # Earth's ground takes seconds a picture here: hundreds of them do not fit.
+            assets: models/Curiosity_static.glb
+          # Movements that are really drawn, on this branch: each picture takes seconds here, so apart, and only two at 10 a second.
+          - site: gale
+            part: drawn
+            views: '[["dusk",["sunward"]]]'
             drawn: dusk
             assets: models/Curiosity_static.glb
           - site: jezero
@@ -128,7 +132,7 @@ jobs:
           for port in 5183 5184; do timeout 120 bash -c "until curl -sf -o /dev/null http://127.0.0.1:$port/; do sleep 1; done"; done
           status=0
           POLICY=default node scripts/capture-exposure-scenes.mjs "$SITE" http://127.0.0.1:5184 --earth "$HOME/earth" --wait 300 --out /tmp/scene-set/main > /tmp/scene-set/main.log 2>&1 & main=$!
-          MODES=automatic MOTION=1 SEQUENCE="$DRAWN" node scripts/capture-exposure-scenes.mjs "$SITE" http://127.0.0.1:5183 --earth "$HOME/earth" --wait 300 --out /tmp/scene-set/branch > /tmp/scene-set/branch.log 2>&1 & branch=$!
+          MODES=automatic MOTION=1 SEQUENCE="$DRAWN" SEQUENCE_MOVES=tilt,sunset-600x SEQUENCE_RATE=10 node scripts/capture-exposure-scenes.mjs "$SITE" http://127.0.0.1:5183 --earth "$HOME/earth" --wait 300 --out /tmp/scene-set/branch > /tmp/scene-set/branch.log 2>&1 & branch=$!
           wait $main || status=1
           wait $branch || status=1
           cat /tmp/scene-set/main.log /tmp/scene-set/branch.log
