@@ -14,9 +14,9 @@ the script, the workflow or this file changes. Add a line to the stage log to sh
 
 | Site | Catalog | Views |
 | --- | --- | --- |
-| `earth-ground` | `earth-gibs-daily`, with real relief and Sentinel-2 imagery added | 2 m above the flat ground east of Dante's View, Death Valley. Sun 45°, 14°, 3° and −3°, toward and away from it, also across and up at noon. Then 1, 12, 100 and 400 km above it |
-| `gale`, `jezero` | As shipped | Sun 14°, 3° and −3°, toward and away. Noon toward the Sun |
-| `titan-cassini` | `cassini-soi` | Standing, Sun 60°, 3° and −3°. 1500 km and 9000 km |
+| `earth-ground` | `earth-gibs-daily`, with real relief and Sentinel-2 imagery added | 2 m above the flat ground east of Dante's View, Death Valley. Sun 45°, 14°, 3° and −3°, toward and away from it, also across and up at noon; −6°, −12° and −30° toward it. Then 1, 12, 100 and 400 km above it |
+| `gale`, `jezero` | As shipped | Sun 14°, 3° and −3°, toward and away. Noon, −6°, −12° and −30° toward the Sun |
+| `titan-cassini` | `cassini-soi` | Standing, Sun 60°, 3°, −3°, −6°, −12° and −30°. 1500 km and 9000 km |
 | `lro` | `lro-mission` | Main camera, LROC WAC and NAC, by day and at the terminator |
 | `bennu-mission` | `osiris-rex` | Main camera, OCAMS PolyCam and MapCam |
 
@@ -47,22 +47,33 @@ No Cassini photograph of Titan's limb with stated conditions has been found yet.
 
 ## Exposure in motion
 
-`MOTION=1` pans, tilts, zooms and plays at normal speeds, 60 steps a second. Largest rate of the automatic exposure over Earth, Gale and Jezero, in stops a second:
+`MOTION=1` pans, tilts, zooms and plays at normal speeds, 60 steps a second. Largest rate of the automatic exposure in the
+Earth scene, in stops a second:
 
 | Sun | Pan to the horizon away from the Sun | Tilt to the zenith | Zoom in | Play 1× | Play 60× | Play 600× |
 | --- | --- | --- | --- | --- | --- | --- |
-| 45° to 85° | 0.1 | 0.7 | 0.1 | 0 | 0 | 0.02 |
-| 14° | 0.6 | 1.7 | 0.5 | 0 | 0.01 | 2.2 |
-| 3° | 0.8 | 3.4 | 0.6 | 0 | 0.1 | 2.8 |
-| −3° | 0.8 | 5.4 | 1.3 | 0 | 0.3 | 2.8 |
+| 14° | 0.5 | 1.1 | 0.4 | 0 | 0.01 | 1.6 |
+| 3° | 0.5 | 1.3 | 0.5 | 0 | 0.1 | 2.1 |
+| −3° | 0.3 | 0.9 | 1.0 | 0 | 0.1 | 2.1 |
+| −6° | 0.6 | 1.7 | 1.9 | 0 | 0.2 | 2.1 |
 
-The exposure turns around at most twice in one movement, except in one case: on Earth with the Sun at −3°, it changes
-direction five times (swings above 0.1 stop, between 5.5 and 6.9) during a 3-second tilt to the zenith. That can show as
-pumping; its cause has not been looked into. The highest tilt rates at 3° and −3° are Earth's; Mars stays at or below 2.9.
-Under a low Sun, tilting or zooming can be seen to change the brightness. At 600× night falls in seconds, and the picture is brightened against it. These are computed steps, not a
-recording, so they say nothing about dropped frames.
+No movement turns the exposure around more than once (swings above 0.1 stop). Gale at −3° is as calm: 1.0 on a tilt.
+
+`SEQUENCE=dusk` draws the movements, 30 pictures a second, and measures the pictures too. The 3-second tilt toward the zenith
+over Earth's ground with the Sun at −3°, before and after the change of the meter:
+
+| | Six rows of samples, 0.8 | 48 pairs, 0.6 |
+| --- | --- | --- |
+| Exposure, fastest | 4.8 stops a second | 0.9 |
+| Exposure, changes of direction | 5 | 1 |
+| Mean level of the picture, fastest | 79 levels a second | 28 |
+| Mean level, changes of direction (above 2 levels) | 4 | 1 |
+
+At 600× night falls in seconds, and the picture is brightened against it. These are computed steps and single pictures, not a
+recording of a running viewer, so they say nothing about dropped frames.
 
 ## Stage log
 
 - Stage 2, 84aee5e6: first set.
 - Stage 3, geometry, d5bcb3be: the horizon band of Titan is gone; haze lies in front of models and rings; the limb is exact.
+- After the review of stage 3: exposure follows 60% of a change in light and no longer pumps on a tilt; deeper twilight and night added.

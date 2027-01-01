@@ -62,9 +62,11 @@ jobs:
             views: '[["low",["sunward","away"]],["three",["sunward","away"]]]'
           - site: earth-ground
             part: twilight-and-climb
-            views: '[["dusk",["sunward","away"]]]'
+            views: '[["dusk",["sunward","away"]],["six",["sunward"]],["twelve",["sunward"]],["night",["sunward"]]]'
             climb: '1,12,100,400'
           - site: gale
+            # Earth's ground takes seconds a picture here: hundreds of them do not fit.
+            drawn: dusk
             assets: models/Curiosity_static.glb
           - site: jezero
             assets: models/Ingenuity.glb
@@ -115,6 +117,7 @@ jobs:
         env:
           CL_GPU: software
           SITE: ${{ matrix.site }}
+          DRAWN: ${{ matrix.drawn }}
           PART_VIEWS: ${{ matrix.views }}
           PART_CLIMB: ${{ matrix.climb }}
         run: |
@@ -125,7 +128,7 @@ jobs:
           for port in 5183 5184; do timeout 120 bash -c "until curl -sf -o /dev/null http://127.0.0.1:$port/; do sleep 1; done"; done
           status=0
           POLICY=default node scripts/capture-exposure-scenes.mjs "$SITE" http://127.0.0.1:5184 --earth "$HOME/earth" --wait 300 --out /tmp/scene-set/main > /tmp/scene-set/main.log 2>&1 & main=$!
-          MODES=automatic MOTION=1 node scripts/capture-exposure-scenes.mjs "$SITE" http://127.0.0.1:5183 --earth "$HOME/earth" --wait 300 --out /tmp/scene-set/branch > /tmp/scene-set/branch.log 2>&1 & branch=$!
+          MODES=automatic MOTION=1 SEQUENCE="$DRAWN" node scripts/capture-exposure-scenes.mjs "$SITE" http://127.0.0.1:5183 --earth "$HOME/earth" --wait 300 --out /tmp/scene-set/branch > /tmp/scene-set/branch.log 2>&1 & branch=$!
           wait $main || status=1
           wait $branch || status=1
           cat /tmp/scene-set/main.log /tmp/scene-set/branch.log

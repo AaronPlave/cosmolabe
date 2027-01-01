@@ -21,7 +21,7 @@
  * `incomplete`. The state is in the JSON, and in the file name unless complete. Incomplete views fail the
  * run. So does a pair whose level of detail changed between the two exposures.
  * MOTION=1 also pans, zooms and plays at normal speeds, 60 steps a second, and records how the exposure moves.
- * SEQUENCE=1 draws a tilt, a pan, a zoom and a sunset toward the Sun, 30 pictures a second, and measures them: a strip of each,
+ * SEQUENCE=dusk,three draws, at those times, a tilt, a pan, a zoom and a sunset toward the Sun, 30 pictures a second, and measures them: a strip of each,
  * its numbers in a JSON, and a film where ffmpeg is installed.
  * Set CL_GPU=software to use SwiftShader on a Mac.
  */
@@ -189,7 +189,7 @@ async function motion(body, name, pose) {
 }
 /** The same movements, drawn: what a picture a thirtieth of a second later really looks like. Ground that is still loading is held. */
 async function sequences(body, name, pose) {
-  if (!process.env.SEQUENCE || tag) return;
+  if (!process.env.SEQUENCE?.split(',').includes(name) || tag) return;
   for (const [move, seconds] of [['tilt', 3], ['pan', 3], ['zoom', 3], ['sunset-600x', 4]]) {
     const frames = [], count = seconds * 30;
     for (let i = 0; i <= count; i++) {
@@ -225,7 +225,7 @@ if (site === 'gale' || site === 'jezero') {
     if (i === 7) throw new Error('the ground at Jezero never settled'); last = eye; await settle('scene', 60);
   }
   const pose = await page.evaluate(() => window.skyCap.saveCamera('Mars')), e = await epochs('Mars', pose, await page.evaluate(() => window.renderer.timeController.et), { low: 14, three: 3, dusk: -3, six: -6, twelve: -12, night: -30 }, 88775);
-  for (const [time, views] of JSON.parse(process.env.VIEWS ?? '[["low",["sunward","away"]],["three",["sunward","away"]],["dusk",["sunward","away"]],["noon",["sunward"]]]'))
+  for (const [time, views] of JSON.parse(process.env.VIEWS ?? '[["low",["sunward","away"]],["three",["sunward","away"]],["dusk",["sunward","away"]],["six",["sunward"]],["twelve",["sunward"]],["night",["sunward"]],["noon",["sunward"]]]'))
     for (const look of views) { await apply('Mars', pose, e[time]); await apply('Mars', look === 'pose' ? pose : await turned('Mars', pose, look), e[time]); await shoot('Mars', `${time}-${look}`); if (look === 'sunward') { await motion('Mars', time, await turned('Mars', pose, look)); await sequences('Mars', time, await turned('Mars', pose, look)); } }
 } else if (site === 'nadir') await nadir();
 else if (site === 'earth-ground') {
