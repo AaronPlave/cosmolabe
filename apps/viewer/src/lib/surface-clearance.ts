@@ -21,10 +21,19 @@ export interface ClearanceReading extends ClearanceFact {
   readonly sourceVersion?: string;
 }
 
-/** A held shape reading stays valid within this great-circle angle; beyond it, the subject has moved on. */
-const SHAPE_HOLD_DEG = 0.1;
-/** A moving subject's nearby reading is refreshed at most this often. */
-const REFRESH_MS = 200;
+/**
+ * A reading taken elsewhere is shown while the subject stays within this
+ * fraction of that reading's clearance of where it was taken (a camera 30 km
+ * up may drift farther between answers than one 20 m up), and never beyond
+ * the hold time. It is shown as measured there, the subject's radius then
+ * against the surface then, never a new radius against an old direction.
+ */
+const SHAPE_REACH_FRACTION = 0.5;
+/** The smallest such reach, km: close to the surface the clearance itself is not a useful scale. */
+const SHAPE_MIN_REACH_KM = 0.01;
+const SHAPE_HOLD_MAX_MS = 30_000;
+/** A moving subject's reading is refreshed at most this often (one query in flight at a time). */
+const REFRESH_MS = 50;
 /** Transient query failures in a row before the reading settles as unavailable; waits between tries. */
 const RETRY_DELAYS_MS = [500, 2000, 8000];
 const RECENT_ANSWERS = 8;
@@ -51,6 +60,7 @@ const meshId = (bm: object) => {
 };
 
 interface ShapeAnswer {
+  /** The subject's body-fixed position when asked (its direction is the ray's). */
   readonly direction: Vec3;
   readonly at: number;
   /** Radius of the outermost surface along `direction`, or null where the product has no surface (a miss). */
@@ -103,7 +113,7 @@ export class ShapeClearance {
       return { surface: 'shape', convention: 'radial', valueKm: null, status: 'unavailable', reason: 'Shape model not loaded' };
     }
 
-    const near = this.nearest(position);
+    const near = this.nearest(position, now);
     const separation = near ? angleDeg(near.direction, position) : Infinity;
     const exhausted = this.failures >= RETRY_DELAYS_MS.length;
     // Ask when there is no answer here, or a moving subject's answer is old.
@@ -113,7 +123,10 @@ export class ShapeClearance {
     if (near) {
       const status = separation <= SAME_DEG ? 'current' : 'held';
       if (near.surfaceKm == null) return { surface: 'shape', convention: 'radial', valueKm: null, status: 'uncovered', reason: 'No shape-model surface below', ...provenance };
-      return { surface: 'shape', convention: 'radial', valueKm: r - near.surfaceKm, status, uncertaintyKm: near.deviationKm, ageMs: now - near.at, ...provenance };
+      // Along the same direction the radius is the subject's own, now; elsewhere
+      // the reading is the one taken there, radius and surface together.
+      const radiusKm = status === 'current' ? r : Math.hypot(...near.direction);
+      return { surface: 'shape', convention: 'radial', valueKm: radiusKm - near.surfaceKm, status, uncertaintyKm: near.deviationKm, ageMs: now - near.at, ...provenance };
     }
     if (exhausted) return { surface: 'shape', convention: 'radial', valueKm: null, status: 'unavailable', reason: 'Shape model query failed', ...provenance };
     return { surface: 'shape', convention: 'radial', valueKm: null, status: 'pending', reason: this.failures ? 'Retrying shape model query' : 'Querying shape model', ...provenance };
@@ -130,11 +143,15 @@ export class ShapeClearance {
     this.source = canonical ? { id: canonical.id, version: canonical.version } : null;
   }
 
-  private nearest(position: Vec3): ShapeAnswer | null {
-    let best: ShapeAnswer | null = null, bestAngle = Infinity;
+  /** The answer along this direction, or else the closest one still within reach of where it was taken. */
+  private nearest(position: Vec3, now: number): ShapeAnswer | null {
+    let best: ShapeAnswer | null = null, bestDistance = Infinity;
     for (const a of this.answers) {
-      const angle = angleDeg(a.direction, position);
-      if (angle <= SHAPE_HOLD_DEG && (angle < bestAngle || (angle === bestAngle && best && a.at > best.at))) { best = a; bestAngle = angle; }
+      if (angleDeg(a.direction, position) <= SAME_DEG) return a;
+      if (a.surfaceKm == null || now - a.at > SHAPE_HOLD_MAX_MS) continue;
+      const distance = Math.hypot(position[0] - a.direction[0], position[1] - a.direction[1], position[2] - a.direction[2]);
+      const reach = Math.max(SHAPE_MIN_REACH_KM, SHAPE_REACH_FRACTION * Math.abs(Math.hypot(...a.direction) - a.surfaceKm));
+      if (distance <= reach && (distance < bestDistance || (distance === bestDistance && best && a.at > best.at))) { best = a; bestDistance = distance; }
     }
     return best;
   }

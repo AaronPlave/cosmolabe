@@ -50,7 +50,7 @@ export interface ClearanceFact {
   readonly surface: 'terrain' | 'shape' | 'none';
   readonly valueKm: number | null;
   /** current: measured here; held: last nearby reading during motion; pending: in flight; uncovered: no data here. */
-  readonly status: 'current' | 'held' | 'pending' | 'uncovered' | 'unavailable';
+  readonly status: SurfaceReadingStatus;
   /** Validated mesh deviation or sample uncertainty, km. */
   readonly uncertaintyKm?: number | null;
   /**
@@ -65,18 +65,30 @@ export interface ClearanceFact {
   readonly ageMs?: number | null;
   /** Held from an earlier terrain revision while the same place is sampled again. */
   readonly refining?: boolean;
-  /** The subject is moving now (playback), so every reading trails it by up to a refresh. */
-  readonly moving?: boolean;
 }
 
 /**
- * While the subject moves, the surface is re-read on a bounded cadence
- * (about every 200 ms), so every reading, just completed or held, trails the
- * subject. They are shown one way, as approximate readings re-sampled as it
- * moves, so playback does not flicker between presentations; a held reading
- * older than this is the last nearby reading, with its age.
+ * A surface reading (clearance, camera height) is re-sampled continuously
+ * while its subject moves, one query at a time, so the value shown is the
+ * latest completed reading, taken a moment ago nearby. That is ordinary
+ * sampling and reads as a plain value. Only when no newer reading has landed
+ * for this long (tiles loading, a slow shape query, a failure being retried)
+ * is it marked delayed, and it stays marked until a new reading lands.
  */
-export const CLEARANCE_TRACKING_MS = 1000;
+export const SURFACE_DELAY_MS = 1500;
+
+export type SurfaceReadingStatus = 'current' | 'held' | 'pending' | 'uncovered' | 'unavailable';
+
+/** How a surface reading is presented: a plain value, a delayed one, still sampling, or none. */
+export type SurfaceFreshness = 'ok' | 'delayed' | 'pending' | 'none';
+export function surfaceFreshness(status: SurfaceReadingStatus, ageMs: number | null | undefined, hasValue: boolean): SurfaceFreshness {
+  if (status === 'pending') return hasValue ? 'delayed' : 'pending';
+  if (!hasValue || status === 'uncovered' || status === 'unavailable') return 'none';
+  if (status === 'current') return 'ok';
+  return ageMs != null && ageMs >= SURFACE_DELAY_MS ? 'delayed' : 'ok';
+}
+/** When a delayed reading was taken, for its help text. */
+const readingAge = (ageMs: number | null | undefined) => ageMs == null ? '' : ` The value shown was read ${ageMs < 10_000 ? (ageMs / 1000).toFixed(1) : Math.round(ageMs / 1000)} s ago, close to here.`;
 
 export interface Conic {
   readonly a: number | null;
@@ -141,11 +153,26 @@ export interface InspectorFacts {
    * `height` is above a named body's surface (the selected natural body, or
    * the reference body), never above the selected spacecraft's own geometry.
    */
-  readonly camera: { readonly rangeKm: number | null; readonly height: { readonly valueKm: number; readonly sampled: boolean; readonly bodyName?: string; readonly surface?: 'shape' | 'terrain'; readonly held?: boolean } | null };
+  readonly camera: { readonly rangeKm: number | null; readonly height: CameraHeightFact | null };
   /** The selected body has a shape model: its catalog radius is a nominal reference, not a measured mean radius. */
   readonly ownShapeModel?: boolean;
   /** UTC formatter for element epochs; defaults to ISO. */
   readonly utc?: (et: number) => string;
+}
+
+/**
+ * The camera's height above a named surface. The surface is fixed by the
+ * body (its shape model, its terrain, or else its reference figure) and never
+ * changes with whether a reading exists: without one the value is null, with
+ * the status and reason.
+ */
+export interface CameraHeightFact {
+  readonly valueKm: number | null;
+  readonly surface: 'shape' | 'terrain' | 'reference';
+  readonly status: SurfaceReadingStatus;
+  readonly bodyName?: string;
+  readonly ageMs?: number | null;
+  readonly reason?: string;
 }
 
 export interface SurfaceKinematics {
@@ -474,9 +501,10 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
       : c.convention === 'radial'
         ? `Height above the loaded ${body} terrain at this latitude and longitude, both measured radially from ${body}'s center. Not the closest distance to the surface.`
         : `Height above the loaded ${body} terrain at this latitude and longitude, both measured along the reference ellipsoid's normal. Not the closest distance to the surface.`;
+    const freshness = surfaceFreshness(c.status, c.ageMs, c.valueKm != null);
     const help = `${helpBody} A ± is the surface model's own error where it was sampled, not uncertainty in this object's position. `
-      + `While the object moves, the surface is re-read about five times a second, so each value trails it slightly and the ± is not a total bound. `
-      + `"Refining" means finer terrain is loading for the same place; "nearby" means the last reading came from a point close by, with its age.`;
+      + `While the object moves the surface is re-read continuously, so the value is the latest completed reading, taken a moment ago nearby, and the ± is not a total bound. `
+      + `"Delayed" means no newer reading has landed for over ${SURFACE_DELAY_MS / 1000} s.` + (freshness === 'delayed' ? readingAge(c.ageMs) : '');
     const label = c.surface === 'shape' ? 'Shape clearance' : 'Terrain clearance';
     const base = { height: true as const };
     if (!live) return readout('clearance', label, null, help, { ...base, qualifier: noPosition });
@@ -484,18 +512,10 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
     // uncertainty; below a decimetre it is stated as a bound, never ±0.0 m.
     const bound = c.uncertaintyKm != null && c.uncertaintyKm > 0
       ? (c.uncertaintyKm < 5e-5 ? '±<0.1 m' : `±${formatKm(c.uncertaintyKm)}`) : undefined;
-    const age = c.ageMs != null ? `${(c.ageMs / 1000).toFixed(c.ageMs < 10_000 ? 1 : 0)} s old` : null;
-    const joined = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(' · ');
-    if (c.valueKm != null && (c.status === 'current' || c.status === 'held')) {
-      const fresh = c.status === 'current' || (c.ageMs != null && c.ageMs < CLEARANCE_TRACKING_MS);
-      // Short and steady: the ± where the surface was sampled, and one word
-      // for why the value is approximate. The full method is in the help.
-      const presentation = c.moving && fresh ? { status: 'approximate' as const, qualifier: joined(bound, 'moving') }
-        : c.status === 'current' ? { status: 'ok' as const, qualifier: bound }
-          : c.refining ? { status: 'approximate' as const, qualifier: joined(bound, 'refining') }
-            : { status: 'approximate' as const, qualifier: joined('nearby', age) };
-      return readout('clearance', label, formatKm(c.valueKm), help, { ...base, ...presentation });
-    }
+    // Ordinary sampling reads as a plain value with its ±; only a lasting delay
+    // is marked, and it stays marked until a newer reading lands.
+    if (freshness === 'ok') return readout('clearance', label, formatKm(c.valueKm!), help, { ...base, status: 'ok', qualifier: bound });
+    if (freshness === 'delayed') return readout('clearance', label, formatKm(c.valueKm!), help, { ...base, status: 'approximate', qualifier: [bound, 'delayed'].filter(Boolean).join(' · ') });
     if (c.status === 'pending') return readout('clearance', label, null, help, { ...base, status: 'pending', qualifier: c.reason ?? (c.surface === 'shape' ? 'Querying shape model' : 'Sampling terrain') });
     if (c.status === 'uncovered') return readout('clearance', label, null, help, { ...base, qualifier: c.reason ?? 'No surface data here' });
     return readout('clearance', label, null, help, { ...base, qualifier: c.surface === 'none' ? 'No surface model loaded' : c.reason ?? 'Unavailable' });
@@ -634,18 +654,28 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
   // above it would not be height above the asteroid, so only a sampled one is shown.
   const irregularSurface = facts.clearance.surface === 'shape' && !ref?.datumLabel?.includes('ellipsoid');
   const cameraHeight = facts.camera.height && (facts.camera.height.bodyName == null || facts.camera.height.bodyName === facts.name
-    || facts.camera.height.bodyName === refName) && !(irregularSurface && !facts.camera.height.sampled) ? facts.camera.height : null;
+    || facts.camera.height.bodyName === refName) && !(irregularSurface && facts.camera.height.surface === 'reference') ? facts.camera.height : null;
+  const cameraHeightRow = (h: CameraHeightFact): Readout => {
+    const body = h.bodyName ?? 'the body';
+    const freshness = surfaceFreshness(h.status, h.ageMs, h.valueKm != null);
+    // The surface is named the same way whether or not there is a value, so the
+    // metric and its datum never change while the camera moves.
+    const datum = h.surface === 'shape' ? 'above shape model' : h.surface === 'terrain' ? 'above terrain' : 'above reference figure';
+    const help = (h.surface === 'shape' ? `Height of the camera above ${body}'s shape model, measured radially toward its center.`
+      : h.surface === 'terrain' ? `Height of the camera above the sampled terrain of ${body} below it. Never the reference figure in its place.`
+        : `Height of the camera above ${body}'s reference figure. Negative values place the camera inside that figure.`)
+      + (h.surface === 'reference' ? '' : ` While the camera moves the surface is re-read continuously; "delayed" means no newer reading has landed for over ${SURFACE_DELAY_MS / 1000} s.`)
+      + (freshness === 'delayed' ? readingAge(h.ageMs) : '');
+    const label = h.bodyName && h.bodyName !== facts.name ? `Camera height above ${the(h.bodyName)}` : 'Camera height';
+    const presentation = freshness === 'ok' ? { status: 'ok' as const, qualifier: datum }
+      : freshness === 'delayed' ? { status: 'approximate' as const, qualifier: `${datum} · delayed` }
+        : freshness === 'pending' ? { status: 'pending' as const, qualifier: h.surface === 'shape' ? 'querying shape model' : 'sampling terrain' }
+          : { status: 'unavailable' as const, qualifier: h.reason ?? (h.surface === 'terrain' ? 'no terrain data here' : 'unavailable') };
+    return readout('camera-height', label, freshness === 'ok' || freshness === 'delayed' ? formatKm(h.valueKm!) : null, help, presentation);
+  };
   const view: Readout[] = [
     readout('camera-distance', 'Camera distance', facts.camera.rangeKm != null ? formatKm(facts.camera.rangeKm) : null, 'Distance from the camera to this object. A view setting, not the object\'s state.'),
-    ...(cameraHeight ? [readout('camera-height', cameraHeight.bodyName && cameraHeight.bodyName !== facts.name ? `Camera height above ${the(cameraHeight.bodyName)}` : 'Camera height', formatKm(cameraHeight.valueKm),
-      cameraHeight.surface === 'shape' ? `Height of the camera above ${cameraHeight.bodyName ?? 'the body'}'s shape model, measured radially toward its center.`
-        : cameraHeight.sampled ? `Height of the camera above the sampled terrain of ${cameraHeight.bodyName ?? 'the body'} below it.`
-          : `Height of the camera above ${cameraHeight.bodyName ?? 'the body'}'s reference figure. Negative values place the camera inside that figure.`,
-      // A held (nearby) surface reading is approximate, as for every physical readout.
-      // Held and current read the same length, so the row keeps its size in playback.
-      { qualifier: cameraHeight.surface === 'shape' ? (cameraHeight.held ? 'nearby shape reading' : 'above shape model')
-        : cameraHeight.sampled ? (cameraHeight.held ? 'nearby terrain' : 'above terrain') : 'above reference figure',
-        status: cameraHeight.held ? 'approximate' : 'ok' })] : []),
+    ...(cameraHeight ? [cameraHeightRow(cameraHeight)] : []),
   ];
 
   const utc = facts.utc ?? ((et: number) => `${etToDate(et).toISOString().slice(0, 19).replace('T', ' ')} UTC`);
@@ -680,7 +710,7 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
   // The camera's height above the reference figure needs no note of its own
   // where the line above the readouts already names that figure.
   // Only when the camera's height is above that same body's figure.
-  const sameFigure = !!heightReference && !cameraHeight?.sampled && (cameraHeight?.bodyName ?? refName) === refName;
+  const sameFigure = !!heightReference && cameraHeight?.surface === 'reference' && (cameraHeight?.bodyName ?? refName) === refName;
   const viewRows = sameFigure
     ? view.map(r => r.id === 'camera-height' && r.qualifier === 'above reference figure' ? { ...r, qualifier: undefined } : r)
     : view;

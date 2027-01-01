@@ -20,13 +20,24 @@ interface Reading {
 export interface ReadoutClock { et: number; rate: number }
 
 /** Minimum wall-clock age before a moving subject's reading is refreshed. */
-const REFRESH_MS = 200;
-/** A held or in-flight reading applies only while its subject stays this
- * close (great-circle degrees) to where it was sampled. Ordinary motion moves
- * far less than this between refreshes; a seek, a selection change or a
- * camera jump moves farther, and then the readout falls back to unknown
- * until a sample at the new location completes. */
+const REFRESH_MS = 50;
+/**
+ * Where the body's radius is unknown, a held or in-flight reading applies
+ * only while its subject stays this close (great-circle degrees) to where it
+ * was sampled. With a radius, the bound scales with the subject's height
+ * instead (READOUT_REACH_FRACTION): a camera 30 km up may drift farther
+ * between samples than one 20 m up, and either way a seek, a selection change
+ * or a jump clears the reading until a sample at the new location completes.
+ */
 export const READOUT_JUMP_DEG = 0.1;
+/** A held reading applies while the subject stays within this fraction of its sampled height of where it was sampled. */
+export const READOUT_REACH_FRACTION = 0.5;
+/** The smallest such reach, km: close to the ground the sampled height itself is not a useful scale. */
+export const READOUT_MIN_REACH_KM = 0.01;
+/** A held reading from another position is never kept longer than this, ms, however close the subject stays. */
+export const READOUT_HOLD_MAX_MS = 30_000;
+/** Positions this close (great-circle degrees) are the same subpoint: a paused subject re-read each frame differs only in the last bits. */
+const SAME_DEG = 1e-6;
 /** A reading from another subpoint is held only within this much simulation
  * time of its own epoch (seconds); a time seek farther than this clears it,
  * however close the new subpoint is. Terrain at the same subpoint does not
@@ -94,7 +105,20 @@ export class ReadoutTerrain {
     const source = terrainSourceKey(body);
     const et = typeof clock === 'number' ? clock : clock?.et ?? null;
     const rate = typeof clock === 'number' || clock == null ? null : clock.rate;
-    const same = (r: Reading) => r.position.latDeg === position.latDeg && r.position.lonDeg === position.lonDeg;
+    const same = (r: Reading) => separationDeg(r.position, position) <= SAME_DEG;
+    const radiusKm = body.surfaceRadiusAtLat?.(position.latDeg) ?? null;
+    const lastAltitudeKm = this.cached?.sample ? Math.abs(this.cached.position.heightKm - this.cached.sample.elevationKm) : null;
+    // Within reach of where a reading was taken: a distance proportional to the
+    // subject's height above the ground there (3D, horizontal and vertical),
+    // or a fixed angle where the body's size is unknown.
+    const withinReach = (r: Reading & { sample?: TerrainSample | null }) => {
+      if (radiusKm == null) return separationDeg(r.position, position) <= READOUT_JUMP_DEG;
+      const altitude = r.sample ? Math.abs(r.position.heightKm - r.sample.elevationKm) : lastAltitudeKm;
+      if (altitude == null) return separationDeg(r.position, position) <= READOUT_JUMP_DEG;
+      const ground = separationDeg(r.position, position) * Math.PI / 180 * radiusKm;
+      const displacement = Math.hypot(ground, position.heightKm - r.position.heightKm);
+      return displacement <= Math.max(READOUT_MIN_REACH_KM, READOUT_REACH_FRACTION * altitude);
+    };
     // A reading from another subpoint is kept only through ordinary playback:
     // within the hold time, and within the clock advance the rate explains.
     // Paused, any change of epoch beyond the slack is a seek; at a high rate
@@ -108,7 +132,8 @@ export class ReadoutTerrain {
     // A different source (another product or version) is a different surface:
     // its old sample is never held. Refinement of the same source is.
     const sameSource = (r: Reading) => r.source == null || source == null || r.source === source;
-    const nearby = (r: Reading): boolean => r.body === body && r.subject === subject && separationDeg(r.position, position) <= READOUT_JUMP_DEG && inTime(r) && sameSource(r);
+    const nearby = (r: Reading & { sample?: TerrainSample | null }): boolean => r.body === body && r.subject === subject
+      && (same(r) || (withinReach(r) && now - r.at <= READOUT_HOLD_MAX_MS)) && inTime(r) && sameSource(r);
     const current = (r: Reading): boolean => nearby(r) && r.revision === revision;
     if (this.pending && !current(this.pending)) {
       // Work for another subject, terrain revision or a location left behind by
@@ -123,8 +148,7 @@ export class ReadoutTerrain {
     if (this.cached && !nearby(this.cached)) this.cached = null;
     const old = this.cached;
     const stale = !!old && old.revision !== revision;
-    if (!this.pending && (stale || !(old && (old.position.latDeg === position.latDeg
-      && old.position.lonDeg === position.lonDeg || now - old.at < REFRESH_MS)))) {
+    if (!this.pending && (stale || !(old && (same(old) || now - old.at < REFRESH_MS)))) {
       this.pending = { body, subject, revision, position: { ...position }, at: now, et, source,
         steps: body.sampleResidentTerrainSteps(position.latDeg, position.lonDeg) };
     }
@@ -142,7 +166,7 @@ export class ReadoutTerrain {
     }
     const cached = this.cached;
     const refining = !!cached && cached.revision !== revision;
-    const here = !!cached && !refining && cached.position.latDeg === position.latDeg && cached.position.lonDeg === position.lonDeg;
+    const here = !!cached && !refining && same(cached);
     if (!cached?.sample) {
       return { altitudeKm: null, status: this.pending || !here ? 'pending' : 'uncovered', sample: null, ageMs: cached ? now - cached.at : null, refining: false };
     }

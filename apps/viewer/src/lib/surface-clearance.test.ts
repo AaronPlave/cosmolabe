@@ -66,6 +66,54 @@ describe('ShapeClearance', () => {
     expect(requests).toHaveLength(2);
   });
 
+  it('follows a continuously moving camera without dropping out, never mixing radius and direction, and settles when it stops', async () => {
+    const { mesh, requests } = bennu({ resident: false });
+    const onSettle = vi.fn();
+    const shape = new ShapeClearance(onSettle);
+    // A camera 20 m above the 250 m sphere, orbiting 0.1° (about 0.5 m) a frame:
+    // five times the old angular limit per second, and each answer lands after the camera has moved on.
+    const at = (i: number, up = 0.02): [number, number, number] => {
+      const a = i * 0.1 * Math.PI / 180, r = 0.25 + up;
+      return [r * Math.cos(a), r * Math.sin(a), 0];
+    };
+    shape.read(mesh, at(0), 'camera', 0);
+    requests[0].settle();
+    await vi.waitFor(() => expect(onSettle).toHaveBeenCalledTimes(1));
+    let settled = 1;
+    for (let i = 1; i <= 120; i++) {
+      // Climb as it orbits, so a new radius against an old direction would show.
+      const r = shape.read(mesh, at(i, 0.02 + i * 0.0001), 'camera', i * 16);
+      expect(r.valueKm).not.toBeNull();
+      // The value is a reading taken somewhere on the path: radius and surface together.
+      const heights = Array.from({ length: i + 1 }, (_, k) => 0.02 + k * 0.0001);
+      expect(heights.some(h => Math.abs(h - r.valueKm!) < 1e-9)).toBe(true);
+      // Answer every third frame: a query takes about 50 ms.
+      if (i % 3 === 0 && requests.length > settled) { requests[requests.length - 1].settle(); settled++; await vi.waitFor(() => expect(onSettle).toHaveBeenCalledTimes(settled)); }
+    }
+    // The camera stops: the next answer is for where it is, and the reading is current there.
+    const rest = at(120, 0.032);
+    let final = shape.read(mesh, rest, 'camera', 2000);
+    for (let t = 2100; final.status !== 'current' && t < 3000; t += 100) {
+      if (requests.length > settled) { requests[requests.length - 1].settle(); settled++; await vi.waitFor(() => expect(onSettle).toHaveBeenCalledTimes(settled)); }
+      final = shape.read(mesh, rest, 'camera', t);
+    }
+    expect(final.status).toBe('current');
+    expect(final.valueKm).toBeCloseTo(0.032, 9);
+  });
+
+  it('holds a reading only within a reach proportional to its clearance', async () => {
+    const { mesh, requests } = bennu({ resident: false });
+    const onSettle = vi.fn();
+    const shape = new ShapeClearance(onSettle);
+    // 30 km above the sphere: a 5 km drift keeps the reading, a 20 km one does not.
+    shape.read(mesh, [30.25, 0, 0], 'camera', 0);
+    requests[0].settle();
+    await vi.waitFor(() => expect(onSettle).toHaveBeenCalled());
+    expect(shape.read(mesh, [30.25, 5, 0], 'camera', 10)).toMatchObject({ status: 'held' });
+    expect(shape.read(mesh, [30.25, 5, 0], 'camera', 10).valueKm).toBeCloseTo(30, 9);
+    expect(shape.read(mesh, [30.25, 20, 0], 'camera', 20)).toMatchObject({ status: 'pending', valueKm: null });
+  });
+
   it('asks once at a paused epoch, and keeps a miss as uncovered without asking again', async () => {
     const { mesh, requests } = bennu({ resident: false, answer: 'miss' });
     const onSettle = vi.fn();

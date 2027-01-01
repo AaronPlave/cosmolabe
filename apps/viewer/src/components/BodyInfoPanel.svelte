@@ -3,10 +3,11 @@
   import { stateNotices, provenanceNotes } from '../lib/state-fault';
   import { getUniverse } from '../lib/loader';
   import { ReadoutTerrain, type InfoRow } from '@cosmolabe/three';
+  import * as THREE from 'three';
   import { CompositeTrajectory, type StateAvailability } from '@cosmolabe/core';
   import { formatKm } from '../lib/event-query';
   import { stateSources, type ChannelSource } from '../lib/state-sources';
-  import { buildInspector, classificationLabel, inspectorMotionFacts, isNaturalBody, surfaceState, windowMotion, type InspectorContext, type Readout, type ReferenceChoice } from '../lib/body-inspector';
+  import { buildInspector, classificationLabel, inspectorMotionFacts, isNaturalBody, surfaceState, windowMotion, type CameraHeightFact, type InspectorContext, type Readout, type ReferenceChoice } from '../lib/body-inspector';
   import { ShapeClearance, clearanceSurface, clearanceWithoutPosition, terrainClearance, type ClearanceReading } from '../lib/surface-clearance';
   import CollapsibleSection from './shell/CollapsibleSection.svelte';
   import { ChevronRight, CircleAlert, Loader2, TriangleAlert } from 'lucide-svelte';
@@ -155,7 +156,7 @@
     if (isNaturalBody(bodyEntry?.classification)) return name;
     return motionFacts?.reference?.name ?? null;
   });
-  let altitude = $derived.by((): { value: number; sampled: boolean; bodyName: string; surface?: 'shape' | 'terrain'; held?: boolean } | null => {
+  let altitude = $derived.by((): CameraHeightFact | null => {
     void vs.et;
     void vs.frameTick;
     const r = getRenderer();
@@ -164,47 +165,45 @@
     const bm = r.getBodyMesh(surfaceBody);
     if (!bm || !bm.present) return null;
     const distance = r.camera.position.distanceTo(bm.position) / r.scaleFactor;
-    // Convert camera position into the body's body-fixed frame to find the
-    // subpoint latitude.
+    const surface = clearanceSurface(bm);
+    // A shape model (an asteroid): the height above the shape itself, radially,
+    // from the same camera-independent product as the subject's clearance.
+    // Its body-fixed frame is the body's own orientation with no axis swap, as
+    // the renderer's own shape picking uses (the terrain convention swaps Y
+    // and Z, and applied to a shape model it points at the wrong surface).
+    // The render proxy's radius is never a physical datum.
+    if (surface === 'shape') {
+      void shapeSettled;
+      const p = r.camera.position.clone().sub(bm.position).divideScalar(r.scaleFactor)
+        .applyQuaternion(bm.bodyToWorldQuaternion(new THREE.Quaternion()).invert());
+      if (p.lengthSq() === 0) return null;
+      const c = cameraShape.read(bm, [p.x, p.y, p.z], 'camera');
+      return { valueKm: c.valueKm, surface: 'shape', status: c.status, bodyName: surfaceBody, ageMs: c.ageMs, reason: c.reason };
+    }
+    // Convert camera position into the body's body-fixed frame (terrain convention).
     const toCam = r.camera.position.clone().sub(bm.position);
     const bf = toCam.divideScalar(r.scaleFactor).applyQuaternion(bm.mesh.quaternion.clone().invert());
     const len = bf.length();
     if (len < 1e-10) return null;
     const bodyFixedPoint = { xKm: bf.x, yKm: -bf.z, zKm: bf.y };
-    const terrainPosition = bm.terrainBodyFixedToGeodetic(bodyFixedPoint);
-    // This latitude is intentionally planetocentric: surfaceRadiusAtLat()
-    // intersects the ellipsoid along the camera's radial direction.
-    const radialLatDeg = Math.asin(Math.max(-1, Math.min(1, bf.y / len))) * (180 / Math.PI);
-    // A shape model (an asteroid): the height above the shape itself, radially,
-    // from the same camera-independent product as the subject's clearance.
-    // The render proxy's radius is never a physical datum.
-    if (clearanceSurface(bm) === 'shape') {
-      void shapeSettled;
-      const c = cameraShape.read(bm, [bodyFixedPoint.xKm, bodyFixedPoint.yKm, bodyFixedPoint.zKm], 'camera');
-      return c.valueKm != null && (c.status === 'current' || c.status === 'held')
-        ? { value: c.valueKm, sampled: true, bodyName: surfaceBody, surface: 'shape', held: c.status === 'held' } : null;
+    // Tiled terrain: always the terrain, never the reference figure in its
+    // place. The camera moves without the clock, so its readings carry no
+    // epoch; while it moves, the latest completed reading nearby is shown, and
+    // without one the row says it is sampling, with the metric unchanged.
+    if (surface === 'terrain') {
+      const terrainPosition = bm.terrainBodyFixedToGeodetic(bodyFixedPoint);
+      if (terrainPosition?.heightKm == null) return { valueKm: null, surface: 'terrain', status: 'unavailable', bodyName: surfaceBody, reason: 'terrain cannot be queried here' };
+      const t = cameraTerrain.read(bm, { ...terrainPosition, heightKm: terrainPosition.heightKm }, undefined, 'camera');
+      return { valueKm: t.altitudeKm, surface: 'terrain', status: t.status, bodyName: surfaceBody, ageMs: t.ageMs,
+        reason: t.status === 'uncovered' ? 'no terrain data here' : undefined };
     }
-    // The camera moves without the clock, so its readings carry no epoch;
-    // a nearby (held) one keeps that status rather than reading as exact.
-    const terrainRead = terrainPosition?.heightKm != null
-      ? cameraTerrain.read(bm, { ...terrainPosition, heightKm: terrainPosition.heightKm }, undefined, 'camera') : null;
-    const terrainAltitude = terrainRead?.altitudeKm ?? null;
     // Otherwise above the body's catalog radii (its ellipsoid or sphere); a
-    // body with none has no physical reference figure, so no height.
-    const radii = bm.body.radii;
-    const referenceAltitude = radii ? distance - bm.surfaceRadiusAtLat(radialLatDeg) : null;
-    const sampled = terrainAltitude != null;
-    const value = terrainAltitude ?? referenceAltitude;
-    if (value == null) return null;
-    return {
-      // Both public heights use the terrain datum's normal coordinate. Adding
-      // that height to a directional radius mixes geodetic and radial values.
-      value,
-      sampled,
-      bodyName: surfaceBody,
-      surface: sampled ? 'terrain' : undefined,
-      held: sampled && terrainRead?.status === 'held',
-    };
+    // body with none has no physical reference figure, so no height. This
+    // latitude is intentionally planetocentric: surfaceRadiusAtLat()
+    // intersects the ellipsoid along the camera's radial direction.
+    if (!bm.body.radii) return null;
+    const radialLatDeg = Math.asin(Math.max(-1, Math.min(1, bf.y / len))) * (180 / Math.PI);
+    return { valueKm: distance - bm.surfaceRadiusAtLat(radialLatDeg), surface: 'reference', status: 'current', bodyName: surfaceBody };
   });
 
   let selectedStateAvailability = $derived.by(() => {
@@ -350,12 +349,12 @@
     const model = buildInspector({
       ...f,
       // While the clock runs the subject moves, and each reading trails it.
-      clearance: { ...clearance, moving: vs.playing && vs.rate !== 0 },
+      clearance,
       surfaceState: operational?.state,
       stateBasis: operational?.basis,
       stateEvidence: operational?.evidence,
       speAngleDeg: speAngle,
-      camera: { rangeKm: distance, height: altitude ? { valueKm: altitude.value, sampled: altitude.sampled, bodyName: altitude.bodyName, surface: altitude.surface, held: altitude.held } : null },
+      camera: { rangeKm: distance, height: altitude },
       // The selected body's own radius is a nominal reference when a shape model carries its real figure.
       ownShapeModel: clearanceSurface(vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName) : undefined) === 'shape',
       utc: (et) => etToUtcString(et),

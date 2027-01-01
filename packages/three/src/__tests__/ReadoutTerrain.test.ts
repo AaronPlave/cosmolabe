@@ -33,11 +33,11 @@ describe('informational terrain reads', () => {
     })());
     const body = { terrainRevision: 1, sampleResidentTerrainSteps: query } as unknown as BodyMesh;
     expect(readout.altitude(body, { latDeg: 0, lonDeg: 0, heightKm: 100 }, 0)).toBe(99);
-    expect(readout.altitude(body, { latDeg: 0, lonDeg: 0, heightKm: 110 }, 100)).toBe(109);
+    expect(readout.altitude(body, { latDeg: 0, lonDeg: 0, heightKm: 110 }, 20)).toBe(109);
     expect(query).toHaveBeenCalledTimes(1);
     // Continuous motion: a different reference height must not be mixed with
     // the old ground, so the last complete reading is held until refresh.
-    expect(readout.altitude(body, { latDeg: 0.01, lonDeg: 0, heightKm: 500 }, 100)).toBe(109);
+    expect(readout.altitude(body, { latDeg: 0.01, lonDeg: 0, heightKm: 500 }, 40)).toBe(109);
     expect(readout.altitude(body, { latDeg: 0.01, lonDeg: 0, heightKm: 500 }, 200)).toBeCloseTo(498, 9);
     expect(query).toHaveBeenLastCalledWith(0.01, 0);
     expect(readout.altitude(body, { latDeg: 0.01, lonDeg: 0, heightKm: 501 }, 201)).toBeCloseTo(499, 9);
@@ -125,7 +125,7 @@ describe('readout status', () => {
     })() } as unknown as BodyMesh;
     expect(readout.read(body, { latDeg: 0, lonDeg: 0, heightKm: 3 }, 0)).toMatchObject({ status: 'current', altitudeKm: 2 });
     // Moving within the jump distance before a refresh: the old ground is held.
-    expect(readout.read(body, { latDeg: 0.01, lonDeg: 0, heightKm: 3 }, 50).status).toBe('held');
+    expect(readout.read(body, { latDeg: 0.01, lonDeg: 0, heightKm: 3 }, 20).status).toBe('held');
     readout.reset();
     covered = false;
     // A completed query with no decoded terrain is uncovered, not still sampling.
@@ -135,6 +135,50 @@ describe('readout status', () => {
       for (let i = 0; i < 1000; i++) yield; return { elevationKm: 1 };
     })() } as unknown as BodyMesh;
     expect(new ReadoutTerrain().read(slow, { latDeg: 9, lonDeg: 9, heightKm: 3 }, 0).status).toBe('pending');
+  });
+});
+
+describe('reach of a held reading (#349)', () => {
+  // A body 1,000 km in radius: 0.001° is about 17 m along the ground.
+  function sized(cold = 1) {
+    const query = vi.fn(() => (function* () { for (let i = 0; i < cold; i++) yield; return { elevationKm: 0 }; })());
+    const body = { terrainRevision: 1, sampleResidentTerrainSteps: query, surfaceRadiusAtLat: () => 1000 } as unknown as BodyMesh;
+    return { body, query };
+  }
+
+  it('treats a subpoint that differs only in the last bits as the same one', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    const { body, query } = sized();
+    const readout = new ReadoutTerrain();
+    expect(readout.read(body, { latDeg: 10, lonDeg: 20, heightKm: 1 }, 0).status).toBe('current');
+    expect(readout.read(body, { latDeg: 10 + 1e-12, lonDeg: 20, heightKm: 1 }, 500)).toMatchObject({ status: 'current', altitudeKm: 1 });
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds a reading within a reach proportional to the height, and no farther', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    // A slow sample, so the held reading stays in view while the new one is worked on.
+    const { body } = sized(10_000);
+    const readout = new ReadoutTerrain();
+    let r = readout.read(body, { latDeg: 0, lonDeg: 0, heightKm: 30 }, 0);
+    for (let t = 1; r.status !== 'current' && t < 1000; t++) r = readout.read(body, { latDeg: 0, lonDeg: 0, heightKm: 30 }, t);
+    expect(r.altitudeKm).toBe(30);
+    // 30 km up, a camera 5 km away (about 0.29°) still shows its reading from there.
+    expect(readout.read(body, { latDeg: 0.29, lonDeg: 0, heightKm: 30 }, 1100)).toMatchObject({ status: 'held', altitudeKm: 30 });
+    // 20 km away is beyond half its height: no reading until a sample there completes.
+    expect(readout.read(body, { latDeg: 1.2, lonDeg: 0, heightKm: 30 }, 1200)).toMatchObject({ status: 'pending', altitudeKm: null });
+  });
+
+  it('keeps the reach from collapsing near the ground, and bounds how long a reading from elsewhere is held', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    const { body } = sized(10_000);
+    const readout = new ReadoutTerrain();
+    let r = readout.read(body, { latDeg: 0, lonDeg: 0, heightKm: 0.002 }, 0);
+    for (let t = 1; r.status !== 'current' && t < 1000; t++) r = readout.read(body, { latDeg: 0, lonDeg: 0, heightKm: 0.002 }, t);
+    // 2 m up, moving 5 m is within the 10 m minimum reach.
+    expect(readout.read(body, { latDeg: 0.0003, lonDeg: 0, heightKm: 0.002 }, 1100).status).toBe('held');
+    // Past the hold limit a reading from elsewhere is no longer shown.
+    expect(readout.read(body, { latDeg: 0.0003, lonDeg: 0, heightKm: 0.002 }, 40_000).status).toBe('pending');
   });
 });
 

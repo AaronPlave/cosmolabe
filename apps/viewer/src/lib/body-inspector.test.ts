@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Body, FixedPointTrajectory, UniformRotation, Universe, geodeticToBodyFixed, type MissionActivity } from '@cosmolabe/core';
-import { formatKmSet, inspectorMotionFacts,
+import { formatKmSet, inspectorMotionFacts, type CameraHeightFact,
   buildInspector, classifyContext, formatHeading, formatKmPrecise, formatSpeedReadout, formatVerticalSpeed, inspectorSubtitle, referenceBodyFor,
   referenceDatum, surfaceKinematics, surfaceState, windowMotion,
   type Conic, type InspectorFacts, type Readout,
@@ -18,7 +18,7 @@ function facts(over: Partial<InspectorFacts> = {}): InspectorFacts {
     clearance: { surface: 'terrain', valueKm: 0.2345, status: 'current' },
     relative: { rangeKm: 1737.1, speedKmS: 0.0668, velocitySource: 'state' },
     conic: conic(),
-    camera: { rangeKm: 17.7, height: { valueKm: 3.2, sampled: true } },
+    camera: { rangeKm: 17.7, height: { valueKm: 3.2, surface: 'terrain', status: 'current' } },
     utc: () => '2028-12-15 10:04:00 UTC',
     ...over,
   };
@@ -189,19 +189,19 @@ describe('buildInspector', () => {
     expect(m.motion.find(r => r.id === 'height')?.qualifier).toBeUndefined();
     expect(m.heightReference).toBe("Heights above the Moon's 1,737.4 km reference sphere");
     // Nor under the camera's height above that same figure.
-    const noted = buildInspector(facts({ camera: { rangeKm: 10, height: { valueKm: 5, sampled: false } } }));
+    const noted = buildInspector(facts({ camera: { rangeKm: 10, height: { valueKm: 5, surface: 'reference', status: 'current' } } }));
     expect(noted.view.find(r => r.id === 'camera-height')?.qualifier).toBeUndefined();
-    const sampled = buildInspector(facts({ camera: { rangeKm: 10, height: { valueKm: 5, sampled: true } } }));
+    const sampled = buildInspector(facts({ camera: { rangeKm: 10, height: { valueKm: 5, surface: 'terrain', status: 'current' } } }));
     expect(sampled.view.find(r => r.id === 'camera-height')?.qualifier).toBe('above terrain');
     // The camera's height names its body, and keeps its own note when that is
     // not the body the shared line speaks of.
-    const named = buildInspector(facts({ camera: { rangeKm: 10, height: { valueKm: 5, sampled: false, bodyName: 'Moon' } } }));
+    const named = buildInspector(facts({ camera: { rangeKm: 10, height: { valueKm: 5, surface: 'reference', status: 'current', bodyName: 'Moon' } } }));
     expect(named.view.find(r => r.id === 'camera-height')).toMatchObject({ label: 'Camera height above the Moon', qualifier: undefined });
-    const elsewhere = buildInspector(facts({ camera: { rangeKm: 10, height: { valueKm: 5, sampled: false, bodyName: 'Earth' } } }));
+    const elsewhere = buildInspector(facts({ camera: { rangeKm: 10, height: { valueKm: 5, surface: 'reference', status: 'current', bodyName: 'Earth' } } }));
     // A height above some other body, or the spacecraft's own geometry, is not shown.
     expect(elsewhere.view.find(r => r.id === 'camera-height')).toBeUndefined();
     const own = buildInspector(facts({ name: 'Moon', classification: 'moon', reference: { name: 'Earth' }, surfaceAsset: null,
-      camera: { rangeKm: 10, height: { valueKm: 5, sampled: false, bodyName: 'Moon' } } }));
+      camera: { rangeKm: 10, height: { valueKm: 5, surface: 'reference', status: 'current', bodyName: 'Moon' } } }));
     expect(own.view.find(r => r.id === 'camera-height')).toMatchObject({ label: 'Camera height', qualifier: 'above reference figure' });
     expect(value(m.motion, 'vertical-speed')).toBe('−1.1 m/s');
     expect(value(m.motion, 'heading')).toBe('135° SE');
@@ -216,13 +216,16 @@ describe('buildInspector', () => {
 
   it('shows clearance quality honestly: held, pending, uncovered, none', () => {
     const clearance = (c: InspectorFacts['clearance']) => buildInspector(facts({ clearance: c })).primary[0];
-    expect(clearance({ surface: 'terrain', valueKm: 0.2, status: 'held' })).toMatchObject({ status: 'approximate', qualifier: 'nearby' });
-    expect(clearance({ surface: 'terrain', valueKm: 0.2, status: 'held', ageMs: 5000 })).toMatchObject({ status: 'approximate', qualifier: 'nearby · 5.0 s old' });
-    // A paused subject's fresh held reading is not passed off as current.
-    expect(clearance({ surface: 'terrain', valueKm: 0.2, status: 'held', ageMs: 300 })).toMatchObject({ status: 'approximate', qualifier: 'nearby · 0.3 s old' });
-    // Held through terrain refinement: kept, and said.
+    // A reading just taken nearby is ordinary sampling: a plain value with its ±.
+    expect(clearance({ surface: 'terrain', valueKm: 0.2, status: 'held', ageMs: 300, uncertaintyKm: 0.01 })).toMatchObject({ status: 'ok', qualifier: '±10.0 m' });
+    // A lasting delay is marked, steadily, with the age in the help rather than a ticking label.
+    const late = clearance({ surface: 'terrain', valueKm: 0.2, status: 'held', ageMs: 5000, uncertaintyKm: 0.01 });
+    expect(late).toMatchObject({ status: 'approximate', value: '200.0 m', qualifier: '±10.0 m · delayed' });
+    expect(late.help).toMatch(/read 5\.0 s ago/);
+    expect(clearance({ surface: 'terrain', valueKm: 0.2, status: 'held', ageMs: 8000, uncertaintyKm: 0.01 }).qualifier).toBe(late.qualifier);
+    // Held through a long terrain refinement: the same delayed presentation.
     expect(clearance({ surface: 'terrain', valueKm: 0.2, status: 'held', ageMs: 4000, refining: true, uncertaintyKm: 0.01 }))
-      .toMatchObject({ status: 'approximate', value: '200.0 m', qualifier: '±10.0 m · refining' });
+      .toMatchObject({ status: 'approximate', value: '200.0 m', qualifier: '±10.0 m · delayed' });
     expect(clearance({ surface: 'terrain', valueKm: null, status: 'pending' })).toMatchObject({ status: 'pending', value: null });
     expect(clearance({ surface: 'terrain', valueKm: null, status: 'uncovered' })).toMatchObject({ value: null, qualifier: 'No surface data here' });
     expect(clearance({ surface: 'none', valueKm: null, status: 'unavailable' })).toMatchObject({ value: null, qualifier: 'No surface model loaded' });
@@ -249,16 +252,14 @@ describe('buildInspector', () => {
   });
 
   it('shows a moving subject\'s clearance one way through playback, current or freshly held', () => {
-    // LRO over terrain: re-read about every 200 ms, so frames alternate between a
-    // sample at exactly this subpoint and one from just behind. Same presentation.
+    // LRO over terrain: re-read continuously, so frames alternate between a
+    // sample at exactly this subpoint and one taken a moment ago. One presentation.
     const shown = [
       { status: 'current' as const, ageMs: 0 }, { status: 'held' as const, ageMs: 16 }, { status: 'held' as const, ageMs: 180 },
-      { status: 'current' as const, ageMs: 0 }, { status: 'held' as const, ageMs: 400 },
+      { status: 'current' as const, ageMs: 0 }, { status: 'held' as const, ageMs: 900 },
     ].map(r => buildInspector(facts({ surfaceAsset: null, surfaceState: undefined, conic: conic({ ecc: 0.0045, periapsisKm: 1814.9 }),
-      clearance: { surface: 'terrain', valueKm: 81.85, ...r, uncertaintyKm: 1.7, convention: 'radial', moving: true } }), 'orbit').motion.find(x => x.id === 'clearance')!);
-    expect(new Set(shown.map(r => `${r.status}|${r.qualifier}`)).size).toBe(1);
-    // One presentation, and an honest one: every reading trails a moving subject.
-    expect(shown[0]).toMatchObject({ status: 'approximate', qualifier: '±1.7 km · moving' });
+      clearance: { surface: 'terrain', valueKm: 81.85, ...r, uncertaintyKm: 1.7, convention: 'radial' } }), 'orbit').motion.find(x => x.id === 'clearance')!);
+    expect(new Set(shown.map(r => `${r.status}|${r.qualifier}`))).toEqual(new Set(['ok|±1.7 km']));
   });
 
   it('names each clearance convention: radial for a shape model, the datum normal for tiled terrain', () => {
@@ -493,7 +494,7 @@ describe('sites, irregular bodies and two-body estimates (#349)', () => {
     // The camera's height above the nominal sphere is not height above Bennu.
     const cam = buildInspector(facts({ name: 'OSIRIS-REx', surfaceAsset: null, surfaceState: undefined, reference: BENNU, surface: nearBennu,
       clearance: { surface: 'shape', valueKm: 0.0037, status: 'current', convention: 'radial' },
-      camera: { rangeKm: 0.007, height: { valueKm: -0.1795, sampled: false, bodyName: 'Bennu' } } }));
+      camera: { rangeKm: 0.007, height: { valueKm: -0.1795, surface: 'reference', status: 'current', bodyName: 'Bennu' } } }));
     expect(cam.view.find(r => r.id === 'camera-height')).toBeUndefined();
   });
 
@@ -546,12 +547,25 @@ describe('nominal radius and shape-model camera height (#349)', () => {
   it('calls a shape-model body\'s catalog radius nominal, and names a shape-model camera height', () => {
     const bennu = buildInspector(facts({ name: 'Bennu', classification: 'asteroid', reference: { name: 'Sun', classification: 'star' }, surfaceAsset: null,
       surface: null, radiiKm: [0.3, 0.3, 0.3], ownShapeModel: true,
-      camera: { rangeKm: 0.3569, height: { valueKm: 0.112, sampled: true, bodyName: 'Bennu', surface: 'shape' } } }));
+      camera: { rangeKm: 0.3569, height: { valueKm: 0.112, status: 'current', bodyName: 'Bennu', surface: 'shape' } } }));
     expect(bennu.primary[0]).toMatchObject({ label: 'Nominal reference radius', value: '300.0 m' });
     expect(bennu.view.find(r => r.id === 'camera-height')).toMatchObject({ label: 'Camera height', qualifier: 'above shape model' });
-    // A nearby (held) surface reading stays approximate and says so.
-    const held = buildInspector(facts({ camera: { rangeKm: 10, height: { valueKm: 0.071, sampled: true, bodyName: 'Moon', surface: 'terrain', held: true } } }));
-    expect(held.view.find(r => r.id === 'camera-height')).toMatchObject({ status: 'approximate', qualifier: 'nearby terrain' });
+    // While the camera moves: the latest nearby reading reads plainly, with the
+    // same datum; only a lasting delay is marked, and it keeps the datum too.
+    const cam = (h: Partial<CameraHeightFact>) => buildInspector(facts({ camera: { rangeKm: 10,
+      height: { valueKm: 0.071, bodyName: 'Moon', surface: 'terrain', status: 'current', ...h } } })).view.find(r => r.id === 'camera-height');
+    const sampling = [cam({}), cam({ status: 'held', ageMs: 30 }), cam({ status: 'held', ageMs: 400 }), cam({}), cam({ status: 'held', ageMs: 1200 })];
+    expect(new Set(sampling.map(r => `${r?.status}|${r?.qualifier}`))).toEqual(new Set(['ok|above terrain']));
+    expect(cam({ status: 'held', ageMs: 4000 })).toMatchObject({ status: 'approximate', value: '71.0 m', qualifier: 'above terrain · delayed' });
+    expect(cam({ status: 'held', ageMs: 4000 })?.help).toMatch(/read 4\.0 s ago/);
+    // No reading yet: the row stays, with the same label, and says it is sampling.
+    expect(cam({ status: 'pending', valueKm: null })).toMatchObject({ label: 'Camera height above the Moon', status: 'pending', value: null, qualifier: 'sampling terrain' });
+    // No terrain here: unavailable with the reason, never the reference figure in its place.
+    expect(cam({ status: 'uncovered', valueKm: null, reason: 'no terrain data here' })).toMatchObject({ status: 'unavailable', value: null, qualifier: 'no terrain data here' });
+    // A shape model's row is kept while a query is in flight.
+    const shapeCam = buildInspector(facts({ name: 'Bennu', classification: 'asteroid', reference: { name: 'Sun', classification: 'star' }, surfaceAsset: null,
+      surface: null, radiiKm: [0.3, 0.3, 0.3], ownShapeModel: true, camera: { rangeKm: 0.05, height: { valueKm: null, status: 'pending', bodyName: 'Bennu', surface: 'shape' } } }));
+    expect(shapeCam.view.find(r => r.id === 'camera-height')).toMatchObject({ status: 'pending', value: null, qualifier: 'querying shape model' });
     const moon = buildInspector(facts({ name: 'Moon', classification: 'moon', reference: { name: 'Earth' }, surfaceAsset: null, radiiKm: [1737.4, 1737.4, 1737.4] }));
     expect(moon.primary[0].label).toBe('Mean radius');
   });
