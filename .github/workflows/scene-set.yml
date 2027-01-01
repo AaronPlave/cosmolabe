@@ -19,7 +19,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Its own job: the build takes up to an hour, and a scene job that ran out of time would not save it for the next run.
+  earth-ground:
+    name: Earth ground for the scenes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      - id: ground
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/earth/cube
+            ~/earth/s2tiles
+          key: earth-ground-${{ hashFiles('scripts/build-earth-ground.sh') }}
+      - if: steps.ground.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gdal-bin python3-gdal python3-numpy
+          bash scripts/build-earth-ground.sh "$HOME/earth"
+
   scenes:
+    needs: earth-ground
+    # The other sites do not use the ground, so they are shot even when its build fails.
+    if: ${{ !cancelled() }}
     name: Scenes at ${{ matrix.site }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -69,18 +94,13 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Restore the Earth ground
         if: matrix.site == 'earth-ground'
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/earth/cube
             ~/earth/s2tiles
           key: earth-ground-${{ hashFiles('scripts/build-earth-ground.sh') }}
-      - name: Build the Earth ground
-        if: matrix.site == 'earth-ground'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq gdal-bin python3-gdal python3-numpy
-          bash scripts/build-earth-ground.sh "$HOME/earth"
+          fail-on-cache-miss: true
       - name: Shoot both
         env:
           CL_GPU: software
