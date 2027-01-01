@@ -118,8 +118,8 @@
     {#if onRemove}
       <button class="cfg-action danger" onclick={onRemove}><Trash2 size={12} /> Remove</button>
     {/if}
-    {#if onCancel}<Button variant="ghost" size="sm" onclick={onCancel}>Cancel</Button>{/if}
-    <Button size="sm" onclick={submit}>{submitLabel}</Button>
+    {#if onCancel}<Button variant="ghost" onclick={onCancel}>Cancel</Button>{/if}
+    <Button onclick={submit}>{submitLabel}</Button>
   </div>
 </div>
 

@@ -68,10 +68,11 @@
   const name = $derived(rangeName(span, baseSpan, chosen, baseIsMission));
   const active = $derived(activeRange(span, baseSpan, chosen));
   const presets = $derived(availablePresets(baseSpan));
-  // In both places the name sits in a slot as wide as its longest possible
-  // value here ("Mission", "119 min", "1000 yr"; or "Full range"), with the
-  // chevron right after it, so a zoom never changes the control's width or
-  // moves the axis (#344 Dec 31).
+  // In both places the control sits in a slot as wide as its longest
+  // possible name here ("Mission", "119 min", "1000 yr"; or "Full range"):
+  // the button keeps its natural width with the chevron beside the name, and
+  // the slot's surplus comes after it, so a zoom never changes the slot's
+  // width or moves the axis (#344 Jan 1).
   const nameSlot = $derived(baseIsMission ? '7.5ch' : '10.5ch');
 
   // Custom range: a draft taken when the popover opens, never reset by the
@@ -99,14 +100,15 @@
   const uid = $props.id();
 </script>
 
+<span class="range-slot" class:inline={variant === 'inline'} style="min-width: calc({nameSlot} + 34px)">
 <Popover.Root bind:open>
   <Popover.Trigger
-    class={cn(buttonVariants({ variant: 'ghost', size: 'toolbar' }), 'range-btn', variant === 'inline' ? 'range-inline' : 'range-caption')}
+    class={cn(buttonVariants({ variant: 'toolbar', size: 'toolbar' }), 'range-btn', variant === 'inline' ? 'range-inline' : 'range-caption')}
     aria-label={`Time range: ${name}${extent ? `, ${extent}` : ''}`}
     title="Time range"
   >
     <span class="range-icon" aria-hidden="true"><CalendarRange /></span>
-    <span class="range-name" style="width: {nameSlot}">{name}</span>
+    <span class="range-name">{name}</span>
     <ChevronDown class="text-muted-foreground" />
   </Popover.Trigger>
   <Popover.Content side="top" sideOffset={8} collisionPadding={8}
@@ -119,8 +121,8 @@
     {#if onZoom}
       <div class="flex flex-col gap-1.5">
         <div class="grid grid-cols-2 gap-2">
-          <Button variant="outline" size="sm" disabled={!canZoomOut} onclick={() => onZoom?.('out')}><Minus />Zoom out</Button>
-          <Button variant="outline" size="sm" disabled={!canZoomIn} onclick={() => onZoom?.('in')}><Plus />Zoom in</Button>
+          <Button variant="outline" disabled={!canZoomOut} onclick={() => onZoom?.('out')}><Minus />Zoom out</Button>
+          <Button variant="outline" disabled={!canZoomIn} onclick={() => onZoom?.('in')}><Plus />Zoom in</Button>
         </div>
         <!-- One quiet hint for the other ways to zoom (#344 Dec 31). -->
         <p class="ui-meta text-muted-foreground">Or press <Kbd muted>−</Kbd> <Kbd muted>+</Kbd>, scroll or pinch on the timeline</p>
@@ -147,7 +149,7 @@
             placeholder="2004-07-02 00:00:00" aria-invalid={draftError ? true : undefined} aria-describedby={draftError ? `${uid}-error` : undefined} />
         </div>
         {#if draftError}<p id="{uid}-error" class="ui-meta text-destructive" role="alert">{draftError}</p>{/if}
-        <Button type="submit" variant="secondary" size="sm" class="self-end">Apply range</Button>
+        <Button type="submit" variant="secondary" class="self-end">Apply range</Button>
       </form>
     {/if}
 
@@ -155,7 +157,7 @@
       <Separator />
       <div class="flex flex-col gap-0.5">
         {#each fitOptions as option}
-          <Button variant="ghost" class="justify-start font-normal" onclick={() => choose(option.onSelect)}>{option.label}</Button>
+          <Button variant="menuitem" class="justify-start font-normal" onclick={() => choose(option.onSelect)}>{option.label}</Button>
         {/each}
       </div>
     {/if}
@@ -164,19 +166,19 @@
       <Separator />
       <div class="flex flex-col gap-0.5">
         {#if follow !== undefined}
-          <Button variant="ghost" class="justify-between font-normal" aria-pressed={follow}
+          <Button variant="menuitem" class="justify-between font-normal" aria-pressed={follow}
             title="While playing, the window slides to keep the playhead in view"
             onclick={() => choose(() => onFollowChange?.(!follow))}>
             Follow playhead<span class="range-check">{#if follow}<Check />{/if}</span>
           </Button>
           {#if !follow}
-            <Button variant="ghost" class="justify-between font-normal" onclick={() => choose(onRecenter)}>
+            <Button variant="menuitem" class="justify-between font-normal" onclick={() => choose(onRecenter)}>
               Recenter on playhead<Kbd muted>.</Kbd>
             </Button>
           {/if}
         {/if}
         {#if overview !== undefined}
-          <Button variant="ghost" class="justify-between font-normal" aria-pressed={overview}
+          <Button variant="menuitem" class="justify-between font-normal" aria-pressed={overview}
             onclick={() => choose(() => onOverviewChange?.(!overview))}>
             Mission overview<span class="range-check">{#if overview}<Check />{/if}</span>
           </Button>
@@ -185,17 +187,20 @@
     {/if}
   </Popover.Content>
 </Popover.Root>
+</span>
 
 <style>
   /* Layout only: the control's look is the shared Button's toolbar size. */
   :global(.range-btn) { flex: none; justify-content: flex-start; }
-  :global(.range-btn) .range-name { flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; color: var(--color-text-secondary); }
+  .range-slot { display: inline-flex; flex: none; justify-content: flex-start; }
+  :global(.range-btn) .range-name { white-space: nowrap; text-align: left; color: var(--color-text-secondary); }
   .range-icon { display: none; }
   /* On a phone the collapsed ruler needs the room: beside it the range is
      an icon (its name is in the label and the popover). */
   @media (max-width: 480px) {
     :global(.range-btn.range-inline) .range-name { display: none; }
     :global(.range-btn.range-inline) .range-icon { display: inline-flex; }
+    .range-slot.inline { min-width: 0 !important; }
   }
   .range-check { display: inline-flex; width: 14px; }
   .range-section { margin: 0; color: var(--color-text-primary); font-size: var(--text-label); font-weight: 500; }

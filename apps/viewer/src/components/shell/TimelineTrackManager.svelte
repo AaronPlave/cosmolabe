@@ -256,7 +256,7 @@
 </script>
 
 <Popover.Root bind:open>
-  <Popover.Trigger class={cn(buttonVariants({ variant: 'ghost', size: compact ? 'icon-toolbar' : 'toolbar' }), 'track-manager-btn')} aria-label="Timeline tracks: add and manage" title="Tracks: add, show, hide, order, size and group">
+  <Popover.Trigger class={cn(buttonVariants({ variant: 'toolbar', size: compact ? 'icon-toolbar' : 'toolbar' }), 'track-manager-btn')} aria-label="Timeline tracks: add and manage" title="Tracks: add, show, hide, order, size and group">
     <SlidersHorizontal />{#if !compact}<span>Tracks</span><ChevronDown class="text-muted-foreground" />{/if}
   </Popover.Trigger>
   <Popover.Portal>
@@ -267,7 +267,7 @@
         {#if view === 'manage'}
           <header class="m-head">
             <h2 class="m-title">Tracks</h2>
-            <Button variant="secondary" size="sm" onclick={() => go('add')}><Plus />Add track</Button>
+            <Button variant="secondary" onclick={() => go('add')}><Plus />Add track</Button>
           </header>
           <div class="m-sub">
             <span class="m-label" id="group-label">Group</span>

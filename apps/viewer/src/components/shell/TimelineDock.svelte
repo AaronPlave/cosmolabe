@@ -1389,9 +1389,13 @@
   // Tracks keeps its label unless the gutter truly can't hold it beside
   // playback and speed: measured, not a width threshold (#344 Dec 31).
   let playbackWidth = $state(0);
-  /** The labelled Tracks button (icon, label, chevron) and the gaps around it. */
-  const TRACKS_LABELLED_PX = 88 + 8 + 6;
-  const tracksCompact = $derived(controlsWidth > 0 && playbackWidth > 0 && playbackWidth + TRACKS_LABELLED_PX > controlsWidth);
+  // The labelled Tracks button's own rendered width, measured while it shows
+  // its label and kept while it is an icon, so the choice never flickers.
+  let tracksWidth = $state(0);
+  let tracksLabelledWidth = $state(0);
+  $effect(() => { if (!tracksCompact && tracksWidth > 0) tracksLabelledWidth = tracksWidth; });
+  const tracksCompact = $derived(controlsWidth > 0 && playbackWidth > 0
+    && playbackWidth + 2 + (tracksLabelledWidth || 110) > controlsWidth);
   const clockRoom = $derived.by(() => {
     // Collapsed on a desktop the axis comes first: the clock drops its
     // " UTC" suffix (the readout's label and the go-to dialog say it).
@@ -1549,13 +1553,13 @@
       <div class="playback-group" bind:clientWidth={playbackWidth}>
       <div class="flex shrink-0 gap-px">
         {#if !secondaryHidden}
-          <Button variant="ghost" size={compact ? 'icon-lg' : 'icon'} onclick={stepBackward} title="Step back (Left)" aria-label="Step back"><ChevronLeft /></Button>
+          <Button variant="toolbar" size={compact ? 'icon-lg' : 'transport'} onclick={stepBackward} title="Step back (Left)" aria-label="Step back"><ChevronLeft /></Button>
         {/if}
-        <Button variant="outline" size={compact ? 'icon-lg' : 'icon'} class="mx-0.5" onclick={togglePlay} title="Play/Pause (Space)" aria-label={vs.playing ? 'Pause' : 'Play'}>
-          {#if vs.playing}<Pause fill="currentColor" />{:else}<Play fill="currentColor" />{/if}
+        <Button variant="toolbar" size={compact ? 'icon-lg' : 'transport'} class="play-btn" onclick={togglePlay} title="Play/Pause (Space)" aria-label={vs.playing ? 'Pause' : 'Play'}>
+          {#if vs.playing}<Pause class="size-[18px]" fill="currentColor" />{:else}<Play class="size-[18px]" fill="currentColor" />{/if}
         </Button>
         {#if !secondaryHidden}
-          <Button variant="ghost" size={compact ? 'icon-lg' : 'icon'} onclick={stepForward} title="Step forward (Right)" aria-label="Step forward"><ChevronRight /></Button>
+          <Button variant="toolbar" size={compact ? 'icon-lg' : 'transport'} onclick={stepForward} title="Step forward (Right)" aria-label="Step forward"><ChevronRight /></Button>
         {/if}
       </div>
 
@@ -1567,7 +1571,7 @@
           <!-- The closed trigger shows the direction and the whole rate, in a
                slot wide enough for every supported rate: a new rate never
                truncates or moves the timeline. -->
-          <Popover.Trigger class={cn(buttonVariants({ variant: 'ghost', size: 'toolbar' }), 'speed-btn')} aria-label="Playback speed {rateLabel(Math.abs(vs.rate))}, {vs.rate < 0 ? 'reverse' : 'forward'}{vs.playing ? '' : ', paused'}" title="Playback speed and direction">
+          <Popover.Trigger class={cn(buttonVariants({ variant: 'toolbar', size: 'toolbar' }), 'speed-btn')} aria-label="Playback speed {rateLabel(Math.abs(vs.rate))}, {vs.rate < 0 ? 'reverse' : 'forward'}{vs.playing ? '' : ', paused'}" title="Playback speed and direction">
             <span class="speed-text">{speedText}</span><ChevronDown class="text-muted-foreground" />
           </Popover.Trigger>
           <Popover.Portal>
@@ -1578,7 +1582,7 @@
               <SegmentedControl label="Direction" options={['forward', 'reverse']} value={vs.rate < 0 ? 'reverse' : 'forward'} onValueChange={v => setDirection(v === 'reverse' ? -1 : 1)} />
               <div class="flex flex-col" role="radiogroup" aria-label="Rate">
                 {#each SPEEDS as s (s)}
-                  <Button variant="ghost" size="sm" class="justify-between tabular-nums" role="radio" aria-checked={Math.abs(vs.rate) === s} onclick={() => chooseSpeed(s)}>
+                  <Button variant="menuitem" class="justify-between font-normal tabular-nums" role="radio" aria-checked={Math.abs(vs.rate) === s} onclick={() => chooseSpeed(s)}>
                     {rateLabel(s)}<span class="inline-flex w-3.5">{#if Math.abs(vs.rate) === s}<Check />{/if}</span>
                   </Button>
                 {/each}
@@ -1596,7 +1600,7 @@
       {#if gridded}
         <!-- One toolbar: Tracks ends the label gutter, apart from playback,
              so no second row is spent on it; a narrow gutter keeps its icon. -->
-        <span class="transport-add"><TimelineTrackManager bind:this={trackManager} tracks={trackDescriptors} {arranged} {sourceEntities} compact={tracksCompact} onAddSource={id => setTimelineSourceTrack(id, true)} /></span>
+        <span class="transport-add" bind:clientWidth={tracksWidth}><TimelineTrackManager bind:this={trackManager} tracks={trackDescriptors} {arranged} {sourceEntities} compact={tracksCompact} onAddSource={id => setTimelineSourceTrack(id, true)} /></span>
       {/if}
     </div>
 
@@ -1632,7 +1636,7 @@
       {/if}
       <Popover.Root bind:open={gotoTimeOpen} onOpenChange={onGotoOpen}>
         <Popover.Trigger
-          class="current-time shrink-0 whitespace-nowrap rounded px-2 py-0.5 font-mono text-text-primary transition-colors hover:bg-surface-3 cursor-pointer {compact ? 'compact-current' : ''} {clock.length > 1 ? 'two-line' : ''} {narrowGrid ? 'stacked-full' : ''}"
+          class="{buttonVariants({ variant: 'toolbar' })} current-time shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 font-mono text-text-primary cursor-pointer {compact ? 'compact-current' : ''} {clock.length > 1 ? 'two-line' : ''} {narrowGrid ? 'stacked-full' : ''}"
           aria-label="Current time {vs.timeText} — go to time"
         >
           {#each clock as line}<span class="clock-line">{#if narrowGrid && line.endsWith(' UTC')}{line.slice(0, -4)}<span class="text-muted-foreground"> UTC</span>{:else}{line}{/if}</span>{/each}
@@ -1649,7 +1653,7 @@
                   onkeydown={onGotoKeydown}
                   autofocus
                 />
-                <Button size="sm" onclick={goToTime}>Go</Button>
+                <Button onclick={goToTime}>Go</Button>
               </div>
             </div>
           </Popover.Content>
@@ -1932,11 +1936,11 @@
   }
   /* Desktop, expanded (#344 timeline layout 1C): the original single row.
      The label gutter (playback at full button size, speed, Tracks) follows
-     the window between 240 and 320 px (#344 Dec 31); the readout rail is as wide as the range and the clock;
+     the window between 272 and 320 px (#344 Jan 1); the readout rail is as wide as the range and the clock;
      the ruler in between sets the axis every row aligns to. */
   .transport.gridded {
     display: grid;
-    grid-template-columns: clamp(240px, 21cqw, 320px) minmax(0, 1fr) max-content;
+    grid-template-columns: clamp(272px, 21cqw, 320px) minmax(0, 1fr) max-content;
     grid-template-areas: 'controls track clock';
     column-gap: 0;
   }
@@ -1953,8 +1957,9 @@
     padding-left: 6px;
   }
   /* Tracks follows the speed picker with a modest group gap (#344 Dec 31). */
+  /* With the controls' own 6 px gap: 8 px after the speed picker. */
   .transport.gridded .transport-add {
-    margin-left: 8px;
+    margin-left: 2px;
     padding-left: 0;
     padding-right: 6px;
   }
@@ -2124,9 +2129,11 @@
   /* A reserved slot (fixed width, so a longer rate never shifts the axis)
      holding one group: the label and its chevron together, a small gap
      apart, as on the range and Tracks controls (#344 Dec 27). */
+  /* The speed label at its natural width, chevron beside it, so Tracks
+     follows without a gap; the gutter is fixed, so the axis never moves
+     with the rate (#344 Jan 1). */
   :global(.speed-btn) {
     justify-content: flex-start;
-    width: calc(9ch + 24px);
   }
   :global(.speed-btn .speed-text) { flex: none; white-space: nowrap; }
   :global(.current-time.compact-current) {

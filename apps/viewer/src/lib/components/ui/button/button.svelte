@@ -10,6 +10,14 @@
 				default: "bg-primary text-primary-foreground [a]:hover:bg-primary/80",
 				outline: "border-border bg-background hover:bg-muted hover:text-foreground dark:bg-input/30 dark:border-input dark:hover:bg-input/50 aria-expanded:bg-muted aria-expanded:text-foreground",
 				secondary: "bg-secondary text-secondary-foreground hover:bg-secondary/80 aria-expanded:bg-secondary aria-expanded:text-secondary-foreground",
+				/* The timeline's borderless controls (#344 Jan 1): one visible
+				   hover, press, open and focus treatment from the app's own
+				   control tokens, for transport, speed, range, Tracks and clock. */
+				toolbar: "bg-transparent text-foreground hover:bg-[var(--color-control-pressed)] active:bg-[var(--color-control-pressed)] aria-expanded:bg-[var(--color-control-pressed)] focus-visible:border-transparent focus-visible:ring-2 focus-visible:ring-[var(--color-primary-accent)]",
+				/* A checkable or plain action inside a menu: hover and focus fill the
+				   row; a checked or pressed state is shown by its checkmark, not a
+				   fill (#344 Jan 1). */
+				menuitem: "bg-transparent hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:border-transparent focus-visible:ring-0 active:bg-[var(--color-control-pressed)] dark:hover:bg-muted/50 dark:focus-visible:bg-muted/50",
 				ghost: "hover:bg-muted hover:text-foreground dark:hover:bg-muted/50 aria-expanded:bg-muted aria-expanded:text-foreground aria-pressed:bg-muted aria-pressed:text-foreground aria-checked:bg-muted aria-checked:text-foreground",
 				destructive: "bg-destructive/10 hover:bg-destructive/20 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40 dark:bg-destructive/20 text-destructive focus-visible:border-destructive/40 dark:hover:bg-destructive/30",
 				link: "text-primary underline-offset-4 hover:underline",
@@ -25,8 +33,11 @@
 				"icon-lg": "size-9",
 				/* Dense toolbars (the timeline dock): the interface's label size,
 				   tabular digits, a 24 px control and 14 px icons. */
-				toolbar: "h-6 gap-1 rounded-md px-1.5 text-[length:var(--text-label)] font-normal tabular-nums [&_svg:not([class*='size-'])]:size-3.5",
-				"icon-toolbar": "size-6 rounded-md [&_svg:not([class*='size-'])]:size-3.5",
+				/* Sizes in CSS px, not rem: the app's root is 13 px (#344 Jan 1). */
+				toolbar: "h-[28px] gap-1 rounded-md px-2 text-[length:var(--text-label)] font-normal tabular-nums [&_svg:not([class*='size-'])]:size-[14px]",
+				"icon-toolbar": "size-[28px] rounded-md [&_svg:not([class*='size-'])]:size-[14px]",
+				/* Step and play: 32 CSS px targets with 16 px glyphs. */
+				transport: "size-[32px] rounded-md [&_svg:not([class*='size-'])]:size-[16px]",
 				/* Per-row actions in a dense list (a timeline row's menu or legend). */
 				"icon-row": "size-5 rounded-[min(var(--radius-md),6px)] [&_svg:not([class*='size-'])]:size-3",
 			},

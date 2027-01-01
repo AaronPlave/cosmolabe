@@ -32,6 +32,7 @@
   :global(.segmented-control.grid-columns) { display: grid; }
   :global(.segmented-control .segment) { flex: 1 1 0; min-width: max-content; padding: 4px 8px; border: 1px solid transparent; border-radius: 3px; cursor: pointer; color: var(--color-text-secondary); white-space: nowrap; user-select: none; }
   :global(.segmented-control .segment:hover) { background: var(--color-hover); }
-  :global(.segmented-control .segment[data-state='on']) { background: var(--color-surface-3); border-color: var(--color-border-strong); color: var(--color-text-primary); }
+  /* Selected: a plain tonal fill, no inner border (#344 Jan 1). */
+  :global(.segmented-control .segment[data-state='on']) { background: var(--color-control-pressed); color: var(--color-text-primary); }
   :global(.segmented-control .segment:focus-visible) { outline: 2px solid var(--color-primary-accent); outline-offset: -1px; }
 </style>
