@@ -1,7 +1,7 @@
 import { getUniverse } from './loader';
 import { placeDistance } from './place-distance';
 import { spatialControl } from './spatial-control';
-import { validateViewState } from '@cosmolabe/control';
+import { AUTO_FRAME, validateViewState } from '@cosmolabe/control';
 import { presentationControl } from './presentation-control';
 import { observationControl } from './observation-control.svelte';
 import { observationProjectionControl } from './observation-projection-control';
@@ -245,7 +245,10 @@ export function createViewerControl(deps: ViewerControlDeps = {}): Required<View
       selected: vs.selectedBodyName,
       tracked,
       lookAt: r?.cameraController.lookAtBody?.body.name ?? vs.lookAtBodyName,
-      frame: { mode: r?.cameraController.mode ?? vs.cameraMode, body: tracked ?? undefined },
+      frame: {
+        mode: r?.cameraController.mode ?? vs.cameraMode, body: tracked ?? undefined,
+        ...((r?.cameraController.mode ?? vs.cameraMode) === CameraModeName.FREE_ORBIT && vs.cameraAuto ? { auto: true } : {}),
+      },
       camera: camera(),
       grid: vs.grid,
       ...(portable.length ? { measurements: { version: 1 as const, items: portable, ...(portable.some(m => m.id === analysisControl.getSelectedMeasurement()) ? { selected: analysisControl.getSelectedMeasurement()! } : {}) } } : {}),
@@ -376,7 +379,7 @@ export function createViewerControl(deps: ViewerControlDeps = {}): Required<View
     viewpoint: (name) => applyViewpoint(name),
 
     setFrame: (mode, body) => {
-      if (!isFrameMode(mode)) return false;
+      if (mode !== AUTO_FRAME.id && !isFrameMode(mode)) return false;
       return setCameraModeForBody(mode, body);
     },
 

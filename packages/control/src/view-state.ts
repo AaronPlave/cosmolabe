@@ -1,5 +1,5 @@
 import type { ScriptCamera, ViewerControl } from './contracts.js';
-import { LAYERS } from './verbs.js';
+import { AUTO_FRAME, LAYERS } from './verbs.js';
 
 /** Catalog references use the deployment's existing catalog URL protocol. */
 export type ViewCatalog = { catalog: string } | { entry: string };
@@ -18,7 +18,9 @@ export interface ViewStateV1 {
   view:
     | { kind: 'named'; name: string; fov: number }
     | { kind: 'pose'; version: 1; frame: 'ECLIPJ2000'; origin: string | null; camera: ScriptCamera };
-  navigation: { selected: string | null; tracked: string | null; lookAt: string | null; mode: string };
+  /** `auto: false` is free orbit with adaptive exploration turned off. Absent,
+   * a free-orbit view opens in the viewer's default; the pose is the same. */
+  navigation: { selected: string | null; tracked: string | null; lookAt: string | null; mode: string; auto?: false };
   playback: { playing: boolean; rate: number };
   display: Partial<Record<typeof LAYERS[number]['id'], boolean>>;
 }
@@ -80,6 +82,7 @@ export function validateViewState(value: unknown): ViewStateV1 {
   check(nullableName(n.selected) && nullableName(n.tracked) && nullableName(n.lookAt), 'Invalid navigation entity.');
   check(PORTABLE_POSE_MODES.some(m => m === n.mode), `Camera mode "${String(n.mode)}" cannot yet be shared; use an orbit camera.`);
   check(n.mode === 'free-orbit' || n.tracked !== null, 'This camera mode needs a tracked entity.');
+  check(n.auto === undefined || typeof n.auto === 'boolean', 'Invalid navigation policy.');
   check(typeof p.playing === 'boolean' && finite(p.rate) && Math.abs(p.rate) <= 1e12, 'Invalid playback state.');
   const display: ViewStateV1['display'] = {};
   for (const { id } of LAYERS) {
@@ -90,7 +93,8 @@ export function validateViewState(value: unknown): ViewStateV1 {
   }
   return { version: 1, catalog: name(c.catalog) ? { catalog: c.catalog } : { entry: c.entry as string },
     time: t.kind === 'fixed' ? { kind: 'fixed', source: 'ET', et: t.et as number } : t.kind === 'system' ? { kind: 'system', source: 'UTC' } : { kind: 'preserve' },
-    view, navigation: { selected: n.selected as string | null, tracked: n.tracked as string | null, lookAt: n.lookAt as string | null, mode: n.mode as string },
+    view, navigation: { selected: n.selected as string | null, tracked: n.tracked as string | null, lookAt: n.lookAt as string | null, mode: n.mode as string,
+      ...(n.mode === 'free-orbit' && n.auto === false ? { auto: false as const } : {}) },
     playback: { playing: p.playing, rate: p.rate as number }, display };
 }
 
@@ -148,7 +152,9 @@ export function applyViewState(host: ViewerControl, input: ViewStateV1, options:
   options.afterSeek?.();
   if (s.navigation.tracked) require(host.track(s.navigation.tracked), 'tracked entity unavailable');
   else host.untrack();
-  require(host.setFrame(s.navigation.mode), 'camera frame unavailable');
+  // A host without adaptive exploration refuses it, and has only free orbit.
+  const auto = s.navigation.mode === 'free-orbit' && s.navigation.auto !== false;
+  if (!auto || !host.setFrame(AUTO_FRAME.id)) require(host.setFrame(s.navigation.mode), 'camera frame unavailable');
   if (s.view.kind === 'pose') {
     require(host.setCameraReference!(s.view.origin), 'camera reference unavailable');
     require(host.setCamera(s.view.camera.position, s.view.camera.target, s.view.camera.up), 'camera pose unavailable');

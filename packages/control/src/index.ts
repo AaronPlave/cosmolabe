@@ -59,7 +59,7 @@ export {
 export type { ScriptProblem, ScriptProblemKind } from './errors.js';
 
 // The vocabulary
-export { VERBS, VERB_LIST, VERB_NAMES, FRAME_MODES, FLIGHT_PATHS, SURFACE_VIEWS, LAYERS, verbUsage } from './verbs.js';
+export { VERBS, VERB_LIST, VERB_NAMES, FRAME_MODES, AUTO_FRAME, FLIGHT_PATHS, SURFACE_VIEWS, LAYERS, verbUsage } from './verbs.js';
 export type { OperationContract, ParamType, VerbParam, VerbPreset, VerbSpec } from './verbs.js';
 export { registerVerb } from './verbs.js';
 export { suggest } from './suggest.js';

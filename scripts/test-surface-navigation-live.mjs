@@ -79,11 +79,16 @@ try {
   await page.getByRole('button',{name:'Surface source and datum'}).click();
   await page.locator('[data-slot="popover-content"]').filter({hasText:'On the terrain'}).waitFor();
   await page.keyboard.press('Escape');
-  // Real pointer and wheel input at a surface target and after clearing it.
-  for (const released of [false,true]) {
+  // Real pointer and wheel input at a surface target and after clearing it,
+  // in Auto (the default) and in plain Orbit.
+  for (const frame of ['auto','free-orbit']) for (const released of [false,true]) {
+    await page.evaluate(mode=>window.cosmo.setFrame(mode),frame);
     await page.getByRole('button',{name:'Jump to',exact:true}).click();
     if (released) {
+      await page.waitForTimeout(100);
       const before = await page.evaluate(()=>window.renderer.camera.position.toArray());
+      const facing = () => page.evaluate(()=>window.renderer.camera.quaternion.toArray());
+      const beforeFacing = await facing();
       await page.getByRole('button',{name:'Clear surface target',exact:true}).click();
       const after = await page.evaluate(()=>window.renderer.camera.position.toArray());
       assert.ok(Math.hypot(...after.map((v,i)=>v-before[i])) < 1e-10, 'clearing Target moved the eye');
@@ -91,7 +96,13 @@ try {
         const r=window.renderer,cc=r.cameraController,bm=r.getBodyMesh('Moon');
         return {range:cc.controls.target.distanceTo(bm.position),surface:cc.surfaceNavigating,tracking:cc.trackedBody?.body.name};
       });
-      assert.ok(cleared.range < 1e-12, 'clearing Target retained the old ground orbit point');
+      if (frame === 'free-orbit') assert.ok(cleared.range < 1e-12, 'clearing Target retained the old ground orbit point');
+      else {
+        // Auto goes on over the ground with the view as it was.
+        await page.waitForTimeout(100);
+        const now = await facing();
+        assert.ok(Math.abs(now.reduce((sum,v,i)=>sum+v*beforeFacing[i],0)) > 1-1e-9, 'clearing Target turned the view');
+      }
       assert.equal(cleared.surface,false);
       assert.equal(cleared.tracking,'Moon');
     }
@@ -119,13 +130,13 @@ try {
     await page.keyboard.down('KeyD'); await page.waitForTimeout(250); await page.keyboard.up('KeyD');
     assert.ok(moved(beforeKey,await position()), 'keyboard did not move the eye');
     const controls = await page.evaluate(()=>window.navSample());
-    if (released) {
+    if (released || frame === 'auto') {
       assert.ok(controls.rotate > 0 && controls.zoom > 0, 'body-centred input stopped responding');
     } else {
       assert.ok(controls.rotate >= 1 && controls.zoom >= 1, 'local input became damped after manual movement');
     }
     assert.ok(controls.clearanceKm >= 0.0019, 'manual movement ended below terrain');
-    console.log('controls',released,controls);
+    console.log('controls',frame,released,controls);
   }
   // Long precision is retained in the form; desktop and narrow HUD keep suffixes.
   await pair.fill('-15.123123000, 214.23423456789');

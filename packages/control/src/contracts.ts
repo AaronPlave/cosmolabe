@@ -757,7 +757,11 @@ export interface ViewerControl {
   clearLookAt(): void;
   /** Apply a named catalog viewpoint, seeking the clock if it declares an epoch. */
   viewpoint(name: string): boolean;
-  /** Switch camera frame. `body` re-parameterizes the frame onto that object. */
+  /**
+   * Switch camera frame. `body` re-parameterizes the frame onto that object.
+   * `auto` is free orbit that adapts to a person's navigation near a surface;
+   * any named frame, `free-orbit` included, is that frame and nothing more.
+   */
   setFrame(mode: string, body?: string): boolean;
   /** Show or hide an object — mesh, trajectory, label, sensors and all. */
   setObjectVisible(name: string, visible: boolean): boolean;
@@ -1340,7 +1344,8 @@ export interface ViewerSnapshotState {
   readonly tracked: string | null;
   /** The object the camera is aimed at, if any. */
   readonly lookAt: string | null;
-  readonly frame: { readonly mode: string; readonly body?: string };
+  /** `auto`: whether free orbit adapts to a person's navigation near a surface (`setFrame auto`). Absent in other frames and on hosts without it. */
+  readonly frame: { readonly mode: string; readonly body?: string; readonly auto?: boolean };
   readonly camera: ScriptCamera;
   /** Layer name → on. Keys are `LAYERS` entries. */
   readonly layers: Readonly<Record<string, boolean>>;

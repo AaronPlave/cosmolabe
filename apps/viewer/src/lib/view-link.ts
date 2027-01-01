@@ -48,7 +48,8 @@ export function captureViewState(pageUrl = location.href): ViewerViewState {
     time: { kind: 'fixed', source: 'ET', et: host.getTime() },
     view: named ? { kind: 'named', name: named.name, fov: camera.fov }
       : { kind: 'pose', version: 1, frame: 'ECLIPJ2000', origin: host.getCameraReference!(), camera },
-    navigation: { selected: host.getSelected(), tracked: host.getTracked(), lookAt: cc.lookAtBody?.body.name ?? null, mode: cc.mode },
+    navigation: { selected: host.getSelected(), tracked: host.getTracked(), lookAt: cc.lookAtBody?.body.name ?? null, mode: cc.mode,
+      ...(vs.cameraAuto ? {} : { auto: false }) },
     playback: { playing: host.isPlaying(), rate: host.getRate() },
     display: { trajectories: vs.showTrajectories, labels: vs.showLabels, grid: vs.showGrid,
       axes: vs.showAxes, sensors: vs.showSensors, sensorLabels: vs.showSensorLabels },

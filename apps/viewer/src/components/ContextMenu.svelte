@@ -1,9 +1,9 @@
 <script lang="ts">
   // Every action here is one of the shared navigation verbs (docs/navigation.md):
   // the menu chooses which, and does not re-derive what any of them means.
-  import { openBodyInfo, selectBody, trackBody, frameBody, flyToBody, lookAtBody, resetCamera, navigateToSurfacePoint } from '../lib/viewer-state.svelte';
+  import { openBodyInfo, selectBody, trackBody, frameBody, flyToBody, lookAtBody, resetCamera, navigateToSurfacePoint, returnToOrbit, surfaceBodyName, visitSurfacePoint } from '../lib/viewer-state.svelte';
   import type { SurfacePoint } from '@cosmolabe/three';
-  import { Info, Eye, Navigation, Focus, Maximize, MousePointerClick, RotateCcw, Route, ZoomIn, Copy } from 'lucide-svelte';
+  import { Info, Eye, Navigation, Focus, Maximize, MousePointerClick, RotateCcw, Route, ZoomIn, Copy, Footprints, PersonStanding, Orbit } from 'lucide-svelte';
   import { copySurfacePointCoordinates } from '../lib/surface-coordinates';
   import { workspaceSize } from '../lib/workspace.svelte';
 
@@ -30,6 +30,16 @@
     };
   }
 
+  /** Go to the clicked point to look around it, or to stand at it. */
+  function visit(how: 'explore' | 'view') {
+    return () => {
+      if (surfacePoint) visitSurfacePoint(surfacePoint, how);
+      onClose();
+    };
+  }
+
+  const surface = surfaceBodyName();
+
   function copyPoint() {
     if (surfacePoint) void copySurfacePointCoordinates(surfacePoint);
     onClose();
@@ -49,7 +59,7 @@
   }
 
   // Clamp position to viewport
-  let menuStyle = $derived(`left: ${Math.min(x, workspaceSize().width - 200)}px; top: ${Math.min(y, workspaceSize().height - (surfacePoint ? 360 : 290))}px;`);
+  let menuStyle = $derived(`left: ${Math.min(x, workspaceSize().width - 200)}px; top: ${Math.min(y, workspaceSize().height - (surfacePoint ? 450 : 320))}px;`);
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -81,6 +91,12 @@
     {/if}
     {#if surfacePoint}
       <!-- Actions on the point clicked; its full readout is the Point Probe's. -->
+      <button class="ctx-item" onclick={visit('explore')} title="Fly in low beside this point and orbit about it">
+        <Footprints size={13} /> Explore here
+      </button>
+      <button class="ctx-item" onclick={visit('view')} title="Stand at this point, at eye height">
+        <PersonStanding size={13} /> View from here
+      </button>
       <button class="ctx-item" onclick={toPoint('zoom', false)} title="Move a step closer along this line of sight and orbit about this point">
         <ZoomIn size={13} /> Zoom to here
       </button>
@@ -91,6 +107,11 @@
         <Copy size={13} /> Copy coordinates
       </button>
       <div class="h-px bg-border my-1"></div>
+    {/if}
+    {#if surface}
+      <button class="ctx-item" onclick={() => { returnToOrbit(); onClose(); }} title="Fly up to a view of all of {surface}">
+        <Orbit size={13} /> Return to orbit
+      </button>
     {/if}
     <button class="ctx-item" onclick={handleResetCamera}>
       <RotateCcw size={13} /> Reset camera

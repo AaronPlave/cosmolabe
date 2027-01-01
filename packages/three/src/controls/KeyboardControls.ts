@@ -152,6 +152,21 @@ export class KeyboardControls {
     return false;
   }
 
+  /** The held movement keys as signed axes, for a policy that applies them itself (#224). Q / E turn. */
+  axes(): { forward: number; right: number; up: number; turn: number; speed: number } {
+    const on = (code: string) => (this.enabled && this._keys.has(code) ? 1 : 0);
+    const b = CAMERA_KEY_BINDINGS;
+    const speed = on('AltLeft') || on('AltRight') ? this.slowMultiplier
+      : on('ShiftLeft') || on('ShiftRight') ? this.boostMultiplier : 1;
+    return {
+      forward: on(b.forward.code) - on(b.backward.code),
+      right: on(b.right.code) - on(b.left.code),
+      up: on(b.up.code) - on(b.down.code),
+      turn: on(b.rollRight.code) - on(b.rollLeft.code),
+      speed: speed * this.translateSpeed,
+    };
+  }
+
   /** Whether a movement or roll key is held — the person navigating, not a slew. */
   get navigating(): boolean {
     if (!this.enabled) return false;

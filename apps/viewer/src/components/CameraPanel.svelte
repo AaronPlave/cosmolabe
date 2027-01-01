@@ -6,10 +6,11 @@
    * its own. Opening it changes nothing about the view.
    */
   import { Save, Download, Upload } from 'lucide-svelte';
-  import { bodyChoices, vs, getRenderer, setFov, setCameraMode, trackBody, lookAtBody, clearLookAt, frameBody, flyToTracked, resetCamera, applyViewpoint } from '../lib/viewer-state.svelte';
+  import { bodyChoices, vs, getRenderer, setFov, trackBody, lookAtBody, clearLookAt, frameBody, flyToTracked, resetCamera, applyViewpoint } from '../lib/viewer-state.svelte';
   import { presentationControl } from '../lib/presentation-control';
   import { exportCameraView, importCameraViewFromFile } from '../lib/camera-view-io';
   import { shortcutFor } from '../lib/keymap';
+  import { COMMON_MODES, FRAME_LOCKED_MODES, activeMode, chooseCameraMode, modeUnavailable } from '../lib/camera-modes';
   import { toolDef } from '../lib/shell.svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
   import CameraControls from './shell/CameraControls.svelte';
@@ -18,40 +19,16 @@
   interface Props { onClose: () => void }
   let { onClose }: Props = $props();
 
-  const MODES = [
-    { id: 'free-orbit', label: 'Free orbit', help: 'Orbit, pan and zoom around the tracked object. Nothing is locked.' },
-    { id: 'sc-fixed', label: 'Locked to spacecraft', help: 'Rides in the spacecraft’s own axes, so the view turns with it.' },
-    { id: 'body-fixed', label: 'Body fixed', help: 'Rotates with the body, so surface features stay put on screen.' },
-    { id: 'lvlh', label: 'LVLH', help: 'Local vertical / horizontal frame along the orbit. The frame places the camera.' },
-    { id: 'chase', label: 'Chase', help: 'Follows the tracked object from behind. The frame places the camera.' },
-    { id: 'surface', label: 'Surface flight', help: 'Flies low over the tracked body’s surface.' },
-    { id: 'surface-explorer', label: 'Surface explorer', help: 'Looks around from ground level on the tracked body.' },
-    { id: 'instrument', label: 'Instrument', help: 'Looks along a sensor’s boresight; the sensor sets the field of view.' },
-  ] as const;
-
   const bodies = $derived(bodyChoices().map(b => b.name));
   const tracked = $derived(vs.trackedBodyName);
-  const mode = $derived(MODES.find(m => m.id === vs.cameraMode));
-  const hasSubject = $derived((void vs.frameTick, !!getRenderer()?.cameraController.modeSubject));
-  const hasSensors = $derived((void vs.frameTick, (getRenderer()?.getSensorNames().length ?? 0) > 0));
-
-  /** Why a mode cannot be chosen now, or null. Shown, never silently substituted. */
-  function unavailable(id: string): string | null {
-    if (id === 'free-orbit') return null;
-    // The controller applies a mode to its subject: the tracked body, else the one it last orbited.
-    if (id === 'instrument') return hasSensors ? null : 'no sensors in this scene';
-    return hasSubject ? null : 'needs an object to apply to';
-  }
+  const mode = $derived(activeMode());
+  const unavailable = $derived((void vs.frameTick, Object.fromEntries([...COMMON_MODES, ...FRAME_LOCKED_MODES].map(m => [m.id, modeUnavailable(m.id)]))));
 
   let viewsOpen = $state(false);
   let message = $state('');
   function run(label: string, ok: boolean) { message = ok ? '' : `${label} isn’t available right now.`; }
 
-  function chooseMode(id: string) {
-    const reason = unavailable(id);
-    if (reason) { message = `Can’t switch to ${MODES.find(m => m.id === id)?.label}: ${reason}.`; return; }
-    run(`Switching to ${MODES.find(m => m.id === id)?.label}`, setCameraMode(id as Parameters<typeof setCameraMode>[0]));
-  }
+  const chooseMode = (id: string) => { message = chooseCameraMode(id as typeof mode.id) ?? ''; };
 
   // ── FOV: read the renderer's live projection, so wheel, permalink and host changes show ──
   let fov = $state(60);
@@ -72,12 +49,17 @@
 <InstrumentPanel key="camera" title="Camera" width={toolDef('camera').width} {onClose}>
   <!-- Mode, tracking and aim: the selects are the current state -->
   <section class="flex flex-col gap-1.5 px-3 py-2" aria-label="Camera mode, tracking and aim">
-    <select class={select} aria-label="Camera mode" title={mode?.help} value={vs.cameraMode} onchange={(e) => { chooseMode(e.currentTarget.value); e.currentTarget.value = vs.cameraMode; }}>
-      {#each MODES as m (m.id)}
-        {@const why = unavailable(m.id)}
-        <option value={m.id} disabled={!!why}>{m.label}{why ? ` — ${why}` : ''}</option>
+    <select class={select} aria-label="Camera mode" title={mode.help} value={mode.id} onchange={(e) => { chooseMode(e.currentTarget.value); e.currentTarget.value = mode.id; }}>
+      {#each [{ label: 'Explore', modes: COMMON_MODES }, { label: 'Hold to a frame', modes: FRAME_LOCKED_MODES }] as group (group.label)}
+        <optgroup label={group.label}>
+          {#each group.modes as m (m.id)}
+            {@const why = unavailable[m.id]}
+            <option value={m.id} disabled={!!why}>{m.label}{why ? ` — ${why}` : ''}</option>
+          {/each}
+        </optgroup>
       {/each}
     </select>
+    <p class="helper mt-0">{mode.help}</p>
     <div class="grid grid-cols-2 gap-1.5">
       <label class="flex min-w-0 flex-col gap-0.5 text-metadata text-text-muted">Tracking
         <select class={select} value={tracked ?? ''} title="The object the camera follows" onchange={(e) => run('Tracking that object', trackBody(e.currentTarget.value))}>

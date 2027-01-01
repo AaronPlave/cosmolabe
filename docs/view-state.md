@@ -28,6 +28,9 @@ no upload or bookmark service. A link does not bundle catalogs, kernels, or file
   origin entity (null means the universe origin). The floating origin is separate
   from tracking: untracking retains the origin in this renderer.
 - `navigation`: selected, tracked, and look-at entity names, plus camera mode.
+  `auto: false` is free orbit with Auto turned off; without it a free-orbit view
+  opens in the viewer's default. The pose is the same either way, and a viewer
+  that predates the field ignores it.
 - `playback`: playing and numeric rate, including paused and reverse playback.
 - `display`: only trajectories, labels, grid, axes, sensors, and sensorLabels.
 

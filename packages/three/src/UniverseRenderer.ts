@@ -95,7 +95,8 @@ import { makeAerialPerspectiveUniforms, setAtmosphereLightingTerms, type AerialP
 import { StarField, type StarFieldOptions } from './StarField.js';
 import { LabelManager, type LabelManagerOptions } from './LabelManager.js';
 import { PositionGlyphs, glyphDrawn, needsAttitudeGlyph, wantsPointMarker, glyphReplacesPlaceholder, isNaturalBody, placeholderMeshScale, type PositionGlyphReadout } from './PositionGlyphs.js';
-import { CameraController } from './controls/CameraController.js';
+import { CameraController, surfaceAttitude } from './controls/CameraController.js';
+import { meshLocalToBodyFixed, terrainGroundRadius } from './SurfaceNavigation.js';
 import { CameraModeName } from './controls/CameraModes.js';
 import type { InstrumentMode } from './controls/modes/InstrumentMode.js';
 import { TimeController } from './controls/TimeController.js';
@@ -1770,6 +1771,8 @@ export class UniverseRenderer {
     );
 
     // Camera
+    this.cameraController.groundRadiusAt ??= (bm, offset) => terrainGroundRadius(bm)(
+      meshLocalToBodyFixed(offset.clone().applyQuaternion(_clampTmpQuat.copy(surfaceAttitude(bm)).invert()), this.scaleFactor));
     this.cameraController.update();
 
     // Prevent camera from going inside any body's surface

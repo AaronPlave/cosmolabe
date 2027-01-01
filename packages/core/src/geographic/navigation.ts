@@ -405,6 +405,11 @@ export interface SurfaceViewOptions {
    */
   groundRadiusAt?: (positionKm: Vec3) => number | null;
   clearanceKm?: number;
+  /**
+   * Oblique and surface: the compass heading the view looks along, degrees
+   * clockwise from north (default 0, from the south looking north).
+   */
+  headingDeg?: number;
   /** Viewpoint name; defaults to the coordinates. */
   name?: string;
 }
@@ -493,6 +498,8 @@ export function compactTargetLabel(target: SurfaceNavigationTarget, decimals = 4
  * - `oblique`: 50° off vertical, from the south, looking north at the target.
  * - `surface`: just above the ground, south of the target, looking north and
  *   slightly down at it, horizon level.
+ *
+ * `headingDeg` turns the last two to look along another heading.
  */
 export function surfaceViewPlacement(
   target: SurfaceNavigationTarget, preset: SurfaceViewPreset, opts: SurfaceViewOptions = {},
@@ -500,6 +507,9 @@ export function surfaceViewPlacement(
   const range = opts.rangeKm ?? defaultSurfaceRangeKm(preset, target.scaleKm);
   if (!(Number.isFinite(range) && range > 0)) throw new GeographicNavigationError('Range must be a positive distance');
   const { up, north } = target;
+  const heading = (opts.headingDeg ?? 0) * DEG;
+  if (!Number.isFinite(heading)) throw new GeographicNavigationError('Heading must be a number of degrees');
+  const ahead = heading === 0 ? north : add(scale(north, Math.cos(heading)), scale(target.east, Math.sin(heading)));
   const p = target.positionKm;
   let eye: Vec3;
   let viewUp: Vec3;
@@ -508,11 +518,11 @@ export function surfaceViewPlacement(
     viewUp = north;
   } else if (preset === 'oblique') {
     const t = OBLIQUE_TILT_DEG * DEG;
-    eye = add(p, add(scale(up, range * Math.cos(t)), scale(north, -range * Math.sin(t))));
+    eye = add(p, add(scale(up, range * Math.cos(t)), scale(ahead, -range * Math.sin(t))));
     viewUp = up;
   } else {
     const back = range / Math.tan(SURFACE_LOOK_DOWN_DEG * DEG);
-    eye = add(p, add(scale(up, range), scale(north, -back)));
+    eye = add(p, add(scale(up, range), scale(ahead, -back)));
     viewUp = up;
   }
   // Known terrain under the eye: never start below it.

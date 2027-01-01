@@ -1,12 +1,8 @@
 <script lang="ts">
-  import { CameraModeName } from '@cosmolabe/three';
-  import { cameraFrameLabel } from '../lib/camera-summary';
-  import { openTool } from '../lib/shell.svelte';
+  import CameraModePicker from './CameraModePicker.svelte';
   import type { PluginOverlay } from '@cosmolabe/three';
   import { vs, clearLookAt, getRenderer, stopFlight, releaseSurfaceTarget } from '../lib/viewer-state.svelte';
   import { ArrowRight, X } from 'lucide-svelte';
-
-  const frameLabel = $derived(cameraFrameLabel());
 
   /** Collect plugin overlays grouped by corner position */
   function getPluginOverlays(): Record<string, PluginOverlay[]> {
@@ -41,7 +37,7 @@
 <!-- View context belongs to the viewport rather than either panel dock. Keeping
      it top-centred gives tracking, look-at, a flight in progress and reference
      frame one stable home without competing with the rail or timeline. -->
-{#if vs.flight || vs.trackedBodyName || vs.lookAtBodyName || vs.surfaceTarget || vs.cameraMode !== CameraModeName.FREE_ORBIT}
+{#if getRenderer()}
   <div data-scene-occluder class="view-context pointer-events-auto absolute left-1/2 top-3 z-10 flex max-w-[calc(100%-7rem)] -translate-x-1/2 items-center">
     {#if vs.flight}
       <!-- The flight owns the camera until it lands; a drag, a zoom, a movement
@@ -81,19 +77,16 @@
         {:else}<span class="target-wide">{t.label.wide.lat}, {t.label.wide.lon}</span>
         <span class="target-narrow">{t.label.narrow.lat}, {t.label.narrow.lon}</span>{/if}
       </span>
-      <!-- Releases the point and aims at the tracked body's centre,
-           keeping the camera location, selection and time. -->
+      <!-- Releases the point, keeping the camera location, selection and
+           time: near the ground in Auto the view too, otherwise the camera
+           turns to the tracked body's centre. -->
       <button class="context-clear" aria-label="Clear surface target" title="Clear surface target" onclick={releaseSurfaceTarget}>
         <X size={12} />
       </button>
       </span>
       <span class="context-divider" aria-hidden="true"></span>
     {/if}
-    <!-- The way into the Camera panel, which shows the same state in full. -->
-    <button class="context-group context-open min-w-0" title="Open the Camera panel" onclick={() => openTool('camera')}>
-      <span class="context-label">Frame</span>
-      <span class="frame-value truncate">{frameLabel}</span>
-    </button>
+    <CameraModePicker />
   </div>
 {/if}
 
@@ -138,9 +131,6 @@
 {/each}
 
 <style>
-  .context-open { border: 0; background: transparent; padding: 0; font: inherit; color: inherit; cursor: pointer; }
-  .context-open:hover .frame-value { color: var(--color-text-primary); }
-  .context-open:focus-visible { outline: 1px solid var(--color-border-strong); outline-offset: 2px; }
   .view-context {
     min-height: 34px;
     padding: 0 10px;
@@ -204,16 +194,6 @@
     background: var(--color-border-subtle);
   }
 
-  .frame-value {
-    min-width: 0;
-    max-width: 200px;
-    font-family: var(--font-mono);
-    font-size: var(--text-label);
-    font-variant-numeric: tabular-nums;
-    line-height: 1;
-    color: var(--color-text-secondary);
-  }
-
   .context-clear {
     display: grid;
     width: 20px;
@@ -257,8 +237,7 @@
       padding-block: 7px;
     }
 
-    .context-value,
-    .frame-value {
+    .context-value {
       max-width: none;
     }
 

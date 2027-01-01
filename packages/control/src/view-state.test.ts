@@ -97,6 +97,26 @@ describe('portable ViewState v1', () => {
     expect(host.time).toBe(123456);
   });
 
+  it('opens free orbit in Auto unless the view says otherwise, and on a host without it in free orbit', () => {
+    const open = (auto: false | undefined, knowsAuto = true) => {
+      const host = new FakeViewer();
+      host.setCameraReference = () => true;
+      const setFrame = host.setFrame.bind(host);
+      host.setFrame = (mode, body) => (mode !== 'auto' || knowsAuto) && setFrame(mode, body);
+      applyViewState(host, { ...state(), navigation: { ...state().navigation, ...(auto === false ? { auto } : {}) } });
+      return host.frame;
+    };
+    expect(open(undefined)).toEqual({ mode: 'free-orbit', auto: true });
+    expect(open(false)).toEqual({ mode: 'free-orbit' });
+    expect(open(undefined, false)).toEqual({ mode: 'free-orbit' });
+    const off = { ...state(), navigation: { ...state().navigation, auto: false as const } };
+    expect(decodeViewState(encodeViewState(off))).toEqual(off);
+    // Only free orbit has the choice, and only turning it off is worth carrying.
+    expect(validateViewState({ ...off, navigation: { ...off.navigation, tracked: 'Titan', mode: 'body-fixed' } }).navigation).not.toHaveProperty('auto');
+    expect(validateViewState({ ...off, navigation: { ...off.navigation, auto: true } }).navigation).not.toHaveProperty('auto');
+    expect(() => validateViewState({ ...off, navigation: { ...off.navigation, auto: 'no' } })).toThrow(/policy/);
+  });
+
   it('reports control refusals and composes an event epoch without a result payload', () => {
     const host = new FakeViewer();
     host.setCameraReference = () => true;

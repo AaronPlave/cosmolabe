@@ -15,7 +15,7 @@ import {
   type TerrainDatum, type Universe, type PlaceIndex, type GeographicCoordinateInput, type SurfaceNavigationTarget, type SurfaceViewPreset,
   type ViewDirection, type ViewPreset, type ViewpointDefinition,
 } from '@cosmolabe/core';
-import type { BodyMesh, CameraFlightOutcome, FlightPath, ImageryLightingMode, InitialAssetsSummary, SurfacePoint, UniverseRenderer } from '@cosmolabe/three';
+import type { BodyMesh, CameraFlightOutcome, ExplorationContext, ExplorationDrag, FlightPath, ImageryLightingMode, InitialAssetsSummary, SurfacePoint, UniverseRenderer } from '@cosmolabe/three';
 import {
   CameraModeName, rateLabel, coordinateDecimals, navigationShapeOf, terrainGroundRadius, dskRadialSurfaceKm, surfacePoseFromBodyFixed, zoomTowardSurfacePoint, frameSurfacePoint,
   bodyFixedToMeshLocal, SurfaceTerrainAnchor, SurfaceShapeAnchor, surfaceAttitude,
@@ -133,6 +133,16 @@ export const vs = $state({
 
   // Camera
   cameraMode: CameraModeName.FREE_ORBIT as CameraModeName,
+  /** Auto exploration (#224): free orbit adapts near a surface. Off only once plain Orbit is chosen. */
+  cameraAuto: true,
+  /** What Auto takes hold of now: `orbit` also when it is off or another mode has the camera. */
+  exploring: 'orbit' as ExplorationContext,
+  /** What a plain drag does near the ground, for a pointer with one button. */
+  explorationDrag: 'auto' as ExplorationDrag,
+  /** The vehicle moved away from while exploring the ground around it. */
+  leftVehicleName: null as string | null,
+  /** The camera mode picker in the view context is open. */
+  cameraModesOpen: false,
   trackedBodyName: null as string | null,
   lookAtBodyName: null as string | null,
   /** The flight playing — its destination (null for a viewpoint) and path — or null. */
@@ -613,9 +623,19 @@ function syncCameraState() {
   const cc = _renderer.cameraController;
   if (vs.surfaceTarget && (!cc.surfaceNavigating || (cc.focusBody && cc.focusBody.body.name !== vs.surfaceTarget.bodyName))) clearSurfaceTargetPresentation();
   vs.cameraMode = cc.mode;
+  syncExploration();
   vs.trackedBodyName = cc.focusBody?.body.name ?? null;
   vs.lookAtBodyName = cc.lookAtBody?.body.name ?? null;
   syncFlightState();
+}
+
+/** Mirror what Auto is exploring, writing only on a change. */
+function syncExploration() {
+  const auto = _renderer?.cameraController.exploration;
+  if (!auto) return;
+  const exploring = auto.upcoming, left = auto.leftVehicle?.body.name ?? null;
+  if (vs.exploring !== exploring) vs.exploring = exploring;
+  if (vs.leftVehicleName !== left) vs.leftVehicleName = left;
 }
 
 /** Mirror the controller's flight into `vs.flight`, writing only on a change. */
@@ -694,6 +714,8 @@ export function bindRenderer(renderer: UniverseRenderer, universe: Universe) {
     );
     extendTimelineBase(bounds[0]!, bounds[1]!);
   }));
+  renderer.cameraController.setAutoExploration(vs.cameraAuto);
+  renderer.cameraController.exploration.drag = vs.explorationDrag;
   renderer.cameraController.onCameraInput = () => emit('cameraInput', {});
   renderer.cameraController.onFlightEnd = (flight, outcome) =>
     emit('flightEnd', { id: flight.id, target: flight.destination?.body.name ?? null, path: flight.path, outcome });
@@ -874,6 +896,7 @@ export function bindRenderer(renderer: UniverseRenderer, universe: Universe) {
     // A right-drag free look ends a look-at from inside the controller.
     const aim = cc.lookAtBody?.body.name ?? null;
     if (vs.lookAtBodyName !== aim) vs.lookAtBodyName = aim;
+    if (vs.frameTick % 10 === 0) syncExploration();
     syncFlightState();
     rafId = requestAnimationFrame(tick);
   };
@@ -1592,7 +1615,7 @@ function decimalsOf(v: number): number {
  */
 export function navigateToSurfaceTarget(
   target: SurfaceNavigationTarget,
-  opts: { preset?: SurfaceViewPreset; animate?: boolean; rangeKm?: number; seconds?: number; place?: SurfaceTargetInfo['place'] } = {},
+  opts: { preset?: SurfaceViewPreset; animate?: boolean; rangeKm?: number; headingDeg?: number; seconds?: number; place?: SurfaceTargetInfo['place'] } = {},
 ): SurfaceNavigationResult {
   if (!_renderer) return { ok: false, error: 'No scene' };
   if (opts.seconds !== undefined && !(Number.isFinite(opts.seconds) && opts.seconds >= 0)) {
@@ -1603,7 +1626,7 @@ export function navigateToSurfaceTarget(
   let placement;
   try {
     placement = surfaceViewPlacement(target, opts.preset ?? 'overhead', {
-      rangeKm: opts.rangeKm, groundRadiusAt: terrainGroundRadius(bm),
+      rangeKm: opts.rangeKm, headingDeg: opts.headingDeg, groundRadiusAt: terrainGroundRadius(bm),
     });
   } catch (e) {
     if (e instanceof GeographicNavigationError || e instanceof ViewpointError) return { ok: false, error: e.message };
@@ -1752,6 +1775,44 @@ export function navigateToSurfacePoint(
   clearSurfaceTargetPresentation();
   vs.surfaceTarget = describeTarget(target, undefined, point);
   return true;
+}
+
+/** How far from a place "Explore here" puts the camera, km: a walk or a short drive away on a planet, less on a small body. */
+function exploreRangeKm(scaleKm: number): number {
+  return Math.min(2, Math.max(0.05, scaleKm / 2000));
+}
+
+/**
+ * Go to a picked surface point to look around it (#224): `explore` flies in
+ * low beside it, the point held as the spot to orbit; `view` stands at it, at
+ * eye height. Both keep facing the way the camera faced. Coming from closer
+ * than that, `explore` keeps the distance it has.
+ */
+export function visitSurfacePoint(point: SurfacePoint, how: 'explore' | 'view', opts: { animate?: boolean } = {}): boolean {
+  const bm = _renderer ? navigableMesh(point.bodyName) : undefined;
+  if (!_renderer || !bm) return false;
+  // Standing there, up is the local vertical, whatever the slope under it.
+  const target = surfacePointTarget({ ...point, surfaceNormal: undefined }), cam = _renderer.camera;
+  const inv = surfaceAttitude(bm).clone().invert();
+  const along = (v: THREE.Vector3) => {
+    v.applyQuaternion(inv);
+    // Body-fixed is Z-up; the mesh frame is Y-up.
+    const d = [v.x, -v.z, v.y];
+    const on = (axis: readonly number[]) => d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2];
+    return { east: on(target.east), north: on(target.north) };
+  };
+  // Looking nearly straight down, the top of the screen is what lies ahead.
+  let ahead = along(cam.getWorldDirection(new THREE.Vector3()));
+  if (Math.hypot(ahead.east, ahead.north) < 0.2) ahead = along(new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion));
+  const eyeKm = cam.position.clone().sub(bm.position).applyQuaternion(inv).divideScalar(_renderer.scaleFactor);
+  const distanceKm = Math.hypot(eyeKm.x - target.positionKm[0], -eyeKm.z - target.positionKm[1], eyeKm.y - target.positionKm[2]);
+  const ok = navigateToSurfaceTarget(target, {
+    preset: how === 'explore' ? 'oblique' : 'surface', animate: opts.animate ?? true,
+    headingDeg: Math.atan2(ahead.east, ahead.north) * 180 / Math.PI,
+    ...(how === 'explore' ? { rangeKm: Math.min(exploreRangeKm(target.scaleKm), Math.max(distanceKm, 0.01)) } : {}),
+  }).ok;
+  if (ok) vs.surfaceTarget = { ...vs.surfaceTarget!, ...describeTarget(target, vs.surfaceTarget?.viewpoint, point) };
+  return ok;
 }
 
 /** Clear the presentation of an active target, preserving independent inspection. */
@@ -2221,17 +2282,78 @@ export function setLighting(mode: 'natural' | 'shadow' | 'flood') {
   savePrefs({ lightingMode: mode });
 }
 
+/** A camera mode, or `auto`: free orbit with adaptive exploration on (#224). */
+export type CameraModeChoice = CameraModeName | 'auto';
+
 /**
- * Switch camera mode on the controller's `modeSubject` — the same body the `M`
- * cycle uses, so the two agree after a free look lets go of the tracked body.
- * False, changing nothing, when the mode needs a body and there is none.
+ * Switch camera mode on the controller's `modeSubject`, the body the camera is
+ * anchored on, or was before a free look let go of it. False, changing
+ * nothing, when the mode needs a body and there is none.
+ *
+ * Choosing plain Orbit turns Auto off until it is chosen again. Any other mode
+ * only takes the camera from it: when navigation leaves that mode, Auto goes on.
  */
-export function setCameraMode(mode: CameraModeName): boolean {
+export function setCameraMode(mode: CameraModeChoice): boolean {
   if (!_renderer) return false;
-  const cc = _renderer.cameraController;
-  const ok = cc.setModeForBody(mode, cc.modeSubject);
+  return switchMode(mode, _renderer.cameraController.modeSubject);
+}
+
+function switchMode(mode: CameraModeChoice, subject: BodyMesh | null): boolean {
+  const cc = _renderer!.cameraController;
+  const name = mode === 'auto' ? CameraModeName.FREE_ORBIT : mode;
+  // Already orbiting freely, Auto only changes what the next gesture does.
+  const ok = mode === 'auto' && cc.mode === name ? true : cc.setModeForBody(name, subject);
+  if (ok && name === CameraModeName.FREE_ORBIT) {
+    vs.cameraAuto = mode === 'auto';
+    cc.setAutoExploration(vs.cameraAuto);
+  }
   syncCameraState();
   return ok;
+}
+
+/** What a plain drag does near the ground while Auto is on. */
+export function setExplorationDrag(drag: ExplorationDrag) {
+  vs.explorationDrag = drag;
+  if (_renderer) _renderer.cameraController.exploration.drag = drag;
+}
+
+/** Level the horizon, or put north up looking straight down. False where the frame owns the view's orientation. */
+export function levelHorizon(): boolean {
+  return _renderer?.cameraController.levelHorizon() ?? false;
+}
+
+/** The body whose surface the camera is at, in Auto or a surface mode; null from orbit. */
+export function surfaceBodyName(): string | null {
+  const cc = _renderer?.cameraController;
+  if (!cc) return null;
+  const surfaceMode = cc.mode === CameraModeName.SURFACE || cc.mode === CameraModeName.SURFACE_EXPLORER;
+  if (!surfaceMode && (cc.mode !== CameraModeName.FREE_ORBIT || cc.exploration.upcoming === 'orbit')) return null;
+  // A vehicle may still be what is tracked: the surface is the one it is on.
+  const subject = cc.modeSubject?.body;
+  return (subject?.classification === 'spacecraft' ? subject.parentName : subject?.name) ?? null;
+}
+
+/**
+ * Return to orbit: fly straight up from the place the camera is over to a view
+ * of the whole body, with what was ahead at the top of the screen. False when
+ * the camera is not at a surface.
+ */
+export function returnToOrbit(): boolean {
+  const name = surfaceBodyName();
+  const bm = name ? navigableMesh(name) : undefined;
+  if (!_renderer || !bm) return false;
+  const cc = _renderer.cameraController, cam = _renderer.camera;
+  const inv = surfaceAttitude(bm).clone().invert();
+  const out = cam.position.clone().sub(bm.position).applyQuaternion(inv).normalize();
+  const level = (v: THREE.Vector3) => v.applyQuaternion(inv).projectOnPlane(out);
+  const ahead = level(cam.getWorldDirection(new THREE.Vector3()));
+  const up = ahead.length() > 0.2 ? ahead : level(new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion));
+  cc.flyTo(bm, {
+    scaleFactor: _renderer.scaleFactor, duration: 1.5,
+    offset: out.multiplyScalar(cc.framingDistance(bm, _renderer.scaleFactor)), up: up.normalize(),
+  });
+  syncCameraState();
+  return true;
 }
 
 /**
@@ -2242,20 +2364,11 @@ export function setCameraMode(mode: CameraModeName): boolean {
  * body-fixed/Mars while still tracking Cassini gives a camera locked to Mars's
  * rotation but orbiting Cassini — a picture that looks plausible and is wrong.
  */
-export function setCameraModeForBody(mode: CameraModeName, bodyName?: string): boolean {
+export function setCameraModeForBody(mode: CameraModeChoice, bodyName?: string): boolean {
   if (!_renderer) return false;
   const cc = _renderer.cameraController;
   if (bodyName !== undefined && !frameBody(bodyName)) return false;
-  const ok = cc.setModeForBody(mode, cc.trackedBody);
-  syncCameraState();
-  return ok;
-}
-
-export function cycleCamera(): CameraModeName {
-  if (!_renderer) return CameraModeName.FREE_ORBIT;
-  const next = _renderer.cameraController.cycleMode();
-  syncCameraState();
-  return next;
+  return switchMode(mode, cc.trackedBody);
 }
 
 export function resetCamera() {
