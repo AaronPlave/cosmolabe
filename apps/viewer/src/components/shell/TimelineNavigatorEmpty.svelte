@@ -39,8 +39,6 @@
 </div>
 
 <style>
-  /* The same footer as TimelineNavigator's, so the two swap without a shift. */
-  .navigator { display:flex; align-items:center; gap:3px; min-width:0; padding:3px 6px; border-top:1px solid var(--color-divider-structural); font-size:var(--text-label); }
-  .navigator :global(.nav-track) { flex:none; max-width:180px; }
-  .nav-empty { flex:1 1 200px; max-width:320px; min-width:0; padding:0 6px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--color-text-muted); }
+  /* The footer's shell is shared with TimelineNavigator (app.css). */
+  .nav-empty { flex:1 1 240px; max-width:520px; min-width:0; padding:0 6px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--color-text-muted); }
 </style>

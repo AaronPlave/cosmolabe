@@ -309,9 +309,6 @@
   .source-lane :global(.tl-label-controls) { flex: none; }
   /* A long readout ends in an ellipsis; it never loses its start. */
   .source-lane :global(.tl-readout .tl-num) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-  /* Position and Attitude read as children by their indent, not by a rule
-     of their own (#344 Dec 31). */
-  .tl-row.src-channel { border-top-color: transparent; }
   .tl-row.stacked .src-channel-label .tl-secondary { grid-area: label; align-self: center; padding-left: calc(var(--tl-indent, 0px) + var(--tl-chevron-col) + var(--tl-indent-step)); }
   :global(.cov-legend) { font-size: var(--text-label); }
   :global(.cov-legend) ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }

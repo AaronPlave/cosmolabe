@@ -273,20 +273,15 @@
 </div>
 
 <style>
-  .navigator { display:flex; align-items:center; gap:3px; min-width:0; padding:3px 6px; border-top:1px solid var(--color-divider-structural); font-size:var(--text-label); }
-  /* Layout only: the controls are the shared primitives. */
-  .navigator :global(.nav-track) { flex:none; max-width:180px; }
-  .nav-track-name { flex:none; max-width:180px; padding:0 4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--color-text-secondary); }
-  .navigator :global(.nav-record) { flex:1 1 200px; max-width:320px; min-width:0; justify-content:flex-start; }
+  /* The footer's shell and selector widths are shared with the empty state
+     (app.css, `.navigator`). Layout only: the controls are shared primitives. */
+  .nav-track-name { flex:0 1 auto; max-width:min(360px, 32%); padding:0 4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--color-text-secondary); }
   .nav-record-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; }
   .nav-count { flex:none; color:var(--color-text-muted); }
   .nav-actions { display:flex; align-items:center; gap:2px; margin-left:4px; }
   .nav-error { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--color-warning, #e0b062); }
   /* Collapsed on a wide dock there is room to name the track ("Cassini · Encounters"); phones keep it short. */
-  .compact :global(.nav-record) { flex-basis:120px; }
   @media (max-width: 719px) {
-    .compact :global(.nav-track) { max-width:110px; }
-    .navigator { flex-wrap:wrap; }
     .nav-actions { margin-left:0; }
   }
   .nav-choices { list-style:none; padding:0; margin:0; max-height:min(260px, 45vh); overflow-y:auto; overscroll-behavior:contain; }

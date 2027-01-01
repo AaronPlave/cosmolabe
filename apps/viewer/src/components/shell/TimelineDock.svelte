@@ -2047,8 +2047,16 @@
     touch-action: none;
   }
 
+  /* One separator policy for every track type (#344 Jan 1): a structural
+     rule above each group, a quiet rule between peer tracks, none between a
+     group's header and its first track. Nested channels (Position, Attitude)
+     are inside their track's slot and read by indent alone. */
   .track-slot {
     position: relative;
+    border-top: 1px solid var(--color-divider-subtle);
+  }
+  .track-group + .track-slot {
+    border-top-color: transparent;
   }
   .track-resize {
     position: absolute;
