@@ -797,6 +797,8 @@ export class UniverseRenderer {
     const context = canvas.getContext('webgl2', { alpha: false, antialias, stencil: true });
     context?.pixelStorei(context.UNPACK_FLIP_Y_WEBGL, 0);
     context?.pixelStorei(context.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
+    // So may blending, which Three.js takes to be off: in the first frame, overlapping opaque surfaces would add up.
+    context?.disable(context.BLEND);
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       context: context ?? undefined,

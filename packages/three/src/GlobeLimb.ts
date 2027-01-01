@@ -22,6 +22,7 @@ const TOLERANCE_PX = 0.2;
 export class GlobeLimb extends THREE.Mesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]> {
   private readonly toLocal = new THREE.Matrix4();
   private readonly eye = new THREE.Vector3();
+  private readonly origin = new THREE.Vector3();
   private readonly forward = new THREE.Vector3();
   private readonly key = new Float64Array(8);
   /**
@@ -64,12 +65,14 @@ export class GlobeLimb extends THREE.Mesh<THREE.BufferGeometry, THREE.Material |
     this.renderOrder = this.globe.renderOrder;
     this.layers.mask = this.globe.layers.mask;
     this.globe.updateWorldMatrix(true, false);
-    this.matrix.copy(this.globe.matrix);
-    this.matrixWorld.copy(this.globe.matrixWorld);
     this.toLocal.copy(this.globe.matrixWorld).invert();
     // In the globe's own space the ellipsoid is a sphere, and lines stay lines.
     const eye = this.eye.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(this.toLocal);
     const d = eye.length();
+    // Near the planet its vertices count from the eye: low over the ground, 32 bits resolve too little from the centre.
+    const origin = d < 4 * R ? eye : this.origin.set(0, 0, 0);
+    this.matrix.makeTranslation(origin).premultiply(this.globe.matrix);
+    this.matrixWorld.makeTranslation(origin).premultiply(this.globe.matrixWorld);
     const inner = R * Math.cos(Math.PI / widthSegments) * Math.cos(Math.PI / (2 * heightSegments));
     this.overlap = d > R ? Math.max(0, R - d * Math.sin(Math.max(0, Math.asin(R / d) - 0.75 * pixelAngle))) : 0;
     if (d <= R || (R - inner) / d < 0.1 * pixelAngle) { this.visible = false; return; }
@@ -113,7 +116,8 @@ export class GlobeLimb extends THREE.Mesh<THREE.BufferGeometry, THREE.Material |
           const sin = b / d, cos = Math.sqrt(1 - sin * sin), chord = Math.sqrt(Math.max(0, R * R - b * b));
           const along = b * cos, up = b * sin; // nearest point, in (e, w); the line runs (sin, -cos)
           const hitE = along - chord * sin, hitW = up + chord * cos, farE = along + chord * sin, farW = up - chord * cos;
-          p[i * 3] = ex * farE + w.x * farW; p[i * 3 + 1] = ey * farE + w.y * farW; p[i * 3 + 2] = ez * farE + w.z * farW;
+          const above = origin === eye ? farW - d : farW;
+          p[i * 3] = ex * farE + w.x * above; p[i * 3 + 1] = ey * farE + w.y * above; p[i * 3 + 2] = ez * farE + w.z * above;
           const x = (ex * hitE + w.x * hitW) / R, y = (ey * hitE + w.y * hitW) / R, z = (ez * hitE + w.z * hitW) / R;
           n[i * 3] = x; n[i * 3 + 1] = y; n[i * 3 + 2] = z;
           // SphereGeometry's own map coordinates; the second side stays next to the first across the seam.

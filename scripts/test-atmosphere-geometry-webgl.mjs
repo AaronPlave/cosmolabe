@@ -7,6 +7,7 @@
  *   3. Limb and disc across the tangent, and across the shell boundary, against the same integral.
  *   4. The limb through a longer and longer telephoto lens.
  *   5. The horizon from the ground: no band darker than both the ground and the sky beside it.
+ *      Steady there, too, when the camera turns by a hair.
  *   6. The pole, the map's seam, and the edge between two terrain tiles.
  *   7. Ring and eclipse shadows on the air of the limb and in front of the disc; models in shadow.
  *
@@ -286,6 +287,19 @@ try {
     return rows;
   });
 
+  // A standing eye and a Sun on the horizon: turning by a ten-millionth of a radian must not stir the picture.
+  out.steady = await page.evaluate(() => {
+    const { World, V, place, levels } = window.G, rows = [];
+    for (const name of ['Earth', 'Mars', 'Titan']) for (const sunEl of [0, 1]) {
+      const world = new World(name, { scatterOnce: false }), { p, n, north } = place(world.radii, 40), eye = p.clone().addScaledVector(n, .002), up = new V().copy(n);
+      const el = sunEl * Math.PI / 180; world.sunDir.copy(north).multiplyScalar(Math.cos(el)).addScaledVector(n, Math.sin(el));
+      const shoot = turn => { world.aim(eye, eye.clone().addScaledVector(north, 100).addScaledVector(n, 100 * turn - 1), up, 8, 97, 97); const read = world.draw(), all = []; for (let y = 0; y < 97; y++) for (let x = 0; x < 97; x++) all.push(Math.max(...levels(read(x, y)))); return all; };
+      const a = shoot(0), b = shoot(1e-7); let worst = 0, lit = 0; a.forEach((v, i) => { worst = Math.max(worst, Math.abs(v - b[i])); if (v > 1) lit++; });
+      rows.push({ name, sunEl, worst, lit }); world.dispose();
+    }
+    return rows;
+  });
+
   // 6. The pole and the seam of an evenly coloured globe, and at the limb.
   out.seams = await page.evaluate(() => {
     const { THREE, World, V, place, edge, levels } = window.G, rows = [];
@@ -384,6 +398,7 @@ try {
   check('Limb and disc follow the integral within 3.5 levels, in, out and far', out.limb.filter(r => !r.label.includes('against')), r => r.worst <= 3.5);
   check('The limb keeps its shape in longer lenses, within one level', out.limb.filter(r => r.label.includes('against')), r => r.worst <= 1);
   check('No band at the horizon darker than its surroundings by three levels', out.horizon, r => r.band <= 3);
+  check('A hair of a turn at the horizon stirs nothing', out.steady, r => r.worst <= 1 && r.lit > 20);
   check('No jump at the poles, the map seam and between tiles', out.seams, r => r.jump <= 2 && (r.least ?? 1) > 0);
   // The same steps round the edge of a moon's shadow.
   check('Shadows on the air, and a model behind it, within 7 levels', out.shadows, r => r.worst <= 7 && (r.sky ?? 0) <= 2 && (r.dark ?? 99) > 20 && (r.lit ?? 99) > 20);

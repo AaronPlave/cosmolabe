@@ -25,6 +25,7 @@ import { aboveSurface, ATMOSPHERE_RAY_GLSL, ATMOSPHERE_VIEW_GLSL, VIEW_STEPS } f
  */
 export const ATMOSPHERE_INCIDENT_LIGHT_GLSL = /* glsl */`
 varying vec3 vAPWorldPos;            // from the planet's centre, along world axes: absolute positions lose the digits of a far planet
+varying vec3 vAPFromEye;             // from the camera, along world axes: near the horizon, half a metre of error at the centre's distance is a visible angle
 uniform mat4 uAPWorldToPlanet;
 uniform mat4 uAPPlanetToWorld;
 uniform float uAPModelUnitScale;
@@ -51,7 +52,7 @@ vec3 apPlanetPoint(vec3 fromCentre) { return mat3(uAPWorldToPlanet) * fromCentre
 vec3 apSurfacePoint(vec3 fromCentre) {
   vec3 point = apPlanetPoint(fromCentre);
 #ifdef AP_PROJECT_GLOBE
-  vec3 dir = normalize(point - uAPEye);
+  vec3 dir = normalize(mat3(uAPWorldToPlanet) * vAPFromEye);
   vec3 nearest = atmNearest(atmRayAnchor(uAPEye, point, uAPShellRadius), dir);
   float halfChord = atmPlanetHalfChord(nearest, dot(uAPEye, dir), uAPPlanetRadius, uAPEyeAbove, atmEyeIsNear(uAPEye, uAPShellRadius));
   if (halfChord >= 0.0 && dot(uAPEye, dir) < -halfChord) point = nearest - dir * halfChord;
@@ -75,6 +76,14 @@ vec3 computeSurfaceSunTransmittance(vec3 fragWorldPos) {
   // continuously to ~0 (scripts/test-sky-irradiance-webgl.mjs sweeps it); in the penumbra
   // the upper limb's light, which passes higher, is underestimated.
   vec3 transmittance = atmRayTransmittance(point, normalize(sun - point));
+#elif defined(AP_PROJECT_GLOBE)
+  // On the reference surface the planet hides the Sun exactly where its elevation is negative. The general
+  // test compares squared radii, whose half metre of error is 0.02 degrees of elevation here.
+  // The light's own direction is the body's, up to 1e-4 rad from this point's.
+  vec3 toSun = normalize(sun - point);
+  vec3 up = normalize(point);
+  float elevation = dot(up, toSun);
+  vec3 transmittance = smoothstep(-1e-4, 0.0, elevation) * atmRayTransmittance(point, normalize(toSun + up * max(0.0, 1e-6 - elevation)));
 #else
   vec3 transmittance = atmSunTransmittance(point, normalize(sun - point));
 #endif
@@ -160,7 +169,7 @@ AerialPerspectiveResult computeAerialPerspective(vec3 fromCentre) {
   AerialPerspectiveResult clear = AerialPerspectiveResult(vec3(0.0), vec3(1.0));
   if (uAPStrength <= 0.0) return clear;
   vec3 point = apPlanetPoint(fromCentre);
-  vec3 dir = point - uAPEye;
+  vec3 dir = mat3(uAPWorldToPlanet) * vAPFromEye * uAPModelUnitScale;
   float distance = length(dir);
   if (distance < 1e-9 * uAPPlanetRadius) return clear;
   dir /= distance;
@@ -293,10 +302,11 @@ function injectIncidentLight(shader: { fragmentShader: string }, directFactor: s
 }
 
 function injectWorldPosition(shader: { vertexShader: string }): void {
-  shader.vertexShader = 'varying vec3 vAPWorldPos;\nuniform vec3 uAPPlanetWorldPos;\n' +
+  shader.vertexShader = 'varying vec3 vAPWorldPos;\nvarying vec3 vAPFromEye;\nuniform vec3 uAPPlanetWorldPos;\n' +
     shader.vertexShader.replace(
       '#include <project_vertex>',
-      '#include <project_vertex>\nvAPWorldPos = mat3(modelMatrix) * transformed + (modelMatrix[3].xyz - uAPPlanetWorldPos);',
+      '#include <project_vertex>\nvAPWorldPos = mat3(modelMatrix) * transformed + (modelMatrix[3].xyz - uAPPlanetWorldPos);\n'
+      + 'vAPFromEye = mat3(modelMatrix) * transformed + (modelMatrix[3].xyz - cameraPosition);',
     );
 }
 
