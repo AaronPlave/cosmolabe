@@ -138,6 +138,8 @@
   // shared bounded readout, a shape model through its own resident or
   // streamed queries. Re-read when an asynchronous shape query lands.
   let shapeSettled = $state(0);
+  /** A lead label longer than this takes the full width rather than wrapping beside its neighbour. */
+  const LEAD_LABEL_CHARS = 22;
   const shapeClearance = new ShapeClearance(() => shapeSettled++);
   // The camera's own height above a shape model, kept apart from the subject's.
   const cameraShape = new ShapeClearance(() => shapeSettled++);
@@ -362,6 +364,9 @@
     shownContext = { name: f.name, context: model.context };
     return model;
   });
+  // The lead keeps a line for qualifiers only where one can come and go (a
+  // surface reading's delay or reason), so plain lead pairs carry no blank line.
+  const reserveLeadQualifier = $derived(!!inspector?.primary.some(r => r.qualifier != null || r.id === 'clearance'));
 
   // The stock orbital-elements rows are replaced by the inspector's own, which
   // name their centre, frame and epoch.
@@ -446,7 +451,7 @@
 
 {#snippet readoutRows(list: readonly Readout[])}
   {#each list as r (r.id)}
-    <div class="ui-data-row" data-readout={r.id} data-readout-kind={r.height ? 'height' : undefined} data-status={r.status}>
+    <div class="ui-data-row" data-readout={r.id} data-readout-kind={r.height ? 'height' : undefined} data-status={r.status} data-wide={r.wide ? '' : undefined}>
       <span class="ui-label" title={r.help}>{r.label}</span>
       <span class="readout-value">
         <span class="ui-readout" data-readout-value>{@render readoutValue(r)}</span>
@@ -589,10 +594,10 @@
         <section class="inspector-primary" aria-label="Key measurements">
           <div class="primary-grid">
             {#each model.primary as r (r.id)}
-              <div class="primary-readout" class:wide={r.wide} data-readout={r.id} data-readout-kind={r.height ? 'height' : undefined} data-status={r.status}>
+              <div class="primary-readout" class:wide={r.wide || r.label.length > LEAD_LABEL_CHARS} data-readout={r.id} data-readout-kind={r.height ? 'height' : undefined} data-status={r.status}>
                 <span class="ui-label" title={r.help}>{r.label}</span>
                 <span class="primary-value" data-readout-value>{@render readoutValue(r)}</span>
-                <span class="primary-qualifier" title={r.qualifier}>{r.qualifier ?? '\u00a0'}</span>
+                {#if reserveLeadQualifier}<span class="primary-qualifier" title={r.qualifier}>{r.qualifier ?? '\u00a0'}</span>{/if}
               </div>
             {/each}
           </div>
@@ -735,7 +740,16 @@
    * a full-width lead area, then sections divided edge to edge. The panel
    * body is flush, so every block pads itself with the panel's own inset.
    * Shared tokens from app.css; the lead values are the only enlarged type. */
-  .body-inspector { display: flex; flex-direction: column; }
+  .body-inspector { display: flex; flex-direction: column; container-type: inline-size; }
+  /* Rows keep a clear gap between label and value; coordinates never wrap
+   * mid-value, and in a narrow panel they move under their label instead. */
+  .body-inspector :global(.ui-data-row) { column-gap: var(--space-ui-4); }
+  .body-inspector :global(.ui-data-row[data-wide] .ui-readout) { white-space: nowrap; }
+  @container (max-width: 300px) {
+    .body-inspector :global(.ui-data-row[data-wide]) { flex-direction: column; align-items: stretch; gap: 1px; }
+    .body-inspector :global(.ui-data-row[data-wide] .readout-value) { align-items: flex-start; text-align: left; }
+    .primary-grid { grid-template-columns: 1fr; }
+  }
   .body-inspector > :global(*) { padding-inline: var(--space-ui-4); }
   .body-inspector > :global(:first-child) { padding-top: var(--space-ui-3); }
   .body-inspector > :global(:last-child) { padding-bottom: var(--space-ui-3); }

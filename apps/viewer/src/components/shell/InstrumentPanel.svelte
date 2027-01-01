@@ -208,8 +208,8 @@
   >
     {#if subtitle && !minimized}
       <div class="min-w-0 flex-1">
-        <h2 class="panel-title truncate font-semibold uppercase text-text-secondary" title={title}>{title}</h2>
-        <p class="panel-subtitle" title={subtitleTitle ?? undefined} data-panel-subtitle>{subtitle}</p>
+        <h2 class="panel-title panel-name truncate" title={title}>{title}</h2>
+        <p class="panel-subtitle truncate" title={subtitleTitle ?? subtitle} data-panel-subtitle>{subtitle}</p>
       </div>
     {:else}
       <h2 class="panel-title min-w-0 flex-1 truncate font-semibold uppercase text-text-secondary" title={title}>
@@ -318,13 +318,22 @@
   }
   /* Name, then what it is doing, in the header itself. */
   .panel-header.with-subtitle { padding-block: 7px; }
+  /* With a subtitle the object's name leads (sentence case, primary text) and
+   * the description under it is secondary but readable; one line each, so the
+   * header's height never changes with the description. */
+  .panel-title.panel-name {
+    color: var(--color-text-primary);
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 0;
+    line-height: 1.3;
+  }
   .panel-subtitle {
     margin: 1px 0 0;
-    color: var(--color-text-primary);
+    color: var(--color-text-secondary);
     font-family: var(--font-sans);
     font-size: var(--text-interface);
     line-height: var(--leading-interface);
-    overflow-wrap: anywhere;
   }
   /* Section headings in every panel: sentence case, readable weight and
    * contrast, one step above row labels (#349). */

@@ -446,7 +446,6 @@ export function classificationLabel(classification: string): string {
 
 /** "the Moon", "the Sun"; other bodies by name. */
 const the = (name: string) => (name === 'Moon' || name === 'Sun' ? `the ${name}` : name);
-const ORBIT_NAME: Record<string, string> = { Moon: 'lunar orbit', Sun: 'solar orbit', Earth: 'Earth orbit' };
 
 /** One concise phrase for who and where the object is. */
 export function inspectorSubtitle(context: InspectorContext, facts: Pick<InspectorFacts, 'classification' | 'reference' | 'surfaceState' | 'surfaceAsset' | 'parked'>): string {
@@ -463,14 +462,15 @@ export function inspectorSubtitle(context: InspectorContext, facts: Pick<Inspect
         case 'landed': return `Landed on ${the(ref)}`;
         case 'moving': return `Moving near ${the(ref)}`;
         case 'stationary': return facts.surfaceAsset === 'ground' || facts.parked ? `Parked on ${the(ref)}` : `Stationary near ${the(ref)}`;
-        default: return `${kind} near ${the(ref)}`;
+        default: return `Near ${the(ref)}`;
       }
     }
-    case 'site': return ref ? `Surface site on ${the(ref)}` : 'Surface site';
-    case 'orbit': return ref ? `${kind} in ${ORBIT_NAME[ref] ?? `${ref} orbit`}` : kind;
-    case 'flyby': return ref ? `${kind} flying past ${the(ref)}` : kind;
-    case 'deep-space': return `${kind} in solar orbit`;
-    default: return ref ? `${kind} near ${the(ref)}` : kind;
+    // The name above already says what the object is; the phrase says what it is doing.
+    case 'site': return ref ? `Site on ${the(ref)}` : 'Surface site';
+    case 'orbit': return ref ? `Orbiting ${the(ref)}` : kind;
+    case 'flyby': return ref ? `Flying past ${the(ref)}` : kind;
+    case 'deep-space': return 'In solar orbit';
+    default: return ref ? `Near ${the(ref)}` : kind;
   }
 }
 
@@ -536,7 +536,7 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
   const heading = () => readout('heading', 'Heading', s?.headingDeg != null ? formatHeading(s.headingDeg) : null,
     'Direction of travel over the ground, clockwise from north. This is not where the vehicle points.',
     { qualifier: s && s.groundSpeedKmS != null && s.headingDeg == null ? 'No horizontal motion' : undefined });
-  const centerDistance = () => readout('center-distance', `Distance from ${refName} center`, rel ? formatKmPrecise(rel.rangeKm) : null,
+  const centerDistance = () => readout('center-distance', `${refName}-center distance`, rel ? formatKmPrecise(rel.rangeKm) : null,
     `Straight-line distance to ${refName}'s center, not altitude.`, { qualifier: noPosition });
   const relativeSpeed = (label: string) => readout('relative-speed', label, rel?.speedKmS != null ? formatSpeedReadout(rel.speedKmS) : null,
     `Speed relative to ${refName}'s center in a non-rotating (inertial) frame.`,
@@ -601,7 +601,7 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
       motion = [
         ...(context === 'orbit' && !irregular ? [apsis('periapsis-altitude', 'Periapsis altitude'), apsis('apoapsis-altitude', 'Apoapsis altitude')] : []),
         ...(irregular ? [centerDistance()] : hasClearance ? [clearance()] : []),
-        latLon(`Point below on ${refName}`),
+        latLon('Point below'),
         ...(spacecraft ? [spe()] : []),
       ];
       break;
@@ -611,12 +611,12 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
       break;
     case 'natural':
       primary = [meanRadius(), ...(refName ? [centerDistance()] : [])];
-      motion = refName ? [relativeSpeed(`Speed relative to ${refName}`), ...(HELIOCENTRIC_CENTERS.has(refName) || !facts.heliocentric ? [] : [sunDistance()])] : [];
+      motion = refName ? [relativeSpeed(`${refName}-relative speed`), ...(HELIOCENTRIC_CENTERS.has(refName) || !facts.heliocentric ? [] : [sunDistance()])] : [];
       break;
     default:
       // Near a body without a clear orbit (a descent, TAG): the physical surface leads.
-      primary = refName ? [hasClearance ? clearance() : height('Altitude'), relativeSpeed(`Speed relative to ${refName}`)] : [];
-      motion = refName ? [hasClearance && !irregular ? height('Altitude') : centerDistance(), latLon(`Point below on ${refName}`), ...(spacecraft ? [spe()] : [])] : (spacecraft ? [spe()] : []);
+      primary = refName ? [hasClearance ? clearance() : height('Altitude'), relativeSpeed(`${refName}-relative speed`)] : [];
+      motion = refName ? [hasClearance && !irregular ? height('Altitude') : centerDistance(), latLon('Point below'), ...(spacecraft ? [spe()] : [])] : (spacecraft ? [spe()] : []);
   }
   // Missing values stay as dashes in the lead pair; elsewhere a row with no
   // value and nothing to explain it is noise.

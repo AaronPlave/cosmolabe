@@ -162,18 +162,18 @@ describe('inspectorSubtitle', () => {
     const s = (context: Parameters<typeof inspectorSubtitle>[0], over: Partial<InspectorFacts> = {}) => inspectorSubtitle(context, facts(over));
     expect(s('natural', { classification: 'planet', reference: { name: 'Sun' } })).toBe('Planet');
     expect(s('natural', { classification: 'moon', reference: { name: 'Saturn' } })).toBe('Moon of Saturn');
-    expect(s('orbit', { reference: MOON })).toBe('Spacecraft in lunar orbit');
-    expect(s('orbit', { reference: { name: 'Mars' } })).toBe('Spacecraft in Mars orbit');
+    expect(s('orbit', { reference: MOON })).toBe('Orbiting the Moon');
+    expect(s('orbit', { reference: { name: 'Mars' } })).toBe('Orbiting Mars');
     expect(s('surface', { reference: { name: 'Mars' }, surfaceState: 'flight' })).toBe('Flying over Mars');
     expect(s('surface', { surfaceState: 'landed' })).toBe('Landed on the Moon');
     expect(s('surface', { reference: { name: 'Mars' }, surfaceState: 'stationary', parked: true })).toBe('Parked on Mars');
     expect(s('surface', { reference: { name: 'Mars' }, surfaceState: 'stationary' })).toBe('Stationary near Mars');
     expect(s('surface', { reference: { name: 'Mars' }, surfaceState: 'driving' })).toBe('Driving on Mars');
     // Unknown operational state never claims the surface.
-    expect(s('surface', { reference: { name: 'Mars' }, surfaceState: 'unknown' })).toBe('Spacecraft near Mars');
+    expect(s('surface', { reference: { name: 'Mars' }, surfaceState: 'unknown' })).toBe('Near Mars');
     expect(s('surface', { reference: { name: 'Mars' }, surfaceState: 'stationary' })).toBe('Stationary near Mars');
-    expect(s('general', { reference: { name: 'Bennu' } })).toBe('Spacecraft near Bennu');
-    expect(s('deep-space')).toBe('Spacecraft in solar orbit');
+    expect(s('general', { reference: { name: 'Bennu' } })).toBe('Near Bennu');
+    expect(s('deep-space')).toBe('In solar orbit');
   });
 });
 
@@ -302,7 +302,7 @@ describe('buildInspector', () => {
       conic: conic({ a: 1823.1, ecc: 0.0045, periapsisKm: 1814.9, apoapsisKm: 1831.3, periodS: 7060 }),
       surface: { ...facts().surface!, heightKm: 85.3 }, speAngleDeg: 42, clearance: { surface: 'none', valueKm: null, status: 'unavailable' } }));
     expect(m.context).toBe('orbit');
-    expect(m.subtitle).toBe('Spacecraft in lunar orbit');
+    expect(m.subtitle).toBe('Orbiting the Moon');
     expect(m.primary.map(r => [r.label, r.value])).toEqual([['Altitude', '85.3 km'], ['Orbital speed', '1.63 km/s']]);
     expect(m.motion.map(r => [r.id, r.value])).toEqual([
       ['periapsis-altitude', '77.5 km'], ['apoapsis-altitude', '93.9 km'], ['lat-lon', '89.400° S, 30.000° E'], ['spe', '42.0°']]);
@@ -341,7 +341,7 @@ describe('buildInspector', () => {
     const m = buildInspector(facts({ name: 'OSIRIS-REx', surfaceAsset: null, surfaceState: undefined, reference: { name: 'Bennu', classification: 'asteroid', meanRadiusKm: 0.245, equatorialRadiusKm: null },
       conic: conic({ ecc: 0.5, periapsisKm: 0.01 }), clearance: { surface: 'shape', valueKm: 0.0021, status: 'current' },
       relative: { rangeKm: 0.2236, speedKmS: 1e-4, velocitySource: 'state' } }));
-    expect(m.subtitle).toBe('Spacecraft near Bennu');
+    expect(m.subtitle).toBe('Near Bennu');
     expect(ids(m.primary)).toEqual(['clearance', 'relative-speed']);
     expect(value(m.primary, 'clearance')).toBe('2.1 m');
     // A triaxial body gets no apsis altitude: there is no single reference radius.
@@ -466,7 +466,7 @@ describe('sites, irregular bodies and two-body estimates (#349)', () => {
       reference: BENNU, surface: nearBennu, relative: { rangeKm: 0.2584, speedKmS: 0.0001, velocitySource: 'state' },
       clearance: { surface: 'shape', valueKm: 0, status: 'current', convention: 'radial' } }));
     expect(m.context).toBe('site');
-    expect(m.subtitle).toBe('Surface site on Bennu');
+    expect(m.subtitle).toBe('Site on Bennu');
     expect(ids(m.primary)).toEqual(['lat-lon', 'center-distance']);
     // The nominal-sphere height is a reference detail, named as such, not a lead row.
     expect(m.motion).toEqual([]);
