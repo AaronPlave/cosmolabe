@@ -84,6 +84,8 @@ export class SkyViewLUT {
         ${ATMOSPHERE_PROFILES_GLSL}
         ${SHELL_AIR_GLSL}
         #define ATM_VIEW_STEPS ${steps}
+        // Few enough texels to spend every step: looking up, a path ends in the air, where eight are 3% off.
+        #define ATM_STEEP_SAVING 0.0
         ${ATMOSPHERE_VIEW_GLSL}
         ${SKY_VIEW_BASIS_GLSL}
 

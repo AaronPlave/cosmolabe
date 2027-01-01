@@ -89,7 +89,8 @@ try {
       apu.uAPStrength.value = 1; apu.uAPMieK.value = -0.9;
       apu.uAPMultiScatterLUT.value = atm.multiScatterLUT;
       const apMaterial = new THREE.ShaderMaterial({ uniforms: apu,
-        vertexShader: material.vertexShader,
+        vertexShader: `varying vec3 vAPFromEye; uniform mat4 uAPPlanetToWorld; uniform vec3 uAPEye;
+          void main(){ vAPFromEye=mat3(uAPPlanetToWorld)*(vec3(6378.1,0.0,0.0)-uAPEye); gl_Position=vec4(position.xy,0.0,1.0); }`,
         fragmentShader: `${AERIAL_PERSPECTIVE_FRAG_PARS}
           void main(){ AerialPerspectiveResult ap=computeAerialPerspective(vec3(6378.1,0.0,0.0));
             gl_FragColor=vec4(ap.inscatter,ap.transmittance.r); }` });

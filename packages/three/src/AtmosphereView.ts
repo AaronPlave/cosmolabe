@@ -59,6 +59,9 @@ export const VIEW_STEPS = 16;
 
 export const ATMOSPHERE_VIEW_GLSL = /* glsl */ `
 ${ATMOSPHERE_RAY_GLSL}
+#ifndef ATM_STEEP_SAVING
+#define ATM_STEEP_SAVING 0.5
+#endif
 /**
  * Scattered light per unit solar irradiance towards the eye, and what is left of the light behind,
  * between \`from\` and \`to\`: distances along \`dir\` from \`nearest\`. Steps shrink towards the lowest
@@ -78,7 +81,7 @@ void atmViewIntegral(vec3 nearest, vec3 dir, float from, float to, vec3 sunDir, 
   float a = -sqrt(lowest - from), b = sqrt(to - lowest);
   // Zero for a path level at its lowest point, one where it descends through the whole shell steeply.
   float steep = smoothstep(0.0, 1.0, abs(lowest) / sqrt(2.0 * uAtmPlanetR * (uAtmShellR - uAtmPlanetR)));
-  float steps = float(ATM_VIEW_STEPS) * (1.0 - 0.5 * steep);
+  float steps = float(ATM_VIEW_STEPS) * (1.0 - ATM_STEEP_SAVING * steep);
   vec3 depth = vec3(0.0);
   float t0 = from;
   for (int i = 0; i < ATM_VIEW_STEPS; i++) {

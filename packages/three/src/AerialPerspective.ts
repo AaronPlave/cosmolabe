@@ -76,7 +76,8 @@ vec3 computeSurfaceSunTransmittance(vec3 fragWorldPos) {
   // continuously to ~0 (scripts/test-sky-irradiance-webgl.mjs sweeps it); in the penumbra
   // the upper limb's light, which passes higher, is underestimated.
   vec3 transmittance = atmRayTransmittance(point, normalize(sun - point));
-#elif defined(AP_PROJECT_GLOBE)
+#else
+#ifdef AP_PROJECT_GLOBE
   // On the reference surface the planet hides the Sun exactly where its elevation is negative. The general
   // test compares squared radii, whose half metre of error is 0.02 degrees of elevation here.
   // The light's own direction is the body's, up to 1e-4 rad from this point's.
@@ -86,6 +87,7 @@ vec3 computeSurfaceSunTransmittance(vec3 fragWorldPos) {
   vec3 transmittance = smoothstep(-1e-4, 0.0, elevation) * atmRayTransmittance(point, normalize(toSun + up * max(0.0, 1e-6 - elevation)));
 #else
   vec3 transmittance = atmSunTransmittance(point, normalize(sun - point));
+#endif
 #endif
   return mix(vec3(1.0), transmittance, uAPStrength) * uAPLightingTerms.x;
 }
