@@ -49,7 +49,6 @@
   .flyout {
     display: flex;
     flex-direction: column;
-    gap: 1px;
     font-family: var(--font-sans);
     color: var(--color-text-primary);
   }

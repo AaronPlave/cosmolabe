@@ -35,7 +35,9 @@ export async function findTool(page, label) {
     const nav = toolNav(page);
     const group = CATEGORY[label] && nav.getByRole('button', { name: CATEGORY[label], exact: true });
     if (group && await group.getAttribute('aria-expanded') === 'false') await group.click();
-    return { list: nav, row: nav.locator('[data-tool-row]').and(nav.getByRole('button', { name: label, exact: true })) };
+    // In its group: a pinned tool has a second row, among the pins.
+    const within = group ? nav.getByRole('group', { name: `${CATEGORY[label]} tools`, exact: true }) : nav;
+    return { list: nav, row: within.locator('[data-tool-row]').and(within.getByRole('button', { name: label, exact: true })) };
   }
   const category = CATEGORY[label];
   if (!category) throw new Error(`No category for the tool "${label}"`);
@@ -46,9 +48,19 @@ export async function findTool(page, label) {
   return { list: flyout, row: flyout.locator('[data-tool-row]').and(flyout.getByRole('button', { name: label, exact: true })) };
 }
 
-/** Open, restore or raise a tool. Never closes it. */
+/**
+ * Open, restore or raise a tool. Never closes it. A tool's own row closes it when it
+ * is showing, so one that is comes to the front from the list of open tools.
+ */
 export async function showTool(page, label) {
   const { list, row } = await findTool(page, label);
+  if (await list.getAttribute('aria-label') !== 'All tools' && await row.getAttribute('data-state') === 'showing') {
+    const open = page.locator('[data-flyout="open"]:not([inert])');
+    await toolNav(page).getByRole('button', { name: 'Open tools', exact: true }).click();
+    await open.locator('[data-tool-row]').and(open.getByRole('button', { name: label, exact: true })).click();
+    await page.locator('[data-flyout]').waitFor({ state: 'detached' });
+    return;
+  }
   // Asked first: once it has closed there is nothing to ask. The expanded rail stays.
   const closes = await list.getAttribute('role') === 'dialog';
   await row.click();
@@ -59,16 +71,16 @@ export async function showTool(page, label) {
  * Press a tool's own button: it opens the tool, or puts it away when it is
  * showing, which closes it on a desktop and minimizes it on a phone. A tool has
  * one while it is pinned (the phone's last button is the tool last used). Any
- * other is opened by name, or closed by its row's own button.
+ * other is opened and closed by its row.
  */
 export async function toggleTool(page, label) {
   const own = toolNav(page).locator('[data-state]:not([data-tool-row])').and(toolNav(page).getByRole('button', { name: label, exact: true }));
   if (await own.count()) { await own.first().click(); return; }
   const { list, row } = await findTool(page, label);
   if (await row.getAttribute('data-state') !== 'showing') { await showTool(page, label); return; }
-  // A row's buttons are there while it is pointed at.
-  await row.hover();
-  await list.getByRole('button', { name: new RegExp(`^(Close|Turn off) ${label}$`) }).click();
+  // A phone's sheet hands a tool back rather than closing it, from its list of what is open.
+  if (await list.getAttribute('aria-label') === 'All tools') await list.getByRole('button', { name: `Close ${label}`, exact: true }).click();
+  else await row.click();
   if (await list.getAttribute('role') !== 'dialog') return;
   await page.keyboard.press('Escape');
   await list.waitFor({ state: 'hidden' });

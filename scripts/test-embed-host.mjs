@@ -219,11 +219,11 @@ try {
     await flyout.waitFor({ state: 'hidden' });
     assert((await active()) === 'Analyze', `focus returned to ${await active()}`);
     deepEqual(await time(), before);
-    // A row opens; choosing it again leaves it open; its close button closes it and keeps the flyout.
+    // A row opens, and the list of open tools brings it forward; its row again closes it and keeps the flyout.
     await showTool(page, 'Navigate');
     await showTool(page, 'Navigate');
     const panel = page.getByRole('button', { name: 'Minimize Navigate', exact: true });
-    assert((await panel.count()) === 1, 'choosing an open tool must leave it open, once');
+    assert((await panel.count()) === 1, 'choosing it in the list of open tools must leave it open, once');
     deepEqual(await panelSeen(page, 'Navigate'), [{ header: true, body: true, heading: true }]);
     await panel.click();
     deepEqual(await panelSeen(page, 'Navigate'), [{ header: true, body: 'minimized', heading: true }]);
@@ -231,7 +231,8 @@ try {
     deepEqual(await panelSeen(page, 'Navigate'), [{ header: true, body: true, heading: true }]);
     const { list, row } = await findTool(page, 'Navigate');
     assert((await row.getAttribute('data-state')) === 'showing', 'the flyout does not show it open');
-    await list.getByRole('button', { name: 'Close Navigate', exact: true }).click();
+    assert((await row.getAttribute('aria-pressed')) === 'true', 'the row of an open tool is not pressed in');
+    await row.click();
     assert((await panel.count()) === 0 && await list.isVisible(), 'closing from the flyout');
     assert((await active()) === 'Navigate', `after closing, focus is on ${await active()}`);
     // A pin joins the end of the rail, and leaves it again.

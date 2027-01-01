@@ -109,8 +109,8 @@
     if (!hovers(e)) return;
     const at = { x: e.clientX, y: e.clientY };
     const id = (e.target as Element | null)?.closest('[data-launcher]')?.getAttribute('data-launcher') ?? null;
-    // The gap between two buttons is on the way from one to the next, not a way out.
-    const between = e.target === nav && !rail.expanded;
+    // A rule between two buttons is on the way from one to the next, not a way out.
+    const between = !rail.expanded && !(e.target as Element | null)?.closest('button');
     if (id !== over && !between) {
       over = id;
       if (id) intent.enter(id, at);
@@ -265,7 +265,7 @@
   aria-label="Tools"
   class="rail pointer-events-auto"
   class:expanded={rail.expanded}
-  style="--rail-button: {button}px; --rail-gap: {RAIL_GAP}px; --rail-pad: {RAIL_PADDING}px"
+  style="--rail-button: {button}px; --rail-gap: {RAIL_GAP}px; --rail-pad: {RAIL_PADDING}px; --tool-row: {button + RAIL_GAP}px; --rail-room: {height === Infinity ? '100cqh' : `${height}px`}"
   onscrollcapture={onScroll}
   onpointermove={onRailMove}
   onpointerleave={onLeave}
@@ -388,6 +388,8 @@
     color: var(--color-text-primary);
     background: var(--color-control-hover);
   }
+  /* The gaps are only to look at: a press or a hover between two buttons is on one. */
+  .rail-btn::after { content: ''; position: absolute; inset: calc(var(--rail-gap) / -2) -6px; }
   .rail-btn:active:not([aria-disabled='true']) { transform: scale(0.94); }
   .rail-btn[aria-disabled='true'] { opacity: 0.5; cursor: default; }
   /* Monochrome: selection and mission data own the strong colors in this UI, chrome
@@ -416,8 +418,10 @@
     border-top: 1px solid var(--color-border-active);
   }
 
-  .rail.expanded { gap: 0; padding: 0; overflow: hidden; }
+  /* Rows are a button and its gap tall, so an icon is where it was in the compact rail. */
+  .rail.expanded { gap: 0; padding: calc(var(--rail-pad) - var(--rail-gap) / 2) 0 0; overflow: hidden; }
   .rail-flyout {
+    --tool-row: 36px;
     position: absolute;
     left: calc(var(--size-rail) + 6px);
     z-index: 26;
@@ -435,6 +439,7 @@
        one at once, which reads as one flyout changing, not as another arriving. */
     transition: none;
   }
+  @media (pointer: coarse) { .rail-flyout { --tool-row: 46px; } }
   .rail-mark { position: absolute; right: 5px; bottom: 5px; display: flex; opacity: 0.75; }
   .rail-count {
     position: absolute;

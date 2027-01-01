@@ -91,16 +91,21 @@ it: opening a tool changes marks, not buttons.
 
 **Pressing.** There are two verbs, and which one a control uses never varies:
 
-- *Choosing by name* (a flyout row, a search result, a tool in the Tools sheet, a
-  link in the body inspector) opens, restores or raises. It never closes, so a
-  tool already open but buried comes to the front.
-- *A pin or a shortcut* toggles: it opens a closed tool, restores a minimized
-  one and closes one that is showing. On a phone it puts the sheet away instead.
+- *A tool's own control* toggles: a pin, its row in the expanded rail or in a
+  category's flyout, its shortcut. It opens a closed tool, restores a minimized one
+  (nobody can see that there is something to close) and closes one that is showing,
+  or turns a mode off. On a phone it puts the sheet away instead. An action, which
+  has nothing to be open, just runs. The control says it is pressed in while the tool
+  is showing.
+- *A way to a tool* (the list of open tools, a search result, a tool in the phone's
+  Tools sheet, a link in the body inspector) opens, restores or raises. It never
+  closes, so a tool already open but buried comes to the front with its work intact.
 
 `I` is the exception: it opens or raises Instrument view and never closes it, as it
 did before there was a rail to toggle from.
 
-A flyout's × closes the tool and leaves the flyout open. Escape closes the flyout,
+Opening a tool from a flyout closes the flyout. Closing one leaves it, with the
+keyboard on the same row. Escape closes the flyout,
 or a phone's Tools sheet, and nothing else: a drawing, an edit, a pick and the probe
 carry on. Focus returns to the launcher.
 
@@ -121,16 +126,25 @@ for one that is minimized or a mode, such as the probe, that is on. That is wher
 panel that was put away is always found. When a row goes, focus moves to its
 neighbor, and to the list when it was the last.
 
-**Expanded**, the rail lists every tool by name with its shortcut, in groups that
-fold (`ToolDirectory`). It is optional and remembered, in the compact rail's order,
-and can do everything that can. Only Explore is open to begin with. Each group opens
-and folds on its own, and every choice is remembered, having all of them open
-included; a folded group still shows whether one of its tools is open. A flyout
-follows its button when the list scrolls, and closes when the button goes out of view. A row's pin and close buttons take the shortcut's
-place while the row is in use, so a name is never cut short; what a flyout says under
-a name is its tooltip there. Docked panels move over through `--size-rail`. A
-floating panel the rail would cover is moved clear, and goes back when the rail
-closes unless the user has moved it since.
+**Expanded**, the rail is the same rail with its words showing (`ToolDirectory`). It is
+optional and remembered. Every button keeps its order, its height and its icon's
+place; a category unfolds where it is instead of opening a flyout. Only Explore is
+open to begin with. Each group opens and folds on its own, and every choice is
+remembered, having all of them open included; a folded group still shows whether one
+of its tools is open. What a flyout says under a name is its tooltip there. The pins
+come last, under their own heading with *Reset*, and outside the part that scrolls, so
+they are in reach whatever is unfolded and adding one moves nothing above it. A pinned
+tool is in its group as well, and both rows are the same tool. A flyout follows its
+button when the list scrolls, and closes when the button goes out of view. Docked
+panels move over through `--size-rail`. A floating panel the rail would cover is moved
+clear, and goes back when the rail closes unless the user has moved it since.
+
+**Rows** are one size everywhere: `--tool-row`, which is a rail button and its gap, so
+a short window makes both smaller together. A flyout row with a line under its name is
+8 px taller. Rows meet edge to edge, and what is filled in is drawn inside them, so
+there is no spot between two that does nothing. A row's pin has its own place at the
+end, seen or not: pointing at a row never changes what a press there does. Names are in
+the primary text color, and headings, shortcuts and notes in the secondary one.
 
 **Marks.** A tool that is showing is filled in, on its pin and on its row. A ring is
 one that was minimized. A category has one small mark for all of its tools, a dot if
@@ -140,14 +154,16 @@ More, so it is seen whether or not Diagnostics is pinned, and leads the phone's 
 sheet.
 
 **Tooltips** are the shared component, through `Tip`, on every button without words.
-A category has none, because its flyout is one. Use `Tip` rather than `title`.
+A category has none, because its flyout is one. A tooltip for anything in a row stands
+beside the row (`anchor`), outside the rail, and not over the next row. Use `Tip` rather
+than `title`.
 
 **Pins** are stored with the viewer's other preferences, by registry id, and are
 always drawn in registry order. They come after the launchers, so pinning never
 moves one. A short window gets smaller buttons first; then pins that do not fit are
 left off rather than clipped, and are still in their flyouts. An id this build does
 not know, or a tool the open catalog has nothing for, is kept in storage and not
-drawn. *More* has *Reset pinned tools*, and so does the end of the expanded rail.
+drawn. *More* has *Reset pinned tools*, and the expanded rail has it beside its pins.
 
 **Availability** has three ways of not being ready. A tool the deployment or host
 does not have (Ask without a model, panels with `analysisPanels: false`) is not
@@ -163,6 +179,12 @@ instrument sensor* are not offered where the host turned their surface off.
 any depth, its layers whatever its shape, and its observations, in the scene or, when
 only an archive has them, in Discover. The Camera panel also opens from the
 tracking and frame readout at the top of the scene and from the right-click menu.
+
+**The readout at the top** belongs to the viewport and stays in the middle while it
+fits. Docked panels start at the same height, so `placeContext` (`context-bar.ts`) moves
+it over by as much as it must. Where less than it needs is left between two docks, it
+keeps the whole width and the docks start below it (`shell.contextStrip`). A panel the
+user floated is left where it is.
 
 ## Presentations
 

@@ -2,16 +2,19 @@
   /**
    * One tool by name, in a flyout or in the expanded rail.
    *
-   * The name is the control, and an open tool's row is filled in: that one
-   * treatment means "showing" everywhere, and a ring means put away. Pin and close
-   * stay out of the way until the row is pointed at or has the keyboard; a finger
-   * has neither, so it always sees them.
+   * The name is the control, and it does what a pin does: pressing a tool that is
+   * showing puts it away. Only the list of open tools differs. It is for getting back
+   * to a window, so its rows restore or raise, and closing has a button of its own.
+   *
+   * An open tool's row is filled in: that one treatment means "showing" everywhere,
+   * and a ring means put away. The pin has a place of its own at the end of the row,
+   * seen or not, so pointing at a row changes nothing about what a press there does.
    */
   import { flushSync } from 'svelte';
   import { Pin, X } from 'lucide-svelte';
   import { mergeProps } from 'bits-ui';
   import { shell } from '../../lib/shell.svelte';
-  import { isFaulted, isPinned, openEntry, reasonOf, shortcutOf, stateOf, statusOf, togglePin, type ToolEntry } from '../../lib/tool-registry.svelte';
+  import { isFaulted, isPinned, openEntry, reasonOf, shortcutOf, stateOf, statusOf, toggleEntry, togglePin, type ToolEntry } from '../../lib/tool-registry.svelte';
   import Tip from './Tip.svelte';
   import ToolMark from './ToolMark.svelte';
 
@@ -21,13 +24,16 @@
     dense?: boolean;
     /** In the list of what is open, where being open is not worth a fill or a word. */
     openList?: boolean;
+    /** The tool was opened, or an action was run, and not put away. */
     onChoose?: (entry: ToolEntry) => void;
   }
   let { entry: e, dense = false, openList = false, onChoose }: Props = $props();
 
   const uid = $props.id();
+  /** What the row's tooltips stand beside, so that none covers the next row. */
+  let root = $state<HTMLElement | null>(null);
   const Icon = $derived(e.icon);
-  const state = $derived(stateOf(e));
+  const now = $derived(stateOf(e));
   const reason = $derived(reasonOf(e));
   const shortcut = $derived(shortcutOf(e));
   const faulted = $derived(isFaulted(e));
@@ -43,49 +49,52 @@
   const note = $derived.by(() => {
     if (reason || faulted) return !dense || shell.coarsePointer ? statusOf(e) : '';
     if (dense) return '';
-    if (openList) return state === 'minimized' || mode ? statusOf(e) : '';
-    return state === 'showing' && !mode ? e.description : statusOf(e);
+    if (openList) return now === 'minimized' || mode ? statusOf(e) : '';
+    return now === 'showing' && !mode ? e.description : statusOf(e);
   });
 
   function choose() {
     if (e.availability().state !== 'ready') return;
-    openEntry(e);
-    onChoose?.(e);
+    const putAway = !openList && now === 'showing';
+    if (openList) openEntry(e);
+    else toggleEntry(e);
+    if (!putAway) onChoose?.(e);
   }
 
   /**
-   * The close button goes with the open tool, and in the list of open tools the row
-   * goes too. The keyboard stays with the row, else its neighbor, else the list.
+   * Closing takes a row out of the list of open tools, and unpinning takes one out of
+   * the pins. The keyboard stays with the row, else its neighbor, else the list.
    */
-  function close(button: HTMLElement) {
-    const row = button.parentElement?.querySelector<HTMLElement>('[data-tool-row]');
-    const list = button.closest<HTMLElement>('[role="dialog"]');
-    if (!row) return;
-    const rows = [...(row.parentElement?.parentElement?.querySelectorAll<HTMLElement>('[data-tool-row]') ?? [])];
+  function keepPlace(button: HTMLElement, act: () => void) {
+    const row = root?.querySelector<HTMLElement>('[data-tool-row]');
+    const list = root?.closest<HTMLElement>('[role="dialog"], [data-pins]');
+    const rows = [...(root?.parentElement?.querySelectorAll<HTMLElement>('[data-tool-row]') ?? [])];
+    flushSync(act);
+    if (!row || button.isConnected) return;
     const at = rows.indexOf(row);
-    flushSync(() => e.close?.());
     const next = [row, ...rows.slice(at + 1), ...rows.slice(0, at).reverse()].find((r) => r.isConnected);
     (next ?? list)?.focus();
   }
 </script>
 
-<div class="row" class:dense class:touch={shell.coarsePointer} class:list={openList} class:showing={state === 'showing' && !openList} class:faulted>
-  <Tip name={statusOf(e)} disabled={!dense}>
+<div bind:this={root} class="row" class:dense class:touch={shell.coarsePointer} class:noted={!!note} class:showing={now === 'showing' && !openList} class:faulted>
+  <Tip name={statusOf(e)} disabled={!dense} anchor={root} offset={14}>
     {#snippet children(tip)}
       <!-- `aria-disabled`, not `disabled`: the reason has to be reachable. -->
       <button
         {...mergeProps(tip, { onclick: choose })}
         class="tool"
         data-tool-row={e.id}
-        data-state={state}
+        data-state={now}
         aria-label={e.label}
         aria-describedby="{uid}-note"
+        aria-pressed={e.state && !openList ? now === 'showing' : undefined}
         aria-disabled={reason ? 'true' : undefined}
         aria-keyshortcuts={shortcut}
       >
-        <Icon size={dense ? 15 : 16} aria-hidden="true" />
+        <Icon size={16} aria-hidden="true" />
         <span class="text">
-          <span class="name">{e.label}{#if state === 'minimized' || openList}<ToolMark {state} />{/if}</span>
+          <span class="name">{e.label}{#if now === 'minimized' || openList}<ToolMark state={now} />{/if}</span>
           {#if note}<span class="note" aria-hidden="true">{note}</span>{/if}
           <span class="unseen" id="{uid}-note">{statusOf(e)}</span>
         </span>
@@ -93,17 +102,17 @@
       </button>
     {/snippet}
   </Tip>
-  {#if state !== 'closed' && e.close}
-    <Tip name={closeText} side="bottom">
+  {#if openList && e.close}
+    <Tip name={closeText} anchor={root} offset={14}>
       {#snippet children(tip)}
-        <button {...mergeProps(tip, { onclick: (ev: MouseEvent) => close(ev.currentTarget as HTMLElement) })} class="side" aria-label="{closeText} {e.label}"><X size={13} /></button>
+        <button {...mergeProps(tip, { onclick: (ev: MouseEvent) => keepPlace(ev.currentTarget as HTMLElement, () => e.close?.()) })} class="side close" aria-label="{closeText} {e.label}"><X size={14} /></button>
       {/snippet}
     </Tip>
   {/if}
   {#if e.category !== 'direct'}
-    <Tip name={pinned ? 'Unpin from the rail' : 'Pin to the rail'} side="bottom">
+    <Tip name={pinned ? 'Unpin' : 'Pin to the rail'} anchor={root} offset={14}>
       {#snippet children(tip)}
-        <button {...mergeProps(tip, { onclick: () => togglePin(e.id) })} class="side" class:pinned aria-label="Pin {e.label}" aria-pressed={pinned}
+        <button {...mergeProps(tip, { onclick: (ev: MouseEvent) => keepPlace(ev.currentTarget as HTMLElement, () => togglePin(e.id)) })} class="side" class:pinned aria-label="Pin {e.label}" aria-pressed={pinned}
         ><Pin size={13} fill={pinned ? 'currentColor' : 'none'} /></button>
       {/snippet}
     </Tip>
@@ -111,22 +120,28 @@
 </div>
 
 <style>
+  /* The targets meet edge to edge. What is filled in is drawn inside them. */
   .row {
-    --row: 42px;
     --side: 28px;
     position: relative;
     display: flex;
     flex-shrink: 0;
-    align-items: center;
-    padding-right: 4px;
-    border-radius: 5px;
+    align-items: stretch;
+    isolation: isolate;
   }
-  .row.dense { --row: 28px; --side: 22px; padding-right: 3px; }
-  .row.list { --row: 36px; }
-  .row.touch { --row: 48px; --side: 44px; }
-  .row.dense.touch { --row: 44px; }
-  .row:hover, .row:focus-within { background: var(--color-control-hover); }
-  .row.showing { background: var(--color-control-pressed); }
+  .row.touch { --side: 44px; }
+  .row::before {
+    content: '';
+    position: absolute;
+    inset: 1px var(--row-inset-end, 0px) 1px var(--row-inset, 0px);
+    z-index: -1;
+    border-radius: 6px;
+    pointer-events: none;
+  }
+  .row:hover::before { background: var(--color-control-hover); }
+  .row.showing::before { background: var(--color-control-pressed); }
+  .row:has(.tool:focus-visible)::before { box-shadow: 0 0 0 1px var(--color-primary-accent); }
+  .row .tool:focus-visible { box-shadow: none; }
   button {
     border: none;
     border-radius: 5px;
@@ -138,20 +153,21 @@
     display: flex;
     flex: 1 1 0;
     align-items: center;
-    gap: 10px;
+    gap: 9px;
     min-width: 0;
-    min-height: var(--row);
-    padding: 0 6px 0 10px;
+    min-height: var(--tool-row, 36px);
+    padding: 0 6px 0 var(--row-start, 10px);
+    color: var(--color-text-primary);
     text-align: left;
   }
-  /* A group's tools start under its name. */
-  .dense .tool { gap: 8px; padding: 0 5px 0 var(--row-indent, 8px); color: var(--color-text-column); }
-  .dense:hover .tool, .dense:focus-within .tool, .showing .tool { color: var(--color-text-primary); }
-  .tool[aria-disabled='true'], .dense:hover .tool[aria-disabled='true'] { color: var(--color-text-secondary); opacity: 0.7; cursor: default; }
+  .noted .tool { min-height: calc(var(--tool-row, 36px) + 8px); }
   .tool :global(svg), .side :global(svg) { flex-shrink: 0; stroke-width: 1.75; }
+  .tool :global(svg) { color: var(--color-text-secondary); }
+  .row:hover .tool :global(svg), .showing .tool :global(svg) { color: var(--color-text-primary); }
+  .tool[aria-disabled='true'] { color: var(--color-text-secondary); cursor: default; }
+  .row .tool[aria-disabled='true'] :global(svg) { color: var(--color-text-muted); }
   .text { display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; }
-  .name { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 500; line-height: 17px; white-space: nowrap; }
-  .dense .name { font-size: 12.5px; font-weight: 400; }
+  .name { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 400; line-height: 17px; white-space: nowrap; }
   .note { font-size: 11px; line-height: 15px; color: var(--color-text-secondary); }
   /* Still the row's description, for whoever cannot hover for it. */
   .unseen {
@@ -161,7 +177,7 @@
     overflow: hidden;
     clip-path: inset(50%);
   }
-  .faulted .tool, .faulted .note, .dense.faulted:hover .tool { color: var(--color-error); }
+  .faulted .tool, .faulted .note, .row.faulted .tool :global(svg) { color: var(--color-error); }
   kbd { flex-shrink: 0; font-family: var(--font-mono); font-size: 10.5px; color: var(--color-text-secondary); }
   .side {
     display: flex;
@@ -169,20 +185,13 @@
     align-items: center;
     justify-content: center;
     width: var(--side);
-    height: var(--side);
     padding: 0;
     color: var(--color-text-secondary);
     opacity: 0;
   }
-  .side:hover { color: var(--color-text-primary); background: var(--color-control-pressed); }
-  .side.pinned { opacity: 0.6; }
-  .row:hover .side, .row:focus-within .side { opacity: 1; }
-  .touch .side { opacity: 0.6; }
-  .touch .side.pinned { opacity: 1; color: var(--color-text-primary); }
-  /* One line has room for the name and either the shortcut or the row's buttons,
-     so the buttons take the shortcut's place while the row is in use. */
-  .dense:not(.touch) .side { display: none; }
-  .dense:not(.touch):hover .side, .dense:not(.touch):focus-within .side { display: flex; }
-  .dense:not(.touch):is(:hover, :focus-within) .tool:not(:last-child) kbd { display: none; }
+  .side:last-child { margin-right: var(--row-inset-end, 0px); }
+  .side:hover { color: var(--color-text-primary); }
+  .side.pinned, .side.close, .touch .side { opacity: 0.6; }
+  .row:hover .side, .row:focus-within .side, .touch .side.pinned { opacity: 1; }
   .touch kbd { display: none; }
 </style>

@@ -7,12 +7,12 @@
  * adds the entries that are not panels (the probe, a profile, a view link) and
  * the two ways of pressing any of them:
  *
- * - `openEntry` opens, restores or raises, and never closes. Flyout rows,
- *   search results and links from the inspector use it: someone who picked a
- *   tool by name wants to see it.
- * - `toggleEntry` also puts a showing tool away. Pins and shortcuts use it,
- *   because they are pressed again and again in one place. `I` alone opens, as
- *   it always has.
+ * - `toggleEntry` opens, restores or puts away. Every ordinary control for a tool
+ *   uses it: pins, rows in the expanded rail and in a category's flyout, shortcuts.
+ *   `I` alone opens, as it always has.
+ * - `openEntry` opens, restores or raises, and never closes. It is for whatever
+ *   takes someone to a tool: the list of open tools, search results, links from the
+ *   inspector and the phone's Tools sheet.
  */
 import { tick } from 'svelte';
 import {
@@ -347,8 +347,8 @@ export const RAIL_PADDING = 10;
 /** A rule and the gap after it. */
 export const RAIL_RULE = 11 + RAIL_GAP;
 
-/** Room for the longest name in full, with a row's own buttons over its shortcut. */
-export const RAIL_EXPANDED_WIDTH = 220;
+/** Room for the longest name in full, its shortcut and its pin. */
+export const RAIL_EXPANDED_WIDTH = 240;
 /** A finger cannot hover for a row's buttons, so there they have room of their own. */
 export const RAIL_EXPANDED_TOUCH_WIDTH = 288;
 

@@ -242,6 +242,14 @@ export const shell = $state({
    */
   sheetHeight: 0,
 
+  /** Measured width of what is docked at each side, in px; 0 when nothing is. */
+  dockWidth: { left: 0, right: 0 },
+  /**
+   * Room the docks leave along the top, in px, for the tracking readout where
+   * there is not enough between them (`context-bar.ts`); otherwise 0.
+   */
+  contextStrip: 0,
+
   /** The body Observations was last opened for, or null for all of them. */
   observationTarget: null as string | null,
   /** Counts those requests, so asking again for the same body is still a request. */

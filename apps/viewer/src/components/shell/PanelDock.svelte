@@ -25,6 +25,8 @@
 
   let { side, el = $bindable(null) }: Props = $props();
 
+  const top = $derived(`calc(0.75rem + ${shell.contextStrip}px)`);
+
   // One style string rather than `style:` directives beside a `style`
   // attribute, so there is a single place the dock's geometry is decided.
   const style = $derived(
@@ -33,8 +35,8 @@
         ? 'right: 0.5rem; width: var(--size-side-sheet); max-height: calc(100% - var(--size-dock-base) - 1rem); bottom: calc(var(--size-dock-base) + 0.5rem)'
         : 'left: 0.5rem; right: 0.5rem; max-height: 42%; bottom: calc(var(--size-dock-base) + 0.5rem)'
       : side === 'left'
-        ? 'left: calc(var(--size-rail) + 0.75rem); bottom: calc(var(--size-dock-base) + 0.75rem)'
-        : 'right: 0.75rem; bottom: calc(var(--size-dock-base) + 0.75rem)',
+        ? `left: calc(var(--size-rail) + 0.75rem); top: ${top}; bottom: calc(var(--size-dock-base) + 0.75rem)`
+        : `right: 0.75rem; top: ${top}; bottom: calc(var(--size-dock-base) + 0.75rem)`,
   );
 </script>
 
@@ -47,7 +49,8 @@
 {:else}
   <div
     bind:this={el}
-    class="pointer-events-none absolute top-3 flex flex-col gap-2 overflow-hidden"
+    bind:offsetWidth={shell.dockWidth[side]}
+    class="pointer-events-none absolute flex flex-col gap-2 overflow-hidden"
     class:items-start={side === 'left'}
     class:items-end={side === 'right'}
     {style}

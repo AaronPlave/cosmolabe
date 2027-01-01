@@ -2,16 +2,43 @@
   import { CameraModeName } from '@cosmolabe/three';
   import { cameraFrameLabel } from '../lib/camera-summary';
   import { shell } from '../lib/shell.svelte';
-  import { entry, openEntry } from '../lib/tool-registry.svelte';
+  import { entry, openEntry, rail, railWidth } from '../lib/tool-registry.svelte';
+  import { CONTEXT_MARGIN, CONTEXT_ROOM, CONTEXT_ROOM_TARGET, placeContext } from '../lib/context-bar';
+  import { workspace } from '../lib/workspace.svelte';
   import type { PluginOverlay } from '@cosmolabe/three';
   import { vs, clearLookAt, getRenderer, stopFlight, releaseSurfaceTarget } from '../lib/viewer-state.svelte';
   import { ArrowRight, Camera, X } from 'lucide-svelte';
 
   const frameLabel = $derived(cameraFrameLabel());
 
-  /** Clear of the side sheet a phone in landscape uses. */
-  const clear = $derived(shell.layout === 'compact' && shell.wide && shell.sheetHeight > 0
-    ? 'left: 0.5rem; right: calc(var(--size-side-sheet) + 1rem); width: fit-content; max-width: none; translate: none' : undefined);
+  const following = $derived(!!(vs.flight || vs.trackedBodyName || vs.lookAtBodyName || vs.surfaceTarget) || vs.cameraMode !== CameraModeName.FREE_ORBIT);
+
+  let barWidth = $state(0);
+  let barHeight = $state(0);
+
+  /** Clear of the docked panels at either side. */
+  const place = $derived.by(() => {
+    if (!following || shell.layout === 'compact' || workspace.width <= 0) return null;
+    const own = railWidth(rail.expanded, shell.coarsePointer);
+    const { left, right } = shell.dockWidth;
+    return placeContext({
+      width: workspace.width, rail: own, bar: barWidth,
+      left: own + (left > 0 ? CONTEXT_MARGIN + left : 0),
+      right: right > 0 ? CONTEXT_MARGIN + right : 0,
+      room: vs.surfaceTarget ? CONTEXT_ROOM_TARGET : CONTEXT_ROOM,
+    });
+  });
+  $effect(() => {
+    shell.contextStrip = place?.strip ? barHeight + 8 : 0;
+    return () => { shell.contextStrip = 0; };
+  });
+
+  const clear = $derived.by(() => {
+    if (place) return `left: ${place.left}px; max-width: ${place.maxWidth}px; width: max-content; translate: none`;
+    // Clear of the side sheet a phone in landscape uses.
+    return shell.layout === 'compact' && shell.wide && shell.sheetHeight > 0
+      ? 'left: 0.5rem; right: calc(var(--size-side-sheet) + 1rem); width: fit-content; max-width: none; translate: none' : undefined;
+  });
 
   /** Collect plugin overlays grouped by corner position */
   function getPluginOverlays(): Record<string, PluginOverlay[]> {
@@ -45,9 +72,10 @@
 
 <!-- View context belongs to the viewport rather than either panel dock. Keeping
      it top-centred gives tracking, look-at, a flight in progress and reference
-     frame one stable home without competing with the rail or timeline. -->
-{#if vs.flight || vs.trackedBodyName || vs.lookAtBodyName || vs.surfaceTarget || vs.cameraMode !== CameraModeName.FREE_ORBIT}
-  <div data-scene-occluder class="view-context pointer-events-auto absolute left-1/2 top-3 z-10 flex max-w-[calc(100%-7rem)] -translate-x-1/2 items-center" style={clear}>
+     frame one stable home without competing with the rail or timeline. It gives way
+     to what is docked beside it, and never covers it (`context-bar.ts`). -->
+{#if following}
+  <div bind:offsetWidth={barWidth} bind:offsetHeight={barHeight} data-scene-occluder class="view-context pointer-events-auto absolute left-1/2 top-3 z-10 flex max-w-[calc(100%-7rem)] -translate-x-1/2 items-center" style={clear}>
     {#if vs.flight}
       <!-- The flight owns the camera until it lands; a drag, a zoom, a movement
            key, Escape or this button stops it where it is. -->

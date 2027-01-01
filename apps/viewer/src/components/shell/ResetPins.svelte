@@ -1,5 +1,5 @@
 <script lang="ts">
-  /** The rail's one option, wherever the rail lists its tools. */
+  /** The compact rail's one option, in More. The expanded rail has it beside its pins. */
   import { pinsAreDefault, rail, resetPins } from '../../lib/tool-registry.svelte';
 </script>
 
@@ -13,18 +13,17 @@
     flex-shrink: 0;
     align-items: center;
     justify-content: space-between;
-    min-height: 32px;
+    min-height: var(--tool-row, 36px);
     padding: 0 10px;
     border: none;
     border-radius: 5px;
     background: none;
     color: var(--color-text-secondary);
-    font-size: 12px;
+    font-size: 12.5px;
     text-align: left;
     cursor: pointer;
   }
   .option:hover:not([aria-disabled='true']) { background: var(--color-control-hover); color: var(--color-text-primary); }
-  .option[aria-disabled='true'] { opacity: 0.8; cursor: default; }
-  @media (pointer: coarse) { .option { min-height: 44px; } }
+  .option[aria-disabled='true'] { cursor: default; }
   .value { font-size: 11px; }
 </style>

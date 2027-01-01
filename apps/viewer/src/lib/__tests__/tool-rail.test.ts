@@ -133,8 +133,20 @@ describe('the desktop rail', () => {
     const before = buttons(railHtml()).map((b) => b.label);
     expect(before.slice(0, 6)).toEqual(['Collapse the tool rail', 'Open catalog', 'Search commands', 'Display', 'Open tools', 'Explore']);
     for (const name of ['Bodies', 'Navigate', 'Analyze', 'Events', 'Timeline profile', 'More', 'Diagnostics']) expect(before, name).toContain(name);
-    // Both presentations can reset the pins.
-    expect(before.at(-1)).toMatch(/^Reset pinned tools/);
+    // The pins come last here too, whichever groups are folded.
+    const pinned = () => buttons(railHtml().split('aria-label="Pinned tools"')[1]).map((b) => b.label);
+    expect(pinned()).toEqual(['Bodies', 'Pin Bodies', 'Events', 'Pin Events', 'Geometry', 'Pin Geometry']);
+    rail.folded = ['explore', 'analyze'];
+    expect(pinned()).toHaveLength(6);
+    rail.folded = [];
+    rail.pins = ['events', 'camera'];
+    expect(pinned()).toEqual(['Reset pinned tools', 'Camera', 'Pin Camera', 'Events', 'Pin Events']);
+    rail.pins = [];
+    expect(pinned()).toEqual(['Reset pinned tools']);
+    expect(railHtml()).toContain('Pin a tool from its row');
+    rail.pins = ['observations'];
+    expect(railHtml()).toContain('None of them are in this catalog');
+    rail.pins = [...DEFAULT_PINS];
     openTool('camera');
     minimizePanel('camera');
     const markup = railHtml();
@@ -168,9 +180,13 @@ describe('a flyout', () => {
     openTool('events');
     const markup = flyoutHtml('analyze');
     expect(buttons(markup).map((b) => b.label)).toEqual([
-      'Events', 'Close Events', 'Pin Events', 'Geometry', 'Pin Geometry', 'Probe point', 'Pin Probe point', 'Timeline profile', 'Pin Timeline profile',
+      'Events', 'Pin Events', 'Geometry', 'Pin Geometry', 'Probe point', 'Pin Probe point', 'Timeline profile', 'Pin Timeline profile',
     ]);
     expect(button(markup, 'Events').inner).toContain('Showing');
+    // Pressed again it closes, as a pin does, and says so. An action is never pressed in.
+    expect(button(markup, 'Events').attrs).toContain('aria-pressed="true"');
+    expect(button(markup, 'Geometry').attrs).toContain('aria-pressed="false"');
+    expect(button(markup, 'Timeline profile').attrs).not.toContain('aria-pressed');
     expect(button(markup, 'Geometry').inner).toContain('Distances, angles and axes');
     expect(button(markup, 'Probe point').inner).toContain('<kbd');
     expect(button(markup, 'Pin Events').attrs).toContain('aria-pressed="true"');

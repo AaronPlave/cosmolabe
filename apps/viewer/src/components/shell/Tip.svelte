@@ -15,12 +15,15 @@
     shortcut?: string;
     note?: string | null;
     side?: 'right' | 'bottom' | 'top' | 'left';
+    /** What it stands beside, when that is not the button: a row, for a button inside the row. */
+    anchor?: HTMLElement | null;
+    offset?: number;
     /** While something else beside the button already says it. */
     disabled?: boolean;
     /** The button. It must spread these; `mergeProps` adds its own handlers. */
     children: Snippet<[Record<string, unknown>]>;
   }
-  let { name, shortcut, note, side = 'right', disabled = false, children }: Props = $props();
+  let { name, shortcut, note, side = 'right', anchor, offset, disabled = false, children }: Props = $props();
 
   let open = $state(false);
   $effect(() => {
@@ -35,7 +38,7 @@
   <Tooltip.Trigger>
     {#snippet child({ props })}{@render children(props)}{/snippet}
   </Tooltip.Trigger>
-  <Tooltip.Content {side}>
+  <Tooltip.Content {side} customAnchor={anchor} sideOffset={offset}>
     <span class="line"><span>{name}</span>{#if shortcut}<kbd>{shortcut}</kbd>{/if}</span>
     {#if note}<span class="note">{note}</span>{/if}
   </Tooltip.Content>

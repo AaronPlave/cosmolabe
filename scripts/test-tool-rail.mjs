@@ -161,7 +161,7 @@ try {
       // Slowly, too: the gap between two launchers is not a way out.
       await page.mouse.move(from[0], (from[1] + to[1]) / 2);
       await page.waitForTimeout(300);
-      assert.equal(await flyout('Analyze').getAttribute('data-first'), 'yes', 'the gap between two launchers closed the flyout');
+      assert.equal(await page.locator('[data-flyout]').getAttribute('data-first'), 'yes', 'the gap between two launchers closed the flyout');
       await page.mouse.move(...to, { steps: 4 });
       await flyout('Observe').waitFor({ timeout: 1_000 });
       assert.equal(await flyout('Observe').getAttribute('data-first'), 'yes', 'the flyout was made again');
@@ -346,6 +346,194 @@ try {
       assert.deepEqual(await open(), ['Explore', 'Analyze', 'Observe', 'Surface', 'Views', 'More'], 'having every group open was not remembered');
       await nav.getByRole('button', { name: 'Collapse the tool rail' }).click();
     });
+    await check('a tool\'s row does what its pin does, in both rails', async () => {
+      const shown = () => panel(page, 'Event finder').locator('.instrument-body:visible').count();
+      const state = async () => { const { row } = await findTool(page, 'Events'); return [await row.getAttribute('data-state'), await row.getAttribute('aria-pressed')]; };
+      for (const expanded of [false, true]) {
+        const where = expanded ? 'the expanded rail' : 'a flyout';
+        if (expanded) await nav.getByRole('button', { name: 'Expand the tool rail' }).click();
+        const press = async () => { const { row } = await findTool(page, 'Events'); await row.click(); };
+        assert.deepEqual(await state(), ['closed', 'false']);
+        await press();
+        await panel(page, 'Event finder').waitFor();
+        assert.deepEqual(await state(), ['showing', 'true'], where);
+        // Put away, it comes back: nobody can see that there is something to close.
+        await panel(page, 'Event finder').getByRole('button', { name: /^Minimize/ }).click();
+        assert.equal(await shown(), 0);
+        assert.deepEqual(await state(), ['minimized', 'false'], where);
+        await press();
+        await panel(page, 'Event finder').locator('.instrument-body:visible').waitFor();
+        await press();
+        await panel(page, 'Event finder').waitFor({ state: 'detached' });
+        assert.deepEqual(await state(), ['closed', 'false'], where);
+        // A flyout stays for the next one, and the keyboard with it.
+        if (!expanded) assert.equal(await focused(page), 'Events');
+        // A mode goes on and off.
+        for (const on of ['showing', 'closed']) {
+          const { row } = await findTool(page, 'Probe point');
+          await row.click();
+          assert.equal(await (await findTool(page, 'Probe point')).row.getAttribute('data-state'), on, where);
+        }
+        if (!expanded) { await page.keyboard.press('Escape'); await page.locator('[data-flyout]').waitFor({ state: 'detached' }); }
+      }
+      // The pin and the row are one tool.
+      const pins = nav.getByRole('group', { name: 'Pinned tools', exact: true });
+      await pins.getByRole('button', { name: 'Events', exact: true }).click();
+      assert.deepEqual(await state(), ['showing', 'true']);
+      await pins.getByRole('button', { name: 'Events', exact: true }).click();
+      await panel(page, 'Event finder').waitFor({ state: 'detached' });
+      assert.equal(await nav.getByRole('button', { name: /^Close / }).count(), 0, 'a row still has a close button of its own');
+      await nav.getByRole('button', { name: 'Collapse the tool rail' }).click();
+    });
+    await check('expanding the rail keeps every icon in place and every pin in reach', async () => {
+      const icons = () => nav.evaluate((el) => [...el.querySelectorAll('button')].filter((b) => b.querySelector('svg') && !/^(Pin|Reset) /.test(b.getAttribute('aria-label')) && b.offsetHeight > 0).map((b) => {
+        const r = b.querySelector('svg').getBoundingClientRect();
+        return { name: b.getAttribute('aria-label').replace(/^(Expand|Collapse) the tool rail$/, 'fold'), x: r.x + r.width / 2, y: r.y + r.height / 2, pin: !!b.closest('[role="group"][aria-label="Pinned tools"]') };
+      }));
+      const compact = await icons();
+      await nav.getByRole('button', { name: 'Expand the tool rail' }).click();
+      const folds = ['Explore', 'Analyze', 'Observe', 'Surface', 'Views', 'More'];
+      const open = [];
+      for (const name of folds) { const g = nav.getByRole('button', { name, exact: true }); if (await g.getAttribute('aria-expanded') === 'true') { open.push(name); await g.click(); } }
+      const expanded = await icons();
+      assert.deepEqual(expanded.map((i) => i.name), compact.map((i) => i.name), 'expanding changed which buttons there are');
+      for (const [i, was] of compact.entries()) {
+        assert.ok(Math.abs(expanded[i].x - was.x) <= 1, `${was.name} moved sideways: ${was.x} to ${expanded[i].x}`);
+        if (!was.pin) assert.ok(Math.abs(expanded[i].y - was.y) <= 1.5, `${was.name} moved: ${was.y} to ${expanded[i].y}`);
+      }
+      await shot(page, 'expanded-folded');
+      const pins = nav.getByRole('group', { name: 'Pinned tools', exact: true });
+      const pinned = () => pins.locator('[data-tool-row]').evaluateAll((all) => all.map((r) => r.getAttribute('aria-label')));
+      const reset = pins.getByRole('button', { name: 'Reset pinned tools', exact: true });
+      assert.deepEqual(await pinned(), ['Bodies', 'Events', 'Geometry']);
+      assert.equal(await reset.count(), 0, 'nothing to reset yet');
+      const top = async () => (await nav.getByRole('button', { name: 'More', exact: true }).boundingBox()).y;
+      const before = await top();
+      const { list } = await findTool(page, 'Diagnostics');
+      await list.getByRole('button', { name: 'Pin Diagnostics', exact: true }).first().click();
+      assert.deepEqual(await pinned(), ['Bodies', 'Events', 'Geometry', 'Diagnostics']);
+      assert.equal(await top(), before, 'a new pin moved the categories');
+      // Unpinned from the pins, the keyboard goes on to the next one, and at last to the section.
+      for (const [name, next] of [['Bodies', 'Events'], ['Events', 'Geometry'], ['Geometry', 'Diagnostics'], ['Diagnostics', 'Pinned tools']]) {
+        await pins.getByRole('button', { name: `Pin ${name}`, exact: true }).press('Enter');
+        assert.equal(await focused(page), next);
+      }
+      assert.match(await pins.innerText(), /Pin a tool from its row/);
+      await shot(page, 'expanded-no-pins');
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await sceneReady(page);
+      assert.deepEqual(await pinned(), [], 'having no pins was not remembered');
+      await reset.press('Enter');
+      await pins.getByRole('button', { name: 'Bodies', exact: true }).waitFor();
+      assert.deepEqual([await pinned(), await focused(page)], [['Bodies', 'Events', 'Geometry'], 'Bodies']);
+      // With every group open in a short window the list scrolls, and the pins stay.
+      for (const name of folds) { const g = nav.getByRole('button', { name, exact: true }); if (await g.getAttribute('aria-expanded') === 'false') await g.click(); }
+      await page.setViewportSize({ width: 1280, height: 480 });
+      await page.waitForFunction(() => { const el = document.querySelector('[data-tool-list]'); return el.scrollHeight > el.clientHeight + 100; });
+      for (const end of [0, 1e4]) {
+        await nav.locator('[data-tool-list]').evaluate((el, y) => { el.scrollTop = y; }, end);
+        const { x, y, width, height } = await pins.getByRole('button', { name: 'Bodies', exact: true }).boundingBox();
+        assert.ok(await page.evaluate(([px, py]) => !!document.elementFromPoint(px, py)?.closest('[data-pins]'), [x + width / 2, y + height / 2]), 'a pin is out of reach');
+      }
+      await shot(page, 'expanded-short-pins');
+      await page.setViewportSize({ width: 1440, height: 900 });
+      for (const name of folds) if (!open.includes(name)) await nav.getByRole('button', { name, exact: true }).click();
+      await nav.getByRole('button', { name: 'Collapse the tool rail' }).click();
+    });
+    await check('rows meet edge to edge, stay as they are under the mouse, and have their tooltips outside the rail', async () => {
+      /** Down the rail a pixel at a time: what has no button, and where it is. */
+      const gaps = (xs) => nav.evaluate((el, xs) => {
+        const box = el.getBoundingClientRect(), found = [];
+        const buttons = [...el.querySelectorAll('button')].map((b) => b.getBoundingClientRect()).filter((r) => r.height);
+        const first = Math.min(...buttons.map((r) => r.top)), last = Math.min(box.bottom, Math.max(...buttons.map((r) => r.bottom)));
+        for (const x of xs) for (let y = Math.ceil(first); y < last; y++) {
+          const at = document.elementFromPoint(box.left + x, y + 0.5);
+          if (!at?.closest('button')) found.push([x, y, at?.closest('.caption') ? 'caption' : at?.className ?? null]);
+        }
+        return found;
+      }, xs);
+      await page.mouse.move(900, 600);
+      // Only the rules between the sections, the pins' caption and the line above them.
+      const compact = await gaps([8, 25, 40]);
+      assert.ok(compact.every(([, , cls]) => /rail-divider|rail-pins|\brail\b/.test(cls ?? '')) && compact.length <= 3 * 24, `dead spots on the rail: ${JSON.stringify(compact.slice(0, 6))} of ${compact.length}`);
+      await nav.getByRole('button', { name: 'Expand the tool rail' }).click();
+      const wide = await gaps([3, 20, 120, 200]);
+      const odd = wide.filter(([, , cls]) => !/\brule\b|caption|\blist\b|\bpins\b/.test(cls ?? ''));
+      assert.deepEqual(odd, [], 'dead spots in the expanded rail');
+      assert.ok(wide.filter(([x]) => x === 120).length <= 13 + 28 + 8, `${wide.filter(([x]) => x === 120).length} px of the expanded rail do nothing`);
+      const heights = await nav.evaluate((el) => [...new Set([...el.querySelectorAll('button[aria-label]')].filter((b) => b.offsetHeight && !/^Reset /.test(b.getAttribute('aria-label'))).map((b) => b.offsetHeight))]);
+      assert.deepEqual(heights, [38], 'rows differ in height');
+      await showTool(page, 'Camera');
+      await panel(page, 'Camera').getByRole('button', { name: /^Minimize/ }).click();
+      await showTool(page, 'Bodies');
+      const tip = page.locator('[data-slot="tooltip-content"]');
+      const edge = async () => { const b = await nav.boundingBox(); return b.x + b.width; };
+      for (const [name, says] of [['Navigate', /Go to a place/], ['Bodies', /Showing/], ['Camera', /Minimized/], ['Keyboard shortcuts', /Every key/], ['Open catalog', /\w/]]) {
+        const row = name === 'Open catalog' ? nav.getByRole('button', { name, exact: true }) : (await findTool(page, name)).row;
+        await page.mouse.move(900, 600);
+        await tip.waitFor({ state: 'detached' });
+        await row.scrollIntoViewIfNeeded();
+        const was = await row.boundingBox();
+        await row.hover();
+        await tip.filter({ hasText: says }).waitFor({ timeout: 5_000 });
+        await settled(tip);
+        assert.deepEqual(await row.boundingBox(), was, `${name} changed shape under the mouse`);
+        const t = await tip.boundingBox();
+        assert.ok(t.x >= await edge(), `${name}'s tooltip starts inside the rail: ${t.x} against ${await edge()}`);
+        assert.ok(t.x <= await edge() + 20, `${name}'s tooltip is away from the rail: ${t.x}`);
+        assert.ok(Math.abs(t.y + t.height / 2 - (was.y + was.height / 2)) < 4, `${name}'s tooltip is not beside its row`);
+        assert.ok((await inside(tip)).fits);
+        if (name === 'Navigate') await shot(page, 'expanded-tooltip');
+      }
+      // A row's pin has one too, and it covers no other row.
+      const pin = nav.getByRole('group', { name: 'Explore tools', exact: true }).getByRole('button', { name: 'Pin Navigate', exact: true });
+      await page.mouse.move(900, 600);
+      await tip.waitFor({ state: 'detached' });
+      await pin.hover();
+      await tip.filter({ hasText: 'Pin to the rail' }).waitFor({ timeout: 5_000 });
+      await settled(tip);
+      assert.ok((await tip.boundingBox()).x >= await edge(), 'the pin\'s tooltip covers the rail');
+      await page.mouse.move(900, 600);
+      for (const name of ['Camera', 'Bodies']) { await showTool(page, name); await toggleTool(page, name); }
+      await nav.getByRole('button', { name: 'Collapse the tool rail' }).click();
+    });
+    await check('docked panels never cover the tracking readout', async () => {
+      await page.evaluate(() => { window.cosmo.track('Earth'); window.cosmo.pointAtObject('Moon'); });
+      const bar = page.locator('.view-context');
+      await bar.waitFor();
+      const look = () => page.evaluate(() => {
+        const bar = document.querySelector('.view-context'), r = bar.getBoundingClientRect();
+        const over = [...document.querySelectorAll('section.instrument, nav[aria-label="Tools"]')].map((p) => [p.querySelector('h2')?.textContent.trim() ?? 'the rail', p.getBoundingClientRect()])
+          .filter(([, p]) => p.width && p.left < r.right - 0.5 && p.right > r.left + 0.5 && p.top < r.bottom - 0.5 && p.bottom > r.top + 0.5).map(([name]) => name);
+        const buttons = [...bar.querySelectorAll('button')].filter((b) => { const q = b.getBoundingClientRect(); return !bar.contains(document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2)); }).length;
+        return { over, buttons, width: Math.round(r.width), middle: Math.round(r.left + r.width / 2), fits: r.left >= 0 && r.right <= innerWidth, text: bar.innerText.replace(/\s+/g, ' ') };
+      });
+      const still = async () => { await page.waitForTimeout(150); await settled(bar); };
+      await still();
+      const alone = await look();
+      assert.ok(Math.abs(alone.middle - 720) <= 1, `with nothing docked it is not in the middle: ${alone.middle}`);
+      for (const expanded of [false, true]) {
+        if (expanded) await nav.getByRole('button', { name: 'Expand the tool rail' }).click();
+        for (const docked of [['Bodies'], ['Bodies', 'Camera'], ['Camera']]) {
+          for (const name of docked) await showTool(page, name);
+          for (const [width, height] of [[1440, 900], [1180, 800], [1000, 700], [800, 620], [1440, 480]]) {
+            await page.setViewportSize({ width, height });
+            await still();
+            const now = await look();
+            const where = `${docked} at ${width}x${height}${expanded ? ' with the rail expanded' : ''}: ${JSON.stringify(now)}`;
+            assert.deepEqual([now.over, now.buttons, now.fits], [[], 0, true], where);
+            assert.ok(now.width >= Math.min(alone.width, 280) - 1, `too narrow to read, ${where}`);
+            assert.match(now.text, /Earth/);
+            if (docked.length === 2 && (width === 1180 || width === 800)) await shot(page, `tracking-${width}${expanded ? '-expanded' : ''}`);
+          }
+          await page.setViewportSize({ width: 1440, height: 900 });
+          for (const name of docked) await toggleTool(page, name);
+        }
+      }
+      await nav.getByRole('button', { name: 'Collapse the tool rail' }).click();
+      await still();
+      assert.ok(Math.abs((await look()).middle - 720) <= 1, 'it did not come back to the middle');
+    });
     await check('hiding a panel closes its own menu, and only its own', async () => {
       const menu = page.locator('[data-popover-content], [data-dropdown-menu-content], [data-select-content]');
       await showTool(page, 'Events');
@@ -383,7 +571,6 @@ try {
           const name = await row.locator('.name').evaluate((n) => { const r = document.createRange(); r.selectNodeContents(n); return r.getBoundingClientRect().right; });
           const pin = await nav.getByRole('button', { name: 'Pin Keyboard shortcuts', exact: true }).boundingBox();
           assert.ok(name <= pin.x, `a row's buttons cover its name: ${name} > ${pin.x}`);
-          assert.equal(await nav.getByRole('button', { name: /^Reset pinned tools/ }).count(), 1);
           await shot(page, 'expanded-row');
         }
         await nav.getByRole('button', { name: 'Collapse the tool rail' }).click();
@@ -401,7 +588,8 @@ try {
       const rail = await nav.boundingBox();
       const docked = await panel(page, 'Surface layers').boundingBox();
       assert.ok(docked.x >= rail.x + rail.width, 'a docked panel is under the expanded rail');
-      for (const name of ['Bodies', 'Timeline profile', 'Diagnostics']) assert.equal(await nav.locator('[data-tool-row]').and(nav.getByRole('button', { name, exact: true })).count(), 1, `${name} is not listed`);
+      // A pinned tool is in its group as well.
+      for (const [name, times] of [['Bodies', 2], ['Camera', 2], ['Timeline profile', 1], ['Diagnostics', 1]]) assert.equal(await nav.locator('[data-tool-row]').and(nav.getByRole('button', { name, exact: true })).count(), times, `${name} is not listed`);
       await page.mouse.move(900, 600);
       await shot(page, 'desktop-expanded');
       await nav.getByRole('button', { name: 'Views', exact: true }).click();
