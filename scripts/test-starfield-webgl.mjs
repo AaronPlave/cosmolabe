@@ -76,6 +76,7 @@ try {
       }
       return { flux, centroid: flux > 0 ? centroid / flux : null, litPixels, peakByte };
     }
+    field.setPhysicalExposure(null); // enhanced stars, whose signal the first part measures; physical ones have their own part
     await load(0);
     const defaultFluxScale = field.children[0].material.uniforms.uLinearFluxScale.value;
     field.setLinearFluxScale(1);

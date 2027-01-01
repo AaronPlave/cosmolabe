@@ -48,7 +48,7 @@ for (let y = 0; y < 256; y++) for (let x = 0; x < 512; x++) ramp.data.set([x >> 
 const rampPng = PNG.sync.write(ramp);
 
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH,
-  args: process.platform === 'darwin' ? ['--use-angle=metal', '--ignore-gpu-blocklist', '--enable-gpu']
+  args: process.platform === 'darwin' && process.env.CL_GPU !== 'software' ? ['--use-angle=metal', '--ignore-gpu-blocklist', '--enable-gpu']
     : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--no-sandbox'] });
 const errors = [];
 async function inPage(script, run, argument) {

@@ -44,7 +44,7 @@ const bundle = (await build({ stdin: { resolveDir: process.cwd(), loader: 'js', 
 bundle: true, write: false, format: 'esm', platform: 'browser', external: ['@mapbox/vector-tile', 'pbf', 'pmtiles'] })).outputFiles[0].text;
 
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH,
-  args: process.platform === 'darwin' ? ['--use-angle=metal', '--ignore-gpu-blocklist', '--enable-gpu']
+  args: process.platform === 'darwin' && process.env.CL_GPU !== 'software' ? ['--use-angle=metal', '--ignore-gpu-blocklist', '--enable-gpu']
     : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--no-sandbox'] });
 /** `refusals`: the section makes WebGL fail on purpose, so its console errors are expected. */
 async function inPage(run, { refusals = false } = {}) {
