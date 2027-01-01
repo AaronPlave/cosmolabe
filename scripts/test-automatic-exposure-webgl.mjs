@@ -125,7 +125,8 @@ const sections = {
       // Facing away from the Sun, so its glow does not count. A picture, not only the card, darkens towards night.
       const seen = rows.map(r => r.automaticPicture);
       assert.ok(at[0].automaticPicture < at[60].automaticPicture && at[-6].automaticPicture <= at[0].automaticPicture, `${at[60].world}: dusk looks brighter than noon: ${seen}`);
-      for (const r of rows) assert.ok(r.stops >= 0 && r.stops <= 15 && r.automatic >= r.normalized, JSON.stringify(r));
+      // Ten stops by day and in twilight, as before. Only ground without air in the dark opens further, as space does.
+      for (const r of rows) assert.ok(r.stops >= 0 && r.stops <= (r.world === 'Moon' && r.sun < 0 ? 15 : 10) && r.automatic >= r.normalized, JSON.stringify(r));
     }
     return perWorld.flat();
   },

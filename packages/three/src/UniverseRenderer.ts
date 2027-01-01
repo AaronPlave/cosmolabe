@@ -2686,11 +2686,11 @@ export class UniverseRenderer {
       share = Math.PI / 4 * across((p[0] * ahead.x + p[8] * ahead.z) / -ahead.z, p[0] * size) * across((p[5] * ahead.y + p[9] * ahead.z) / -ahead.z, p[5] * size);
     }
     // By night even a sliver counts for stops. So a tenth of its weight in the middle of the picture comes in over half
-    // the picture's height before the world itself does, evenly in stops.
+    // the picture's height before the world itself does, evenly in stops, until more than that is in the picture.
     const pull = new PictureFrame(camera).pull(to.clone().divideScalar(distance), angle);
     if (pull > 0) {
       const whole = Math.PI / 4 * Math.min(1, 1.5 * p[0] * Math.tan(angle)) * Math.min(1, 1.5 * p[5] * Math.tan(angle));
-      share += 1e-10 * (Math.max(1e-10, 0.1 * whole) / 1e-10) ** pull - 1e-10;
+      share = Math.max(share, 1e-10 * (Math.max(1e-10, 0.1 * whole) / 1e-10) ** pull - 1e-10);
     }
     let lit = 0.5 - 0.5 * sunAt.clone().sub(bm.position).normalize().dot(to.normalize());
     if (share > 0) {
