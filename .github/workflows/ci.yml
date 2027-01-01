@@ -344,7 +344,8 @@ jobs:
   embed:
     name: Embeddable workspace and reference host
     needs: changes
-    if: needs.changes.outputs.browser == 'true' || needs.changes.outputs.embed == 'true'
+    # Also for the stars job's own scripts: half of its drawing checks run here.
+    if: needs.changes.outputs.browser == 'true' || needs.changes.outputs.embed == 'true' || needs.changes.outputs.stars == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -360,6 +361,19 @@ jobs:
         run: node scripts/test-embed-package.mjs
       - name: Reference host acceptance (fixtures, sync, coverage, isolation, lifecycle)
         run: node scripts/test-embed-host.mjs
+      - name: GPU regressions for the sky, air and light buffer (#204, #212)
+        if: ${{ !cancelled() }}
+        run: bash scripts/ci/run-display-checks.sh air
+      - name: Upload the drawing checks' evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: display-checks-air
+          path: |
+            /tmp/display-path/
+            /tmp/sky-irradiance/
+          if-no-files-found: ignore
+          retention-days: 7
 
   capture:
     name: Command-line capture
@@ -412,33 +426,9 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: StarField readback and normal-viewer calibration
         run: bash scripts/ci/run-viewer-smoke.sh stars pr
-      - name: GPU regressions for Sun, sky, display path, shadows, site meshes and texture units (#204, #205, #212, #428)
-        run: |
-          # Side by side, longest first: each keeps about one core busy, and one after another they do not fit in this job on a slow runner.
-          mkdir -p /tmp/display-path
-          run() { local name=$1; shift; if env "$@" > "/tmp/display-path/$name.log" 2>&1; then echo "ok $name"; else echo "FAILED $name"; cat "/tmp/display-path/$name.log"; return 1; fi; }
-          export -f run
-          printf '%s\n' \
-            'sky-irradiance node scripts/test-sky-irradiance-webgl.mjs' \
-            'twilight node scripts/test-atmosphere-twilight-gpu.mjs' \
-            'geometry node scripts/test-atmosphere-geometry-webgl.mjs' \
-            'buffer-scenes CL_SECTIONS=5 node scripts/test-scene-buffer-webgl.mjs /tmp/display-path/scene-buffer-scenes' \
-            'display-path node scripts/test-display-path-webgl.mjs /tmp/display-path' \
-            'exposure-worlds CL_SECTIONS=1,3,4,5 node scripts/test-automatic-exposure-webgl.mjs /tmp/display-path/exposure-worlds' \
-            'buffer-colour CL_SECTIONS=1,2,3,4 node scripts/test-scene-buffer-webgl.mjs /tmp/display-path/scene-buffer-colour' \
-            'buffer-memory CL_SECTIONS=6,7 node scripts/test-scene-buffer-webgl.mjs /tmp/display-path/scene-buffer-memory' \
-            'exposure-views CL_SECTIONS=6,7 node scripts/test-automatic-exposure-webgl.mjs /tmp/display-path/exposure-views' \
-            'exposure-steps CL_SECTIONS=2 node scripts/test-automatic-exposure-webgl.mjs /tmp/display-path/exposure-steps' \
-            'sun-viewer node scripts/test-sun-viewer-gpu.mjs' \
-            'sun-terrain node scripts/test-sun-terrain-gpu.mjs' \
-            'sun node scripts/test-sun-gpu.mjs' \
-            'illumination node scripts/test-surface-illumination-webgl.mjs' \
-            'solar-shadow CL_SHADOW_QUICK=1 node scripts/test-terrain-solar-shadow-webgl.mjs' \
-            'site-mesh node scripts/test-site-mesh-depth-gpu.mjs /tmp/site-mesh-depth' \
-            'texture-budget node scripts/test-terrain-texture-budget-webgl.mjs' \
-            'lut-atlas node scripts/test-atmosphere-lut-atlas-webgl.mjs' \
-            'placement node scripts/test-observation-placement-gpu.mjs' \
-            | xargs -P 4 -I{} bash -c 'run {}'
+      # The other half runs in the embed job, which has the time for it.
+      - name: GPU regressions for the Sun, shadows, site meshes and the display path (#204, #205, #212, #428)
+        run: bash scripts/ci/run-display-checks.sh sun
       - name: Upload StarField evidence
         if: always()
         uses: actions/upload-artifact@v4
