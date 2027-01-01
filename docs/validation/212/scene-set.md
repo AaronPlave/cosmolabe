@@ -5,8 +5,11 @@ merge base with its own exposure, beside the branch with its default. Normal cat
 antialiasing and bloom on. The numeric tests decide what is correct. These pictures show what a person sees.
 
 ```sh
-node scripts/capture-exposure-scenes.mjs gale http://127.0.0.1:5173 --wait 300 --out DIR
+POLICY=default node scripts/capture-exposure-scenes.mjs gale http://127.0.0.1:5184 --wait 300 --out DIR/main
+MODES=automatic node scripts/capture-exposure-scenes.mjs gale http://127.0.0.1:5183 --wait 300 --cameras DIR/main/gale-default.json --out DIR/branch
 ```
+
+`--cameras` takes time, position, direction and field of view from the other run's JSON, so both builds stand in the same place.
 
 [`scene-set.yml`](../../../.github/workflows/scene-set.yml) shoots both builds and uploads the pictures, with a JSON of the
 pose, time, field of view, exposure, terrain detail and what was still loading, as the artifacts `scene-set-*`. It runs when
@@ -19,6 +22,8 @@ the script, the workflow or this file changes. Add a line to the stage log to sh
 | `titan-cassini` | `cassini-soi` | Standing, Sun 60°, 3°, −3°, −6°, −12° and −30°. 1500 km and 9000 km |
 | `lro` | `lro-mission` | Main camera, LROC WAC and NAC, by day and at the terminator |
 | `bennu-mission` | `osiris-rex` | Main camera, OCAMS PolyCam and MapCam |
+| `saturn` | `atmosphere-saturn-shadow` | Rings with their shadow and a moon's, limb, limb behind the rings, ring shadow up close, dark side, and from the cloud tops at noon and dusk |
+| `space` | `earth-moon` | Beside Earth's day side, away from it, its night side, a crescent |
 
 **What this set does not have**
 
@@ -27,7 +32,7 @@ the script, the workflow or this file changes. Add a line to the stage log to sh
 - Those Sentinel-2 pictures are stretched for display, so the ground is brighter than its reflectance, and at 10 m a pixel
   it is smooth from standing height.
 - The terrain catalogs show LRO's Narrow Angle Camera far more closely than the Moon's imagery resolves, so its view is blurred.
-- Everything here is drawn in software. It says nothing about a real GPU or a phone.
+- CI draws in software. Stage 4 was also shot on an Apple M5 Pro through Metal; nothing here says anything about a phone.
 
 ## Photographs to hold beside them
 
@@ -78,3 +83,4 @@ recording of a running viewer, so they say nothing about dropped frames.
 - Stage 2, 84aee5e6: first set.
 - Stage 3, geometry, d5bcb3be: the horizon band of Titan is gone; haze lies in front of models and rings; the limb is exact.
 - After the review of stage 3: exposure follows 60% of a change in light and no longer pumps on a tilt; deeper twilight and night added.
+- Stage 4, stars and Sun: stars have their true brightness, so none by day and many at night, where exposure opens to 15 stops and not 10; Saturn and open space added; the branch takes its cameras from main.
