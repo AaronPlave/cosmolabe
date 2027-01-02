@@ -227,12 +227,19 @@ try {
 
   // ---- Cleanup: deleting the search releases its list, markers and memory. ----
   step = 'cleanup';
+  // Right before deleting: the keyboard steps framed a distant result, which
+  // loads terrain for a new area, so memory is compared across the delete.
+  report.beforeDelete = { ...(await heapMB()), ...(await scene()) };
   await page.evaluate((id) => window.cosmo.removeEventQuery(id), searched.queryId);
   await page.waitForTimeout(1500);
   report.afterDelete = { ...(await heapMB()), ...(await scene()) };
+  // What the search itself added (its results, before any list or marker).
+  const resultsMB = report.afterSearchBeforeList.jsHeapMB - report.before.jsHeapMB;
+  const freedMB = report.beforeDelete.jsHeapMB - report.afterDelete.jsHeapMB;
   check('deleting the search releases its rows, markers and memory', report.afterDelete.rows === 0
     && (report.afterDelete.eventSprites === null || report.afterDelete.eventSprites <= (report.before.eventSprites ?? 0))
-    && report.afterDelete.jsHeapMB <= report.before.jsHeapMB + 60, { before: report.before, afterSearch: report.afterSearch, afterDelete: report.afterDelete });
+    && report.afterDelete.nodes <= report.beforeDelete.nodes && report.afterDelete.listeners <= report.beforeDelete.listeners
+    && freedMB >= resultsMB * 0.5, { resultsMB, freedMB, before: report.before, afterSearchBeforeList: report.afterSearchBeforeList, beforeDelete: report.beforeDelete, afterDelete: report.afterDelete });
   // ---- Lowest exactly at an activity's edge, on the collapsed strip. ----
   step = 'lowest on the collapsed strip';
   const lowest = await page.evaluate(async () => {
