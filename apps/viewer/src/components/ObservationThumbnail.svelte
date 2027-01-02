@@ -1,7 +1,12 @@
+<script module lang="ts">
+  /** Images that have loaded, so that a row coming back shows its own at once. */
+  const shown = new Set<string>();
+</script>
+
 <script lang="ts">
   import { Image, LoaderCircle } from 'lucide-svelte';
   import type { ObservationArchiveProvider } from '../embed-api';
-  import { resolveObservationPhoto } from '../lib/observation-photos';
+  import { resolveObservationPhoto, resolvedObservationPhoto } from '../lib/observation-photos';
 
   let { url, photo, productId }: {
     url?: string | null;
@@ -11,19 +16,26 @@
   let element = $state<HTMLSpanElement>();
   let found = $state<string>();
   let status = $state<'loading' | 'unavailable' | 'failed' | 'ready'>('unavailable');
-  const source = $derived(url ?? found);
+  // Deriveds pass on only a different value. A parent that hands over the same product in a new object,
+  // as a list rebuilt on a timer does, must not start the thumbnail again.
+  const given = $derived(url ?? undefined);
+  const provider = $derived(photo);
+  const id = $derived(productId);
+  const source = $derived(given ?? found);
   $effect(() => {
-    const provider = photo;
-    const id = productId;
-    found = undefined;
-    status = url ? 'loading' : 'unavailable';
-    if (url || !provider || !id || !element) return;
+    const known = !given && provider && id ? resolvedObservationPhoto(provider, id, 'thumbnail') : undefined;
+    found = known?.url;
+    const now = given ?? known?.url;
+    status = !now ? 'unavailable' : shown.has(now) ? 'ready' : 'loading';
+    if (given || known || !provider || !id || !element) return;
+    const from = provider;
+    const product = id;
     const request = new AbortController();
     const observer = new IntersectionObserver((entries) => {
       if (!entries.some(entry => entry.isIntersecting)) return;
       observer.disconnect();
       status = 'loading';
-      void resolveObservationPhoto(provider, id, 'thumbnail', request.signal).then(result => {
+      void resolveObservationPhoto(from, product, 'thumbnail', request.signal).then(result => {
         if (request.signal.aborted) return;
         found = result;
         if (!result) status = 'unavailable';
@@ -40,7 +52,7 @@
   {#if source}
     {#key source}
       <img loading="lazy" src={source} alt="" referrerpolicy="no-referrer"
-        onload={() => status = 'ready'} onerror={e => { status = 'failed'; e.currentTarget.setAttribute('hidden', ''); }} />
+        onload={() => { shown.add(source); status = 'ready'; }} onerror={e => { status = 'failed'; e.currentTarget.setAttribute('hidden', ''); }} />
     {/key}
   {/if}
 </span>

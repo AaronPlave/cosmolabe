@@ -59,6 +59,8 @@ export function opusArchive(config: OpusInstrument): Pick<ObservationArchiveProv
       const query = {
         params, limit: ARCHIVE_PAGE_SIZE, startObs: q.offset + 1,
         campaignColumn: config.campaignColumn, detectorColumn: config.detectorColumn, resolutionColumn,
+        // Aimed at Sky, a ring or another body, an exposure can still hold a moon. One request says which.
+        surfaceTargetsColumn: q.allTargets && config.surfaceColumns ? 'surfacegeometrytargetlist' : undefined,
       };
       const rows = await opus.search(query, async url => {
         const res = await fetch(url, { signal });

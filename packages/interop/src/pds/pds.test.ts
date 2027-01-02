@@ -100,6 +100,15 @@ describe('OPUS adapter', () => {
     expect(opus.parse({ data: ROWS }, CASSINI)).toHaveLength(2);
   });
 
+  it('reads which bodies the archive finds in view, and tells none from not asked', () => {
+    const query: OpusQuery = { params: {}, surfaceTargetsColumn: 'surfacegeometrytargetlist' };
+    const row = (list: unknown) => ['co-iss-n1', '2008-10-31T17:17:30', '2008-10-31T17:17:31', 'Sky', 'Cassini ISS', list];
+    expect(opusColumns(query).at(-1)).toBe('surfacegeometrytargetlist');
+    expect(opus.parse({ page: ['Enceladus, Saturn', 'Rhea', null, 'N/A'].map(row) }, query).map(r => r.surfaceTargets))
+      .toEqual([['Enceladus', 'Saturn'], ['Rhea'], [], []]);
+    expect(opus.parse({ page: [row(null).slice(0, 5)] }, { params: {} })[0]).not.toHaveProperty('surfaceTargets');
+  });
+
   it('fails with a located error', () => {
     expect(() => opus.parse({ count: 0 }, CASSINI)).toThrow(/no `page`/);
     expect(() => opus.parse({ page: [ROWS[0]!.slice(0, 3)] }, CASSINI)).toThrow(/OPUS row 0: expected 13 values/);

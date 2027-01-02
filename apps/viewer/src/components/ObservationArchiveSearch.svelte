@@ -10,8 +10,9 @@
   import { imageDisplayAction, imageDisplayLabel, imageWindowLabel, setPersistentImage, toggleSurfaceImage, useAuthoredImageTiming } from '../lib/observation-image-display';
   import type { ArchiveObservation } from '@cosmolabe/interop';
   import type { ObservationArchiveAvailability, ObservationArchiveProvider, ObservationArchiveQuery } from '../embed-api';
-  import { ARCHIVE_PAGE_SIZE, archiveEpoch, archiveObservationSource, https, materializeArchiveObservation, validateArchiveQuery, type ArchiveDetails } from '../lib/observation-archives';
+  import { ARCHIVE_PAGE_SIZE, archiveEpoch, archiveSceneRow, https, surfaceRecord, materializeArchiveObservation, validateArchiveQuery, type ArchiveDetails } from '../lib/observation-archives';
   import { loadedObservations, observationControl, observationLocationLabel, observationUtc, parseObservationUtc } from '../lib/observation-control.svelte';
+  import { removeArchiveObservation } from '../lib/observation-auto.svelte';
   import { observationProjectionControl } from '../lib/observation-projection-control';
   import { cornerRegion, pointRegion, surfaceLonLat, surfaceSearchRegion, validRegion, type SurfaceLonLat } from '../lib/observation-search-region';
   import { observationRegion, type RegionOverlay } from '../lib/observation-region-overlay.svelte';
@@ -61,6 +62,8 @@
   let previous = $state<number[]>([]);
   let selected = $state.raw<ArchiveObservation | null>(null);
   let details = $state.raw<ArchiveDetails | null>(null);
+  /** What the checks of this page's records found, so each keeps matching its scene record by the verified body. */
+  let checked = $state.raw<ReadonlyMap<string, ArchiveDetails>>(new Map());
   // Provenance from a provider's optional checks, which run beside (never ahead of) the details' actions.
   let refinedNote = $state<string | null>(null);
   let refining: AbortController | null = null;
@@ -82,7 +85,7 @@
   let pickMessage = $state('');
   const sceneRows = $derived(new Map(loadedObservations().filter(row => row.record.runtimeSource)
     .map(row => [row.record.runtimeSource, row.record])));
-  const selectedRow = $derived(provider && selected ? sceneRows.get(archiveObservationSource(provider, selected)) : undefined);
+  const selectedRow = $derived(provider && selected ? archiveSceneRow(sceneRows, provider, selected, details ?? undefined) : undefined);
   const projectionStatuses = $derived.by(() => {
     void vs.frameTick; void displayRevision;
     return new Map(active ? getRenderer()?.observationProjections.statuses().map(status => [status.id, status] as const) : []);
@@ -113,8 +116,13 @@
   function preview(record: ArchiveObservation | null, info?: ArchiveDetails) {
     const renderer = getRenderer();
     if (!renderer) return;
-    try { renderer.setArchiveFootprintPreview(record && provider?.previewFootprint?.(record, info) || null); }
+    try { renderer.setArchiveFootprintPreview(record && footprintOf(record, info)); }
     catch { renderer.setArchiveFootprintPreview(null); }
+  }
+
+  /** A provider's footprint for a record, or none when it cannot place one. Rendering reads this, so it never throws. */
+  function footprintOf(record: ArchiveObservation, info?: ArchiveDetails) {
+    try { return provider?.previewFootprint?.(record, info) ?? null; } catch { return null; }
   }
 
   const boundRenderer = untrack(getRenderer);
@@ -179,7 +187,7 @@
     stopRefining();
     preview(null);
     editingSearch = true;
-    page = null; query = null; selected = null; details = null; error = ''; notice = '';
+    page = null; query = null; selected = null; details = null; checked = new Map(); error = ''; notice = '';
   }
 
   async function run(label: string, work: (signal: AbortSignal) => Promise<void>) {
@@ -196,7 +204,7 @@
     void run('Searching archive…', async signal => {
       validateArchiveQuery(p, q);
       preview(null);
-      page = null; selected = null; details = null;
+      page = null; selected = null; details = null; checked = new Map();
       stopRefining();
       query = q;
       const result = await p.search(q, signal);
@@ -327,6 +335,7 @@
       const result = await p.inspect(record, signal);
       signal.throwIfAborted();
       details = result;
+      checked = new Map(checked).set(record.id, result);
       preview(record, result);
       if (result.refine) {
         const request = new AbortController();
@@ -343,7 +352,7 @@
     const renderer = getRenderer();
     if (!renderer || !p) return;
     void run(action === 'replay' ? 'Preparing replay geometry…' : 'Preparing observation…', async signal => {
-      const existing = sceneRows.get(archiveObservationSource(p, record));
+      const existing = archiveSceneRow(sceneRows, p, record, info);
       const name = await materializeArchiveObservation(renderer, p, record, info, signal, existing?.ref.observation);
       if (getRenderer() !== renderer) return;
       const row = loadedObservations().find(entry => entry.record.ref.observation === name);
@@ -377,7 +386,7 @@
       observationControl.setObservationFootprintPinned(row.ref, false);
       preview(null);
     } else if (row.runtimeSource) {
-      renderer.replaceObservationSource(row.runtimeSource, []);
+      removeArchiveObservation(renderer, row.runtimeSource);
       preview(null);
     }
     displayRevision++;
@@ -578,7 +587,7 @@
     {#each result.records as record (record.id)}
       {@const thumbnail = result.thumbnails?.get(record.id) ?? record.browseUrl}
       {@const availability = selected?.id === record.id ? selectedAvailability : p.availability?.(record)}
-      {@const scene = sceneRows.get(archiveObservationSource(p, record))}
+      {@const scene = archiveSceneRow(sceneRows, p, record, checked.get(record.id))}
       {@const id = scene?.components[0]?.projectionId}
       {@const image = id ? projectionStatuses.get(id) : undefined}
       {@const selectedNow = selected?.id === record.id}
@@ -619,9 +628,9 @@
     row.record.ref.observation === selectedRow.ref.observation)?.selections[0]}
   {@const info = details}
   {@const surface = selectedRow?.components[0]?.projectionId ? 'image' : selectedAvailability?.surface}
-  {@const target = loadedSelection?.target ?? record.target ?? (allTargets ? '' : selectedTarget)}
+  {@const target = loadedSelection?.target ?? surfaceRecord(record, info ?? {}).target ?? (allTargets ? '' : selectedTarget)}
   {@const hasLocation = loadedSelection ? observationLocationLabel(loadedSelection) === 'Go to location'
-    : provider?.previewFootprint ? !!provider.previewFootprint(record, info ?? undefined) : !!record.footprint?.length}
+    : provider?.previewFootprint ? !!footprintOf(record, info ?? undefined) : !!record.footprint?.length}
   {@const canLocate = surface === 'image' || surface === 'footprint'}
   {@const canReplay = !!provider?.replay && (selectedAvailability?.replay === 'resident' || selectedAvailability?.replay === 'on-demand')}
   {@const canView = !!(loadedSelection?.exposure?.previewImage || info?.previewUrl || record.browseUrl || photoFor(record))}
@@ -629,7 +638,7 @@
     <div class="selection-header">
       <div class="min-w-0 flex-1">
         <h3 class="ui-body truncate font-medium" title={record.id}>{record.id}</h3>
-        <p class="ui-helper truncate text-text-secondary">{[record.target, record.detector ?? record.instrument ?? provider?.name,
+        <p class="ui-helper truncate text-text-secondary">{[surfaceRecord(record, info ?? {}).target, record.detector ?? record.instrument ?? provider?.name,
           formatArchiveTime(record.startTime, record.timeSystem).slice(0, 10)].filter(Boolean).join(' · ')}</p>
       </div>
       <Popover.Root>
@@ -692,9 +701,11 @@
 
 {#snippet productDetails(record: ArchiveObservation, info: ArchiveDetails | null)}
   {@const epoch = seekEpoch(record)}
+  {@const on = surfaceRecord(record, info ?? {})}
   <div class="grid min-w-0 gap-2">
   <ObservationProductId value={record.id} />
-  <p>{record.target ?? 'Target unavailable'} · Start {formatArchiveTime(record.startTime, record.timeSystem)}</p>
+  {#if on.archiveTarget}<p>Intended target · {on.archiveTarget}</p>{/if}
+  <p>{on.target ?? 'Target unavailable'} · Start {formatArchiveTime(record.startTime, record.timeSystem)}</p>
   {#if record.stopTime && record.stopTime !== record.startTime}<p>End {formatArchiveTime(record.stopTime, record.timeSystem)}</p>{/if}
   {#if record.resolutionKm !== undefined}<p>{formatObservationResolution(record.resolutionKm)} {provider?.resolutionLabel ?? ''}</p>{/if}
   {#if selectedAvailability?.message}<p>{selectedAvailability.message}</p>{/if}

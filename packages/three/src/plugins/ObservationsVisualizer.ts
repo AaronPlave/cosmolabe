@@ -219,6 +219,7 @@ export class ObservationsVisualizer implements BodyVisualizer {
   private readonly warned = new Set<string>();
   private readonly focus = new Set<string>();
   private readonly pins = new Map<string, Set<number>>();
+  private readonly transientWindows = new Map<string, { startEt: number; endEt: number }>();
   private showAll = false;
   private showAllTimes = false;
   private visible = true;
@@ -257,6 +258,16 @@ export class ObservationsVisualizer implements BodyVisualizer {
   clearPins(name?: string): void {
     if (name === undefined) this.pins.clear();
     else this.pins.delete(name);
+  }
+
+  /**
+   * Show this record's coverage exactly while the clock is in this window, in every display mode,
+   * unless it is pinned or focused: for records shown on the host's initiative rather than the
+   * user's. Null returns it to the ordinary rules.
+   */
+  setTransientWindow(name: string, window: { startEt: number; endEt: number } | null): void {
+    if (window) this.transientWindows.set(name, { ...window });
+    else this.transientWindows.delete(name);
   }
 
   private hover: {
@@ -516,8 +527,10 @@ export class ObservationsVisualizer implements BodyVisualizer {
     const present = ctx.universe.getBody(name)?.existsAt(et) ?? false;
     const campaign = state.persists && present;
     const recordedFocus = this.selection?.name === name && !!this.selection.exposure?.recordId;
-    const drawThroughClock = this.showAllTimes || active || begun && (this.showAll || campaign || (this.focus.has(name) && !recordedFocus));
-    const contextual = drawThroughClock || this.pins.has(name) || this.focus.has(name);
+    const window = this.transientWindows.get(name);
+    const own = window && !this.pins.has(name) && !this.focus.has(name) ? et >= window.startEt && et <= window.endEt : undefined;
+    const drawThroughClock = own ?? (this.showAllTimes || active || begun && (this.showAll || campaign || (this.focus.has(name) && !recordedFocus)));
+    const contextual = own ?? (drawThroughClock || this.pins.has(name) || this.focus.has(name));
     // Pin to the target: its scene position and its body-fixed orientation.
     const targetMesh = ctx.getBodyMesh(obs.target);
     const frame = obs.coverage.kind === 'footprint' ? obs.coverage.frame : undefined;
@@ -696,7 +709,9 @@ export class ObservationsVisualizer implements BodyVisualizer {
       const selected = this.selection?.name === obs.name && this.selection.exposure?.groupIndex === gi;
       const pinned = this.isPinned(obs.name, gi);
       const atClock = drawThroughClock ? progress.sampling.reached(et) : 0;
-      const reached = this.showAllTimes || pinned ? progress.sampling.count
+      // Inside a transient window the whole exposure shows, on either side of its shutter.
+      const whole = pinned || this.showAllTimes || drawThroughClock && this.transientWindows.has(obs.name);
+      const reached = whole ? progress.sampling.count
         : selected && group.recordId ? Math.max(atClock, 1) : atClock;
       // Advance the cursor through reached samples; failures are stored as
       // gaps and never retried.

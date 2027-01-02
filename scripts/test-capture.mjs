@@ -428,7 +428,8 @@ describe('scripts/capture.mjs', { concurrency: 2 }, () => {
     });
   });
 
-  describe('streamed surfaces', parallel, () => {
+  // Two pictures in a row, each with the command's own 180 s: a slow CI runner needs over 100 s for one.
+  describe('streamed surfaces', { ...parallel, timeout: 420_000 }, () => {
     it('waits for the published Moon terrain, for a scene and for a detector', async () => {
       const catalog = `${FIXTURES}/moon-terrain.json`;
       const scene = await succeed('terrain-scene', ['scene', '--catalog', catalog, '--utc', EPOCH, '--viewpoint', 'Sunlit side', '--size', '1000x700', '--timeout', '120']);
@@ -453,7 +454,7 @@ describe('scripts/capture.mjs', { concurrency: 2 }, () => {
       // This viewpoint seeks to 2009-08-11 itself, while the kernels of the requested time are still loading.
       for (const utc of ['2009-09-20T06:00:00.000Z', '1998-12-05T00:00:00.000Z']) {
         const { sidecar } = await succeed(`kernels-${utc.slice(0, 4)}`, ['scene', '--catalog', 'apps/viewer/test-catalogs/cassini-mission.json', '--utc', utc,
-          '--viewpoint', 'Saturn equinox (2009-08-11)', '--size', '800x500', '--timeout', '120', '--allow-missing', 'assets']);
+          '--viewpoint', 'Saturn equinox (2009-08-11)', '--size', '800x500', '--allow-missing', 'assets']);
         assert.equal(sidecar.epoch.actual.utc, utc);
       }
     });

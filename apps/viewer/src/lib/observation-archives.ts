@@ -10,6 +10,25 @@ export type ArchiveDetails = ObservationArchiveDetails;
 export const archiveObservationSource = (provider: ObservationArchiveProvider, record: ArchiveObservation) =>
   `archive:${JSON.stringify(record.archiveTarget ? [provider.id, record.id, record.target] : [provider.id, record.id])}`;
 
+/** The source of a record that automatic discovery placed: transient, and never one the user added. */
+export const automaticObservationSource = (provider: ObservationArchiveProvider, record: ArchiveObservation) =>
+  `auto-${archiveObservationSource(provider, record)}`;
+export const isAutomaticSource = (source: string | null | undefined) => !!source?.startsWith('auto-archive:');
+
+/** The record on the body its geometry was verified against, with the archive's own target kept beside it. */
+export function surfaceRecord(record: ArchiveObservation, { surfaceTarget }: ArchiveDetails): ArchiveObservation {
+  return !surfaceTarget || surfaceTarget.toUpperCase() === record.target?.toUpperCase() ? record
+    : { ...record, target: surfaceTarget, archiveTarget: record.archiveTarget ?? record.target };
+}
+
+/**
+ * The scene's row for an archive record, by the body its geometry was verified on. The same product
+ * can be in the scene on another body, from a search of that one: that row is not this one's.
+ */
+export const archiveSceneRow = <T>(rows: ReadonlyMap<string | null, T>, provider: ObservationArchiveProvider,
+  record: ArchiveObservation, details: ArchiveDetails = {}): T | undefined =>
+  rows.get(archiveObservationSource(provider, surfaceRecord(record, details)));
+
 interface ArchiveReplay {
   resident?: () => boolean;
   prepare?: (signal: AbortSignal) => Promise<void>;
@@ -21,12 +40,13 @@ const geometryRevisions = new WeakMap<Observation, string>();
 
 /** Retain richer products when reinspection temporarily loses access to a file or geometry. */
 export async function materializeArchiveObservation(renderer: UniverseRenderer, provider: ObservationArchiveProvider,
-  record: ArchiveObservation, details: ArchiveDetails, signal: AbortSignal, existingName?: string): Promise<string> {
-  const source = archiveObservationSource(provider, record);
+  record: ArchiveObservation, details: ArchiveDetails, signal: AbortSignal, existingName?: string,
+  source?: string): Promise<string> {
   const currentRevision = acquisitionGeometry(renderer)?.sourceRevision;
   if (details.geometrySourceRevision !== undefined && details.geometrySourceRevision !== currentRevision) {
     details = await provider.inspect(record, signal);
   }
+  source ??= archiveObservationSource(provider, surfaceRecord(record, details));
   const loaded = provider.load ? await provider.load(record, details, signal) : {
     observation: normalizeArchiveRecord(renderer, record, details),
   };
@@ -90,7 +110,8 @@ export function archiveEpoch(renderer: UniverseRenderer, s: string, timeSystem =
   return catalogTimeParser()(s.trim().replace(/ UTC$/, '').replace(' ', 'T'));
 }
 
-export function normalizeArchiveRecord(renderer: UniverseRenderer, record: ArchiveObservation, details: ArchiveDetails, sensor?: string): Observation {
+export function normalizeArchiveRecord(renderer: UniverseRenderer, listed: ArchiveObservation, details: ArchiveDetails, sensor?: string): Observation {
+  const record = surfaceRecord(listed, details);
   const target = renderer.getBodyMesh(record.target ?? '')?.body.name ?? renderer.getContext().universe.getAllBodies()
     .find(body => body.name.toUpperCase() === record.target?.toUpperCase())?.name;
   if (!target) throw new Error('This product targets a body outside the scene.');

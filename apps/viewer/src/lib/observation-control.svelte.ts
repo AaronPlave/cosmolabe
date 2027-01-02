@@ -150,14 +150,20 @@ function flyToObservation(renderer: ObservationEntry['renderer'], selection: Obs
   const focus = renderer.getObservationSurfaceFocus(selection);
   if (!focus) return flyToBody(selection.target);
   const [lonDeg, latDeg] = bodyFixedToLonLat(focus.positionKm);
+  const vertical = renderer.camera.fov * Math.PI / 360;
+  const tangent = Math.tan(vertical) * Math.min(1, renderer.camera.aspect);
+  const rangeKm = 1.25 * focus.extentKm / tangent;
+  if (focus.source === 'ellipsoid' && renderer.getBodyMesh(selection.target)?.body.geometryType === 'Dsk') {
+    // Coordinates stay anchored while the shape model arrives.
+    return goToCoordinates({ bodyName: selection.target, latDeg, lonDeg,
+      latitude: 'planetocentric', longitudeDirection: 'east' }, { rangeKm }).ok;
+  }
   const target = surfacePointTarget({
     bodyName: selection.target, bodyFixedPositionKm: focus.positionKm,
     source: focus.source, lonDeg, latDeg, latitudeKind: 'planetocentric',
     hit: { heightKm: null, datum: null },
   });
-  const vertical = renderer.camera.fov * Math.PI / 360;
-  const tangent = Math.tan(vertical) * Math.min(1, renderer.camera.aspect);
-  return navigateToSurfaceTarget(target, { rangeKm: 1.25 * focus.extentKm / tangent }).ok;
+  return navigateToSurfaceTarget(target, { rangeKm }).ok;
 }
 
 const replayPreparationRequired = 'Live replay requires geometry preparation. Use replayObservation to prepare it.';

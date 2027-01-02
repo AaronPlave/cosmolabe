@@ -45,6 +45,26 @@ describe('ProjectionResidency', () => {
     expect(r.residentBytes).toBe(BYTES);
   });
 
+  it('preloads an inactive image into free budget only, and leaves it evictable', async () => {
+    const r = new ProjectionResidency({ maxResidentBytes: 2 * BYTES });
+    const [ahead, kept, late] = [deferredLoader(), deferredLoader(), deferredLoader()];
+    const a = r.add(projection('ahead'), ahead.source, { active: false });
+    const k = r.add(projection('kept'), kept.source, { active: false });
+    const l = r.add(projection('late'), late.source, { active: false });
+    expect(r.preload('ahead')).toBe(true);
+    expect(r.preload('ahead')).toBe(false); // already loading
+    expect(r.preload('kept')).toBe(true);
+    ahead.calls[0]!.resolve(image());
+    kept.calls[0]!.resolve(image());
+    await flush();
+    expect([a.state, k.state]).toEqual(['ready', 'ready']);
+    // Full: a speculative load never evicts, but an active one takes the older preloaded image's place.
+    expect(r.preload('late')).toBe(false);
+    expect([l.state, late.calls.length]).toEqual(['idle', 0]);
+    r.setActive('late', true);
+    expect([a.state, k.state, l.state]).toEqual(['evicted', 'ready', 'loading']);
+  });
+
   it('removing a projection mid-load aborts it and discards the late image', async () => {
     const r = new ProjectionResidency();
     const loader = deferredLoader();

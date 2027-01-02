@@ -18,6 +18,13 @@ function drain(): void {
   }
 }
 
+/** What an earlier request found, without another: `undefined` when none has, `url` empty when there is no photo. */
+export function resolvedObservationPhoto(photo: ArchivePhoto, productId: string, size: PhotoSize): { url: string | undefined } | undefined {
+  const entries = cache.get(photo);
+  const key = `${size}:${productId}`;
+  return entries?.has(key) ? { url: entries.get(key) } : undefined;
+}
+
 export function resolveObservationPhoto(photo: ArchivePhoto, productId: string, size: PhotoSize, signal: AbortSignal) {
   let entries = cache.get(photo);
   if (!entries) cache.set(photo, entries = new Map());

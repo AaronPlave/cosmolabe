@@ -460,5 +460,7 @@ export default defineConfig({
     entries: ['index.html'],
     // Don't pre-bundle workspace packages — use source directly for HMR
     exclude: ['@cosmolabe/control', '@cosmolabe/core', '@cosmolabe/three'],
+    // Only the shape-model worker imports this path. Found late, it reloads the page as the camera nears a moon.
+    include: ['three/addons/loaders/GLTFLoader.js'],
   },
 });

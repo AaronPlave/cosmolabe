@@ -35,6 +35,9 @@
   import ObservationRecordList from '../ObservationRecordList.svelte';
   import { loadedObservations, matchesObservation, observationControl, observationKey, observationUtc } from '../../lib/observation-control.svelte';
   import { observationTrackMarks, resolvePluginTracks } from '../../lib/plugin-tracks';
+  import { isAutomaticSource } from '../../lib/observation-archives';
+  import { autoDiscoverySnapshot, autoDiscoverySource } from '../../lib/observation-auto.svelte';
+  import { automaticTrack, withoutAutomaticRecords } from '../../lib/observation-auto-track';
   import MissionActivityTimeline from './MissionActivityTimeline.svelte';
   import { activitySeries } from '../../lib/mission-activities';
   import AddProfile from './AddProfile.svelte';
@@ -154,14 +157,25 @@
     return activitySeries(vs.activities);
   });
 
+  // Automatic discovery's own track is there from the moment it is on, and changes only as more is found.
+  const automaticEvents = $derived(autoDiscoverySnapshot()?.track);
+  const automatic = $derived.by(() => {
+    const source = autoDiscoverySource();
+    return source && automaticEvents ? { source, track: automaticEvents } : null;
+  });
+
   // Plugin-contributed tracks (`ui.timelineTracks`), re-asked whenever the
   // window or the scene changes — the slot's contract is "called when the
   // timeline range changes".
   const pluginTracks = $derived.by(() => {
     void vs.observationRevision;
-    return vs.sceneLoaded ? resolvePluginTracks(getRenderer(), vs.scrubMin, vs.scrubMax) : [];
+    const renderer = getRenderer();
+    if (!vs.sceneLoaded || !renderer) return [];
+    const tracks = withoutAutomaticRecords(resolvePluginTracks(renderer, vs.scrubMin, vs.scrubMax), name => renderer.runtimeObservationSource(name));
+    return automatic ? [...tracks, automaticTrack(automatic.source, automatic.track, vs.scrubMin, vs.scrubMax)] : tracks;
   });
-  const observationRows = $derived(loadedObservations());
+  // Not those automatic discovery has placed for the moment: they come and go, and its own track lists them.
+  const observationRows = $derived(loadedObservations().filter(row => !isAutomaticSource(row.record.runtimeSource)));
   const exposures = $derived(observationRows.filter(row => row.record.acquisitionEt !== null || row.record.productId !== null)
     .sort((a, b) => (a.record.acquisitionEt ?? a.record.startEt) - (b.record.acquisitionEt ?? b.record.startEt)));
   const exposureIndex = $derived(exposures.findIndex(row => row.selections.some(part => matchesObservation(vs.selectedObservation, part))));
@@ -841,7 +855,7 @@
     </div>
 
     <div bind:this={clockEl} class="transport-rail flex shrink-0 items-center gap-0.5">
-      {#if observationRows.length && !expanded}
+      {#if (observationRows.length || automatic) && !expanded}
         <button class="active-chip" onclick={expandObservations} title="Expand the observation timeline">
           {compact ? 'Obs.' : exposures.length ? `${exposures.length} exposures` : 'Observations'}
         </button>
@@ -950,7 +964,7 @@
       {#each pluginTracks as resolved (resolved.track.id)}
         <PluginTrackLane {resolved} wide={wideLanes} />
       {/each}
-      {#if !vs.activities.length && !observationRows.length}<p class="px-2 py-1 text-xs text-text-secondary">{vs.activityMetadataAvailable ? 'No activities in supplied metadata' : 'No activity records supplied · operation state unknown'}</p>{/if}
+      {#if !vs.activities.length && !observationRows.length && !automatic}<p class="px-2 py-1 text-xs text-text-secondary">{vs.activityMetadataAvailable ? 'No activities in supplied metadata' : 'No activity records supplied · operation state unknown'}</p>{/if}
       {#each missionActivitySeries as series (series.id)}
         <MissionActivityTimeline items={series.items} label={series.label} grouped={series.grouped} {expanded} wide={wideLanes} {axis} />
       {/each}

@@ -10,6 +10,7 @@ import type { ImageProjection } from '@cosmolabe/core';
  *  - An image loads only while its projection is **active**: enabled by the
  *    host *and* inside its simulation-time display window (the layer decides).
  *    Deactivating one does not cancel a load under way; removing one does.
+ *    `preload` is the exception: it starts an inactive load into free budget.
  *  - The calibrated detector size fixes an image's bytes before it is fetched,
  *    so admission is decided first: a load starts only if its bytes fit beside
  *    resident images and other loads in flight, after evicting inactive,
@@ -206,6 +207,19 @@ export class ProjectionResidency {
     entry.reason = undefined;
     entry.message = undefined;
     if (entry.active) this.want(entry);
+  }
+
+  /**
+   * Fetch an inactive entry's pixels ahead of its display window. Speculative, so it only uses
+   * free budget: nothing is evicted for it, and the resident image stays evictable until active.
+   * Returns false when there is nothing to start or no free room.
+   */
+  preload(id: string): boolean {
+    const entry = this.require(id);
+    if (entry.active || (entry.state !== 'idle' && entry.state !== 'evicted') || entry.source.kind === 'image') return false;
+    if (expectedBytes(entry) > this.maxResidentBytes - this.committedBytes) return false;
+    this.want(entry);
+    return true;
   }
 
   /** The layer marks what it drew this frame: the LRU order. */

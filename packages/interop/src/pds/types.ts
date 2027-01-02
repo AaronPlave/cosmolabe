@@ -45,6 +45,11 @@ export interface ArchiveObservation {
   readonly target?: string;
   /** Archive's intended target when discovery explicitly selects a different surface target. */
   readonly archiveTarget?: string;
+  /**
+   * Bodies whose surface the archive's geometry index finds in this observation, whatever it was
+   * aimed at. Empty when it was asked and lists none; absent when it was not asked.
+   */
+  readonly surfaceTargets?: readonly string[];
   /** Start time as the archive wrote it. */
   readonly startTime: string;
   /** Stop time as the archive wrote it, when it gives one. */

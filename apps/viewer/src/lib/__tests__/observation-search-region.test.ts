@@ -69,9 +69,9 @@ describe('all-target archive search', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       urls.push(url);
       return Response.json(url.includes('/data.json') ? {
-        available: 2, columns: ['OPUS ID', 'Observation Start Time', 'Observation Stop Time', 'Intended Target Name(s)', 'Instrument Name'],
-        page: [['co-iss-n1', '2009-11-21 02:00:00.000', '2009-11-21 02:00:01.000', 'Enceladus', 'Cassini ISS'],
-          ['co-iss-n2', '2009-11-21 02:10:00.000', '2009-11-21 02:10:01.000', 'Saturn', 'Cassini ISS']],
+        available: 2, columns: ['OPUS ID', 'Observation Start Time', 'Observation Stop Time', 'Intended Target Name(s)', 'Instrument Name', 'Multiple Target List'],
+        page: [['co-iss-n1', '2009-11-21 02:00:00.000', '2009-11-21 02:00:01.000', 'Enceladus', 'Cassini ISS', 'Enceladus'],
+          ['co-iss-n2', '2009-11-21 02:10:00.000', '2009-11-21 02:10:01.000', 'Saturn', 'Cassini ISS', 'Rhea,Saturn']],
       } : { data: [] });
     }));
     const opus = opusArchive({ instrument: 'Cassini ISS', productId: /^co-iss/, surfaceColumns: true });
@@ -82,6 +82,7 @@ describe('all-target archive search', () => {
     expect(search.has('surfacegeometrytargetname')).toBe(false);
     expect(search.get('time1')).toBe('2009-11-21T00:00:00');
     expect(result.records.map(record => record.target)).toEqual(['Enceladus', 'Saturn']);
+    expect(result.records.map(record => record.surfaceTargets)).toEqual([['Enceladus'], ['Rhea', 'Saturn']]);
     expect(result.total).toBe(2);
   });
 });

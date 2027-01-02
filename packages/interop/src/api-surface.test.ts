@@ -122,6 +122,7 @@ interface SnapArchiveObservation {
   readonly sourceUrl?: string;
   readonly target?: string;
   readonly archiveTarget?: string;
+  readonly surfaceTargets?: readonly string[];
   readonly startTime: string;
   readonly stopTime?: string;
   readonly timeSystem: string;
@@ -137,7 +138,7 @@ type _WktPolygonExact = Assert<Exact<api.WktPolygon, SnapWktPolygon>>;
 type _ArchiveObservationExact = Assert<Exact<api.ArchiveObservation, SnapArchiveObservation>>;
 type _ArchiveDiskGeometryExact = Assert<Exact<api.ArchiveDiskGeometry, SnapArchiveDiskGeometry>>;
 type _ArchiveIlluminationExact = Assert<Exact<api.ArchiveIllumination, SnapArchiveIllumination>>;
-type _OpusQueryKeys = Assert<Exact<keyof api.OpusQuery, 'params' | 'campaignColumn' | 'detectorColumn' | 'resolutionColumn' | 'disk' | 'limit' | 'startObs' | 'api'>>;
+type _OpusQueryKeys = Assert<Exact<keyof api.OpusQuery, 'params' | 'campaignColumn' | 'detectorColumn' | 'resolutionColumn' | 'surfaceTargetsColumn' | 'disk' | 'limit' | 'startObs' | 'api'>>;
 type _OpusDiskColumnsKeys = Assert<
   Exact<keyof api.OpusDiskColumns, 'subObsLat' | 'subObsLonWest' | 'centerDistance' | 'raMin' | 'raMax' | 'decMin' | 'decMax' | 'phase'>
 >;

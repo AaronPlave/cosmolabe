@@ -17,6 +17,11 @@ export function sameExposure(a: TimeInterval['observation'], b: TimeInterval['ob
 export interface ResolvedTrack {
   track: PluginTimelineTrack;
   intervals: TimeInterval[];
+  /**
+   * For a track read from an archive a stretch at a time: the time its search has covered, and the
+   * parts of that holding more than was read. Outside `searched`, no marks means not looked.
+   */
+  coverage?: { searched: readonly { startEt: number; endEt: number }[]; capped: readonly { startEt: number; endEt: number }[] };
 }
 
 interface TrackSource {

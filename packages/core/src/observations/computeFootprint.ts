@@ -21,7 +21,7 @@ import type { ObservationIllumination } from './Observation.js';
 
 /** The CSPICE surface a footprint needs. */
 export interface FootprintGeometryProvider {
-  /** Apparent target direction, used to find an interior ray on a clipped ellipsoid. */
+  /** Apparent target direction, used to find an interior ray when the target is partly or wholly inside the FOV. */
   spkpos?: SpiceInstance['spkpos'];
   getfov(instId: number, maxBounds?: number): {
     shape: 'POLYGON' | 'RECTANGLE' | 'CIRCLE' | 'ELLIPSE';
@@ -81,7 +81,8 @@ export interface Footprint {
   complete: boolean;
   /** Ordered ellipsoid/FOV contour at acquisition. The closing point is implicit. */
   contour?: Vec3[];
-  /** A physical interior intercept for the clipped contour. */
+  /** A physical interior intercept: for the clipped contour, or on a shape model that the
+   *  boresight and every boundary ray miss. */
   interior?: Vec3;
 }
 
@@ -144,36 +145,24 @@ export function fovBoundaryRays(
   return rays;
 }
 
-/**
- * Trace the clipped apparent disk in the IK boresight plane. Each radial ray
- * in this plane starts inside both the FOV and the target disk. Its endpoint
- * is either on the IK boundary or at the last successful CSPICE intercept
- * before the limb. Each stored point therefore uses sincpt's surface-specific
- * light time and stellar aberration, including for a disk away from boresight.
- */
-function* clippedContour(
-  fov: ReturnType<FootprintGeometryProvider['getfov']>,
-  rays: Vec3[],
-  boundary: (Vec3 | null)[],
-  hit: (ray: Vec3) => Vec3 | null,
-  target: Vec3,
-  radii?: Vec3,
-): Generator<void, Pick<Footprint, 'contour' | 'interior'> | null> {
+type PlanePoint = [number, number];
+const cross2 = (a: PlanePoint, b: PlanePoint) => a[0] * b[1] - a[1] * b[0];
+const minus = (a: PlanePoint, b: PlanePoint): PlanePoint => [a[0] - b[0], a[1] - b[1]];
+const along = (a: PlanePoint, b: PlanePoint, t: number): PlanePoint => [a[0] + b[0] * t, a[1] + b[1] * t];
+
+/** The FOV in the plane one unit along its boresight. */
+function fovPlane(fov: ReturnType<FootprintGeometryProvider['getfov']>) {
   const z = unit(fov.boresight);
   const plane = (v: Vec3): Vec3 => scale(1 / dot(z, v), v);
   const x = unit(sub(plane(fov.bounds[0]!), z));
   const y = cross(z, x);
-  type Point = [number, number];
-  const xy = (v: Vec3): Point => [dot(v, x), dot(v, y)];
-  const xyz = (p: Point): Vec3 => add(z, add(scale(p[0], x), scale(p[1], y)));
-  const cross2 = (a: Point, b: Point) => a[0] * b[1] - a[1] * b[0];
-  const minus = (a: Point, b: Point): Point => [a[0] - b[0], a[1] - b[1]];
-  const along = (a: Point, b: Point, t: number): Point => [a[0] + b[0] * t, a[1] + b[1] * t];
+  const xy = (v: Vec3): PlanePoint => [dot(v, x), dot(v, y)];
+  const xyz = (p: PlanePoint): Vec3 => add(z, add(scale(p[0], x), scale(p[1], y)));
   const polygon = fov.bounds.map(p => xy(plane(p)));
   const ellipse = fov.shape === 'CIRCLE' || fov.shape === 'ELLIPSE';
   const axisA = polygon[0]![0];
   const axisB = fov.shape === 'ELLIPSE' ? polygon[1]![1] : axisA;
-  const edgeRadius = (p: Point, d: Point): number => {
+  const edgeRadius = (p: PlanePoint, d: PlanePoint): number => {
     if (ellipse) {
       const a = (d[0] / axisA) ** 2 + (d[1] / axisB) ** 2;
       const b = p[0] * d[0] / axisA ** 2 + p[1] * d[1] / axisB ** 2;
@@ -193,6 +182,46 @@ function* clippedContour(
     }
     return nearest;
   };
+  /** Points inside the FOV most likely to be on the target, given its apparent centre: the centre
+   *  itself (or where its direction leaves the FOV), then the nearest point of each side. */
+  const seeds = (target: Vec3): { towards: PlanePoint[]; sides: PlanePoint[] } => {
+    if (!(dot(z, target) > 0)) return { towards: [], sides: [] };
+    const center = xy(plane(target));
+    const len = Math.hypot(...center);
+    let towards = center;
+    if (len > 0) {
+      const dir: PlanePoint = [center[0] / len, center[1] / len];
+      towards = along([0, 0], dir, Math.min(len, edgeRadius([0, 0], dir) * (1 - 1e-10)));
+    }
+    // A narrow overlap can fall entirely between the original edge samples.
+    const sides = ellipse ? [] : polygon.map((from, i): PlanePoint => {
+      const edge = minus(polygon[(i + 1) % polygon.length]!, from);
+      const offset = minus(center, from);
+      const t = (offset[0] * edge[0] + offset[1] * edge[1]) / (edge[0] ** 2 + edge[1] ** 2);
+      return along([0, 0], along(from, edge, Math.max(0, Math.min(1, t))), 1 - 1e-10);
+    });
+    return { towards: [towards], sides };
+  };
+  return { xy, xyz, edgeRadius, seeds };
+}
+
+/**
+ * Trace the clipped apparent disk in the IK boresight plane. Each radial ray
+ * in this plane starts inside both the FOV and the target disk. Its endpoint
+ * is either on the IK boundary or at the last successful CSPICE intercept
+ * before the limb. Each stored point therefore uses sincpt's surface-specific
+ * light time and stellar aberration, including for a disk away from boresight.
+ */
+function* clippedContour(
+  fov: ReturnType<FootprintGeometryProvider['getfov']>,
+  rays: Vec3[],
+  boundary: (Vec3 | null)[],
+  hit: (ray: Vec3) => Vec3 | null,
+  target: Vec3,
+  radii?: Vec3,
+): Generator<void, Pick<Footprint, 'contour' | 'interior'> | null> {
+  type Point = PlanePoint;
+  const { xy, xyz, edgeRadius, seeds } = fovPlane(fov);
 
   const candidates: Point[] = [[0, 0]];
   const edgeHits = rays.filter((_, i) => boundary[i] !== null).map(xy);
@@ -200,27 +229,9 @@ function* clippedContour(
     const mean = edgeHits.reduce<Point>((a, p) => along(a, p, 1 / edgeHits.length), [0, 0]);
     candidates.unshift(along([0, 0], mean, 1 - 1e-7));
   }
-  if (dot(z, target) > 0) {
-    const center = xy(plane(target));
-    const len = Math.hypot(...center);
-    if (len === 0) candidates.unshift(center);
-    else {
-      const dir: Point = [center[0] / len, center[1] / len];
-      const limit = edgeRadius([0, 0], dir);
-      candidates.unshift(along([0, 0], dir, Math.min(len, limit * (1 - 1e-10))));
-    }
-    if (!ellipse) {
-      // A narrow overlap can fall entirely between the original edge samples.
-      for (let i = 0; i < polygon.length; i++) {
-        const from = polygon[i]!;
-        const edge = minus(polygon[(i + 1) % polygon.length]!, from);
-        const offset = minus(center, from);
-        const t = (offset[0] * edge[0] + offset[1] * edge[1]) / (edge[0] ** 2 + edge[1] ** 2);
-        const nearest = along(from, edge, Math.max(0, Math.min(1, t)));
-        candidates.push(along([0, 0], nearest, 1 - 1e-10));
-      }
-    }
-  }
+  const { towards, sides } = seeds(target);
+  candidates.unshift(...towards);
+  candidates.push(...sides);
 
   for (const candidate of candidates) {
     let seed = candidate;
@@ -330,10 +341,24 @@ export function* footprintStepsFromFov(
     boresight,
     complete: boundary.every((p) => p !== null),
   };
-  if (!out.complete && method.trim().toUpperCase() === 'ELLIPSOID' && provider.spkpos) {
-    const apparent = provider.spkpos(req.target, req.et, fov.frame, req.abcorr, req.observer).position;
-    const closed = yield* clippedContour(fov, rays, boundary, hit, apparent, req.radii);
-    if (closed) Object.assign(out, closed);
+  if (!out.complete && provider.spkpos) {
+    const ellipsoid = method.trim().toUpperCase() === 'ELLIPSOID';
+    if (ellipsoid || !boresight && boundary.every(p => p === null)) {
+      const apparent = provider.spkpos(req.target, req.et, fov.frame, req.abcorr, req.observer).position;
+      if (ellipsoid) {
+        const closed = yield* clippedContour(fov, rays, boundary, hit, apparent, req.radii);
+        if (closed) Object.assign(out, closed);
+      } else {
+        // A whole body can sit between the boresight and the edges. Its limb is not traced on a
+        // shape model, but one intercept shows that the body is in view.
+        const { xyz, seeds } = fovPlane(fov);
+        const { towards, sides } = seeds(apparent);
+        for (const seed of [...towards, ...sides]) {
+          const interior = hit(xyz(seed));
+          if (interior) { out.interior = interior; break; }
+        }
+      }
+    }
   }
   if (boresight) {
     const a = provider.ilumin(method, req.target, req.et, req.fixref, req.abcorr, req.observer, boresight);
