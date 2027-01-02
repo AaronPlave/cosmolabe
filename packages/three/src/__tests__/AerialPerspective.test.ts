@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { aerialPerspectiveCacheKey, injectAerialPerspectiveIntoShader, injectAtmosphericLightingIntoShader, makeAerialPerspectiveUniforms, setAtmosphereLightingTerms, type AerialPerspectiveUniforms } from '../AerialPerspective.js';
+import { aerialPerspectiveCacheKey, viewAtmosphereFrom, injectAerialPerspectiveIntoShader, injectAtmosphericLightingIntoShader, makeAerialPerspectiveUniforms, setAtmosphereLightingTerms, type AerialPerspectiveUniforms } from '../AerialPerspective.js';
 import { getAtmospherePreset } from '../AtmosphereMesh.js';
 import { normalizeAtmosphere } from '../AtmosphereModel.js';
 import { UniverseRenderer } from '../UniverseRenderer.js';
@@ -97,7 +97,7 @@ describe('atmospheric sky irradiance injection (#209)', () => {
     expect(source.split(skyLine)).toHaveLength(2);
   });
 
-  it('gives models incident light only, without the body\'s eclipse uniforms', () => {
+  it('gives models the same light and haze, without the body\'s eclipse uniforms', () => {
     const shader = stockShader('standard');
     const own = { value: 'model' };
     shader.uniforms.uSunWorldPos = own;
@@ -112,15 +112,16 @@ describe('atmospheric sky irradiance injection (#209)', () => {
     expect(shader.fragmentShader.startsWith('#define AP_MODEL_RECEIVER\n#define COSMOLABE_TERRAIN_VISIBILITY_DIRECT\n')).toBe(true);
     // The eclipse injection owns planet visibility; models take extinction only.
     expect(shader.fragmentShader).toMatch(/#ifdef AP_MODEL_RECEIVER\s*\/\/[^]*?atmRayTransmittance\(point[^]*?#else\s*vec3 transmittance = atmSunTransmittance/);
-    expect(shader.fragmentShader).not.toContain('computeAerialPerspective(vAPWorldPos)');
+    // The haze in front of the model is shadowed by the body's eclipses, under their own names.
+    expect(shader.fragmentShader).toContain('outgoingLight = outgoingLight * _ap.transmittance + _ap.inscatter;');
+    expect(shader.uniforms.uAirSunWorldPos).toEqual({ value: 'body' });
   });
 
-  it('leaves unlit model materials untouched', () => {
+  it('hazes unlit model materials without lighting them', () => {
     const shader = stockShader('basic');
-    const before = shader.fragmentShader;
     injectAtmosphericLightingIntoShader(shader, { uAPStrength: { value: 1 } });
-    expect(shader.fragmentShader).toBe(before);
-    expect(shader.uniforms).toEqual({});
+    expect(shader.fragmentShader).toContain('outgoingLight = outgoingLight * _ap.transmittance + _ap.inscatter;');
+    expect(shader.fragmentShader).not.toContain(skyLine);
   });
 
   it('decomposes into direct, sky and total weights', () => {
@@ -153,6 +154,7 @@ describe('atmospheric sky irradiance injection (#209)', () => {
       u.uAPShellRadius.value = radius + model.heightKm;
       u.uAPWorldToPlanet.value.makeTranslation(center.clone().negate());
       u.uAPStrength.value = 1;
+      viewAtmosphereFrom(u, new THREE.Vector3(0, 8e8, 0));
       return u;
     };
     const earth = atmosphere('Earth', 6371, new THREE.Vector3());
@@ -187,6 +189,13 @@ describe('atmospheric sky irradiance injection (#209)', () => {
       expect(pick(noonY, moon, null)).toBeNull();
       expect(pick(noonY, moon, earth)).toBeNull();
       expect(pick(new THREE.Vector3(-1.5e8, 0, 0), moon)).toBe(earth);
+    });
+
+    it('veils a spacecraft seen through the limb, and not one in front of it', () => {
+      viewAtmosphereFrom(earth, new THREE.Vector3(-50000, 6371 + 40, 0));
+      expect(pick(noonY, new THREE.Vector3(20000, 6371 + 40, 0))).toBe(earth);
+      expect(pick(noonY, new THREE.Vector3(-20000, 6371 + 40, 0))).toBeNull();
+      viewAtmosphereFrom(earth, new THREE.Vector3(0, 8e8, 0));
     });
   });
 });

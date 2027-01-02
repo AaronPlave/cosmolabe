@@ -2,11 +2,15 @@ import * as THREE from 'three';
 import type { AtmosphereMesh } from './AtmosphereMesh.js';
 import { ATMOSPHERE_PROFILES_GLSL, makeAtmosphereProfileUniforms } from './AtmosphereProfiles.js';
 import { normalizeAtmosphere } from './AtmosphereModel.js';
-import { SOLAR_DISPLAY_GLSL, SOLAR_CENTER_RADIANCE, SOLAR_RADIUS_KM, solarDisplayExposure, makeSolarDisplayUniforms } from './SolarRadiometry.js';
+import { DISPLAY_RESPONSE_GLSL, SOLAR_DISK_PEAK, SOLAR_DISK_RESPONSE_GLSL } from './DisplayResponse.js';
+import { SOLAR_CENTER_RADIANCE, SOLAR_RADIUS_KM, SOLAR_REFERENCE_DISTANCE_KM, solarRadianceToScene, type ResolvedSolarExposure } from './SolarRadiometry.js';
 
 /** Dedicated disk layer, drawn after atmosphere shells to apply extinction once. */
 export const SOLAR_LAYER = 4;
 export const SOLAR_OPTICAL_FOOTPRINT = 8;
+
+/** Least diameter in pixels of a Sun drawn without its optical core. */
+export const SOLAR_LEAST_DOT = 3;
 
 /** A radiance source, independent of the scene's lighting and generic bloom. */
 export class SunVisual {
@@ -17,6 +21,8 @@ export class SunVisual {
   readonly radialDirection = new THREE.Vector2(1, 0);
   readonly silhouetteOffsetPixels = new THREE.Vector2();
   private atmosphere: AtmosphereMesh | null = null;
+  private exposure: Pick<ResolvedSolarExposure, 'policy' | 'multiplier'> = { policy: 'normalized', multiplier: 1 };
+  private physicalRadiusKm = SOLAR_RADIUS_KM;
   private readonly inverse = new THREE.Matrix4();
   private readonly eye = new THREE.Vector3();
   private readonly direction = new THREE.Vector3();
@@ -26,9 +32,11 @@ export class SunVisual {
     const vacuum = normalizeAtmosphere({ rayleighCoeff: [0, 0, 0], mieCoeff: 0,
       absorptionCoeff: [0, 0, 0], mieScaleHeight: 1, miePhaseAsymmetry: 0 });
     this.uniforms = {
-      ...makeSolarDisplayUniforms(),
+      // Relative-solar-centre radiance to exposed scene-linear light, per channel.
+      uSolarExposure: { value: new THREE.Vector3(...solarRadianceToScene()) },
       ...makeAtmosphereProfileUniforms(vacuum, 1, 1, 2, null),
       sourcePass: { value: false },
+      enlarge: { value: 1 },
       occluderCount: { value: 0 },
       worldToOccluder: { value: Array.from({ length: 8 }, () => new THREE.Matrix4()) },
       occluderRadius: { value: new Float32Array(8) },
@@ -42,6 +50,7 @@ export class SunVisual {
       uniforms: this.uniforms,
       vertexShader: /* glsl */ `
         uniform bool sourcePass;
+        uniform float enlarge;
         uniform mat3 sourceProjection;
         varying vec3 vWorldPosition;
         varying vec3 vViewPosition;
@@ -50,7 +59,7 @@ export class SunVisual {
         #include <common>
         #include <logdepthbuf_pars_vertex>
         void main() {
-          vec4 world = modelMatrix * vec4(position, 1.0);
+          vec4 world = modelMatrix * vec4(position * enlarge, 1.0);
           vec4 view = viewMatrix * world;
           vWorldPosition = world.xyz;
           vViewPosition = view.xyz;
@@ -76,7 +85,9 @@ export class SunVisual {
         varying vec3 vSurfaceNormal;
         #include <logdepthbuf_pars_fragment>
         ${ATMOSPHERE_PROFILES_GLSL}
-        ${SOLAR_DISPLAY_GLSL}
+        uniform vec3 uSolarExposure;
+        ${DISPLAY_RESPONSE_GLSL}
+        ${SOLAR_DISK_RESPONSE_GLSL}
         float cellHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
         float cells(vec3 p) {
           vec3 i = floor(p), f = fract(p);
@@ -119,28 +130,36 @@ export class SunVisual {
           } else {
             // Visualization mapping preserves the linear limb profile instead of
             // compressing HDR photospheric structure into display saturation.
-            // Keep the resolved limb's visualization contrast, while applying
-            // the same radiance/exposure response as the atmospheric sky.
-            vec3 display = radianceToDisplay(radiance / limb) * limb;
+            // The exposure is the scene's; the curve is the photosphere's own,
+            // so a reddened low Sun keeps its colour.
+            vec3 display = cosmolabeSolarDiskResponse(radiance / limb * uSolarExposure) * limb;
             if (granulationWeight > 0.0) {
               vec3 p = normalize(vSurfaceNormal) * 420.0;
               float filterWeight = 1.0 - smoothstep(0.7, 1.5, length(fwidth(p)));
               display *= 1.0 + granulationWeight * filterWeight * (2.0 * cells(p) - 1.0);
             }
-            gl_FragColor = vec4(display, resolvedWeight);
-            #include <colorspace_fragment>
+            // Air shines in front of the Sun too: its light shows as far as the disk is not full, toward the limb.
+            // Covered instead, the limb would be darker than the sky around it. In space the disk covers all.
+            float cover = resolvedWeight * (hasAtmosphere ? min(1.0, max(display.r, max(display.g, display.b)) / ${SOLAR_DISK_PEAK}) : 1.0);
+            // While the disk fades in, the unresolved core that fades out is added on the canvas in
+            // sRGB values. Weight the disk in the same space, then store the light that shows as that.
+            display = sRGBTransferEOTF(vec4(sRGBTransferOETF(vec4(display, 1.0)).rgb * resolvedWeight, 1.0)).rgb;
+            gl_FragColor = vec4(cosmolabeDisplayInverse(display), cover);
           }
         }
       `,
       toneMapped: false,
       transparent: true,
+      premultipliedAlpha: true,
     });
   }
 
   update(camera: THREE.PerspectiveCamera, center: THREE.Vector3, radius: number, height: number,
-    physicalRadiusKm = SOLAR_RADIUS_KM, exposureOverride?: number): void {
-    const distance = camera.position.distanceTo(center);
-    this.uniforms.uSolarExposure.value = exposureOverride ?? solarDisplayExposure(distance * physicalRadiusKm / Math.max(radius, 1e-20), physicalRadiusKm);
+    physicalRadiusKm = SOLAR_RADIUS_KM,
+    exposure: Pick<ResolvedSolarExposure, 'policy' | 'multiplier'> = { policy: 'normalized', multiplier: 1 }): void {
+    this.exposure = exposure;
+    this.physicalRadiusKm = physicalRadiusKm;
+    this.updateExposure(SOLAR_REFERENCE_DISTANCE_KM);
     const focalPixels = height * camera.projectionMatrix.elements[5] / 2;
     const view = this.eye.copy(center).applyMatrix4(camera.matrixWorldInverse);
     const depth = -view.z;
@@ -160,10 +179,33 @@ export class SunVisual {
       // The silhouette is unbounded when the sphere intersects the eye plane.
       this.diameterPixels = this.minorDiameterPixels = radius > 0 ? height * 2 : 0;
     }
+    this.uniforms.enlarge.value = 1;
     this.uniforms.resolvedWeight.value = resolvedSolarWeight(this.minorDiameterPixels);
     this.uniforms.granulationWeight.value = 0.03 * THREE.MathUtils.smoothstep(this.minorDiameterPixels, 512, 1400);
   }
 
+  /**
+   * Seen through a body's atmosphere, the disk is exposed like that body's sky.
+   * Everywhere else, and always in `fixed-reference`, the reference is 1 AU.
+   * The camera's own distance never enters.
+   */
+  private updateExposure(bodyDistanceKm: number): void {
+    const distance = this.exposure.policy === 'fixed-reference' ? SOLAR_REFERENCE_DISTANCE_KM : bodyDistanceKm;
+    this.uniforms.uSolarExposure.value
+      .set(...solarRadianceToScene(distance, this.physicalRadiusKm)).multiplyScalar(this.exposure.multiplier);
+  }
+
+  /**
+   * Without the optical core, draw the disk at any size, and never so small that
+   * it falls between pixels: a distant Sun stays a dot, larger than it is. Call
+   * after `update`.
+   */
+  drawWithoutOptics(): void {
+    this.uniforms.resolvedWeight.value = 1;
+    this.uniforms.enlarge.value = Math.max(1, SOLAR_LEAST_DOT / Math.max(this.minorDiameterPixels, 1e-6));
+  }
+
+  /** Call after `update`, which resets the exposure to its 1 AU reference. */
   selectAtmosphere(camera: THREE.Camera, center: THREE.Vector3, atmospheres: Iterable<AtmosphereMesh>): void {
     let nearest: AtmosphereMesh | null = null;
     let nearestDistance = Infinity;
@@ -187,6 +229,10 @@ export class SunVisual {
       }
     }
     this.setAtmosphere(nearest);
+    if (nearest) {
+      this.inverse.copy(nearest.matrixWorld).invert();
+      this.updateExposure(this.eye.copy(center).applyMatrix4(this.inverse).length() * nearest.shellRadius);
+    }
   }
 
   setAtmosphere(atmosphere: AtmosphereMesh | null): void {

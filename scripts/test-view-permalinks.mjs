@@ -54,6 +54,14 @@ try {
   assert.equal(initial.rate, 30);
   assert.equal(initial.playing, false);
   assert.ok(Math.abs(Math.hypot(...initial.camera.position) - 900000) < 1e-6, 'Lunar Orbit semantic catalog view');
+  // Saved before exposure was: it opens as it looked then, with the stars of its time and not with none.
+  // Test mode has no stars, so this is the link as people open it.
+  const plain = new URL(fixture); plain.searchParams.delete('test');
+  const starry = await open(context, plain.href);
+  await ready(starry);
+  const light = await starry.evaluate(() => { const r = window.renderer; r.renderFrame(); return { ...r.getSolarExposureMetadata(), shown: r.starField.visible }; });
+  assert.deepEqual([light.mode, light.stops, light.starPolicy, light.shown], ['normalized', 0, 'display-boost', true], 'exposure and stars of an old link');
+  await starry.close();
   await page.reload({ waitUntil: 'domcontentloaded' });
   await ready(page);
   cameraEqual((await read(page)).camera, initial.camera);

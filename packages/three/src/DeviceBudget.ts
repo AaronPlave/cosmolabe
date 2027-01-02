@@ -36,8 +36,21 @@ export interface DeviceBudget {
    * large CSS viewport from buying back everything the ratio cap saved.
    */
   readonly maxDrawingBufferPixels: number;
-  /** Whether hardware MSAA may be requested. False forces it off. */
+  /** Whether the canvas may have hardware MSAA, which smooths annotation lines. False forces it off. */
   readonly antialias: boolean;
+  /** Most samples per pixel in the scene's light buffer, which smooth bodies and models. 0 for none. */
+  readonly sceneBufferSamples: number;
+  /**
+   * Ceiling on the light buffer, its depth and every copy of either, in bytes.
+   * Samples are given up first, then resolution (see `SceneBuffer.fit`).
+   */
+  readonly sceneBufferBytes: number;
+  /**
+   * What photographs, drapes and rings may add to that ceiling while one is in
+   * view: their own target. A third of it, so having one never costs samples or
+   * pixels the scene had without it.
+   */
+  readonly sceneBufferAuthoredBytes: number;
   /** Bloom composer resolution as a fraction of the drawing buffer. */
   readonly bloomResolutionScale: number;
   /**
@@ -81,12 +94,17 @@ export interface DeviceBudget {
 
 const MiB = 2 ** 20;
 
-/** Every limit off: the renderer as it was before #88. */
+/** Every limit off, as before #88, except on the light buffer, which only a display above 4K reaches. */
 export const STANDARD_DEVICE_BUDGET: DeviceBudget = Object.freeze({
   tier: 'standard',
   maxPixelRatio: Infinity,
   maxDrawingBufferPixels: Infinity,
   antialias: true,
+  sceneBufferSamples: 4,
+  // 4K at 4 samples is 475 MiB; 5K gets 2 samples.
+  sceneBufferBytes: 512 * MiB,
+  // 4K at 4 samples: 158 MiB more, 633 in all.
+  sceneBufferAuthoredBytes: 171 * MiB,
   bloomResolutionScale: 1,
   globeTexturesOnDemand: false,
   maxConcurrentGlobeTextureLoads: Infinity,
@@ -118,6 +136,11 @@ export const CONSTRAINED_DEVICE_BUDGET: DeviceBudget = Object.freeze({
   maxPixelRatio: 2,
   maxDrawingBufferPixels: 2_500_000,
   antialias: false,
+  sceneBufferSamples: 0,
+  // The largest drawing buffer above with every copy: 25 bytes a pixel.
+  sceneBufferBytes: 60 * MiB,
+  // 8 bytes a pixel with its copy: 79 MiB in all.
+  sceneBufferAuthoredBytes: 20 * MiB,
   bloomResolutionScale: 0.5,
   globeTexturesOnDemand: true,
   maxConcurrentGlobeTextureLoads: 1,

@@ -179,6 +179,7 @@ export class LabelManager {
     // to the device-pixel grid, so the text is as sharp as browser-native HTML.
     const texture = this.createTextTexture(name, color, this.texFontSizePx());
     const material = new THREE.SpriteMaterial({
+      toneMapped: false,
       map: texture,
       transparent: true,
       depthTest: false,

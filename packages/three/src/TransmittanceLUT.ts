@@ -1,10 +1,9 @@
 import * as THREE from 'three';
 import type { AtmosphereModel } from './AtmosphereModel.js';
-import { ATMOSPHERE_PROFILES_GLSL, makeAtmosphereProfileUniforms } from './AtmosphereProfiles.js';
+import { ATMOSPHERE_PROFILES_GLSL, TRANSMITTANCE_ROWS, makeAtmosphereProfileUniforms } from './AtmosphereProfiles.js';
 
 const WIDTH = 256;
-const HEIGHT = 64;
-const STEPS = 96;
+const STEPS = 256;
 
 /** RGB direct transmittance from altitude and solar zenith to the atmosphere exit. */
 export function buildTransmittanceLUT(
@@ -14,7 +13,7 @@ export function buildTransmittanceLUT(
 ): THREE.WebGLRenderTarget {
   const shellRadiusKm = planetRadiusKm + model.heightKm;
   const planetR = planetRadiusKm / shellRadiusKm;
-  const rt = new THREE.WebGLRenderTarget(WIDTH, HEIGHT, {
+  const rt = new THREE.WebGLRenderTarget(WIDTH, TRANSMITTANCE_ROWS, {
     format: THREE.RGBAFormat,
     type: THREE.HalfFloatType,
     minFilter: THREE.LinearFilter,

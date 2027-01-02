@@ -57,14 +57,34 @@ case "$suite" in
       # Hardware runs keep the 60-frame benchmark default unless overridden.
       export CL_FRAMES="${CL_FRAMES:-3}"
     fi
-    CL_OUTPUT=/tmp/geographic-global-smoke node scripts/test-geographic-global.mjs
+    # Every named place at once, with the machine to itself: beside another browser, one
+    # screenshot of it ran over Playwright's 30 seconds in 2 of 4 runs on a CI runner.
     CL_OUTPUT=/tmp/planetary-places node scripts/test-planetary-places.mjs
-    echo '::group::Place inspector/source/framing acceptance'
-    CL_OUTPUT=/tmp/planetary-place-inspector node scripts/test-place-inspector.mjs
+    # The rest in two halves side by side, on the same viewer server: one after another they
+    # come close to the PR job's 20 minutes on a slow runner. Each log is printed whole.
+    CL_OUTPUT=/tmp/geographic-global-smoke node scripts/test-geographic-global.mjs > /tmp/viewer-smoke-global.log 2>&1 &
+    global_pid=$!
+    places_status=0
+    (
+      set -e
+      echo '::group::Place inspector/source/framing acceptance'
+      CL_OUTPUT=/tmp/planetary-place-inspector node scripts/test-place-inspector.mjs
+      echo '::endgroup::'
+      echo '::group::Place label-motion acceptance'
+      CL_OUTPUT=/tmp/planetary-places-motion node scripts/test-place-label-motion.mjs
+      echo '::endgroup::'
+      CL_OUTPUT=/tmp/planetary-place-targets node scripts/test-place-targets.mjs
+    ) &
+    places_pid=$!
+    wait "$places_pid" || places_status=$?
+    global_status=0
+    wait "$global_pid" || global_status=$?
+    echo '::group::Global geographic viewer'
+    cat /tmp/viewer-smoke-global.log
     echo '::endgroup::'
-    echo '::group::Place label-motion acceptance'
-    CL_OUTPUT=/tmp/planetary-places-motion node scripts/test-place-label-motion.mjs
-    echo '::endgroup::'
-    CL_OUTPUT=/tmp/planetary-place-targets node scripts/test-place-targets.mjs
+    if [[ "$places_status" != 0 || "$global_status" != 0 ]]; then
+      echo "Failed: places $places_status, global $global_status" >&2
+      exit 1
+    fi
     ;;
 esac

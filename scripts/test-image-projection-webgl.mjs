@@ -40,9 +40,10 @@ server.middlewares.use(async (req, res, next) => {
   const html = await server.transformIndexHtml('/', `<link rel="icon" href="data:,"><canvas width="256" height="256"></canvas><script type="module">
     import * as THREE from 'three';
     import { ObservationProjectionLayer } from '/packages/three/src/surface/ObservationProjectionLayer.ts';
+    import { SceneBuffer } from '/packages/three/src/SceneBuffer.ts';
     import { CpuMeshSurface } from '/packages/three/src/surface/CpuMeshSurface.ts';
     import { createImageProjection, lookAtCameraToTarget, projectTargetPoint } from '/packages/core/src/observations/ImageProjection.ts';
-    window.projectionTest = { THREE, ObservationProjectionLayer, CpuMeshSurface, createImageProjection, lookAtCameraToTarget, projectTargetPoint };
+    window.projectionTest = { THREE, ObservationProjectionLayer, SceneBuffer, CpuMeshSurface, createImageProjection, lookAtCameraToTarget, projectTargetPoint };
   </script>`);
   res.setHeader('Content-Type', 'text/html');
   res.end(html);
@@ -73,13 +74,15 @@ try {
   const benchRadialK1 = Number(process.env.CL_BENCH_RADIAL_K1 ?? 0);
   const result = await page.evaluate(async ({ sections, benchRadialK1 }) => {
     const want = (k) => !sections || sections.includes(k);
-    const { THREE, ObservationProjectionLayer, CpuMeshSurface, createImageProjection, lookAtCameraToTarget, projectTargetPoint } = window.projectionTest;
+    const { THREE, ObservationProjectionLayer, SceneBuffer, CpuMeshSurface, createImageProjection, lookAtCameraToTarget, projectTargetPoint } = window.projectionTest;
     const SCALE = 1e-6, SIZE = 256, IMG = 256;
     const canvas = document.querySelector('canvas');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true, logarithmicDepthBuffer: true });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.autoClear = false;
     const gl = renderer.getContext();
+    // As the viewer draws: into the scene buffer, then shown once.
+    const sceneBuffer = new SceneBuffer(renderer, { samples: 0 });
     const debug = gl.getExtension('WEBGL_debug_renderer_info');
     const gpu = gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
     const flush = () => new Promise(r => setTimeout(r, 0));
@@ -127,13 +130,14 @@ try {
     }
 
     function draw(layer, body, scene, cam) {
-      renderer.setRenderTarget(null);
+      sceneBuffer.bind();
       renderer.setClearColor(0x000000, 0);
       renderer.clear(true, true, true);
       renderer.render(scene, cam);
       layer.begin();
       layer.render(renderer, cam, [body]);
       layer.end();
+      sceneBuffer.present();
       const px = new Uint8Array(SIZE * SIZE * 4);
       gl.readPixels(0, 0, SIZE, SIZE, gl.RGBA, gl.UNSIGNED_BYTE, px);
       return px;
@@ -244,6 +248,21 @@ try {
         }
         return { pixels: n, drawn: drawnThere }; })();
       results.globePng = canvas.toDataURL('image/png');
+      // A view that draws only part of the buffer (an inset, or the one pixel of a frame nobody sees) keeps the images inside it.
+      results.scissored = (() => {
+        const part = [SIZE / 4, SIZE / 4, SIZE / 2, SIZE / 2], out = { inside: 0, differs: 0, outside: 0 };
+        sceneBuffer.bind(); renderer.clear(true, true, true);
+        renderer.setScissor(...part); renderer.setScissorTest(true); sceneBuffer.bind(); // which takes the scissor over
+        renderer.render(scene, cam); layer.begin(); layer.render(renderer, cam, [body]); layer.end();
+        out.kept = renderer.getScissorTest(); renderer.setScissorTest(false); sceneBuffer.present();
+        const got = new Uint8Array(SIZE * SIZE * 4); gl.readPixels(0, 0, SIZE, SIZE, gl.RGBA, gl.UNSIGNED_BYTE, got);
+        for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
+          const i = 4 * (y * SIZE + x), within = x >= part[0] && x < part[0] + part[2] && y >= part[1] && y < part[1] + part[3];
+          if (!within) out.outside += got[i + 2] > 0;
+          else { out.inside += got[i + 2] > 128; out.differs += [0, 1, 2].some(c => got[i + c] !== px[i + c]); }
+        }
+        return out;
+      })();
 
       // A curved detector boundary and corrected sampling share one rectilinear
       // occlusion pass. Use enough distortion to catch a pinhole-only shader.
@@ -347,7 +366,7 @@ try {
       modelMaterial.customProgramCacheKey = () => 'test-model-nologdepth';
       body.root.traverse(o => { if (o.isMesh) { o.layers.set(1); o.material = modelMaterial; } });
       const modelFrame = (modelPass) => {
-        renderer.setRenderTarget(null);
+        sceneBuffer.bind();
         renderer.setClearColor(0x000000, 0);
         renderer.clear(true, true, true);
         cam.layers.set(0);
@@ -363,6 +382,7 @@ try {
         cam.near = near; cam.far = far; cam.updateProjectionMatrix();
         cam.layers.enableAll();
         layer.end();
+        sceneBuffer.present();
         const out = new Uint8Array(SIZE * SIZE * 4);
         gl.readPixels(0, 0, SIZE, SIZE, gl.RGBA, gl.UNSIGNED_BYTE, out);
         return out;
@@ -469,6 +489,7 @@ try {
       // Opacity 0 draws nothing for that projection; teardown frees everything.
       const metricsBefore = layer.metrics;
       layer.dispose();
+      sceneBuffer.dispose(); // The count below includes its textures; the next `bind` makes new ones.
       results.multi = {
         afterAdd, afterHide, evictedGpu, gpuAfterEvict, staleFrames, texturesBeforeCycles, texturesAfterCycles, windowBefore, windowAfter, slowState, abortedOnRemove: aborted, wrong: [wrong.state, wrong.reason],
         drawCalls, steadyDepthRenders: steady, metricsBefore, metricsAfterDispose: layer.metrics,
@@ -555,7 +576,7 @@ try {
       const toBodyKm = (l) => local(...l);
       const { scene, cam } = setup(body, toBodyKm([0, 25000, 20000]), toBodyKm([0, -1000, -1000]));
       cam.up.copy(new THREE.Vector3(1, 0, 0).applyQuaternion(body.rotation)); cam.lookAt(new THREE.Vector3(...toBodyKm([0, -1000, -1000])).applyQuaternion(body.rotation).multiplyScalar(SCALE).add(body.position)); cam.updateMatrixWorld(true);
-      renderer.setRenderTarget(null);
+      sceneBuffer.bind();
       renderer.setClearColor(0x000000, 0);
       renderer.clear(true, true, true);
       renderer.render(scene, cam);
@@ -565,6 +586,7 @@ try {
       renderer.render(siteScene, cam);
       layer.render(renderer, cam, [body], true, new THREE.Vector3());
       layer.end();
+      sceneBuffer.present();
       const px = new Uint8Array(SIZE * SIZE * 4);
       gl.readPixels(0, 0, SIZE, SIZE, gl.RGBA, gl.UNSIGNED_BYTE, px);
       // Not vacuous: count crater pixels the globe sphere would wrongly hide from the acquisition camera.
@@ -666,7 +688,7 @@ try {
       cam.up.copy(new THREE.Vector3(1, 0, 0).applyQuaternion(body.rotation));
       cam.lookAt(new THREE.Vector3(...look).applyQuaternion(body.rotation).multiplyScalar(SCALE).add(body.position));
       cam.updateMatrixWorld(true);
-      renderer.setRenderTarget(null);
+      sceneBuffer.bind();
       renderer.setClearColor(0x000000, 0);
       renderer.clear(true, true, true);
       renderer.render(scene, cam);
@@ -676,6 +698,7 @@ try {
       renderer.render(siteScene, cam);
       layer.render(renderer, cam, [body], true, new THREE.Vector3());
       layer.end();
+      sceneBuffer.present();
       const px = new Uint8Array(SIZE * SIZE * 4);
       gl.readPixels(0, 0, SIZE, SIZE, gl.RGBA, gl.UNSIGNED_BYTE, px);
       // Not vacuous: base-globe pixels outside the site that only the site ridge hides from the acquisition camera.
@@ -713,8 +736,8 @@ try {
             cameraToTarget: lookAtCameraToTarget(C, [0, 0, 0], [0, 0, 1]), correction: 'NONE', source: 'explicit' } });
       };
       const frame = (layer, bodies) => {
-        renderer.setRenderTarget(null); renderer.clear(true, true, true); renderer.render(scene, cam);
-        layer.begin(); layer.render(renderer, cam, bodies); layer.end();
+        sceneBuffer.bind(); renderer.clear(true, true, true); renderer.render(scene, cam);
+        layer.begin(); layer.render(renderer, cam, bodies); layer.end(); sceneBuffer.present();
         return { displays: layer.statuses().map(st => st.display), depthRenders: layer.metrics.depthRenders };
       };
       const layer = new ObservationProjectionLayer(SCALE, { minAcquisitionFacing: 0, maxDepthSize: 256, maxDepthRendersPerFrame: 1 });
@@ -798,10 +821,10 @@ try {
             cameraToTarget: lookAtCameraToTarget(C, [0, 0, 0], [0, 0, 1]), correction: 'NONE', source: 'explicit' } });
       };
       const frame = () => {
-        renderer.setRenderTarget(null);
+        sceneBuffer.bind();
         renderer.clear(true, true, true);
         renderer.render(scene, cam);
-        layer.begin(); layer.render(renderer, cam, [body]); layer.end();
+        layer.begin(); layer.render(renderer, cam, [body]); layer.end(); sceneBuffer.present();
       };
       const sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
       const bench = [];
@@ -839,6 +862,7 @@ try {
   const ran = (k) => !sections || sections.includes(k);
   if (ran('1')) {
   // 1. Globe
+  assert.ok(result.scissored.kept && result.scissored.inside > 1000 && result.scissored.differs === 0 && result.scissored.outside === 0, `part of the buffer: ${JSON.stringify(result.scissored)}`);
   assert.ok(globe.projected > 2000, 'globe: a substantial projected area');
   assert.ok(globe.falseImage <= 0.002 * globe.checked, `globe: image beyond the limb (${globe.falseImage})`);
   assert.ok(globe.missingImage <= 0.002 * globe.checked, `globe: gaps on the visible side (${globe.missingImage})`);

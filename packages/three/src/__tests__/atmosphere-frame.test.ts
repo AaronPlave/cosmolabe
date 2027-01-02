@@ -7,25 +7,31 @@ import { AtmosphereMesh, getAtmospherePreset } from '../AtmosphereMesh.js';
 import { SkyViewLUT } from '../SkyViewLUT.js';
 import { normalizeAtmosphere } from '../AtmosphereModel.js';
 import type { SolarExposurePolicy } from '../index.js';
-import { FIXED_REFERENCE_SOLAR_EXPOSURE } from '../SolarRadiometry.js';
+import { resolveSolarExposure, solarIlluminance } from '../SolarRadiometry.js';
 import { makeAerialPerspectiveUniforms } from '../AerialPerspective.js';
 
 // Exercise the actual per-view refresh without constructing a WebGL renderer.
 // The shell, globe hierarchy and aerial-perspective uniforms are real
 // Three.js objects; no WebGL context is required for the per-view refresh.
 describe('atmosphere planet frame', () => {
-  it.each([false, true])('uses instrument star brightness and restores main state (draw throws: %s)', throws => {
+  it.each([false, true])('exposes stars for the instrument view and restores the main one (draw throws: %s)', throws => {
     const camera = new THREE.PerspectiveCamera();
     const instrumentCamera = new THREE.PerspectiveCamera();
-    let brightness = 0;
-    const setSkyBrightness = vi.fn((value: number) => { brightness = value; });
-    const beginSurfaceView = vi.fn(), endSurfaceView = vi.fn();
+    let exposure: number | null = 1;
+    const setPhysicalExposure = vi.fn((value: number | null) => { exposure = value; });
+    const beginSurfaceView = vi.fn(), endSurfaceView = vi.fn(), showMain = vi.fn();
     const state = {
+      showForInstrument: vi.fn(() => showMain),
       bodyMeshes: new Map([['Bennu', { beginSurfaceView, endSurfaceView }]]),
-      camera, starField: { setSkyBrightness }, renderer: {}, scene: {},
-      updateAtmospheres: vi.fn((observer: THREE.Camera) => observer === camera ? 0 : 0.8),
+      camera, starField: { setPhysicalExposure }, renderer: {} as { toneMappingExposure?: number }, scene: {},
+      atmosphereMeshes: new Map(), _shownStops: { main: 0, instrument: 0 }, _lightingMode: 'natural', _enhancedStars: false, starsArePhysical: true,
+      solarExposure: resolveSolarExposure({ mode: 'automatic' }),
+      meteredBodies: () => [], openSkyFor: (observer: THREE.Camera) => (observer === camera ? 2 : 9),
+      exposeFor: (UniverseRenderer.prototype as unknown as { exposeFor: (camera: THREE.Camera) => void }).exposeFor,
+      updateAtmospheres: vi.fn((observer: THREE.Camera, _renderSkyView?: boolean) => { state.exposeFor(observer); }),
       instrumentView: { camera: instrumentCamera, render: vi.fn(() => {
-        expect(brightness).toBe(0.8);
+        expect(exposure).toBe(2 ** 9);
+        expect(state.renderer.toneMappingExposure).toBe(2 ** 9);
         if (throws) throw new Error('instrument draw failed');
       }) },
     };
@@ -35,8 +41,15 @@ describe('atmosphere planet frame', () => {
     expect(state.updateAtmospheres.mock.calls).toEqual([[instrumentCamera], [camera, false]]);
     expect(beginSurfaceView.mock.calls).toEqual([[instrumentCamera]]);
     expect(endSurfaceView.mock.calls).toEqual([[camera]]);
-    expect(brightness).toBe(0);
-    expect(setSkyBrightness).toHaveBeenLastCalledWith(0);
+    // What the instrument's own camera shows is put back before the main view is metered again.
+    expect(showMain).toHaveBeenCalledTimes(1);
+    expect(showMain.mock.invocationCallOrder[0]).toBeLessThan(state.updateAtmospheres.mock.invocationCallOrder[1]);
+    expect(exposure).toBe(4);
+    expect(state._shownStops).toEqual({ main: 2, instrument: 9 });
+    // Enhanced stars are the same in both, whatever either is exposed at.
+    state._enhancedStars = true; state.starsArePhysical = false;
+    state.exposeFor(instrumentCamera);
+    expect(exposure).toBeNull();
   });
 
   it('restores the main sky texture without reintegrating either observer lookup', () => {
@@ -64,10 +77,10 @@ describe('atmosphere planet frame', () => {
   });
 
   it.each<SolarExposurePolicy>([
-    { mode: 'legacy-observer-adapted' },
+    { mode: 'normalized' },
     { mode: 'fixed-reference' },
-    { mode: 'fixed-reference', exposure: 123 },
-  ])('refreshes transport matrices and exposure for $mode ($exposure)', solarExposurePolicy => {
+    { mode: 'fixed-reference', stops: 3 },
+  ])('refreshes transport matrices and sunlight for $mode ($stops)', solarExposurePolicy => {
     const scaleFactor = 1e-6;
     const model = normalizeAtmosphere(getAtmospherePreset('Saturn')!);
     const body = new BodyMesh(new Body({ name: 'Saturn', geometryType: 'Globe',
@@ -80,14 +93,13 @@ describe('atmosphere planet frame', () => {
     const update = vi.spyOn(atmosphere, 'update');
     scene.add(atmosphere);
     const ap = makeAerialPerspectiveUniforms(model, 60268, scaleFactor, null);
-    const methods = UniverseRenderer.prototype as unknown as { fixedSolarExposure: () => number | undefined };
-    const state = { solarExposurePolicy, fixedSolarExposure: methods.fixedSolarExposure,
-      scaleFactor, bodyMeshes: new Map([['Saturn', body]]),
+    const solarExposure = resolveSolarExposure(solarExposurePolicy);
+    const state = { solarExposure, scaleFactor, bodyMeshes: new Map([['Saturn', body]]),
       atmosphereMeshes: new Map([['Saturn', { atm: atmosphere, parentName: 'Saturn' }]]),
       aerialPerspectiveUniforms: new Map([['Saturn', ap]]),
-      _shadowOccluderCache: new Map(), _sunRadiusKm: 695000 };
+      exposeFor: () => {}, _shadowOccluderCache: new Map(), _sunRadiusKm: 695000 };
     const refresh = (UniverseRenderer.prototype as unknown as {
-      updateAtmospheres: (camera: THREE.Camera) => number;
+      updateAtmospheres: (camera: THREE.Camera) => void;
     }).updateAtmospheres;
     try {
       body.updatePosition([100000, 200000, -300000], 0, scaleFactor);
@@ -97,13 +109,12 @@ describe('atmosphere planet frame', () => {
         body.updatePosition(position as [number, number, number], 0, scaleFactor);
         body.mesh.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), 0.7);
         refresh.call(state, camera);
-        const fixed = solarExposurePolicy.mode === 'fixed-reference'
-          ? solarExposurePolicy.exposure ?? FIXED_REFERENCE_SOLAR_EXPOSURE : undefined;
-        expect(update.mock.lastCall?.[8]).toBe(fixed);
-        const exposure = (atmosphere.material as THREE.ShaderMaterial).uniforms.uSolarExposure.value;
-        expect(exposure).toBeGreaterThan(0);
-        if (fixed !== undefined) expect(exposure).toBe(fixed);
-        expect(ap.uSolarExposure.value).toBe(exposure);
+        expect(update.mock.lastCall?.[8]).toBe(solarExposure.policy);
+        // Sunlight at the body, wherever the camera is; the multiplier belongs to the display response.
+        const light = (atmosphere.material as THREE.ShaderMaterial).uniforms.lightColor.value as THREE.Vector3;
+        const expected = 2 * solarIlluminance(solarExposure.policy, Math.hypot(...position));
+        expect(light.x / expected).toBeCloseTo(1, 6);
+        expect(ap.uAPLightColor.value.toArray()).toEqual(light.toArray());
         // Rendering now updates the hierarchy. The transport matrices must
         // already describe exactly this frame, rather than catching up next time.
         scene.updateMatrixWorld(true);

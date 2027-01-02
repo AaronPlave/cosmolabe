@@ -80,7 +80,7 @@ class Stroke {
   constructor(contrast = false) {
     const geometry = new LineSegmentsGeometry().setPositions(new Float32Array(128 * 6));
     this.buffer = (geometry.getAttribute('instanceStart') as THREE.InterleavedBufferAttribute).data as THREE.InstancedInterleavedBuffer;
-    this.material = new LineMaterial({ color: '#82aabd', linewidth: 1.5, transparent: true, depthTest: false, depthWrite: false, worldUnits: false });
+    this.material = new LineMaterial({ toneMapped: false, color: '#82aabd', linewidth: 1.5, transparent: true, depthTest: false, depthWrite: false, worldUnits: false });
     this.line = new LineSegments2(geometry, this.material);
     this.line.frustumCulled = false;
     this.line.renderOrder = 100;
@@ -89,7 +89,7 @@ class Stroke {
       this.material.linewidth = this.width * renderer.getPixelRatio();
     };
     if (contrast) {
-      const material = new LineMaterial({ color: '#06090c', transparent: true, opacity: 0.5, depthTest: false, depthWrite: false, worldUnits: false });
+      const material = new LineMaterial({ toneMapped: false, color: '#06090c', transparent: true, opacity: 0.5, depthTest: false, depthWrite: false, worldUnits: false });
       this.halo = new LineSegments2(geometry, material);
       this.halo.frustumCulled = false; this.halo.renderOrder = 99;
       this.halo.onBeforeRender = renderer => {
@@ -119,7 +119,7 @@ export class SpatialRelationshipLayer {
   private relationships: readonly SpatialRelationship[] = [];
   private interaction: SpatialInteraction | null = null;
   private readonly ring = hollowMarkerTexture();
-  private readonly feedback = new THREE.Points(pointGeometry(4), new THREE.PointsMaterial({ color: '#e4ebef', size: 12, sizeAttenuation: false, depthTest: false, depthWrite: false, transparent: true, opacity: 0.95, map: this.ring }));
+  private readonly feedback = new THREE.Points(pointGeometry(4), new THREE.PointsMaterial({ toneMapped: false, color: '#e4ebef', size: 12, sizeAttenuation: false, depthTest: false, depthWrite: false, transparent: true, opacity: 0.95, map: this.ring }));
   private previewEndpoint: SpatialEndpoint | null = null;
   private draftEndpoints: readonly SpatialEndpoint[] = [];
   private visible = true;
@@ -384,7 +384,7 @@ export class SpatialRelationshipLayer {
 
   private create(relationship: SpatialRelationship): Visual {
     const stroke = new Stroke(relationship.kind === 'direction' || relationship.kind === 'velocity'), arc = new Stroke();
-    const marks = new THREE.Points(pointGeometry(3), new THREE.PointsMaterial({ color: '#82aabd', map: this.ring, transparent: true, size: 6, sizeAttenuation: false, depthTest: false, depthWrite: false }));
+    const marks = new THREE.Points(pointGeometry(3), new THREE.PointsMaterial({ toneMapped: false, color: '#82aabd', map: this.ring, transparent: true, size: 6, sizeAttenuation: false, depthTest: false, depthWrite: false }));
     marks.frustumCulled = false; marks.renderOrder = 101;
     const group = new THREE.Group(); group.add(stroke.line, arc.line, marks);
     if (stroke.halo) group.add(stroke.halo);

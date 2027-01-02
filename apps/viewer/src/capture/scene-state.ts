@@ -5,7 +5,7 @@
  * reload and never a wrong picture.
  */
 import * as THREE from 'three';
-import { CameraModeName } from '@cosmolabe/three';
+import { CameraModeName, type SolarExposureMetadata, type SolarExposurePolicy } from '@cosmolabe/three';
 import { createViewerControl } from '../lib/viewer-control';
 import { getRenderer, selectBody, setCameraMode, setDisplayOption, setFov, setTimeRate, vs, DISPLAY_OPTIONS, type DisplayOption } from '../lib/viewer-state.svelte';
 
@@ -30,11 +30,17 @@ export interface SceneState {
   layers: Record<DisplayOption, boolean>;
   sensorFrustumMode: typeof vs.sensorFrustumMode;
   timeline: Pick<typeof vs, typeof TIMELINE[number]>;
+  /** A view request may set it. */
+  exposure: SolarExposurePolicy;
+  enhancedStars: boolean;
   /** Null unless something is drawing a detector's view. */
   instrument: string | null;
   /** The viewer's own snapshot script: imagery, basemaps, grids, places, measurements, searches and the like. */
   everythingElse: string;
 }
+
+const exposurePolicy = ({ mode, multiplier, compensation }: SolarExposureMetadata): SolarExposurePolicy =>
+  (mode === 'fixed-reference' ? { mode, multiplier } : mode === 'automatic' ? { mode, compensation } : { mode });
 
 export function sceneState(): SceneState {
   const r = getRenderer()!;
@@ -47,6 +53,8 @@ export function sceneState(): SceneState {
     layers: Object.fromEntries(DISPLAY_OPTIONS.map(id => [id, vs[LAYER_STATE[id]]])) as Record<DisplayOption, boolean>,
     sensorFrustumMode: vs.sensorFrustumMode,
     timeline: Object.fromEntries(TIMELINE.map(k => [k, vs[k]])) as SceneState['timeline'],
+    exposure: exposurePolicy(r.getSolarExposureMetadata()),
+    enhancedStars: r.enhancedStars,
     instrument: r.getInstrumentViewInfo()?.sensor ?? null,
     everythingElse: createViewerControl().snapshot().split('\n').filter(line => !/^(setTime|setCamera|setFov) /.test(line)).join('\n'),
   };
@@ -60,6 +68,8 @@ export function restoreScene(state: SceneState): void {
   setTimeRate(state.rate);
   selectBody(state.selected);
   vs.bodyInfoOpen = state.bodyInfoOpen;
+  r.setSolarExposurePolicy(state.exposure);
+  r.enhancedStars = state.enhancedStars;
   for (const id of DISPLAY_OPTIONS) if (vs[LAYER_STATE[id]] !== state.layers[id]) setDisplayOption(id, state.layers[id], { persist: false });
   if (vs.sensorFrustumMode !== state.sensorFrustumMode) {
     r.setSensorFrustumMode(state.sensorFrustumMode);

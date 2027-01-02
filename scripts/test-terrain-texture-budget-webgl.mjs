@@ -30,7 +30,7 @@ import { createServer } from 'vite';
 import { chromium } from 'playwright';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const server = await createServer({ configFile: false, root, logLevel: 'warn', server: { host: '127.0.0.1', port: 0 }, appType: 'custom' });
+const server = await createServer({ configFile: false, root, cacheDir: `${root}/node_modules/.vite-texture-budget`, logLevel: 'warn', server: { host: '127.0.0.1', port: 0 }, appType: 'custom' });
 // (6)'s stream: one real quantized-mesh tile for every address, five levels deep, and one small image for every overlay tile.
 const terrainTile = readFileSync(new URL('../packages/three/src/__tests__/fixtures/marshub-6-63-31.terrain', import.meta.url));
 const MAX_ZOOM = 4;
@@ -299,7 +299,9 @@ try {
         const start = performance.now();
         for (let i = 0; performance.now() - start < 150_000; i++) {
           frame();
-          await new Promise(r => setTimeout(r, 10));
+          // One frame for each of the browser's, as the viewer draws. The tile streamer hands out its work once per
+          // browser frame, and frames drawn faster than that leave slow software drawing no time for any.
+          await new Promise(requestAnimationFrame);
           const stats = tm.tiles.stats ?? {};
           const busy = (stats.queued ?? 0) + (stats.downloading ?? 0) + (stats.parsing ?? 0);
           quiet = busy === 0 && done() ? quiet + 1 : 0;

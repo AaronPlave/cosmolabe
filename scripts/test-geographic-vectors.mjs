@@ -28,6 +28,9 @@ try {
     const { patchLogDepthPrecision } = await import(`/@fs/${root}/packages/three/src/LogDepth.ts`);
     patchLogDepthPrecision();
     const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true, preserveDrawingBuffer: true });
+    // As the viewer draws them: into the scene buffer, then shown once.
+    const { SceneBuffer } = await import(`/@fs/${root}/packages/three/src/SceneBuffer.ts`);
+    const sceneBuffer = new SceneBuffer(renderer, { samples: 4 });
     renderer.autoClear = false; renderer.setClearColor(0x101923); renderer.setSize(640, 480);
     renderer.setPixelRatio(1);
     const camera = new THREE.PerspectiveCamera(40, 640 / 480, 0.000001, 1e9);
@@ -88,10 +91,10 @@ try {
       return at;
     };
     const renderFrame = (withVectors = true) => {
-      scene.updateMatrixWorld(true); renderer.clear(); renderer.render(scene, camera);
+      scene.updateMatrixWorld(true); sceneBuffer.bind(); renderer.clear(); renderer.render(scene, camera);
       vectors.begin();
       if (withVectors) vectors.render(renderer, camera, [body]);
-      vectors.end();
+      vectors.end(); sceneBuffer.present();
     };
     const draw = (withVectors = true) => {
       renderFrame(withVectors); renderer.getContext().finish();
@@ -213,15 +216,15 @@ try {
       };
       const FILL = [0x56, 0xb4, 0xe9];
       const opacities = (on, off) => {
-        let covered = 0, doubled = 0;
+        let covered = 0, doubled = 0, sum = 0;
         for (let i = 0; i < on.length; i += 4) {
           const d = [FILL[0] - off[i], FILL[1] - off[i + 1], FILL[2] - off[i + 2]], len2 = d[0] ** 2 + d[1] ** 2 + d[2] ** 2;
           if (len2 < 60 * 60) continue;
           const a = ((on[i] - off[i]) * d[0] + (on[i + 1] - off[i + 1]) * d[1] + (on[i + 2] - off[i + 2]) * d[2]) / len2;
           if (a < 0.15) continue;
-          covered++; if (a > 0.52) doubled++;
+          covered++; sum += a; if (a > 0.52) doubled++;
         }
-        return { covered, doubled };
+        return { covered, doubled, mean: sum / covered };
       };
       look(77.45, 18.45, 40);
       tiles(false); const settled = opacities(draw(), draw(false));
@@ -230,6 +233,7 @@ try {
       metrics.push({ name: 'fill opacity through an LOD cross-fade', settled, crossFading, drawn });
       checks.push({ name: 'translucent fill blended once through an LOD cross-fade',
         pass: crossFading.covered > 0.5 * settled.covered && crossFading.doubled < 0.01 * crossFading.covered && settled.doubled < 0.01 * settled.covered });
+      checks.push({ name: 'fill opacity on screen is the style\'s 0.4', pass: Math.abs(settled.mean - 0.4) < 0.01 });
       vectors.setStyle('science', null);
       body.body.name = 'Moon'; body.body.radii = [1737.4, 1737.4, 1737.4];
     }

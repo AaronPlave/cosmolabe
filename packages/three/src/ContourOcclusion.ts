@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { MeshBVH } from 'three-mesh-bvh';
+import { exactGlobeHit, hasExactHorizon } from './GlobeLimb.js';
 import { buildIndirectBvh } from './IndirectBvh.js';
 
 /** Private acceleration for annotation LOS. Indirect BVHs preserve source
@@ -13,12 +14,16 @@ export class ContourOcclusion {
   private readonly ray = new THREE.Ray();
   private readonly end = new THREE.Vector3();
   private readonly hit = new THREE.Vector3();
+  private readonly exact = new THREE.Raycaster();
 
   intersects(mesh: THREE.Mesh, ray: THREE.Ray, far: number): boolean {
     return this.firstHit(mesh, ray, far) !== null;
   }
 
-  /** Distance along `ray` (world units) to the mesh's first triangle within `far`, or null. */
+  /**
+   * Distance along `ray` (world units) to the mesh's first triangle within `far`, or null. A ray that passes
+   * between a globe's triangles and its true horizon meets the ground drawn there, on the ellipsoid.
+   */
   firstHit(mesh: THREE.Mesh, ray: THREE.Ray, far: number): number | null {
     const geometry = mesh.geometry;
     if (!geometry.boundingSphere) geometry.computeBoundingSphere();
@@ -47,6 +52,9 @@ export class ContourOcclusion {
     }
     const hit = tree.raycastFirst(this.ray, mesh.material, 0, localFar);
     // Back to world units: the local ray's scale need not be the world's.
-    return hit ? hit.point.applyMatrix4(mesh.matrixWorld).distanceTo(ray.origin) : null;
+    if (hit) return hit.point.applyMatrix4(mesh.matrixWorld).distanceTo(ray.origin);
+    if (!hasExactHorizon(mesh) || tree.raycastFirst(this.ray, mesh.material)) return null;
+    this.exact.ray.copy(ray); this.exact.far = far;
+    return exactGlobeHit(mesh, this.exact)?.distance ?? null;
   }
 }

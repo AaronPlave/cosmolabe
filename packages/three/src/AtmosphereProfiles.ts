@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import type { AtmosphereModel } from './AtmosphereModel.js';
 
+/** Rows of the transmittance table, from the ground (row 0) to the edge of the shell. */
+export const TRANSMITTANCE_ROWS = 64;
+
 /** Shared profile and direct-Sun equations for shell, multi-scatter, and terrain shaders. */
 export const ATMOSPHERE_PROFILES_GLSL = /* glsl */ `
 uniform float uAtmPlanetR;
@@ -113,9 +116,12 @@ vec3 atmRayTransmittance(vec3 point, vec3 sunDir) {
     }
     return exp(-depth);
   }
-  float radius = length(point);
-  float altitude = clamp((radius - uAtmPlanetR) /
-    max(1e-6, uAtmShellR - uAtmPlanetR), 0.0, 1.0);
+  // Nothing is stored under the middle of the lowest row, 6 m up on Earth. Read there, and against the horizon
+  // there: against the one at the ground, a ray at 1 degree would come out as one at 0.97, and 10% too dim.
+  float lowest = 0.5 / ${TRANSMITTANCE_ROWS}.0;
+  float altitude = clamp((length(point) - uAtmPlanetR) /
+    max(1e-6, uAtmShellR - uAtmPlanetR), lowest * lowest, 1.0);
+  float radius = mix(uAtmPlanetR, uAtmShellR, altitude);
   float mu = dot(normalize(point), sunDir);
 #ifdef COSMOLABE_ATM_ATLAS
   return texture2D(uAtmAtlas, atmAtlasUv(uAtmAtlasTransmittance, vec2(

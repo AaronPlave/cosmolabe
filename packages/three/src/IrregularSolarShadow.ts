@@ -124,6 +124,8 @@ export class IrregularSolarShadow {
   setDebug(mode: SolarShadowDebugMode): void { this.uniforms.irregularShadowDebug.value = mode; }
 
   /** Red is normalized visibility on valid coverage. Green is its blend weight. */
+  /** A diagnostic view is drawn as an as-is colour. */
+  get showsDiagnostic(): boolean { return this.uniforms.irregularLocalDebug.value || this.uniforms.irregularShadowDebug.value > 0; }
   setLocalDebug(enabled: boolean): void { this.uniforms.irregularLocalDebug.value = enabled; }
 
   get hasLocalWindow(): boolean { return this.localSize > 0; }
@@ -450,6 +452,9 @@ reflectedLight.directSpecular *= irregularVisibility;
 `).replace('#include <opaque_fragment>', `
 if (irregularLocalDebug) outgoingLight = vec3(irregularLocalResult, 0.0);
 else if (irregularShadowDebug > 0.5 && irregularShadowDebug < 3.5) outgoingLight = vec3(irregularVisibility);
+#ifdef SURFACE_BAKED_DISPLAY
+if (irregularLocalDebug || (irregularShadowDebug > 0.5 && irregularShadowDebug < 3.5)) surfaceShownAsIs = outgoingLight;
+#endif
 #include <opaque_fragment>
 `);
   }

@@ -16,7 +16,7 @@ import { chromium } from 'playwright';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const output = process.env.CL_ILLUM_OUTPUT ?? '/tmp/surface-illumination';
 await mkdir(output, { recursive: true });
-const server = await createServer({ configFile: false, root, logLevel: 'warn',
+const server = await createServer({ configFile: false, root, cacheDir: `${root}/node_modules/.vite-illumination`, logLevel: 'warn',
   server: { host: '127.0.0.1', port: 0 }, appType: 'custom' });
 server.middlewares.use(async (req, res, next) => {
   if (req.url !== '/') return next();

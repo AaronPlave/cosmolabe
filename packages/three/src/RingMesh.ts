@@ -1,11 +1,15 @@
 import * as THREE from 'three';
 import { DDSLoader } from 'three/examples/jsm/loaders/DDSLoader.js';
+import { DISPLAY_BACKDROP_GLSL } from './DisplayResponse.js';
+import { backdropUniforms, doneWithBackdrop, readBackdrop } from './SceneBuffer.js';
+import { pointsScreenRect } from './geographic/GeographicFootprint.js';
 import {
   injectShadowIntoShader,
   makeShadowUniforms,
   MAX_SHADOW_OCCLUDERS,
   type ShadowUniforms,
 } from './EclipseShadow.js';
+import { aerialPerspectiveCacheKey, injectViewTransportIntoShader, type AerialPerspectiveUniforms } from './AerialPerspective.js';
 
 /** Check if an ArrayBuffer starts with the DDS magic bytes "DDS " (0x44445320) */
 function isDDSMagic(buffer: ArrayBuffer): boolean {
@@ -54,6 +58,9 @@ export class RingMesh extends THREE.Object3D {
   /** Shared uniforms patched into the compiled program by reference. */
   private readonly shadowUniforms: ShadowUniforms = makeShadowUniforms();
 
+  private readonly backdrop = backdropUniforms();
+  private air: AerialPerspectiveUniforms | null = null;
+
   constructor(innerRadius: number, outerRadius: number) {
     super();
     this.innerRadius = innerRadius;
@@ -68,6 +75,7 @@ export class RingMesh extends THREE.Object3D {
       color: 0xccbb99,
       side: THREE.DoubleSide,
       transparent: true,
+      premultipliedAlpha: true, // See the blend at the end of the shader.
       opacity: 0.6,
       // Write depth where alphaTest passes (opaque ring material). This lets
       // the atmosphere shell — which keeps depthWrite=false — correctly draw
@@ -80,6 +88,12 @@ export class RingMesh extends THREE.Object3D {
 
     this.ringMesh = new THREE.Mesh(geometry, material);
     this.ringMesh.frustumCulled = false;
+    const r = outerRadius, corners = [[-r, -r], [r, -r], [r, r], [-r, r]].map(([x, z]) => new THREE.Vector3(x, 0, z));
+    this.ringMesh.onBeforeRender = (renderer, _scene, camera) => {
+      const rect = pointsScreenRect(corners, this.ringMesh.matrixWorld, camera, renderer.getViewport(new THREE.Vector4()), 2);
+      readBackdrop(renderer, this.backdrop, rect === 'empty' ? new THREE.Vector4() : rect, true);
+    };
+    this.ringMesh.onAfterRender = renderer => doneWithBackdrop(renderer);
     this.add(this.ringMesh);
   }
 
@@ -95,6 +109,7 @@ export class RingMesh extends THREE.Object3D {
       customProgramCacheKey: () => string;
     };
     matExt.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, this.backdrop);
       injectShadowIntoShader(shader, su as unknown as Record<string, { value: unknown }>);
       // Add ring world-normal varying. injectShadowIntoShader has already
       // inserted `vShadowWorldPos = ...` after <project_vertex>; append the
@@ -108,7 +123,7 @@ export class RingMesh extends THREE.Object3D {
         );
       // Insert ring lighting AFTER the shadow uniforms (so it sees
       // uSunWorldPos / vShadowWorldPos) and BEFORE computeEclipseShadow.
-      // Then multiply outgoingLight by it alongside the shadow factor that
+      // Then fold it into the visibility factor alongside the shadow factor that
       // injectShadowIntoShader already installed.
       shader.fragmentShader = shader.fragmentShader
         .replace(
@@ -116,13 +131,29 @@ export class RingMesh extends THREE.Object3D {
           RING_FRAG_PARS + '\nfloat computeEclipseShadow()',
         )
         .replace(
-          'outgoingLight *= computeEclipseShadow();',
-          'outgoingLight *= computeEclipseShadow() * computeRingLighting();',
-        );
+          'float surfaceSunVisibility = computeEclipseShadow();',
+          'float surfaceSunVisibility = computeEclipseShadow() * computeRingLighting();',
+        )
+        // Ring textures were authored for opacity in sRGB values; blended as light, the C and A rings
+        // are up to 40 levels brighter.
+        .replace('#include <premultiplied_alpha_fragment>',
+          'gl_FragColor = cosmolabeBlendOverScene(cosmolabeShown(gl_FragColor.rgb), gl_FragColor.a);');
+      if (this.air) injectViewTransportIntoShader(shader, this.air as unknown as Record<string, { value: unknown }>);
+      shader.fragmentShader = DISPLAY_BACKDROP_GLSL + shader.fragmentShader;
     };
-    matExt.customProgramCacheKey = () => 'ring_shading_v1';
+    matExt.customProgramCacheKey = () => 'ring_shading_v6'
+      + (this.air ? '_ap' + aerialPerspectiveCacheKey(this.air as unknown as Record<string, { value: unknown }>) : '');
     mat.needsUpdate = true;
   }
+
+  /** See the rings through the planet's air where it lies in front of them. */
+  enableAerialPerspective(uniforms: AerialPerspectiveUniforms): void {
+    this.air = uniforms;
+    (this.ringMesh.material as THREE.Material).needsUpdate = true;
+  }
+
+  /** Sunlight on the rings relative to 1 AU, as drawn (see `solarIlluminance`). */
+  setSolarIlluminance(value: number): void { this.shadowUniforms.uSolarIlluminance.value = value; }
 
   /**
    * Update eclipse shadow occluder uniforms for this frame.

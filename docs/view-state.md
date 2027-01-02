@@ -30,6 +30,10 @@ no upload or bookmark service. A link does not bundle catalogs, kernels, or file
 - `navigation`: selected, tracked, and look-at entity names, plus camera mode.
 - `playback`: playing and numeric rate, including paused and reverse playback.
 - `display`: only trajectories, labels, grid, axes, sensors, and sensorLabels.
+- `exposure` (optional): the [exposure policy](exposure-policy.md#exposure-policies),
+  `{ mode: 'normalized' }`, `{ mode: 'automatic', compensation? }` or `{ mode: 'fixed-reference', stops }`. A view
+  without it was saved before automatic exposure and opens in `normalized`, as it looked, with its stars.
+- `enhancedStars` (optional, `true` only): stars drawn brighter than they are, by day too. A view without it has them off.
 
 Restoration waits for catalog assets, validates entity/view/frame references, and
 calls the same typed control methods used by the UI and scripts. An unavailable

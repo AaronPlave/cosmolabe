@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { DISPLAY_RESPONSE_GLSL } from './DisplayResponse.js';
+import { allocateTargets } from './SceneBuffer.js';
 import { isLine, isMesh, isPoints, isSprite } from './internal/three-typeguards.js';
 
 /**
@@ -53,10 +55,12 @@ export class BloomEffect {
   private readonly bloomComposer: EffectComposer;
   private readonly renderPass: RenderPass;
   private readonly bloomPass: UnrealBloomPass;
+  /** Whether the targets fit at this size; null before anything needed them. */
+  private fits: boolean | null = null;
   // Drawing-buffer size the composer is allocated for, in device pixels.
   private readonly bufferSize = new THREE.Vector2();
 
-  private readonly darkMaterial = new THREE.MeshBasicMaterial({ color: 0x000000 });
+  private readonly darkMaterial = new THREE.MeshBasicMaterial({ color: 0x000000, toneMapped: false });
   private readonly originalMaterials = new Map<string, THREE.Material | THREE.Material[]>();
   private readonly forcedVisibleMeshes: THREE.Mesh[] = [];
   private readonly hiddenNonMesh: THREE.Object3D[] = [];
@@ -117,6 +121,7 @@ export class BloomEffect {
     this.compositeMaterial = new THREE.ShaderMaterial({
       uniforms: {
         bloomTex: { value: this.bloomComposer.renderTarget2.texture },
+        displayExposure: { value: 1 },
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -127,11 +132,17 @@ export class BloomEffect {
       `,
       fragmentShader: /* glsl */ `
         uniform sampler2D bloomTex;
+        uniform float displayExposure;
+        ${DISPLAY_RESPONSE_GLSL}
         varying vec2 vUv;
         void main() {
-          gl_FragColor = texture2D(bloomTex, vUv);
+          // Scene-linear glow through the shared exposure and response, then added in display
+          // space without sRGB encoding: a documented exception that keeps the glow's look.
+          vec4 glow = texture2D(bloomTex, vUv);
+          gl_FragColor = vec4(cosmolabeDisplayResponse(glow.rgb * displayExposure), glow.a);
         }
       `,
+      toneMapped: false,
       blending: THREE.AdditiveBlending,
       depthTest: false,
       depthWrite: false,
@@ -154,6 +165,17 @@ export class BloomEffect {
     // Sizes both targets and every pass (the bloom mip chain) in device pixels.
     const { width, height } = this.scaledSize(x, y);
     this.bloomComposer.setSize(width, height);
+    this.fits = null;
+  }
+
+  /** True when the targets did not fit in memory: nothing glows until the next size or `retry`. */
+  get outOfMemory(): boolean { return this.fits === false; }
+  retry(): void { if (this.fits === false) this.fits = null; }
+
+  private allocate(): boolean {
+    const { bloomPass, bloomComposer } = this;
+    return this.fits ??= allocateTargets(this.renderer, [bloomComposer.renderTarget1, bloomComposer.renderTarget2,
+      bloomPass.renderTargetBright, ...bloomPass.renderTargetsHorizontal, ...bloomPass.renderTargetsVertical]);
   }
 
   /** The composer's size for a drawing buffer of this size. */
@@ -190,7 +212,7 @@ export class BloomEffect {
     this.scene.traverseVisible(obj => {
       if ((isMesh(obj) || isLine(obj) || isPoints(obj) || isSprite(obj)) && obj.layers.test(_bloomTestLayers)) hasSource = true;
     });
-    if (!hasSource) return;
+    if (!hasSource || !this.allocate()) return;
 
     this.darkenNonBloom();
 
@@ -203,6 +225,7 @@ export class BloomEffect {
 
     this.restoreMaterials();
 
+    this.compositeMaterial.uniforms.displayExposure.value = this.renderer.toneMappingExposure;
     const savedAutoClear = this.renderer.autoClear;
     this.renderer.autoClear = false;
     this.renderer.render(this.compositeScene, this.compositeCamera);

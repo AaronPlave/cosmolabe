@@ -291,7 +291,7 @@ export class ObservationsVisualizer implements BodyVisualizer {
     } else if (!exposure && position && position.count && position.count <= 8192) {
       geometry.setAttribute('position', position.clone());
     } else return;
-    const material = new THREE.LineBasicMaterial({ color: 0xadeaff, transparent: true, opacity: 0.73, depthWrite: false });
+    const material = new THREE.LineBasicMaterial({ toneMapped: false, color: 0xadeaff, transparent: true, opacity: 0.73, depthWrite: false });
     applyFootprintDepth(material, state.reference);
     const outline = new THREE.LineSegments(geometry, material);
     outline.layers.set(2);
@@ -419,11 +419,11 @@ export class ObservationsVisualizer implements BodyVisualizer {
     // Filled or outlined, as in Cosmographia. Picking uses surface containment.
     const fill = new THREE.Mesh(
       new THREE.BufferGeometry(),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false, visible: filled }),
+      new THREE.MeshBasicMaterial({ toneMapped: false, color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false, visible: filled }),
     );
     const outline = new THREE.LineSegments(
       new THREE.BufferGeometry(),
-      new THREE.LineBasicMaterial({ color, transparent: true, opacity: Math.min(1, opacity * 1.6), depthWrite: false }),
+      new THREE.LineBasicMaterial({ toneMapped: false, color, transparent: true, opacity: Math.min(1, opacity * 1.6), depthWrite: false }),
     );
     applyFootprintDepth(fill.material, reference);
     applyFootprintDepth(outline.material, reference);
@@ -433,7 +433,7 @@ export class ObservationsVisualizer implements BodyVisualizer {
     leadOutline.visible = !filled;
     const highlight = new THREE.LineSegments(
       new THREE.BufferGeometry(),
-      new THREE.LineBasicMaterial({ color: 0xffe8a6, depthWrite: false, transparent: true }),
+      new THREE.LineBasicMaterial({ toneMapped: false, color: 0xffe8a6, depthWrite: false, transparent: true }),
     );
     highlight.renderOrder = 1;
     applyFootprintDepth(highlight.material, reference);

@@ -1,13 +1,17 @@
 import * as THREE from 'three';
 import { buildMultiScatterLUT } from './MultiScatterLUT.js';
 import { MAX_SHADOW_OCCLUDERS } from './EclipseShadow.js';
+import { makeRingShadowUniforms, type RingShadowUniforms } from './RingShadow.js';
+import { aboveSurface, ATMOSPHERE_RAY_GLSL, ATMOSPHERE_VIEW_GLSL, VIEW_STEPS } from './AtmosphereView.js';
+import { SHELL_AIR_GLSL } from './ShellAir.js';
 import { normalizeAtmosphere, type AtmosphereModel } from './AtmosphereModel.js';
 import { ATMOSPHERE_PROFILES_GLSL, makeAtmosphereProfileUniforms } from './AtmosphereProfiles.js';
 import { buildTransmittanceLUT } from './TransmittanceLUT.js';
 import { buildSkyIrradianceLUT } from './SkyIrradianceLUT.js';
+import { SkyMeter } from './ExposureMeter.js';
 import { AtmosphereLUTAtlas } from './AtmosphereLUTAtlas.js';
-import { SkyViewLUT, SKY_VIEW_BASIS_GLSL } from './SkyViewLUT.js';
-import { SOLAR_DISPLAY_GLSL, solarIrradiance, SOLAR_REFERENCE_DISTANCE_KM, solarDisplayExposure, makeSolarDisplayUniforms } from './SolarRadiometry.js';
+import { SkyViewLUT, SKY_VIEW_BASIS_GLSL, SKY_VIEW_SCALE } from './SkyViewLUT.js';
+import { SCENE_SOLAR_IRRADIANCE, solarIlluminance, type ResolvedSolarExposure } from './SolarRadiometry.js';
 
 /**
  * Atmosphere scattering parameters for a body.
@@ -36,28 +40,32 @@ export interface AtmosphereParams {
   /** RGB absorption coefficients (1/km). Ozone absorbs red/green. */
   absorptionCoeff: [number, number, number];
   /**
-   * Optional fractional inset on the analytic planet cap, in normalized shell
-   * units (0..1). The shader caps view rays at radius `planetR - planetCapBias`
-   * so that real terrain elevation above the reference ellipsoid doesn't leave
-   * an unintegrated dark band at the horizon. Default 0; ~0.001 for Earth,
-   * ~0.005 for Mars accommodates typical relief.
+   * How far the drawn ground can lie below the reference surface, as a fraction of the shell's
+   * radius. Rarely needed: the exact ellipsoid needs none, and streamed terrain sets its own.
    */
   planetCapBias?: number;
 }
 
 /** Built-in atmosphere presets for solar system bodies */
 const ATMOSPHERE_PRESETS: Record<string, AtmosphereParams> = {
+  // Clear air with light haze, from published measurements; nothing here is tuned to a picture.
+  // Values are at 680, 550 and 440 nm, and stand for linear sRGB's red, green and blue
+  // (as in Hillaire 2020). See docs/atmosphere-presets.md.
   Earth: {
-    mieCoeff: 0.0002,
-    mieScaleHeight: 1.2,
-    rayleighScaleHeightKm: 8.0,
     heightKm: 100,
+    // Molecules: 1.24062e-3 / km x (wavelength in um)^-4, scale height 8 km (Bruneton 2017, after Penndorf 1957).
+    rayleighCoeff: [0.0058, 0.013558, 0.0331],
+    rayleighScaleHeightKm: 8.0,
+    // Haze: OPAC "continental clean" (Hess, Koepke & Schult 1998, table 3; 550 nm, 80% humidity):
+    // vertical optical depth 0.064, of which 0.972 is scattered, with asymmetry 0.709. Gray, scale height 1.2 km.
+    mieExtinctionCoeff: [0.0533, 0.0533, 0.0533],
+    mieCoeff: 0.0518,
+    mieScaleHeight: 1.2,
+    miePhaseAsymmetry: -0.709,
+    // Ozone: 300 Dobson units, cross sections at 233 K, highest at 25 km (Bruneton 2017).
+    absorptionCoeff: [0.00065, 0.001881, 0.000085],
     absorptionProfile: { type: 'tent', peakKm: 25, halfWidthKm: 15 },
     groundAlbedo: [0.1, 0.1, 0.1],
-    miePhaseAsymmetry: -0.7,
-    rayleighCoeff: [0.0054, 0.0081, 0.0167],
-    absorptionCoeff: [0.0027, 0.0017, 0.0002],
-    planetCapBias: 0.001,
   },
   Mars: {
     // Dust dominates visible scattering; keep the existing loading until
@@ -70,7 +78,6 @@ const ATMOSPHERE_PRESETS: Record<string, AtmosphereParams> = {
     miePhaseAsymmetry: -0.5,
     rayleighCoeff: [0.00002, 0.00005, 0.00012],
     absorptionCoeff: [0.0002, 0.0010, 0.0030],
-    planetCapBias: 0.005,
   },
   Titan: {
     mieCoeff: 0.0040,
@@ -141,161 +148,15 @@ const ATMOSPHERE_PRESETS: Record<string, AtmosphereParams> = {
 };
 
 // ---- GLSL Shaders ----
-// The shell and terrain shaders share density profiles and direct-Sun transmittance.
-// Inside-shell views integrate at vertices; orbital limb views integrate per pixel.
+// Sky and limb. The integral itself is AtmosphereView.ts, shared with everything the air is drawn in front of.
 
-const atmosphereVertexShader = /* glsl */ `
+/** Vertices only supply positions on the ray: any mesh that encloses the shell gives the same picture. */
+const shellVertexShader = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_vertex>
-
-uniform float planetR;
-uniform float planetCapBias;
-uniform float mieK;
-
-uniform mat4 invModelMat;
-uniform vec3 lightDir;
-uniform vec3 lightColor;
-uniform sampler2D uMultiScatterLUT;
-
-uniform vec3  uSunWorldPos;
-uniform float uSunRadius;
-uniform vec3  uShadowOccluderPos[${MAX_SHADOW_OCCLUDERS}];
-uniform float uShadowOccluderRadius[${MAX_SHADOW_OCCLUDERS}];
-uniform float uShadowOccluderCount;
-uniform vec3  uPlanetWorldPos;
-uniform float uShellSceneScale;
-uniform mat4 uAtmModelToWorld;
-${ATMOSPHERE_PROFILES_GLSL}
-${SOLAR_DISPLAY_GLSL}
-
-varying vec3  vColor;       // linear scattered radiance
-varying float vAlpha;       // view-ray transmittance (atmosphere alpha for blend)
-varying float vDiscAtm;     // for discarding fragments outside the atmosphere shell
-varying vec3  vObjPos;      // proxy-sphere position; needed by the per-fragment fallback path
-
-#define NUM_SAMPLES 8
-
-float computeAtmEclipseShadow(vec3 samplePos) {
-  vec3 worldPos = (uAtmModelToWorld * vec4(samplePos, 1.0)).xyz;
-  vec3 toSun = uSunWorldPos - worldPos;
-  float distToSun = length(toSun);
-  if (distToSun < 1e-20) return 1.0;
-  vec3 rayDir = toSun / distToSun;
-  float shadowFactor = 1.0;
-  for (int i = 0; i < ${MAX_SHADOW_OCCLUDERS}; i++) {
-    if (float(i) >= uShadowOccluderCount) break;
-    vec3 toOcc = uShadowOccluderPos[i] - worldPos;
-    float t = dot(toOcc, rayDir);
-    if (t < 1e-10 || t > distToSun) continue;
-    float closestDist = length(toOcc - rayDir * t);
-    float innerR = max(0.0, uShadowOccluderRadius[i] - uSunRadius * (t / distToSun));
-    float outerR = uShadowOccluderRadius[i] + uSunRadius * (t / distToSun);
-    if (closestDist > outerR) continue;
-    shadowFactor *= smoothstep(innerR, outerR, closestDist);
-  }
-  return shadowFactor;
-}
-
-void main() {
-  vObjPos = position;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  #include <logdepthbuf_vertex>
-
-  // Ray-march from the camera through this proxy-sphere vertex.
-  vec3 eyePos = (invModelMat * vec4(cameraPosition, 1.0)).xyz;
-  vec3 viewDir = normalize(position - eyePos);
-
-  // Atmosphere shell intersection.
-  float bHalf = dot(eyePos, viewDir);
-  float c = dot(eyePos, eyePos) - 1.0;
-  float discAtm = bHalf * bHalf - c;
-  vDiscAtm = discAtm;
-
-  if (discAtm < 0.0) {
-    vColor = vec3(0.0);
-    vAlpha = 1.0;
-    return;
-  }
-  float sqrtDiscAtm = sqrt(discAtm);
-  float tEnter = max(-bHalf - sqrtDiscAtm, 0.0);
-  float tExit  = -bHalf + sqrtDiscAtm;
-
-  // Cap at the planet hit so samples never traverse the planet's interior.
-  // Vertex colors are used only while the camera is inside the shell (outside
-  // views ray-march per fragment), where an old smoothstep silhouette blend
-  // marched below-horizon rays through the solid body at surface density and
-  // smeared that radiance across horizon triangles.
-  float effectivePlanetR = max(0.0, planetR - planetCapBias);
-  float cPlanet = dot(eyePos, eyePos) - effectivePlanetR * effectivePlanetR;
-  float discPlanet = bHalf * bHalf - cPlanet;
-  float tEnd = tExit;
-  if (discPlanet > 0.0) {
-    float tPlanet = -bHalf - sqrt(discPlanet);
-    if (tPlanet > tEnter) tEnd = tPlanet;
-  }
-  float pathLen = tEnd - tEnter;
-  if (pathLen <= 0.0) {
-    vColor = vec3(0.0);
-    vAlpha = 1.0;
-    return;
-  }
-  float stepLen = pathLen / float(NUM_SAMPLES);
-
-  float cosTheta = dot(-viewDir, lightDir);
-  float phMie = (1.0 - mieK * mieK)
-              / ((1.0 - mieK * cosTheta) * (1.0 - mieK * cosTheta));
-  float phRayleigh = 0.75 * (1.0 + cosTheta * cosTheta);
-  vec3  totalInscatter = vec3(0.0);
-  vec3 totalOptDepth = vec3(0.0);
-
-  for (int i = 0; i < NUM_SAMPLES; i++) {
-    float t = tEnter + (float(i) + 0.5) * stepLen;
-    vec3 samplePos = eyePos + t * viewDir;
-    float r = length(samplePos);
-    float altitude = max(0.0, r - planetR);
-    vec3 density = atmDensities(altitude);
-    vec3 extinction = atmExtinction(density);
-    vec3 weight = atmSegmentWeight(extinction, stepLen);
-
-    vec3  upLocal = (r > 1e-6) ? samplePos / r : vec3(0.0, 1.0, 0.0);
-    float cosLit  = dot(upLocal, lightDir);
-    float shadow = computeAtmEclipseShadow(samplePos);
-    vec3 T_view = exp(-totalOptDepth);
-    vec3 T_sun = atmSunTransmittance(samplePos, lightDir);
-
-    vec3 ssContrib = T_view * T_sun * shadow * weight * atmScattering(density, phRayleigh, phMie);
-    vec2 lutUV = vec2(cosLit * 0.5 + 0.5, altitude / max(1e-6, 1.0 - planetR));
-    vec3 psi   = texture2D(uMultiScatterLUT, lutUV).rgb;
-    vec3 msContrib = T_view * psi * atmScatteringSum(density) * weight * shadow;
-
-    totalInscatter += ssContrib + msContrib;
-    totalOptDepth += extinction * stepLen;
-  }
-
-  vec3 color = lightColor * totalInscatter;
-
-  vec3 viewEx = exp(-totalOptDepth);
-  float alpha = dot(viewEx, vec3(0.3333));
-
-  vColor = color;
-  vAlpha = alpha;
-}
-`;
-
-// With a SkyView LUT, vertices only supply proxy positions. The view integral
-// runs once per LUT texel rather than once per vertex on every shell draw.
-const skyViewVertexShader = /* glsl */ `
-#include <common>
-#include <logdepthbuf_pars_vertex>
-varying vec3 vColor;
-varying float vAlpha;
-varying float vDiscAtm;
 varying vec3 vObjPos;
 void main() {
   vObjPos = position;
-  vColor = vec3(0.0);
-  vAlpha = 1.0;
-  vDiscAtm = 0.0;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   #include <logdepthbuf_vertex>
 }
@@ -305,173 +166,101 @@ const atmosphereFragmentShader = /* glsl */ `
 precision highp float;
 #include <logdepthbuf_pars_fragment>
 
-uniform float planetR;
-uniform float planetCapBias;
+uniform float uSolidR;
 uniform float mieK;
-
-uniform mat4 invModelMat;
+uniform vec3 uAtmEye;
+uniform float uAtmEyeAbove;
 uniform vec3 lightDir;
 uniform vec3 lightColor;
-uniform sampler2D uMultiScatterLUT;
 uniform sampler2D uSkyViewLUT;
-uniform bool uHasSkyViewLUT;
-
-uniform vec3  uSunWorldPos;
-uniform float uSunRadius;
-uniform vec3  uShadowOccluderPos[${MAX_SHADOW_OCCLUDERS}];
-uniform float uShadowOccluderRadius[${MAX_SHADOW_OCCLUDERS}];
-uniform float uShadowOccluderCount;
-uniform vec3  uPlanetWorldPos;
-uniform float uShellSceneScale;
-uniform mat4 uAtmModelToWorld;
+uniform bool uUseSkyViewLUT; // the camera is inside the shell and has a table
 ${ATMOSPHERE_PROFILES_GLSL}
-${SOLAR_DISPLAY_GLSL}
+${SHELL_AIR_GLSL}
+#define ATM_VIEW_STEPS ${VIEW_STEPS}
+${ATMOSPHERE_VIEW_GLSL}
 ${SKY_VIEW_BASIS_GLSL}
 
-/** 1.0 when camera is inside the atm shell (use cheap per-vertex), 0.0 when
- *  outside (do per-fragment ray-march so the silhouette is crisp). Per-vertex
- *  interpolation breaks at the silhouette because adjacent proxy vertices
- *  have qualitatively different path lengths (planet-hit vs planet-miss); from
- *  orbit the proxy covers <5% of screen so per-fragment is cheap there. */
-uniform float uCameraInsideShell;
-
-varying vec3  vColor;
-varying float vAlpha;
-varying float vDiscAtm;
-varying vec3  vObjPos;
-
-#define NUM_SAMPLES 8
-
-float computeAtmEclipseShadow(vec3 samplePos) {
-  vec3 worldPos = (uAtmModelToWorld * vec4(samplePos, 1.0)).xyz;
-  vec3 toSun = uSunWorldPos - worldPos;
-  float distToSun = length(toSun);
-  if (distToSun < 1e-20) return 1.0;
-  vec3 rayDir = toSun / distToSun;
-  float shadowFactor = 1.0;
-  for (int i = 0; i < ${MAX_SHADOW_OCCLUDERS}; i++) {
-    if (float(i) >= uShadowOccluderCount) break;
-    vec3 toOcc = uShadowOccluderPos[i] - worldPos;
-    float t = dot(toOcc, rayDir);
-    if (t < 1e-10 || t > distToSun) continue;
-    float closestDist = length(toOcc - rayDir * t);
-    float innerR = max(0.0, uShadowOccluderRadius[i] - uSunRadius * (t / distToSun));
-    float outerR = uShadowOccluderRadius[i] + uSunRadius * (t / distToSun);
-    if (closestDist > outerR) continue;
-    shadowFactor *= smoothstep(innerR, outerR, closestDist);
-  }
-  return shadowFactor;
-}
+varying vec3 vObjPos;
 
 void main() {
   #include <logdepthbuf_fragment>
-
-  // Cheap path: camera inside the shell. Use the per-vertex result.
-  if (uCameraInsideShell > 0.5) {
-    if (uHasSkyViewLUT) {
-      vec3 eye = (invModelMat * vec4(cameraPosition, 1.0)).xyz;
-      vec3 viewDir = normalize(normalize(vObjPos) * 1.15 - eye);
-      vec3 up, towardSun, side;
-      skyBasis(eye, lightDir, up, towardSun, side);
-      float theta = acos(clamp(dot(viewDir, up), -1.0, 1.0));
-      vec3 horizontal = viewDir - up * dot(viewDir, up);
-      float azimuth = length(horizontal) < 1e-6 ? 0.0 :
-        atan(dot(horizontal, side), dot(horizontal, towardSun));
-      float capR = max(0.0, planetR - planetCapBias);
-      gl_FragColor = texture2D(uSkyViewLUT, vec2(
-        (azimuth + 3.14159265358979) / (2.0 * 3.14159265358979),
-        skyVFromTheta(theta, skyHorizonTheta(eye, capR))));
-      gl_FragColor.rgb = radianceToDisplay(lightColor * gl_FragColor.rgb);
-      #include <colorspace_fragment>
-      return;
-    }
-    if (vDiscAtm < 0.0) {
-      gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
-      return;
-    }
-    gl_FragColor = vec4(radianceToDisplay(vColor), vAlpha);
-    #include <colorspace_fragment>
-    return;
+  vec3 viewDir = normalize(vObjPos - uAtmEye);
+  if (uUseSkyViewLUT) {
+    vec3 up, towardSun, side;
+    skyBasis(uAtmEye, lightDir, up, towardSun, side);
+    float theta = acos(clamp(dot(viewDir, up), -1.0, 1.0));
+    vec3 horizontal = viewDir - up * dot(viewDir, up);
+    float azimuth = length(horizontal) < 1e-6 ? 0.0 :
+      atan(dot(horizontal, side), dot(horizontal, towardSun));
+    gl_FragColor = texture2D(uSkyViewLUT, vec2(
+      (azimuth + 3.14159265358979) / (2.0 * 3.14159265358979),
+      skyVFromTheta(theta, skyHorizonTheta(uAtmEye, uAtmPlanetR))));
+    gl_FragColor.rgb *= lightColor / ${SKY_VIEW_SCALE}.0;
+  } else {
+    // From outside, the limb is too sharp for any table: integrate each pixel's own ray.
+    vec3 nearest = atmNearest(atmRayAnchor(uAtmEye, vObjPos, 1.0), viewDir);
+    float halfShell = atmHalfChord(nearest, 1.0);
+    float eye = dot(uAtmEye, viewDir);
+    vec3 radiance, transmittance;
+    atmViewIntegral(nearest, viewDir, max(eye, -halfShell),
+      min(halfShell, atmGroundDistance(nearest, eye, uAtmPlanetR, uSolidR, uAtmEyeAbove, atmEyeIsNear(uAtmEye, 1.0))), lightDir, mieK, radiance, transmittance);
+    // Smooth outer atmosphere boundary so the proxy-sphere silhouette doesn't
+    // pop in/out at sub-pixel level.
+    float edgeFade = smoothstep(0.0, 0.001, halfShell * halfShell);
+    gl_FragColor = vec4(lightColor * radiance * edgeFade, mix(1.0, dot(transmittance, vec3(0.3333)), edgeFade));
   }
-
-  // Per-fragment path: camera outside the shell. The silhouette is a sharp
-  // angular feature; vertex interpolation breaks here, so ray-march per pixel.
-  // The proxy sphere covers only the limb ring on screen, so this is cheap.
-  vec3 eyePos = (invModelMat * vec4(cameraPosition, 1.0)).xyz;
-  vec3 surfacePos = normalize(vObjPos) * 1.15;
-  vec3 viewDir = normalize(surfacePos - eyePos);
-
-  float bHalf = dot(eyePos, viewDir);
-  float c = dot(eyePos, eyePos) - 1.0;
-  float discAtm = bHalf * bHalf - c;
-  if (discAtm < 0.0) {
-    gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
-    return;
-  }
-  float sqrtDiscAtm = sqrt(discAtm);
-  float tEnter = max(-bHalf - sqrtDiscAtm, 0.0);
-  float tExit  = -bHalf + sqrtDiscAtm;
-
-  float effectivePlanetR = max(0.0, planetR - planetCapBias);
-  float cPlanet = dot(eyePos, eyePos) - effectivePlanetR * effectivePlanetR;
-  float discPlanet = bHalf * bHalf - cPlanet;
-  float tEnd = tExit;
-  if (discPlanet > 0.0) {
-    float tPlanet = -bHalf - sqrt(discPlanet);
-    if (tPlanet > tEnter) tEnd = tPlanet;
-  }
-  float pathLen = tEnd - tEnter;
-  if (pathLen <= 0.0) {
-    gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
-    return;
-  }
-  float stepLen = pathLen / float(NUM_SAMPLES);
-
-  float cosTheta = dot(-viewDir, lightDir);
-  float phMie = (1.0 - mieK * mieK)
-              / ((1.0 - mieK * cosTheta) * (1.0 - mieK * cosTheta));
-  float phRayleigh = 0.75 * (1.0 + cosTheta * cosTheta);
-  vec3  totalInscatter = vec3(0.0);
-  vec3 totalOptDepth = vec3(0.0);
-
-  for (int i = 0; i < NUM_SAMPLES; i++) {
-    float t = tEnter + (float(i) + 0.5) * stepLen;
-    vec3 samplePos = eyePos + t * viewDir;
-    float r = length(samplePos);
-    float altitude = max(0.0, r - planetR);
-    vec3 density = atmDensities(altitude);
-    vec3 extinction = atmExtinction(density);
-    vec3 weight = atmSegmentWeight(extinction, stepLen);
-
-    vec3  upLocal = (r > 1e-6) ? samplePos / r : vec3(0.0, 1.0, 0.0);
-    float cosLit  = dot(upLocal, lightDir);
-    float shadow = computeAtmEclipseShadow(samplePos);
-    vec3 T_view = exp(-totalOptDepth);
-    vec3 T_sun = atmSunTransmittance(samplePos, lightDir);
-
-    vec3 ssContrib = T_view * T_sun * shadow * weight * atmScattering(density, phRayleigh, phMie);
-    vec2 lutUV = vec2(cosLit * 0.5 + 0.5, altitude / max(1e-6, 1.0 - planetR));
-    vec3 psi   = texture2D(uMultiScatterLUT, lutUV).rgb;
-    vec3 msContrib = T_view * psi * atmScatteringSum(density) * weight * shadow;
-
-    totalInscatter += ssContrib + msContrib;
-    totalOptDepth += extinction * stepLen;
-  }
-
-  vec3 color = lightColor * totalInscatter;
-
-  vec3 viewEx = exp(-totalOptDepth);
-  float alpha = dot(viewEx, vec3(0.3333));
-
-  // Smooth outer atmosphere boundary so the proxy-sphere silhouette doesn't
-  // pop in/out at sub-pixel level.
-  float edgeFade = smoothstep(0.0, 0.001, discAtm);
-  color *= edgeFade;
-  alpha  = mix(1.0, alpha, edgeFade);
-
-  gl_FragColor = vec4(color, alpha);
-  gl_FragColor.rgb = radianceToDisplay(gl_FragColor.rgb);
+  #include <tonemapping_fragment>
   #include <colorspace_fragment>
+}
+`;
+
+const transmittanceVertexShader = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+varying vec3 vObjPos;
+void main() {
+  vObjPos = position;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  #include <logdepthbuf_vertex>
+}
+`;
+
+/** The Sun disk reads the same table for its own extinction, so a star and the Sun are dimmed alike. */
+const transmittanceFragmentShader = /* glsl */ `
+precision highp float;
+#include <logdepthbuf_pars_fragment>
+uniform float uSolidR;
+uniform vec3 uAtmEye;
+uniform float uAtmEyeAbove;
+varying vec3 vObjPos;
+${ATMOSPHERE_PROFILES_GLSL}
+${ATMOSPHERE_RAY_GLSL}
+void main() {
+  #include <logdepthbuf_fragment>
+  vec3 direction = normalize(vObjPos - uAtmEye);
+  vec3 nearest = atmNearest(atmRayAnchor(uAtmEye, vObjPos, 1.0), direction);
+  float b = dot(uAtmEye, direction);
+  float halfShell = atmHalfChord(nearest, 1.0);
+  bool inside = dot(uAtmEye, uAtmEye) < 1.0;
+  vec3 through = vec3(1.0);
+  if (atmGroundDistance(nearest, b, uAtmPlanetR, uSolidR, uAtmEyeAbove, atmEyeIsNear(uAtmEye, 1.0)) < 1e30) {
+    through = vec3(0.0); // The planet is in the way, also where its mesh leaves a gap.
+  } else if (halfShell > 0.0) {
+    // A ray that first descends is read at its lowest point, where the table is finer: both sides of it are alike.
+    if (b < 0.0) {
+      vec3 lowest = atmRayTransmittance(nearest, direction);
+      through = lowest * lowest;
+      if (inside) through = min(vec3(1.0), through / max(atmRayTransmittance(uAtmEye, -direction), vec3(1e-6)));
+      // The same soft outer edge as the scattered light.
+      else through = mix(vec3(1.0), through, smoothstep(0.0, 0.001, halfShell * halfShell));
+    } else if (inside) {
+      through = atmRayTransmittance(uAtmEye, direction);
+    }
+  }
+  gl_FragColor = vec4(through, 1.0);
+  #ifdef COSMOLABE_AUTHORED
+  cosmolabeAuthored = gl_FragColor; // Photographs and drapes behind the air are dimmed alike.
+  #endif
 }
 `;
 
@@ -487,15 +276,11 @@ export class AtmosphereMesh extends THREE.Mesh {
   readonly planetRadius: number;
   /** Atmosphere shell radius in km */
   readonly shellRadius: number;
-  /** Atmosphere parameters used for cheap CPU brightness estimation and AP uniform setup. */
+  /** The parameters it was made from. */
   readonly params: AtmosphereParams;
   readonly model: AtmosphereModel;
-  /** Most recent normalized camera altitude (0 surface, 1 at/above shell). */
-  private _camAltitudeNorm = 1;
-  /** Most recent local sun direction (object space). */
-  private readonly _sunLocal = new THREE.Vector3();
-  /** Most recent local camera direction (object space, normalized). */
-  private readonly _camDirLocal = new THREE.Vector3();
+  /** Multiplies what is behind the shell by the atmosphere's transmittance to space, per channel. */
+  readonly transmittance: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
 
   private readonly _invModelMatrix = new THREE.Matrix4();
   private readonly _lightLocal = new THREE.Vector3();
@@ -508,68 +293,73 @@ export class AtmosphereMesh extends THREE.Mesh {
     const model = normalizeAtmosphere(params);
     const shellRadius = planetRadius + model.heightKm;
 
-    const geometry = new THREE.SphereGeometry(1.15, renderer ? 256 : 1024, renderer ? 128 : 512);
+    const geometry = new THREE.SphereGeometry(1.15, 64, 32);
     const material = new THREE.ShaderMaterial({
       uniforms: {
-        ...makeSolarDisplayUniforms(),
         ...makeAtmosphereProfileUniforms(model, shellRadius, planetRadius / shellRadius, 1, null),
-        planetR:        { value: 0 },
-        planetCapBias:  { value: 0 },
+        uSolidR:        { value: planetRadius / shellRadius },
         mieK:           { value: 0 },
-        invModelMat:    { value: new THREE.Matrix4() },
+        uAtmEye:        { value: new THREE.Vector3() },
+        uAtmEyeAbove:   { value: 0 },
         lightDir:       { value: new THREE.Vector3(1, 0, 0) },
-        lightColor:     { value: new THREE.Vector3(...solarIrradiance(SOLAR_REFERENCE_DISTANCE_KM)) },
+        lightColor:     { value: new THREE.Vector3().setScalar(SCENE_SOLAR_IRRADIANCE) },
         uMultiScatterLUT: { value: null as THREE.Texture | null },
         uSkyViewLUT: { value: null as THREE.Texture | null },
-        uHasSkyViewLUT: { value: false },
-        uCameraInsideShell:    { value: 0.0 },
+        uUseSkyViewLUT: { value: false },
         uSunWorldPos:          { value: new THREE.Vector3() },
         uSunRadius:            { value: 0 },
         uShadowOccluderPos:    { value: Array.from({ length: MAX_SHADOW_OCCLUDERS }, () => new THREE.Vector3()) },
         uShadowOccluderRadius: { value: new Float32Array(MAX_SHADOW_OCCLUDERS) },
         uShadowOccluderCount:  { value: 0.0 },
-        uPlanetWorldPos:       { value: new THREE.Vector3() },
-        uShellSceneScale:      { value: 1.0 },
         uAtmModelToWorld:      { value: new THREE.Matrix4() },
+        ...makeRingShadowUniforms(),
       },
-      vertexShader: renderer ? skyViewVertexShader : atmosphereVertexShader,
+      defines: { COSMOLABE_NO_RING_MAP: '' },
+      vertexShader: shellVertexShader,
       fragmentShader: atmosphereFragmentShader,
       transparent: true,
-      toneMapped: false,
       depthWrite: false,
       depthTest: true,
-      // Custom blend: finalColor = src * 1 + dst * srcAlpha
-      // Inscattered light additive, background dimmed by transmittance
+      // Scattered light is added. `transmittance`, drawn just before, has already
+      // dimmed what is behind the shell, per channel.
       blending: THREE.CustomBlending,
       blendSrc: THREE.OneFactor,
-      blendDst: THREE.SrcAlphaFactor,
+      blendDst: THREE.OneFactor,
       blendEquation: THREE.AddEquation,
       // The shell renders sky and limb; body materials composite surface paths.
       side: THREE.BackSide,
     });
 
+    // One blend factor per channel needs its own draw: WebGL 2 has a single source
+    // output to blend with. Made first, so its lower id sorts it before this mesh at
+    // the same depth, and shells behind one another composite far to near.
+    const transmittance = new THREE.Mesh(geometry, new THREE.ShaderMaterial({
+      uniforms: material.uniforms,
+      vertexShader: transmittanceVertexShader,
+      fragmentShader: transmittanceFragmentShader,
+      transparent: true, depthWrite: false, side: THREE.BackSide,
+      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
+      blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor,
+      blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+    }));
+    transmittance.frustumCulled = false;
+    transmittance.renderOrder = -3;
+    transmittance.raycast = () => {};
+
     super(geometry, material);
+    this.transmittance = transmittance;
+    this.add(transmittance);
     this.planetRadius = planetRadius;
     this.shellRadius = shellRadius;
     this.params = params;
     this.model = model;
     this._renderer = renderer;
     this.frustumCulled = false;
-    // Render BEFORE trajectory lines (renderOrder -1) so trajectories paint
-    // on top of the limb glow. The custom blend equation here is
-    // `final = atmColor + dst * srcAlpha`, which multiplies the destination
-    // by srcAlpha — at the bright limb where srcAlpha is small (high
-    // inscatter, low transmittance) it effectively erases anything painted
-    // earlier. Previously this was set to 1000 to prevent faint orbit rings
-    // from darkening the limb glow where they crossed it, but the cost was
-    // wholesale erasure of front-of-limb trajectories. The thin-orbit-ring
-    // darkening is a 1-px artifact; the trajectory disappearance was much
-    // worse. If the ring darkening proves bad, switch trajectory
-    // LineBasicMaterial.blending to AdditiveBlending in TrajectoryLine.ts
-    // (always brightens, never darkens) — deferred until needed.
+    // After the stars and opaque bodies it covers.
     this.renderOrder = -3;
 
-    this.setAtmosphereUniforms(planetRadius, shellRadius);
+    this.setAtmosphereUniforms();
+    this.setSurfaceDepth(0);
 
     // Build the multi-scattering LUT if a renderer was provided. This is a
     // one-time render-to-texture cost per AtmosphereMesh instance — the
@@ -591,15 +381,17 @@ export class AtmosphereMesh extends THREE.Mesh {
         multiScatter: this._lutTexture,
         skyIrradiance: this._skyIrradianceTarget.texture,
       });
-      this._skyView = new SkyViewLUT((this.material as THREE.ShaderMaterial).uniforms);
+      this._skyView = new SkyViewLUT((this.material as THREE.ShaderMaterial).uniforms, (this.material as THREE.ShaderMaterial).defines);
       (this.material as THREE.ShaderMaterial).uniforms.uSkyViewLUT.value = this._skyView.target.texture;
-      (this.material as THREE.ShaderMaterial).uniforms.uHasSkyViewLUT.value = true;
     }
   }
 
   /** Multi-scattering LUT texture (or null if no renderer was passed at construction). */
   private _lutTexture: THREE.Texture | null = null;
   private _transmittanceTarget: THREE.WebGLRenderTarget | null = null;
+  private _skyMeter: SkyMeter | null = null;
+  /** The light under this atmosphere on the CPU, for the exposure meter. */
+  get skyMeter(): SkyMeter { return this._skyMeter ??= new SkyMeter(this.model, this.planetRadius); }
   /** Expose the LUT so AerialPerspective uniforms on the same body share it. */
   get multiScatterLUT(): THREE.Texture | null { return this._lutTexture; }
   get transmittanceLUT(): THREE.Texture | null { return this._transmittanceTarget?.texture ?? null; }
@@ -626,46 +418,32 @@ export class AtmosphereMesh extends THREE.Mesh {
     shellSceneScale?: number,
     observer: 'main' | 'instrument' = 'main',
     renderSkyView = true,
-    exposureOverride?: number,
+    exposurePolicy: ResolvedSolarExposure['policy'] = 'normalized',
   ): void {
     const u = (this.material as THREE.ShaderMaterial).uniforms;
 
     u.uAtmModelToWorld.value.copy(this.matrixWorld);
     this._invModelMatrix.copy(this.matrixWorld).invert();
-    u.invModelMat.value.copy(this._invModelMatrix);
 
     this._lightLocal.copy(sunWorldPos).applyMatrix4(this._invModelMatrix).normalize();
     u.lightDir.value.copy(this._lightLocal);
-    if (planetWorldPos && shellSceneScale && sunRadius && sunRadius > 0) {
+    if (planetWorldPos && shellSceneScale) {
       const distanceKm = sunWorldPos.distanceTo(planetWorldPos) * this.shellRadius / shellSceneScale;
-      const radiusKm = sunRadius * this.shellRadius / shellSceneScale;
-      u.lightColor.value.set(...solarIrradiance(distanceKm, radiusKm));
-      const observerDistanceKm = sunWorldPos.distanceTo(cameraWorldPos) * this.shellRadius / shellSceneScale;
-      u.uSolarExposure.value = exposureOverride ?? solarDisplayExposure(observerDistanceKm, radiusKm);
+      // Sunlight at the body, never at the camera.
+      u.lightColor.value.setScalar(SCENE_SOLAR_IRRADIANCE * solarIlluminance(exposurePolicy, distanceKm));
     }
 
-    // Cache camera altitude + local-space directions for getDaytimeSkyBrightness()
-    // (CPU-side StarField fade) and AP strength gating (UniverseRenderer).
-    // Object space: shell = 1.0, planet = planetR. Normalized altitude is 0 at
-    // surface, 1 at the shell, > 1 outside.
+    // Object space: shell = 1.0, planet = planetR.
     this._camLocal.copy(cameraWorldPos).applyMatrix4(this._invModelMatrix);
+    u.uAtmEye.value.copy(this._camLocal);
     const camObjR = this._camLocal.length();
-    const planetR = u.planetR.value as number;
-    const altitudeNorm = (camObjR - planetR) / Math.max(1e-6, 1.0 - planetR);
-    this._camAltitudeNorm = Math.max(0, Math.min(1, altitudeNorm));
-    // Pick shader path: cheap per-vertex when camera is inside the atm shell
-    // (where the proxy covers most of the screen), per-fragment when outside
-    // (where only the limb is visible and the silhouette needs crisp detail).
-    u.uCameraInsideShell.value = (camObjR < 1.0) ? 1.0 : 0.0;
-    if (camObjR > 1e-6) this._camDirLocal.copy(this._camLocal).divideScalar(camObjR);
-    else this._camDirLocal.set(0, 1, 0);
-    this._sunLocal.copy(this._lightLocal);
+    const planetR = u.uAtmPlanetR.value as number;
+    u.uAtmEyeAbove.value = aboveSurface(this._camLocal, planetR);
+    u.uUseSkyViewLUT.value = this._skyView !== null && camObjR < 1;
 
+    u.uSunWorldPos.value.copy(sunWorldPos);
     if (occluders && planetWorldPos != null && shellSceneScale != null) {
-      u.uSunWorldPos.value.copy(sunWorldPos);
       u.uSunRadius.value = sunRadius ?? 0;
-      u.uPlanetWorldPos.value.copy(planetWorldPos);
-      u.uShellSceneScale.value = shellSceneScale;
       const count = Math.min(occluders.length, MAX_SHADOW_OCCLUDERS);
       u.uShadowOccluderCount.value = count;
       for (let i = 0; i < count; i++) {
@@ -679,7 +457,7 @@ export class AtmosphereMesh extends THREE.Mesh {
       // Keep the main texture intact while PiP draws. Restoring its uniforms
       // can then select that texture without another integration pass.
       if (observer === 'instrument' && camObjR < 1.0) {
-        this._instrumentSkyView ??= new SkyViewLUT(u);
+        this._instrumentSkyView ??= new SkyViewLUT(u, (this.material as THREE.ShaderMaterial).defines);
       }
       const lookup = observer === 'instrument' ? this._instrumentSkyView : this._skyView;
       u.uSkyViewLUT.value = lookup?.target.texture ?? this._skyView.target.texture;
@@ -688,42 +466,37 @@ export class AtmosphereMesh extends THREE.Mesh {
   }
 
   /**
-   * Cheap CPU proxy for daytime sky brightness at the camera, in 0..1.
-   * Returns 0 when the camera is at/above the shell (no atmosphere overhead),
-   * or when the sun is below the local horizon (night). Uses the cached state
-   * from the most recent update() call — no SPICE access, no GPU readback.
-   *
-   * Used to fade the StarField when the camera is under a sunlit atmosphere.
+   * How far below the reference surface the drawn ground can lie, km. A sight line stops being sky
+   * only there: 0 where the exact ellipsoid is drawn, more over streamed relief, whose basins would
+   * otherwise open black gaps.
    */
-  getDaytimeSkyBrightness(): number {
-    // Outside the shell — sky doesn't fade stars (orbital view).
-    if (this._camAltitudeNorm >= 1) return 0;
-    // Sun above horizon: max(0, dot(camera-up, sun-dir)) in local space.
-    const sunUp = Math.max(0, this._camDirLocal.dot(this._sunLocal));
-    if (sunUp <= 0) return 0;
-    // Atmosphere transmittance through one full thickness — luminous coupling.
-    // This also encodes per-body color: a thick atmosphere (Earth) blocks more
-    // stars at noon than a thin one (Mars), per its preset extinction.
-    const model = this.model;
-    const mean = (rgb: [number, number, number]) => (rgb[0] + rgb[1] + rgb[2]) / 3;
-    const absorptionColumn = model.absorption.profile.type === 'tent'
-      ? model.absorption.profile.halfWidthKm
-      : model.absorption.profile.scaleHeightKm *
-        (1 - Math.exp(-model.heightKm / model.absorption.profile.scaleHeightKm));
-    const totalExt = mean(model.rayleigh.scattering) * model.rayleigh.scaleHeightKm *
-      (1 - Math.exp(-model.heightKm / model.rayleigh.scaleHeightKm)) +
-      mean(model.mie.extinction) * model.mie.scaleHeightKm *
-      (1 - Math.exp(-model.heightKm / model.mie.scaleHeightKm)) +
-      mean(model.absorption.extinction) * absorptionColumn;
-    const opacity = 1 - Math.exp(-totalExt);
-    // Fade toward 0 as camera rises from surface to shell.
-    const altFade = 1 - this._camAltitudeNorm;
-    return sunUp * opacity * altFade;
+  setSurfaceDepth(km: number): void {
+    (this.material as THREE.ShaderMaterial).uniforms.uSolidR.value =
+      Math.max(0, this.planetRadius - Math.max(km, this.model.planetCapBias * this.shellRadius)) / this.shellRadius;
+  }
+
+  /** Let the body's rings shade its air, as they shade the haze in front of its disc. */
+  receiveRingShadow(ring: RingShadowUniforms): void {
+    const material = this.material as THREE.ShaderMaterial;
+    Object.assign(material.uniforms, ring);
+    if (!('COSMOLABE_NO_RING_MAP' in material.defines)) return;
+    delete material.defines.COSMOLABE_NO_RING_MAP;
+    material.needsUpdate = true;
+    if (this._skyView) this._skyView = this.rebuilt(this._skyView);
+    if (this._instrumentSkyView) this._instrumentSkyView = this.rebuilt(this._instrumentSkyView);
+    if (this._skyView) material.uniforms.uSkyViewLUT.value = this._skyView.target.texture;
+  }
+
+  private rebuilt(table: SkyViewLUT): SkyViewLUT {
+    table.dispose();
+    return new SkyViewLUT((this.material as THREE.ShaderMaterial).uniforms, (this.material as THREE.ShaderMaterial).defines);
   }
 
   dispose(): void {
     this.geometry.dispose();
     (this.material as THREE.Material).dispose();
+    this.transmittance.geometry.dispose();
+    this.transmittance.material.dispose();
     this._lutTexture?.dispose();
     this._transmittanceTarget?.dispose();
     this._skyIrradianceTarget?.dispose();
@@ -732,11 +505,8 @@ export class AtmosphereMesh extends THREE.Mesh {
     this._instrumentSkyView?.dispose();
   }
 
-  private setAtmosphereUniforms(planetRadius: number, shellRadius: number): void {
+  private setAtmosphereUniforms(): void {
     const u = (this.material as THREE.ShaderMaterial).uniforms;
-    u.planetR.value = planetRadius / shellRadius;
-    u.planetCapBias.value = this.model.planetCapBias;
-
     // Schlick approximation: k = 1.55g - 0.55g³
     const g = this.model.mie.g;
     u.mieK.value = 1.55 * g - 0.55 * g * g * g;

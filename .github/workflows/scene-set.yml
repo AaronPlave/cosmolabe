@@ -1,0 +1,148 @@
+name: Scene set
+
+# Real viewer scenes, the merge base with main beside this branch (#212, docs/validation/212/scene-set.md).
+# Too slow for every push: it runs when the script, this file or the stage log in that document changes.
+on:
+  push:
+    branches: [issue-212-display-path]
+    paths:
+      - 'scripts/capture-exposure-scenes.mjs'
+      - 'scripts/build-earth-ground.sh'
+      - 'docs/validation/212/scene-set.md'
+      - '.github/workflows/scene-set.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scene-set-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Its own job: the build takes up to an hour, and a scene job that ran out of time would not save it for the next run.
+  earth-ground:
+    name: Earth ground for the scenes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      - id: ground
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/earth/cube
+            ~/earth/s2tiles
+          key: earth-ground-${{ hashFiles('scripts/build-earth-ground.sh') }}
+      - if: steps.ground.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gdal-bin python3-gdal python3-numpy
+          bash scripts/build-earth-ground.sh "$HOME/earth"
+
+  scenes:
+    needs: earth-ground
+    # The other sites do not use the ground, so they are shot even when its build fails.
+    if: ${{ !cancelled() }}
+    name: Scenes at ${{ matrix.site }}${{ matrix.part && format(', {0}', matrix.part) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        # With the large textures and models each catalog draws: without them the viewer gets a git-lfs pointer.
+        include:
+          # Earth in three parts: in one, a slow runner does not finish it within the time limit.
+          - site: earth-ground
+            part: noon
+            views: '[["noon",["sunward","across","away","zenith"]]]'
+          - site: earth-ground
+            part: low-sun
+            views: '[["low",["sunward","away"]],["three",["sunward","away"]]]'
+          - site: earth-ground
+            part: twilight-and-climb
+            views: '[["dusk",["sunward","away"]],["six",["sunward"]],["twelve",["sunward"]],["night",["sunward"]]]'
+            climb: '1,12,100,400'
+          - site: gale
+            assets: models/Curiosity_static.glb
+          # Movements that are really drawn, on this branch: each picture takes seconds here, so apart, and only two at 10 a second.
+          - site: gale
+            part: drawn
+            views: '[["dusk",["sunward"]]]'
+            drawn: dusk
+            assets: models/Curiosity_static.glb
+          - site: jezero
+            assets: models/Ingenuity.glb
+          - site: titan-cassini
+            assets: >-
+              models/Cassini.glb models/phoebe-normals.dds textures/dione.dds textures/iapetus.dds
+              textures/mimas.dds textures/tethys.dds textures/titan.dds
+          - site: lro
+            assets: models/lro/bus.glb models/lro/hga.glb models/lro/sa.glb textures/moon-16k.jpg textures/moon-normal-16k.jpg
+          - site: bennu-mission
+          - site: saturn
+          - site: space
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+          fetch-depth: 0
+      - id: assets
+        env:
+          ASSETS: ${{ matrix.assets }}
+        run: |
+          read -ra names <<< "$ASSETS"
+          echo "paths=${names[*]/#/apps/viewer/test-catalogs/}" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/ci-setup
+        with:
+          test-kernels: 'true'
+          lfs-assets: ${{ steps.assets.outputs.paths }}
+      - name: Build this branch, and the merge base beside it
+        env:
+          ASSETS: ${{ steps.assets.outputs.paths }}
+        run: |
+          npm run build
+          git worktree add --detach "$RUNNER_TEMP/base" "$(git merge-base origin/main HEAD)"
+          cd "$RUNNER_TEMP/base"
+          for f in apps/viewer/test-catalogs/kernels/de440s.bsp apps/viewer/test-catalogs/textures/mars.dds $ASSETS; do cp "$GITHUB_WORKSPACE/$f" "$f"; done
+          npm ci
+          npm run build
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Restore the Earth ground
+        if: matrix.site == 'earth-ground'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/earth/cube
+            ~/earth/s2tiles
+          key: earth-ground-${{ hashFiles('scripts/build-earth-ground.sh') }}
+          fail-on-cache-miss: true
+      - name: Shoot both
+        env:
+          CL_GPU: software
+          SITE: ${{ matrix.site }}
+          DRAWN: ${{ matrix.drawn }}
+          PART_VIEWS: ${{ matrix.views }}
+          PART_CLIMB: ${{ matrix.climb }}
+        run: |
+          if [ -n "$PART_VIEWS" ]; then export VIEWS="$PART_VIEWS" CLIMB="$PART_CLIMB"; fi
+          mkdir -p /tmp/scene-set/main /tmp/scene-set/branch
+          (cd "$RUNNER_TEMP/base/apps/viewer" && exec npx vite --host 127.0.0.1 --port 5184 --strictPort) > /tmp/scene-set/vite-main.log 2>&1 &
+          (cd apps/viewer && exec npx vite --host 127.0.0.1 --port 5183 --strictPort) > /tmp/scene-set/vite-branch.log 2>&1 &
+          for port in 5183 5184; do timeout 120 bash -c "until curl -sf -o /dev/null http://127.0.0.1:$port/; do sleep 1; done"; done
+          status=0
+          # One after the other: the branch takes its times and cameras from the run on main.
+          POLICY=default node scripts/capture-exposure-scenes.mjs "$SITE" http://127.0.0.1:5184 --earth "$HOME/earth" --wait 300 --out /tmp/scene-set/main > /tmp/scene-set/main.log 2>&1 || status=1
+          MODES=automatic MOTION=1 SEQUENCE="$DRAWN" SEQUENCE_MOVES=tilt,sunset-600x SEQUENCE_RATE=10 node scripts/capture-exposure-scenes.mjs "$SITE" http://127.0.0.1:5183 --earth "$HOME/earth" --wait 300 --cameras "/tmp/scene-set/main/$SITE-default.json" --out /tmp/scene-set/branch > /tmp/scene-set/branch.log 2>&1 || status=1
+          cat /tmp/scene-set/main.log /tmp/scene-set/branch.log
+          exit $status
+      - name: Upload the pictures and their settings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scene-set-${{ matrix.site }}${{ matrix.part && format('-{0}', matrix.part) }}
+          path: /tmp/scene-set/
+          if-no-files-found: ignore
+          retention-days: 30

@@ -59,6 +59,26 @@ describe('atmosphere geometry and normalization', () => {
   });
 });
 
+describe("Earth's air", () => {
+  it('has the published optical depths: molecules, clean continental haze and 300 Dobson units of ozone', () => {
+    const model = normalizeAtmosphere(earth), { rayleigh, mie, absorption } = model;
+    // Bruneton 2017: 1.24062e-6 / m at 1 um, falling with the fourth power of the wavelength.
+    [0.68, 0.55, 0.44].forEach((um, i) => expect(rayleigh.scattering[i] / (1.24062e-3 * um ** -4)).toBeCloseTo(1, 3));
+    // OPAC continental clean at 550 nm: depth 0.064, albedo 0.972, asymmetry 0.709.
+    for (let i = 0; i < 3; i++) {
+      expect(mie.extinction[i] * mie.scaleHeightKm).toBeCloseTo(0.064, 4);
+      expect(mie.scattering[i] / mie.extinction[i]).toBeCloseTo(0.972, 3);
+    }
+    expect(mie.g).toBe(-0.709);
+    // Cross sections in m^2 (233 K) x 300 x 2.687e20 molecules / m^2; the tent's area is its half width.
+    [1.209e-25, 3.5e-25, 1.582e-26].forEach((sigma, i) => expect(absorption.extinction[i] * 15 / (sigma * 300 * 2.687e20)).toBeCloseTo(1, 2));
+  });
+  it.each(['Earth', 'Mars', 'Titan', 'Venus', 'Jupiter', 'Saturn', 'Uranus', 'Neptune', 'Pluto', 'Triton'])('%s scatters no more light than it removes', name => {
+    const { mie } = normalizeAtmosphere(getAtmospherePreset(name)!);
+    mie.scattering.forEach((s, i) => expect(s).toBeLessThanOrEqual(mie.extinction[i]));
+  });
+});
+
 describe('direct transmittance reference', () => {
   const model = normalizeAtmosphere({
     ...earth, heightKm: 100, rayleighScaleHeightKm: 8, mieScaleHeight: 1.2,

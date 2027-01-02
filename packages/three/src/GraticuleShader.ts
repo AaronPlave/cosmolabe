@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DISPLAY_RESPONSE_GLSL } from './DisplayResponse.js';
 import { bodyFixedToSurfacePosition, type SurfaceCoordinates } from '@cosmolabe/core';
 
 // Shared presentation thresholds for surface lines and fixed-site labels.
@@ -39,6 +40,7 @@ export function injectGraticule(shader: Shader, uniforms: GraticuleUniforms): vo
   // sharing a material. Keep the body origin out of the interpolated varying.
   shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', 'vGridOffset = mat3(uGridViewToBody) * (modelViewMatrix * vec4(transformed, 1.0)).xyz;\n#include <project_vertex>');
   shader.fragmentShader = `
+${DISPLAY_RESPONSE_GLSL}
 varying vec3 vGridOffset;
 uniform mat4 uGridViewToBody;
 uniform vec3 uGridShape, uGridOrigin;
@@ -79,7 +81,8 @@ vec4 gridColor(vec2 angles, vec2 deriv, vec2 stepSize, vec2 detailStep, vec2 pha
 }
 
 ` + shader.fragmentShader;
-  shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+  // Mixed as it will be shown: an annotation keeps its colour at any exposure.
+  shader.fragmentShader = shader.fragmentShader.replace('#include <colorspace_fragment>', `
 if (uGridVisible > 0.0) {
   // Interpolate camera-relative offsets, never planet-sized coordinates.
   // Compute angular differences before adding the CPU-reduced lattice phase.
@@ -117,9 +120,10 @@ if (uGridVisible > 0.0) {
   vec4 grid = mix(gridColor(angles, deriv, uGridPreviousStep, uGridPreviousDetailStep, uGridPreviousPhase, uGridPreviousDetailPhase, uGridPreviousHierarchy), gridColor(angles, deriv, uGridStep, uGridDetailStep, uGridPhase, uGridDetailPhase, uGridHierarchy), uGridBlend);
   vec3 bodyNormal = normalize(p / vec3(uGridShape.x * uGridShape.x, uGridShape.x * uGridShape.x, uGridShape.y * uGridShape.y));
   float horizon = smoothstep(${GRID_PRESENTATION.horizon[0]}, ${GRID_PRESENTATION.horizon[1]}, dot(bodyNormal, normalize(-vGridOffset)));
-  outgoingLight = mix(outgoingLight, grid.rgb, grid.a * horizon * uGridVisible * uGridOpacity);
+  float alpha = grid.a * horizon * uGridVisible * uGridOpacity;
+  if (alpha > 0.0) gl_FragColor.rgb = cosmolabePaint(gl_FragColor.rgb, grid.rgb, alpha);
 }
-#include <opaque_fragment>`);
+#include <colorspace_fragment>`);
 }
 const graticuleMaterials = new WeakSet<THREE.Material>();
 
@@ -139,7 +143,7 @@ export function applyGraticuleMaterial(material: THREE.Material, uniforms: Grati
   const defaultKey = material.customProgramCacheKey === THREE.Material.prototype.customProgramCacheKey;
   const key = previousKey();
   material.onBeforeCompile = (shader, renderer) => { compile(shader, renderer); injectGraticule(shader, localUniforms); };
-  material.customProgramCacheKey = () => (defaultKey ? key : previousKey()) + '_graticule_v10';
+  material.customProgramCacheKey = () => (defaultKey ? key : previousKey()) + '_graticule_v11';
   const shape = uniforms.uGridShape.value;
   const coordinates: SurfaceCoordinates = {
     frame: '', latitudeType: shape.z > 0.5 ? 'geodetic' : 'planetocentric', positiveLongitude: 'east', longitudeDomain: 'signed',

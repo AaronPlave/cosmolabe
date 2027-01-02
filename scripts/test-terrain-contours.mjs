@@ -29,8 +29,12 @@ try {
     const { injectAerialPerspectiveIntoShader, makeAerialPerspectiveUniforms } = await import('/packages/three/src/AerialPerspective.ts');
     const { normalizeAtmosphere } = await import('/packages/three/src/AtmosphereModel.ts');
     const { getAtmospherePreset } = await import('/packages/three/src/AtmosphereMesh.ts');
+    const { SceneBuffer } = await import('/packages/three/src/SceneBuffer.ts');
     const renderer = new THREE.WebGLRenderer({ preserveDrawingBuffer: true });
-    renderer.setSize(800, 600); renderer.setClearColor(0x151922); document.body.append(renderer.domElement);
+    renderer.setSize(800, 600);
+    const sceneBuffer = new SceneBuffer(renderer, { samples: 0 });
+    const show = (scene, camera) => { sceneBuffer.bind(); renderer.render(scene, camera); sceneBuffer.present(); };
+    renderer.setClearColor(0x151922); document.body.append(renderer.domElement);
     const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info');
     const result = { gpu: ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER), captures: [] };
     const datum = { referenceShape: { kind: 'ellipsoid', radiiKm: [3396.19, 3396.19, 3376.2] }, heightConvention: 'radial', verticalDatum: 'ellipsoid' };
@@ -116,7 +120,7 @@ try {
       camera.position.copy(target).addScaledVector(up, size * 1.35); camera.lookAt(target); camera.updateMatrixWorld();
       function render(name, settings) {
         style.set({ ...defaults, ...settings }); style.update(Infinity);
-        style.updateContourInterval(camera, 800, 600, style.contourSources()); renderer.render(scene, camera);
+        style.updateContourInterval(camera, 800, 600, style.contourSources()); show(scene, camera);
         const pixels = new Uint8Array(800 * 600 * 4); gl.readPixels(0, 0, 800, 600, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
         result.captures.push({ name: `${body}-${name}`, png: renderer.domElement.toDataURL() });
         return pixels;
@@ -144,7 +148,7 @@ try {
         ap.uAPPlanetWorldPos.value.copy(center).negate();
         ap.uAPPlanetToWorld.value.makeScale(1000,1000,1000).setPosition(-center.x,-center.y,-center.z);
         ap.uAPWorldToPlanet.value.copy(ap.uAPPlanetToWorld.value).invert();
-        ap.uAPCameraWorldPos.value.copy(camera.position); ap.uAPSunWorldPos.value.copy(sun.position);
+        ap.uAPEye.value.copy(camera.position).applyMatrix4(ap.uAPWorldToPlanet.value).multiplyScalar(ap.uAPModelUnitScale.value); ap.uAPPlanetWorldPos.value.setFromMatrixPosition(ap.uAPPlanetToWorld.value); ap.uAPSunWorldPos.value.copy(sun.position);
         ap.uAPPlanetRadius.value=3396190; ap.uAPShellRadius.value=(3396.19+atmosphere.heightKm)*1000;
         ap.uAPStrength.value=1;
         const hazyData=render('active-atmosphere', red), hazy=mask(hazyData);
@@ -199,7 +203,7 @@ try {
           params.resolution.value.set(800, 600); params.topoColor.value.set('#f2e6c9'); params.cartoOpacity.value = 0;
           m.defines.USE_TOPO_LINES = 1; m.defines.USE_TOPO_ELLIPSOID = 1; m.needsUpdate = true;
         }
-        renderer.render(scene, camera);
+        show(scene, camera);
         result.captures.push({ name: 'upstream-0.4.27-synthetic-smoke', png: renderer.domElement.toDataURL() });
         result.upstreamEvaluated = true;
       }
@@ -224,7 +228,7 @@ try {
     skirtStyle.attach(skirtMesh, new THREE.Matrix4().makeTranslation(0, 1736400, 0));
     function renderSkirt(enabled) {
       skirtStyle.set({ ...defaults, contours: enabled, contourColor: '#ff0000', contourOpacity: 1 });
-      skirtStyle.update(Infinity); renderer.render(skirtScene, skirtCamera);
+      skirtStyle.update(Infinity); show(skirtScene, skirtCamera);
       const pixels = new Uint8Array(800 * 600 * 4); gl.readPixels(0, 0, 800, 600, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
       result.captures.push({ name: `skirt-${enabled ? 'on' : 'off'}`, png: renderer.domElement.toDataURL() });
       return pixels;

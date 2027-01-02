@@ -20,7 +20,8 @@ import { normalizedRay, type PhysicalSurfaceMetadata, type SurfaceIntersection, 
 import { classifyImageryCoverage, type ImageryInterpolation, type ImageryLayerInfo, type ImageryLatitudeConvention } from './ImageryLayers.js';
 import type { ImageryTimePolicy } from './ImageryTime.js';
 import { isDrawnCubeImagerySource } from './CubeImageryLayer.js';
-import { createSurfaceAsIsUniforms, injectAsIsDisplayIntoShader, LIGHTING_MODES, LUNAR_NATURAL_NIGHT_FLOOR, validAirlessPhotometry, type ImageryLightingMode, type LightingMode } from './SurfaceIllumination.js';
+import { drawsAuthoredColour } from './DisplayResponse.js';
+import { createSurfaceAsIsUniforms, injectAsIsDisplayIntoShader, LIGHTING_MODES, LUNAR_NATURAL_NIGHT_FLOOR, surfaceShowsAsIs, validAirlessPhotometry, type ImageryLightingMode, type LightingMode } from './SurfaceIllumination.js';
 import { injectMatteSurfaceIntoShader, MATTE_SURFACE_CACHE_KEY, usesMatteSurface } from './SurfaceMaterial.js';
 
 /**
@@ -33,7 +34,8 @@ import { injectMatteSurfaceIntoShader, MATTE_SURFACE_CACHE_KEY, usesMatteSurface
  */
 export type SurfaceTransitionState = 'static' | 'preloading' | 'waiting' | 'streamed' | 'fallback';
 import { injectShadowIntoShader, makeShadowUniforms, MAX_SHADOW_OCCLUDERS, type ShadowUniforms } from './EclipseShadow.js';
-import { aerialPerspectiveCacheKey, atmosphereLUTAtlasCacheKey, injectAerialPerspectiveIntoShader, injectAtmosphericLightingIntoShader, type AerialPerspectiveUniforms } from './AerialPerspective.js';
+import { GlobeLimb, pickExactHorizon } from './GlobeLimb.js';
+import { aerialPerspectiveCacheKey, injectAerialPerspectiveIntoShader, injectAtmosphericLightingIntoShader, type AerialPerspectiveUniforms } from './AerialPerspective.js';
 import { injectRingShadowIntoShader, makeRingShadowUniforms, type RingShadowUniforms } from './RingShadow.js';
 import { BLOOM_LAYER } from './BloomEffect.js';
 import { isMesh } from './internal/three-typeguards.js';
@@ -455,6 +457,31 @@ export class BodyMesh extends THREE.Object3D {
   get hasMeasuredRadius(): boolean { return this._hasMeasuredRadius; }
   get hasAerialPerspective(): boolean { return this.aerialPerspectiveEnabled; }
 
+  /**
+   * How much of this body is drawn, 0 to 1: its model at its opacity, or its globe or placeholder. A dot that stands in
+   * for a model too small to draw marks a position and is 0, as the model is when it takes over.
+   */
+  get drawnShare(): number {
+    if (this.isModelVisible) return this._modelOpacity;
+    return this.mesh.visible && !(this.hasModel && this.attitudeAvailable) ? 1 : 0;
+  }
+
+  /** Whether a point of the scene is inside the box around this body's model: then the model is all around it. */
+  modelEncloses(point: THREE.Vector3): boolean {
+    if (!this.modelContainer || !this.modelLocalBox) return false;
+    this.updateWorldMatrix(true, false);
+    this.modelContainer.updateWorldMatrix(false, false);
+    return this.modelLocalBox.containsPoint(this.modelContainer.worldToLocal(point.clone()));
+  }
+
+  /** Radius, in scene units, of a sphere around what is drawn for this body: its model, or else its globe or placeholder. */
+  get renderedRadius(): number {
+    const box = this.isModelVisible ? this.modelLocalBox : null;
+    if (!box) return this.displayRadius * this.mesh.scale.x;
+    const far = (lo: number, hi: number) => Math.max(Math.abs(lo), Math.abs(hi));
+    return Math.hypot(far(box.min.x, box.max.x), far(box.min.y, box.max.y), far(box.min.z, box.max.z)) * this.modelContainer!.scale.x;
+  }
+
   /** Apply a multiplier on top of the model's base scale (for minBodyPixels) */
   setModelScale(multiplier: number): void {
     if (this.modelContainer) {
@@ -522,6 +549,7 @@ export class BodyMesh extends THREE.Object3D {
     this.sunVisual = body.name === 'Sun' ? new SunVisual() : null;
     this.mesh = new THREE.Mesh(geometry, this.sunVisual?.material ?? material);
     this.lunarGlobeLighting = isGlobe && body.name === 'Moon' ? createSurfaceAsIsUniforms() : null;
+    if (isGlobe && !this.sunVisual && !hasDisplacement) pickExactHorizon(this.mesh);
     const matte = isGlobe && !isEmissive
       && usesMatteSurface(body.geometryData?.surfaceMaterial, body.name === 'Moon' || body.name === 'Mars');
     const lighting = this.lunarGlobeLighting;
@@ -533,6 +561,7 @@ export class BodyMesh extends THREE.Object3D {
       material.customProgramCacheKey = () => (lighting ? '_lunar_globe' : '') + (matte ? MATTE_SURFACE_CACHE_KEY : '');
     }
     if (lighting) {
+      drawsAuthoredColour(material, () => surfaceShowsAsIs(lighting));
       lighting.nightFloor.value = LUNAR_NATURAL_NIGHT_FLOOR;
       this.mesh.onBeforeRender = (_renderer, _scene, camera) => {
         lighting.centerView.value.setFromMatrixPosition(this.mesh.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
@@ -1341,7 +1370,7 @@ export class BodyMesh extends THREE.Object3D {
   /**
    * Model material shaders: art models leave logarithmic depth for the tight
    * model pass; every model receives eclipse shadows, and, in or near a body's
-   * atmosphere, that body's incident Sun extinction and sky light (#209).
+   * atmosphere, that body's Sun extinction, sky light and haze (#209, #210).
    * Re-run when the atmosphere changes; `needsUpdate` recompiles.
    */
   private applyModelShaders(object: THREE.Object3D, recompile = false): void {
@@ -1374,18 +1403,56 @@ export class BodyMesh extends THREE.Object3D {
           // After the shadow injection: it owns uTerrainSunVisibility.
           if (atm) injectAtmosphericLightingIntoShader(shader, atm as unknown as Record<string, { value: unknown }>, true);
         };
-        mat.customProgramCacheKey = () => `${logDepth ? 'dsk_logdepth' : 'model_nologdepth'}${dskBaseMap ? '_basemap' : ''}${receiveShadow ? '_shadow_v1' : ''}${atm ? '_atm_v1' + atmosphereLUTAtlasCacheKey(atm as unknown as Record<string, { value: unknown }>) : ''}${solar ? (solar.globalOnly ? '_irregular_global_sun' : '_irregular_sun') : ''}${cube ? '_baked_display' : ''}${cube?.config.photometry ? '_photometry' : ''}`;
+        mat.customProgramCacheKey = () => `${logDepth ? 'dsk_logdepth' : 'model_nologdepth'}${dskBaseMap ? '_basemap' : ''}${receiveShadow ? '_shadow_v2' : ''}${atm ? '_atm_v3' + aerialPerspectiveCacheKey(atm as unknown as Record<string, { value: unknown }>) : ''}${solar ? (solar.globalOnly ? '_irregular_global_sun' : '_irregular_sun') : ''}${cube ? '_baked_display' : ''}${cube?.config.photometry ? '_photometry' : ''}`;
+        if (cube && solar && !this.authoringMaterials.has(mat)) {
+          this.authoringMaterials.add(mat);
+          drawsAuthoredColour(mat, () => this.dskSolarShadow?.showsDiagnostic ?? false);
+        }
         cube?.bindCoarseMaterial(mat);
         if (recompile) mat.needsUpdate = true;
       }
     });
   }
 
+  /** One strip per camera: the main view and an instrument's alternate every frame. */
+  private readonly limbs = new Map<THREE.Camera, GlobeLimb>();
+  private limb: GlobeLimb | null = null;
+
+  /**
+   * Draw this globe out to its exact horizon for the camera about to be used. A displaced globe
+   * has no exact horizon, and streamed terrain hides the globe altogether.
+   */
+  updateLimb(camera: THREE.Camera, pixelAngle: number, viewAngle: number): void {
+    if (this.body.geometryType !== 'Globe' || this.sunVisual || this.body.geometryData?.displacementMap) return;
+    let limb = this.limbs.get(camera);
+    if (!limb) {
+      // An instrument view that was closed and opened again has another camera: the oldest strip goes.
+      if (this.limbs.size > 1) { const [old, strip] = this.limbs.entries().next().value!; this.limbs.delete(old); this.remove(strip); strip.dispose(); }
+      this.limbs.set(camera, limb = new GlobeLimb(this.mesh));
+      this.add(limb);
+    }
+    for (const other of this.limbs.values()) other.visible = false;
+    limb.update(camera, pixelAngle, viewAngle);
+    this.limb = limb;
+  }
+
+  /** The strip between this globe's triangles and its horizon, if the last `updateLimb` for this camera draws one. */
+  drawnLimb(camera: THREE.Camera): GlobeLimb | null {
+    const limb = this.limbs.get(camera);
+    return limb?.visible && this.mesh.visible ? limb : null;
+  }
+
+  /** How far below the reference surface this body's drawn ground can lie in the view last given to `updateLimb`, km. Real basins: Mars 8.2, Earth 11, the Moon 9. */
+  get surfaceDepthKm(): number {
+    return this.mesh.visible && !this.body.geometryData?.displacementMap ? this.limb?.overlap ?? 0 : 0.0025 * this.displayRadius;
+  }
+
+  private readonly authoringMaterials = new WeakSet<THREE.Material>();
   private modelAtmosphere: AerialPerspectiveUniforms | null = null;
   get modelAtmosphereUniforms(): AerialPerspectiveUniforms | null { return this.modelAtmosphere; }
 
   /**
-   * Light this body's model with the atmosphere on its solar path, or none.
+   * Light and haze this body's model with the atmosphere it is in, near or behind, or none.
    * Cheap when unchanged; call every frame.
    */
   setModelAtmosphere(uniforms: AerialPerspectiveUniforms | null): void {
@@ -1420,7 +1487,7 @@ export class BodyMesh extends THREE.Object3D {
       prevOBC?.(shader, renderer);
       injectShadowIntoShader(shader, su);
     };
-    mat.customProgramCacheKey = () => prevKey + '_shadow_v1';
+    mat.customProgramCacheKey = () => prevKey + '_shadow_v2';
     mat.needsUpdate = true;
 
     // Also enable on terrain tiles if already initialized
@@ -1458,7 +1525,7 @@ export class BodyMesh extends THREE.Object3D {
     };
     // Bump cache key so the program is recompiled with both injections combined.
     const prevKey = (mat.customProgramCacheKey ?? (() => ''))();
-    mat.customProgramCacheKey = () => prevKey + '_ap_v4' + aerialPerspectiveCacheKey(uniforms as unknown as Record<string, { value: unknown }>);
+    mat.customProgramCacheKey = () => prevKey + '_ap_v6' + aerialPerspectiveCacheKey(uniforms as unknown as Record<string, { value: unknown }>);
     mat.needsUpdate = true;
 
     // Forward to terrain tiles if already initialized (or queued for future tiles).
@@ -1498,7 +1565,7 @@ export class BodyMesh extends THREE.Object3D {
       injectRingShadowIntoShader(shader, u as unknown as Record<string, { value: unknown }>);
     };
     const prevKey = (mat.customProgramCacheKey ?? (() => ''))();
-    mat.customProgramCacheKey = () => prevKey + '_rs_v1';
+    mat.customProgramCacheKey = () => prevKey + '_rs_v2';
     mat.needsUpdate = true;
   }
 
@@ -1548,7 +1615,7 @@ export class BodyMesh extends THREE.Object3D {
       if (su) injectShadowIntoShader(shader, su);
       if (apu) injectAerialPerspectiveIntoShader(shader, apu as unknown as Record<string, { value: unknown }>);
     };
-    const suffix = (su ? '_shadow_v1' : '') + (apu ? '_ap_v2' : '') + '_child';
+    const suffix = (su ? '_shadow_v2' : '') + (apu ? '_ap_v4' : '') + '_child';
     mat.customProgramCacheKey = () => suffix + (apu ? aerialPerspectiveCacheKey(apu as unknown as Record<string, { value: unknown }>) : '');
   }
 
@@ -1881,6 +1948,12 @@ export class BodyMesh extends THREE.Object3D {
   }
   /** Sun fraction this body's terrain leaves a scene point (a vehicle), this frame; 1 without terrain shadows. */
   solarSunFractionAt(scenePos: THREE.Vector3): number { return this.terrainManager?.solarSunFractionAt(scenePos) ?? 1; }
+  /** Sunlight on this body relative to 1 AU, as drawn: see `solarIlluminance`. */
+  setSolarIlluminance(value: number): void {
+    this.shadowUniforms.uSolarIlluminance.value = value;
+    if (this.dskTiles) this.dskTiles.solarIlluminance.value = value;
+  }
+
   /** Dim this body's (model's) sunlight by the fraction of the Sun terrain leaves it (#205). */
   setTerrainSunVisibility(fraction: number): void { this.shadowUniforms.uTerrainSunVisibility.value = fraction; }
   get hasSolarShadow(): boolean { return this.terrainManager?.hasSolarShadow ?? false; }
@@ -2629,7 +2702,7 @@ export class BodyMesh extends THREE.Object3D {
       ? [...(southPole ? [] : [parallels(s, w, w + 360)]), ...(northPole ? [] : [parallels(n, w, w + 360)])]
       : [[...parallels(s, w, e), ...meridians(e, s, n), ...parallels(n, e, w), ...meridians(w, n, s)]];
     const color = new THREE.Color(0xffcc33);
-    const style = { vertexColors: true, depthTest: false, depthWrite: false, transparent: true };
+    const style = { toneMapped: false, vertexColors: true, depthTest: false, depthWrite: false, transparent: true };
     const withAlpha = (points: THREE.Vector3[]) => {
       const g = new THREE.BufferGeometry().setFromPoints(points);
       const rgba = new Float32Array(points.length * 4);
@@ -3498,6 +3571,7 @@ export class BodyMesh extends THREE.Object3D {
     this.globeBaseTarget?.dispose();
     this.globeBaseTarget = null;
     this.globeResidency = null;
+    for (const limb of this.limbs.values()) limb.dispose();
     this.mesh.geometry.dispose();
     (this.mesh.material as THREE.Material).dispose();
     if (this.axesHelper) {

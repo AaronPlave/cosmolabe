@@ -347,6 +347,9 @@ export function createSurfaceAsIsUniforms(mode: LightingMode = 'natural'): Surfa
   };
 }
 
+/** Whether a surface with these uniforms may show an as-is colour where no layer covers it. */
+export const surfaceShowsAsIs = (u: SurfaceAsIsUniforms): boolean => u.surfaceAsIs.value > 0;
+
 /** Linear diffuse ambient for matte lunar terrain. The source color is linear at this point. */
 export const LUNAR_NATURAL_NIGHT_FLOOR = new THREE.Color(LIGHTING_MODES.natural.ambientHex).r / Math.PI;
 
@@ -368,7 +371,9 @@ const NIGHT_FADE_HALF_WIDTH = 0.1;
  * black or transparent night pixel adds nothing, and the surface beneath keeps its own lighting. An
  * ordinary layer drawn above a night layer covers its light by its own alpha, as clouds would.
  */
-const AS_IS_DECLARATION = `uniform float uSurfaceAsIs;
+const AS_IS_DECLARATION = `// The as-is share of outgoingLight, kept apart so exposure and the display response leave it alone.
+vec3 surfaceShownAsIs;
+uniform float uSurfaceAsIs;
 uniform vec3 uSurfaceCenterView;
 float surfaceAsIs;
 vec3 surfaceBakedRgb;
@@ -391,6 +396,13 @@ void surfaceAsIsLayer(vec3 under, vec3 premul, float asIs, float alpha) {
 `;
 
 /**
+ * Factor on the light of night layers, set before each view is drawn: city
+ * lights are a picture, not a measured brightness, so `automatic` exposure takes
+ * back here what it adds to the whole view, and they look the same all night.
+ */
+export const emissionShown = { value: 1 };
+
+/**
  * Emitted light of a night layer: `premul` (colour × alpha × opacity, linear)
  * added where the Sun is down on the reference sphere, fading in over about 6°
  * across the terminator. The terminator is geometric, so it holds in every
@@ -398,7 +410,8 @@ void surfaceAsIsLayer(vec3 under, vec3 premul, float asIs, float alpha) {
  * direction. Without a Sun there is no night side, and nothing is added.
  * Placed just before `main`, after the lights are declared.
  */
-const NIGHT_EMISSION = `float surfaceNightShown() {
+const NIGHT_EMISSION = `uniform float uEmissionShown;
+float surfaceNightShown() {
 #if NUM_DIR_LIGHTS > 0
   float sunUp = dot(normalize(-vViewPosition - uSurfaceCenterView), directionalLights[0].direction);
   return 1.0 - smoothstep(-${NIGHT_FADE_HALF_WIDTH.toFixed(4)}, ${NIGHT_FADE_HALF_WIDTH.toFixed(4)}, sunUp);
@@ -406,7 +419,7 @@ const NIGHT_EMISSION = `float surfaceNightShown() {
   return 0.0;
 #endif
 }
-void surfaceEmissionLayer(vec3 premul) { surfaceEmission += premul * surfaceNightShown(); }
+void surfaceEmissionLayer(vec3 premul) { surfaceEmission += premul * surfaceNightShown() * uEmissionShown; }
 `;
 
 /**
@@ -419,12 +432,13 @@ void surfaceEmissionLayer(vec3 premul) { surfaceEmission += premul * surfaceNigh
  * skips the blend. The emission is added to the material's emissive radiance,
  * so a lit material shows it without the display hook as well.
  */
-export function declareSurfaceAsIs(shader: { fragmentShader: string }): void {
+export function declareSurfaceAsIs(shader: { fragmentShader: string; uniforms?: Record<string, unknown> }): void {
+  if (shader.uniforms) shader.uniforms.uEmissionShown = emissionShown;
   if (shader.fragmentShader.includes('float surfaceAsIs;')) return;
   const main = /void main\(\s*\)\s*\{/;
   if (!main.test(shader.fragmentShader)) throw new Error('Baked-imagery display: fragment shader has no main().');
   shader.fragmentShader = AS_IS_DECLARATION + shader.fragmentShader
-    .replace(main, NIGHT_EMISSION + 'void main() {\n  surfaceAsIs = uSurfaceAsIs; surfaceLayered = 0.0; surfaceBakedRgb = vec3(0.0); surfaceRelitRgb = vec3(0.0); surfaceEmission = vec3(0.0);')
+    .replace(main, NIGHT_EMISSION + 'void main() {\n  surfaceAsIs = uSurfaceAsIs; surfaceLayered = 0.0; surfaceBakedRgb = vec3(0.0); surfaceRelitRgb = vec3(0.0); surfaceEmission = vec3(0.0); surfaceShownAsIs = vec3(0.0);')
     .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += surfaceEmission;');
 }
 
@@ -503,8 +517,14 @@ vec3 surfaceAllRgb = max(surfaceBakedRgb + surfaceRelitRgb, vec3(1e-6));
 vec3 surfaceBakedShare = surfaceLayered > 0.5 ? surfaceBakedRgb / surfaceAllRgb : vec3(surfaceAsIs);
 outgoingLight = totalDiffuse * (1.0 - surfaceBakedShare) + (outgoingLight - totalDiffuse - surfaceEmission) * (1.0 - surfaceAsIs)
   + diffuseColor.rgb * surfaceBakedShare * surfaceBakedGate + surfaceEmission;
+surfaceShownAsIs = diffuseColor.rgb * surfaceBakedShare * surfaceBakedGate;
 ` + hook,
-  );
+  ).replace('#include <tonemapping_fragment>', `#ifdef TONE_MAPPING
+// Exposure and the response apply to scene light only; an as-is photograph keeps its colours.
+gl_FragColor.rgb = max(surfaceShownAsIs.r, max(surfaceShownAsIs.g, surfaceShownAsIs.b)) > 0.0
+  ? cosmolabeAuthor(surfaceShownAsIs, max((gl_FragColor.rgb - surfaceShownAsIs) * toneMappingExposure, vec3(0.0)))
+  : cosmolabeStoreLight(gl_FragColor.rgb * toneMappingExposure);
+#endif`);
 }
 
 /**

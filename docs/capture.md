@@ -214,7 +214,7 @@ Stdout holds one JSON object: the result, or `{ "status": "failed", "error": { "
 | `catalog` | The requested catalog: its `path`, the `sha256` of the file, and `effectiveSha256`. `files` lists the same for it and each catalog it requires |
 | `data` | What this picture was made from besides the catalogs, as `dataset`, `source` and `revision`: what loading the scene read, what the picture asked for, and what it drew from the scene's cache. The same for a one-shot picture and one from a reused scene |
 | `viewer` | Commit the viewer was built from, and whether tracked files had been modified |
-| `display` | [Exposure mode](exposure-policy.md) of the display |
+| `display` | [Exposure mode](exposure-policy.md) of the display, the stops used, and any compensation. An instrument capture reports its own view's |
 | `browser` | Version and graphics renderer |
 | `timingsMs` | Loading, waiting for streamed data, drawing, and the whole run |
 | `limitations` | What the picture does not show |

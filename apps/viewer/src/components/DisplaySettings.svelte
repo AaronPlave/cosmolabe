@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ANGULAR_GRID_STEPS } from '@cosmolabe/control';
-  import { vs, setGridSettings, setDisplayOption, setSensorFrustumMode, setObservationDisplay, setImageryLighting, setLighting, setTerrainShadowMode } from '../lib/viewer-state.svelte';
+  import { vs, setGridSettings, setDisplayOption, setSensorFrustumMode, setObservationDisplay, setImageryLighting, setLighting, setExposure, setEnhancedStars, setTerrainShadowMode } from '../lib/viewer-state.svelte';
 
   import { observationControl } from '../lib/observation-control.svelte';
   import { getRenderer } from '../lib/viewer-state.svelte';
@@ -76,6 +76,43 @@
     if (names('base-over-budget')) lines.push(`${names('base-over-budget')} terrain needs more texture units than this device has, so the body keeps its static map.`);
     return lines.join(' ');
   });
+  // What the light buffer had to give up on this device (#212): kept visible, because the picture is then not the usual one.
+  const sceneBufferText = $derived.by(() => {
+    void vs.frameTick;
+    const renderer = getRenderer(), limited = renderer?.getSceneBufferInfo()?.limited ?? [], effects = renderer?.opticalEffects;
+    if (limited.includes('memory')) return 'The picture has stopped: this device has no graphics memory left for it. It comes back by itself when there is. Closing other tabs or making the window smaller helps.';
+    const lines = [];
+    if (limited.includes('effects')) lines.push('Atmospheres, glare and bloom are off: this device cannot draw high dynamic range light.');
+    else if (limited.includes('format')) lines.push('This device has no memory for high dynamic range light: overlapping light is approximate, and dark gradients may show steps.');
+    if (limited.includes('resolution')) lines.push('The picture is drawn at a lower resolution to fit this device’s graphics memory.');
+    if (effects?.sun === 'memory') lines.push('Glare is off and a distant Sun is a plain dot: there is no graphics memory left for them.');
+    else if (effects?.bloom === 'memory' || effects?.glare === 'memory') lines.push('Glare and bloom are off for now: there is no graphics memory left for them at this size.');
+    return lines.join(' ');
+  });
+  // Read from the renderer, so a view link or a script that set it shows here too.
+  const exposureKey = $derived.by(() => {
+    void vs.frameTick;
+    const e = getRenderer()?.getSolarExposureMetadata();
+    return e ? `${e.mode}|${Math.round(e.stops * 10) / 10}|${e.compensation}` : '';
+  });
+  const exposure = $derived({ mode: exposureKey.split('|')[0] as 'automatic' | 'normalized' | 'fixed-reference', stops: Number(exposureKey.split('|')[1]), compensation: Number(exposureKey.split('|')[2]) });
+  const enhancedStars = $derived.by(() => {
+    void vs.frameTick;
+    return getRenderer()?.enhancedStars ?? false;
+  });
+  const starsArePhysical = $derived.by(() => {
+    void vs.frameTick;
+    return getRenderer()?.starsArePhysical ?? true;
+  });
+  const starsText = $derived(enhancedStars ? 'Brighter than real, at any exposure, and also in a daytime sky.'
+    : !starsArePhysical ? 'Nothing adjusts to a dark sky here, so stars are drawn brighter than real, and not by day.'
+      : exposure.mode === 'fixed-reference' ? 'Stars have their real brightness. They need about 10 stops or more to show.'
+        : 'Stars have their real brightness, so they show only in the dark.');
+  const stopsText = (stops: number) => `${stops > 0 ? '+' : stops < 0 ? '−' : ''}${Math.abs(stops).toFixed(1)} ${Math.abs(stops) === 1 ? 'stop' : 'stops'}`;
+  const exposureText = $derived(exposure.mode === 'automatic'
+    ? vs.lightingMode === 'natural' ? `Adjusts to the light in view, like a camera. Now ${stopsText(exposure.stops)}.` : 'Adjusts only with Natural lighting.'
+    : exposure.mode === 'normalized' ? 'Every world is lit as brightly as Earth, and nothing adjusts.'
+      : 'One exposure for everything, with true differences in sunlight. Distant worlds need more stops.');
   const shadowStatusText = $derived.by(() => {
     if (!shadow) return '';
     if (vs.lightingMode === 'flood') return 'Flood shows the imagery without simulated sunlight or terrain shadows.';
@@ -282,6 +319,49 @@
       </select>
     </div>
 
+    {#if exposureKey}
+      <div class="ui-body flex items-center gap-2 px-3 py-1">
+        <span class="flex-1 text-text-primary">Exposure</span>
+        <select
+          class="ui-control bg-surface-3 text-text-primary border border-border rounded px-1.5 py-0.5 cursor-pointer outline-none"
+          aria-label="Exposure"
+          aria-describedby="exposure-help"
+          value={exposure.mode}
+          onchange={(e) => setExposure(e.currentTarget.value as typeof exposure.mode)}
+        >
+          <option value="automatic">Automatic</option>
+          <option value="normalized">Constant</option>
+          <option value="fixed-reference">Fixed</option>
+        </select>
+      </div>
+      {#if exposure.mode === 'fixed-reference'}
+        <label class="ui-body flex items-center gap-2 px-3 py-1">
+          <span>Stops</span>
+          <input aria-label="Exposure stops" type="range" class="appearance-slider flex-1 min-w-0" min="-5" max="20" step="0.5"
+            style:--slider-fill={`${Math.min(100, Math.max(0, (exposure.stops + 5) * 4))}%`}
+            value={exposure.stops} oninput={e => setExposure('fixed-reference', e.currentTarget.valueAsNumber)} />
+          <span class="ui-readout min-w-8 text-right whitespace-nowrap">{stopsText(exposure.stops)}</span>
+        </label>
+      {/if}
+      {#if exposure.mode === 'automatic' && vs.lightingMode === 'natural'}
+        <label class="ui-body flex flex-wrap items-center justify-between gap-x-2 px-3 py-1">
+          <span title="Brighter or darker than what Automatic picks">Compensation</span>
+          <input aria-label="Exposure compensation" type="range" class="appearance-slider order-last basis-full min-w-0" min="-5" max="5" step="0.5"
+            style:--slider-fill={`${Math.min(100, Math.max(0, (exposure.compensation + 5) * 10))}%`}
+            value={exposure.compensation} oninput={e => setExposure('automatic', e.currentTarget.valueAsNumber)} />
+          <button class="ui-readout min-w-8 text-right whitespace-nowrap enabled:underline enabled:cursor-pointer" aria-label="Reset exposure compensation" title="Reset to 0"
+            disabled={!exposure.compensation} onclick={e => { e.preventDefault(); setExposure('automatic'); }}>{stopsText(exposure.compensation)}</button>
+        </label>
+      {/if}
+      <p class="ui-meta text-text-secondary px-3 pb-1" id="exposure-help" data-testid="exposure-status">{exposureText}
+        {#if exposure.mode !== 'automatic'}<button class="ui-meta underline cursor-pointer text-text-primary" onclick={() => setExposure('automatic')}>Back to automatic</button>{/if}</p>
+      <label class="option-row ui-body flex items-center gap-2 px-3 py-1 cursor-pointer hover:bg-surface-3 transition-colors">
+        <Checkbox checked={enhancedStars} aria-describedby="enhanced-stars-help" onCheckedChange={() => setEnhancedStars(!enhancedStars)} class="h-3.5 w-3.5" />
+        <span class="flex-1 text-text-primary">Enhanced stars</span>
+      </label>
+      <p class="ui-meta text-text-secondary px-3 pb-1" id="enhanced-stars-help">{starsText}</p>
+    {/if}
+
     {#if hasAcquiredImagery}
       <label class="ui-body flex flex-wrap items-center gap-2 px-3 py-1">
         <span class="flex-1 text-text-primary" title="Simulated lighting adds slope shading to photography that already contains acquisition lighting. Flood always shows the source imagery.">Imagery lighting</span>
@@ -317,6 +397,8 @@
       {#if shadowStatusText}<p class="ui-meta text-text-secondary px-3 pb-1" id="terrain-shadow-status" data-testid="terrain-shadow-status">{shadowStatusText}</p>{/if}
       {#if shadowLimitText}<p class="ui-meta text-text-secondary px-3 pb-1" id="terrain-shadow-limit" role="status" data-testid="terrain-shadow-limit">{shadowLimitText}</p>{/if}
     {/if}
+
+    {#if sceneBufferText}<p class="ui-meta text-text-secondary px-3 pb-1" role="status" data-testid="scene-buffer-limit">{sceneBufferText}</p>{/if}
 
     <!-- Capture -->
     <Separator class="my-1" />

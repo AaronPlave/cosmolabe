@@ -1,6 +1,7 @@
 import { lunarProductFrame } from '@cosmolabe/core';
 import * as THREE from 'three';
 import { clampOpacity, describeImageryLayers, layerStatus, type ImageryInterpolation, type ImageryLayerInfo } from './ImageryLayers.js';
+import { drawsAuthoredColour } from './DisplayResponse.js';
 import { declareSurfaceAsIs, imageryAsIsWeight, type LightingMode, type ImageryLightingMode } from './SurfaceIllumination.js';
 import type { TerrainImageryConfig } from './TerrainManager.js';
 import type { SurfaceAppearance } from './SurfaceAppearance.js';
@@ -633,6 +634,7 @@ export class CubeImageryLayer {
   private readonly visibilityCache = new Map<string, boolean>();
   private readonly errorCache = new Map<string, number>();
   private readonly materialBindings = new WeakMap<THREE.Material, Uniforms>();
+  private readonly authoring = new WeakSet<THREE.Material>();
   private readonly materialHooks = new WeakMap<THREE.Material, { baseCompile: THREE.Material['onBeforeCompile']; cacheKey: () => string }>();
   private readonly coverageCache = new Map<string, boolean>();
   private coverageStyleKey = '';
@@ -1137,7 +1139,10 @@ export class CubeImageryLayer {
       const conflicting = existing && (!existing.cubeImageryToBody.value.equals(uniforms.cubeImageryToBody.value) ||
         existing.cubeGeometryAddress.value.some((v, i) => v !== uniforms.cubeGeometryAddress.value[i]));
       const material = conflicting ? originalMaterial.clone() : originalMaterial;
-      if (conflicting) mesh.material = material;
+      if (conflicting) {
+        mesh.material = material;
+        material.onBeforeRender = originalMaterial.onBeforeRender; // Not copied by `clone`.
+      }
       const hooks = this.materialHooks.get(originalMaterial);
       const baseCompile = hooks?.baseCompile ?? material.onBeforeCompile;
       // Snapshot the default program key before wrapping its compile hook.
@@ -1856,6 +1861,10 @@ export class CubeImageryLayer {
       return previous;
     }
     this.materialBindings.set(material, uniforms);
+    if (!this.authoring.has(material)) {
+      this.authoring.add(material);
+      drawsAuthoredColour(material, () => this.materialBindings.get(material)?.cubeLayers.value.some(l => l.enabled > 0 && l.asIs === 1) ?? false);
+    }
     material.onBeforeCompile = (shader, renderer) => { baseCompile.call(material, shader, renderer); injectImagery(shader, uniforms, this.wideCompositor); };
     material.customProgramCacheKey = cacheKey; material.needsUpdate = true;
     return uniforms;

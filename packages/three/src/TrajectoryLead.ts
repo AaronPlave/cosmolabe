@@ -277,6 +277,7 @@ export class TrajectoryLead {
     this.times = new Float64Array(0);
     const geometry = new THREE.BufferGeometry();
     this.material = new THREE.LineBasicMaterial({
+      toneMapped: false,
       vertexColors: true,
       transparent: true,
       opacity: this.baseOpacity,

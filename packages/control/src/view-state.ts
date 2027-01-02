@@ -21,7 +21,14 @@ export interface ViewStateV1 {
   navigation: { selected: string | null; tracked: string | null; lookAt: string | null; mode: string };
   playback: { playing: boolean; rate: number };
   display: Partial<Record<typeof LAYERS[number]['id'], boolean>>;
+  /** How light is exposed. Views from before `automatic` have none, and are shown as they were: `normalized`. */
+  exposure?: ViewExposure;
+  /** Stars drawn brighter than they are. Left out when off. */
+  enhancedStars?: boolean;
 }
+
+/** The display exposure of a view, as the renderer's policy: `stops` only with `fixed-reference`, `compensation` only with `automatic`. */
+export type ViewExposure = { mode: 'automatic'; compensation?: number } | { mode: 'normalized' } | { mode: 'fixed-reference'; stops: number };
 
 export const MAX_VIEW_STATE_LENGTH = 8192;
 // Other modes have private surface/sensor/chase parameters that neither a pose
@@ -88,10 +95,24 @@ export function validateViewState(value: unknown): ViewStateV1 {
       display[id] = d[id] as boolean;
     }
   }
+  let exposure: ViewExposure | undefined;
+  if (s.exposure !== undefined) {
+    const e = record(s.exposure);
+    if (e.mode === 'normalized') exposure = { mode: e.mode };
+    else if (e.mode === 'automatic') {
+      check(e.compensation === undefined || (finite(e.compensation) && Math.abs(e.compensation) <= 10), 'Invalid exposure compensation.');
+      exposure = { mode: e.mode, ...(e.compensation ? { compensation: e.compensation } : {}) };
+    }
+    else {
+      check(e.mode === 'fixed-reference' && finite(e.stops) && Math.abs(e.stops) <= 60, 'Invalid exposure.');
+      exposure = { mode: e.mode, stops: e.stops };
+    }
+  }
+  check(s.enhancedStars === undefined || typeof s.enhancedStars === 'boolean', 'Invalid enhanced stars option.');
   return { version: 1, catalog: name(c.catalog) ? { catalog: c.catalog } : { entry: c.entry as string },
     time: t.kind === 'fixed' ? { kind: 'fixed', source: 'ET', et: t.et as number } : t.kind === 'system' ? { kind: 'system', source: 'UTC' } : { kind: 'preserve' },
     view, navigation: { selected: n.selected as string | null, tracked: n.tracked as string | null, lookAt: n.lookAt as string | null, mode: n.mode as string },
-    playback: { playing: p.playing, rate: p.rate as number }, display };
+    playback: { playing: p.playing, rate: p.rate as number }, display, ...(exposure && { exposure }), ...(s.enhancedStars ? { enhancedStars: true } : {}) };
 }
 
 /** JSON is encoded by URLSearchParams at the browser boundary, without DOM or
@@ -115,7 +136,7 @@ export function viewStateAtEpoch(state: ViewStateV1, et: number, selected = stat
     navigation: { ...state.navigation, selected }, playback: { ...state.playback, playing: false } });
 }
 
-/** Calls the same typed verbs as UI/scripts. Resolve names before changing the
+/** Restores all but `exposure` and `enhancedStars`, which a host applies to its renderer. Calls the same typed verbs as UI/scripts. Resolve names before changing the
  * scene, and report refusals instead of silently displaying another view. */
 export function applyViewState(host: ViewerControl, input: ViewStateV1, options: { systemTime?: string; afterSeek?: () => void } = {}): void {
   const s = validateViewState(input);

@@ -361,6 +361,33 @@ loads normally; a plugin whose disposer throws is reported, and teardown goes on
 Plugins are disposed before the rest of the scene, while what they release into
 still exists. Catalogs stay data: they never name or load a plugin.
 
+Say how each object combines with the scene ([the four
+kinds](exposure-policy.md#what-combines-with-what)):
+
+```ts
+import { setRenderPass, showAsIs } from '@cosmolabe/three';
+
+setRenderPass(line, 'annotation'); // exact colours, drawn after the display response
+setRenderPass(rover, 'scene');     // drawn with the bodies, whatever its materials say
+setRenderPass(line, null);         // back to the default below
+showAsIs(photo.material);          // part of the scene, but keeps its colours
+```
+
+The choice covers that object, not its children, applies from the next frame in every
+view, and can change at any time. Without one, an object whose materials all have
+`toneMapped: false` is an annotation, so existing plugins keep working. A mesh with
+materials of both kinds is drawn in both passes, each group once. Anything else is scene
+light: Three.js defaults to `toneMapped: true`, which follows the [exposure and display
+response](exposure-policy.md), and haze and transparent layers blend over it.
+
+`renderer.getSceneBufferInfo().limited` and `renderer.opticalEffects` say what this device
+could not do: fewer samples or pixels, no glare or bloom, or no memory for a picture at
+all. See [memory](exposure-policy.md#scene-buffer).
+
+An annotation is hidden by bodies and terrain in front of it, and by any model or site
+tile it overlaps. The renderer uses layer 6 during a frame; between frames an object's
+layers and materials are as the plugin left them.
+
 The stock communication-link plugin is in the optional
 `@cosmolabe/viewer/renderer-plugins` entry. It draws a line between two bodies
 for each of the host's contact windows, as host data:

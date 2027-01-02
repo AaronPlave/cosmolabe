@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { TilesRenderer } from '3d-tiles-renderer/three';
 
+import { showAsIs } from './DisplayResponse.js';
 import { siteMeshPlacement, type SiteMeshConfig } from './SiteMeshPlacement.js';
 
 export type SurfaceTileConfig = SiteMeshConfig;
@@ -68,6 +69,7 @@ export class SurfaceTileOverlay {
           child.renderOrder = this.priority;
           if (child.isMesh && child.material) {
             child.material.side = THREE.DoubleSide;
+            showAsIs(child.material); // Photogrammetry with its light baked in.
           }
         });
       }

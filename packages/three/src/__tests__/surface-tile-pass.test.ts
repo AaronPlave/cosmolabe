@@ -41,6 +41,10 @@ function harness(fail: 'tiles' | 'holdouts' | null = null) {
     observationProjections: { render: vi.fn(() => order.push('site drape')), renderInstrumentOverlay: vi.fn(() => order.push('instrument site drape')) },
     geographicVectors: { render: vi.fn() },
     sunGlareEffect: null,
+    sceneBuffer: {
+      keepDepth: vi.fn(() => order.push('keep depth')),
+      drawForeground: vi.fn((draw: () => void) => { order.push('covering annotations'); draw(); }),
+    },
   };
   const run = (main: Main, instrumentProjections = false) =>
     (UniverseRenderer.prototype as unknown as Pass).renderSurfaceTiles.call(state, camera, main, instrumentProjections);
@@ -59,7 +63,7 @@ describe('mission-site tile pass', () => {
     const h = harness();
     h.run({ instrumentOnly: false, drawSolarOptics: false });
     expect(h.overlay.setCameraRelativeTransform).toHaveBeenCalledWith(h.site.position, h.site.mesh.quaternion, 1, new THREE.Vector3(10, 20, 30));
-    expect(h.order).toEqual(['clearDepth', 'foreground', 'tiles near=0.05', 'site drape']);
+    expect(h.order).toEqual(['keep depth', 'clearDepth', 'foreground', 'covering annotations', 'tiles near=0.05', 'site drape']);
     expect(h.grid).toEqual([new THREE.Vector3(10, 20, 30), null]);
     h.expectRestored();
   });
@@ -84,7 +88,7 @@ describe('mission-site tile pass', () => {
   it('drapes the instrument projections on the sites in the tile pass, not the main view overlays', () => {
     const h = harness();
     h.run(null, true);
-    expect(h.order).toEqual(['clearDepth', 'foreground', 'tiles near=0.05', 'instrument site drape']);
+    expect(h.order).toEqual(['keep depth', 'clearDepth', 'foreground', 'covering annotations', 'tiles near=0.05', 'instrument site drape']);
     expect(h.state.observationProjections.renderInstrumentOverlay).toHaveBeenCalledWith(
       h.state.renderer, h.camera, expect.anything(), new THREE.Vector3(10, 20, 30));
     expect(h.state.surfaceRasters.render).not.toHaveBeenCalled();
@@ -110,12 +114,12 @@ describe('instrument surface pass order', () => {
     const state = {
       bodyMeshes: new Map([['Moon', { beginSurfaceView: vi.fn(), endSurfaceView: vi.fn() }]]),
       camera, renderer: {}, scene: {}, starField: null,
-      updateAtmospheres: vi.fn(() => 0),
+      updateAtmospheres: vi.fn(), showForInstrument: () => () => {},
       observationProjections: { renderInstrument: vi.fn(() => calls.push('projections')) },
       renderSurfaceTiles: vi.fn((cam: THREE.Camera, main: Main, drape: boolean) => {
         calls.push(`tiles ${cam === instrumentCamera} ${main} ${drape}`);
       }),
-      instrumentView: { camera: instrumentCamera, pointing, render: vi.fn((_r: unknown, _s: unknown, after: () => void) => after()) },
+      instrumentView: { camera: instrumentCamera, pointing, render: vi.fn((_r: unknown, _s: unknown, _b: unknown, after: () => void) => after()) },
     };
     (UniverseRenderer.prototype as unknown as { renderInstrumentScene(): void }).renderInstrumentScene.call(state);
     expect(calls).toEqual(projections ? ['projections', 'tiles true null true'] : ['tiles true null false']);

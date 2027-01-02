@@ -124,7 +124,7 @@ describe('aerial perspective samples the atmosphere atlas (#428)', () => {
     const atlas = preprocess(AERIAL_PERSPECTIVE_FRAG_PARS, ['COSMOLABE_NO_RING_MAP', 'COSMOLABE_ATM_ATLAS']);
     for (const name of TABLES) expect(atlas).not.toContain(name);
     expect(atlas).toContain('texture2D(uAtmAtlas, atmAtlasUv(uAtmAtlasTransmittance, vec2(');
-    expect(atlas).toContain('texture2D(uAtmAtlas, atmAtlasUv(uAtmAtlasMultiScatter, lutUV))');
+    expect(atlas).toContain('texture2D(uAtmAtlas, atmAtlasUv(uAtmAtlasMultiScatter, uv))');
     expect(atlas).toContain('skyIrradianceSH(uAtmAtlas, uv, local)');
     expect(atlas.match(/texture2D\(lut, atmAtlasUv\(rect, t[^)]*\)\)/g)).toHaveLength(SKY_IRRADIANCE_LUT_TILES);
     expect(atlas).toMatch(/clamp\(uv, 0\.5 \/ n, 1\.0 - 0\.5 \/ n\)/);
@@ -138,7 +138,7 @@ describe('aerial perspective samples the atmosphere atlas (#428)', () => {
     expect(legacy).not.toContain('uAtmAtlas');
     expect(legacy).not.toContain('atmAtlasUv');
     expect(legacy).toContain('texture2D(uAtmTransmittanceLUT, vec2(\n    atmSunUFromMu(mu, radius), sqrt(altitude))).rgb;');
-    expect(legacy).toContain('vec3 psi = texture2D(uAPMultiScatterLUT, lutUV).rgb;');
+    expect(legacy).toContain('return texture2D(uAPMultiScatterLUT, uv).rgb;');
     expect(legacy).toContain('return skyIrradianceSH(uAPSkyIrradianceLUT, uv, local)');
     expect(legacy).toContain('vec3 k0 = texture2D(lut, t).rgb, ky = texture2D(lut, t + tileStep).rgb');
   });
@@ -174,12 +174,12 @@ describe('aerial perspective samples the atmosphere atlas (#428)', () => {
     injectAtmosphericLightingIntoShader(legacy, apUniforms(false), true);
     injectAtmosphericLightingIntoShader(atlas, au, true);
     expect(legacy.fragmentShader.startsWith('#define AP_MODEL_RECEIVER\n#define COSMOLABE_TERRAIN_VISIBILITY_DIRECT\n')).toBe(true);
-    expect(atlas.fragmentShader.startsWith('#define AP_MODEL_RECEIVER\n#define COSMOLABE_ATM_ATLAS\n')).toBe(true);
+    expect(atlas.fragmentShader.startsWith('#define AP_MODEL_RECEIVER\n#define COSMOLABE_TERRAIN_VISIBILITY_DIRECT\n#define COSMOLABE_NO_RING_MAP\n#define COSMOLABE_ATM_ATLAS\n')).toBe(true);
     expect(atlas.uniforms.uAtmAtlas).toBe(au.uAtmAtlas);
     expect(atlas.uniforms.uAtmAtlasSkyIrradiance).toBe(au.uAtmAtlasSkyIrradiance);
     const prefix = (s: string) => s.slice(0, s.indexOf('#define STANDARD'));
     expect(samplers(preprocess(prefix(atlas.fragmentShader)))).toEqual(['uAtmAtlas']);
-    expect(samplers(preprocess(prefix(legacy.fragmentShader)))).toEqual(['uAPSkyIrradianceLUT', 'uAtmTransmittanceLUT']);
+    expect(samplers(preprocess(prefix(legacy.fragmentShader)))).toEqual(TABLES);
   });
 
   it('defaults to the legacy tables until an atlas is bound', () => {

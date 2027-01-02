@@ -309,7 +309,7 @@ export class OccultationGeometry extends THREE.Group {
   private makeLine(name: string, color: number, opacity: number): THREE.Line {
     const line = new THREE.Line(
       new THREE.BufferGeometry(),
-      new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthTest: true, depthWrite: false }),
+      new THREE.LineBasicMaterial({ toneMapped: false, color, transparent: true, opacity, depthTest: true, depthWrite: false }),
     );
     line.name = name;
     return line;
@@ -325,7 +325,7 @@ export class OccultationGeometry extends THREE.Group {
     geometry.setDrawRange(0, 0);
     const segments = new THREE.LineSegments(
       geometry,
-      new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthTest: true, depthWrite: false }),
+      new THREE.LineBasicMaterial({ toneMapped: false, color, transparent: true, opacity, depthTest: true, depthWrite: false }),
     );
     segments.name = name;
     // Dynamic geometry spans solar-system distances; a stale bounding sphere
@@ -349,6 +349,7 @@ export class OccultationGeometry extends THREE.Group {
     const surface = new THREE.Mesh(
       geometry,
       new THREE.MeshBasicMaterial({
+        toneMapped: false,
         color,
         transparent: true,
         opacity,

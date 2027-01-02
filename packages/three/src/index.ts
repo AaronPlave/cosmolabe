@@ -1,12 +1,15 @@
 export { ReadoutTerrain } from './ReadoutTerrain.js';
-export type { SolarExposurePolicy } from './SolarRadiometry.js';
+export type { SolarExposurePolicy, SolarExposureMetadata } from './SolarRadiometry.js';
+export { displayResponse, DISPLAY_RESPONSE_NAME, showAsIs } from './DisplayResponse.js';
+export { setRenderPass, type RenderPass } from './RenderPass.js';
+export type { SceneBufferInfo, SceneBufferLimit } from './SceneBuffer.js';
 
 /** @internal Shared by the viewer's streamed kernel loader. */
 export { fetchWithRetry } from './fetchWithRetry.js';
 
 // Main renderer
 export { UniverseRenderer } from './UniverseRenderer.js';
-export type { UniverseRendererOptions, SurfacePickResult, PhysicalPickSummary, TrajectoryCacheBuilder } from './UniverseRenderer.js';
+export type { OpticalEffectState, UniverseRendererOptions, SurfacePickResult, PhysicalPickSummary, TrajectoryCacheBuilder } from './UniverseRenderer.js';
 export {
   PICK_PRECEDENCE, resolveSceneHit, resolveSurfaceAltitude, coordinateDecimals, pointerResolution, formatLatitude, formatLongitude, formatHeight,
   describeDatum, describeSource, surfacePointToText,

@@ -4,7 +4,7 @@ import { datumRadiusAtLat } from './TerrainSampler.js';
 import { DEFAULT_GRID_SETTINGS, gridBodyState, normalizeGridSettings, type GridSettings } from '@cosmolabe/control';
 import * as THREE from 'three';
 import type { SolarShadowDebugMode, SolarShadowQuality, SolarShadowStatus } from './SolarShadowClipmap.js';
-import { LIGHTING_MODES, aimSunLight, applyLightingMode, pickIlluminationReceiver, solarGeometryAt, type SolarGeometry, type ImageryLightingMode } from './SurfaceIllumination.js';
+import { LIGHTING_MODES, aimSunLight, emissionShown, applyLightingMode, pickIlluminationReceiver, solarGeometryAt, type SolarGeometry, type ImageryLightingMode } from './SurfaceIllumination.js';
 import { seatOnDrawnGlobe, PlaceRayQuery, type PlaceRayHit } from './geographic/PlaceRaycast.js';
 import { placeAnchor, hasDrawnSurface, placeToWorldQuaternion } from './geographic/PlaceSurface.js';
 import { ContourOcclusion } from './ContourOcclusion.js';
@@ -56,17 +56,23 @@ import {
 import { siteFrameToBodyFrame, type SurfacePointAnchor } from '@cosmolabe/core';
 import { siteSelfToleranceKm, surfaceHitHides } from './site-occlusion.js';
 import { BodyMesh, type SurfaceBasemapOptions } from './BodyMesh.js';
+import { viewAngles } from './GlobeLimb.js';
 import type { DskBaseMapDetails } from './DskBaseMap.js';
 import { patchLogDepthCoverage, patchLogDepthPrecision } from './LogDepth.js';
+import { applySceneExposure } from './DisplayResponse.js';
+import { SceneBuffer, sceneBufferPixelBytes, type SceneBufferInfo } from './SceneBuffer.js';
+import { AnnotationPass } from './RenderPass.js';
 import { SunGlareEffect } from './SunGlareEffect.js';
 import { SOLAR_LAYER, type SunVisual } from './SunVisual.js';
 import {
   DEFAULT_SOLAR_EXPOSURE_POLICY, SOLAR_REFERENCE_DISTANCE_KM,
-  resolveSolarDisplayExposure, solarExposureMetadata, type SolarExposurePolicy,
+  resolveSolarExposure, solarExposureMetadata, solarIlluminance, type ResolvedSolarExposure, type SolarExposurePolicy,
 } from './SolarRadiometry.js';
+import { METER_MAX_STOPS, meteredStops, pictureSamples, type MeteredBody, type SeenBody, type SunVisibilityAt } from './ExposureMeter.js';
+import { airStops, openSkyStops, PictureFrame, sunBehind, type OpenSkySource } from './OpenSkyMeter.js';
 import { RingMesh } from './RingMesh.js';
-import { RING_TEXTURE_PENDING } from './RingShadow.js';
-import { selectShadowOccluders } from './EclipseShadow.js';
+import { RING_TEXTURE_PENDING, ringShadowOf } from './RingShadow.js';
+import { eclipseVisibilityAt, selectShadowOccluders } from './EclipseShadow.js';
 import {
   AssetLoadTracker,
   DEFAULT_INITIAL_ASSET_TIMEOUT_MS,
@@ -91,7 +97,7 @@ import { PointProbeOverlay } from './PointProbe.js';
 import { pointerResolution, resolveSceneHit, resolveSurfaceAltitude, type HitLayer, type PickIntent, type PointerResolution, type SceneHit, type SurfaceDatum, type SurfacePoint } from './SceneHit.js';
 import { OccultationGeometry } from './OccultationGeometry.js';
 import { AtmosphereMesh, resolveAtmosphereParams } from './AtmosphereMesh.js';
-import { makeAerialPerspectiveUniforms, setAtmosphereLightingTerms, type AerialPerspectiveUniforms, type AtmosphereLightingTerms } from './AerialPerspective.js';
+import { viewAtmosphereFrom, makeAerialPerspectiveUniforms, setAtmosphereLightingTerms, type AerialPerspectiveUniforms, type AtmosphereLightingTerms } from './AerialPerspective.js';
 import { StarField, type StarFieldOptions } from './StarField.js';
 import { LabelManager, type LabelManagerOptions } from './LabelManager.js';
 import { PositionGlyphs, glyphDrawn, needsAttitudeGlyph, wantsPointMarker, glyphReplacesPlaceholder, isNaturalBody, placeholderMeshScale, type PositionGlyphReadout } from './PositionGlyphs.js';
@@ -260,9 +266,13 @@ export interface UniverseRendererOptions {
    *  solar photospheres use a dedicated HDR source; other emissive bodies bloom.
    *  Default: disabled. */
   bloom?: BloomConfig;
-  /** Presentation exposure policy for Sun and atmosphere. Defaults to legacy
-   * camera-adapted behavior; fixed-reference is opt-in for repeatable captures. */
+  /** Presentation exposure of everything the scene lights. Defaults to `automatic`:
+   *  each body lit as at its own Sun distance, and each view metered at its camera.
+   *  `normalized` is the same without the metering.
+   *  `fixed-reference` uses one multiplier for the whole scene. See docs/exposure-policy.md. */
   solarExposure?: SolarExposurePolicy;
+  /** Stars brighter than they are, at any exposure (default false: physical flux). See `UniverseRenderer.enhancedStars`. */
+  enhancedStars?: boolean;
   /** Deadline in ms for the initial asset set (the models and textures the
    *  catalog names up front, plus the worker-built trajectory caches its
    *  spacecraft need). Past it, `waitForInitialAssets()` resolves with whatever
@@ -281,6 +291,28 @@ const EXCLUDED_TRAJECTORY_CLASSES = new Set(['star', 'barycenter']);
 
 /** Layer 2: overlay objects excluded from instrument PiP (trajectories, frustums, markers) */
 const OVERLAY_LAYER = 2;
+/** Annotations that plugins and bodies add to the main scene; unlike OVERLAY_LAYER, instruments see them too. */
+const SCENE_ANNOTATION_LAYER = 6;
+/** See `UniverseRenderer.opticalEffects`. */
+export type OpticalEffectState = 'on' | 'off' | 'unsupported' | 'memory';
+
+/** Worlds with ground or air that can set the exposure around them. A spacecraft does not. */
+const METERED_CLASSES: ReadonlySet<string> = new Set(['planet', 'moon', 'dwarfPlanet', 'dwarf-planet', 'asteroid', 'comet']);
+/** Projected radius (CSS px) from which a model is drawn, and from which it is opaque. */
+const MODEL_SHOW_PX = 2, MODEL_FADE_PX = 5;
+/** Opacity of a model whose projected radius is `px`, or null where it is too small to draw. Something locked to the ground is always drawn. */
+const modelOpacityAt = (bm: BodyMesh, px: number): number | null => bm.body.geometryData?.surfaceLock ? 1
+  : px >= MODEL_SHOW_PX ? Math.min(1, (px - MODEL_SHOW_PX) / (MODEL_FADE_PX - MODEL_SHOW_PX)) : null;
+/** World directions spread over what a camera shows, for `pictureSamples`. */
+const pictureRays = (camera: THREE.Camera): THREE.Vector3[] => pictureSamples.map(([x, y]) =>
+  new THREE.Vector3(x, y, 0.5).applyMatrix4(camera.projectionMatrixInverse).applyQuaternion(camera.quaternion).normalize());
+
+/** Resolution steps of 0.7 the light buffer may take before eight bits are tried: down to a sixth of the pixels. */
+const SCENE_BUFFER_STEPS = 5;
+/** The same for a buffer that fitted before: it cannot fall back to eight bits, so it may shrink further, to 3 % of the pixels. */
+const SCENE_BUFFER_LATER_STEPS = 10;
+/** Least time between attempts at more pixels, or at any buffer, after one did not fit. */
+const SCENE_BUFFER_RETRY_MS = 2000;
 
 const EVENT_TRAJECTORY_PRIORITY: Record<string, number> = {
   spacecraft: 6,
@@ -450,6 +482,14 @@ export class UniverseRenderer {
   private readonly universe: Universe;
   private readonly spatialRelationships: SpatialRelationshipLayer;
   private readonly spatialScene = new THREE.Scene();
+  private readonly sceneBuffer: SceneBuffer;
+  /** Most pixels the light buffer was found to fit in; learned from a failed allocation and kept. */
+  private sceneBufferPixels = Infinity;
+  /** The canvas size and ratio those were last asked for at, and when a buffer last did not fit. */
+  private sceneBufferWanted = '';
+  private sceneBufferFailedAt = -Infinity;
+  private sceneBufferWarned = false;
+  private readonly annotationPass = new AnnotationPass(SCENE_ANNOTATION_LAYER);
   /** Batched geographic rendering, placement, selection and accuracy status. */
   readonly geographicVectors: GeographicVectorLayer;
   readonly surfaceRasters: SouthPolarRasterLayer;
@@ -563,6 +603,7 @@ export class UniverseRenderer {
   private instrumentObservedPointing: import('./InstrumentView.js').InstrumentPointing = 'none';
   private instrumentComparison: { sensor: string; projection: ImageProjection } | null = null;
   /** A frozen detector camera, and the main camera as it was before being held at the same pose. */
+  private _mainViewUnseen = false;
   private frozenCamera: (FrozenInstrumentCamera & { readonly restore: THREE.PerspectiveCamera }) | null = null;
   private instrumentObservedUnavailable: string | null = null;
   private instrumentRenderError: string | null = null;
@@ -632,7 +673,7 @@ export class UniverseRenderer {
   private bloomEffect: BloomEffect | null = null;
   private sunGlareEffect: SunGlareEffect | null = null;
   private readonly solarSources = new Map<THREE.Mesh, SunVisual>();
-  private solarExposurePolicy: SolarExposurePolicy = DEFAULT_SOLAR_EXPOSURE_POLICY;
+  private solarExposure: ResolvedSolarExposure = resolveSolarExposure(DEFAULT_SOLAR_EXPOSURE_POLICY);
   /** Current global show-sensors state — applied to every sensor frustum. */
   private _sensorFrustumMode: SensorFrustumMode = 'all';
   private _sensorEnabledMode: Exclude<SensorFrustumMode, 'off'> = 'all';
@@ -753,7 +794,9 @@ export class UniverseRenderer {
     this.deviceBudget = resolveDeviceBudget(options.deviceBudget);
     this.globeTextureLimiter = new LoadLimiter(this.deviceBudget.maxConcurrentGlobeTextureLoads);
     const antialias = (options.antialias ?? true) && this.deviceBudget.antialias;
-    this.setSolarExposurePolicy(options.solarExposure ?? DEFAULT_SOLAR_EXPOSURE_POLICY);
+    // Reject a bad policy before any GPU resource exists; applied once the renderer does.
+    this.solarExposure = resolveSolarExposure(options.solarExposure ?? DEFAULT_SOLAR_EXPOSURE_POLICY);
+    this._enhancedStars = options.enhancedStars ?? false;
 
     // Renderer
     patchLogDepthPrecision();
@@ -761,20 +804,26 @@ export class UniverseRenderer {
     // The viewer's backdrop or a previous scene may have used this canvas's
     // context. Three creates default 3D textures before resetting unpack state;
     // flags left by a 2D upload make that initialization invalid in WebGL2.
-    const context = canvas.getContext('webgl2', { alpha: false, antialias });
+    const context = canvas.getContext('webgl2', { alpha: false, antialias, stencil: true });
     context?.pixelStorei(context.UNPACK_FLIP_Y_WEBGL, 0);
     context?.pixelStorei(context.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
+    // So may blending, which Three.js takes to be off: in the first frame, overlapping opaque surfaces would add up.
+    context?.disable(context.BLEND);
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       context: context ?? undefined,
       antialias,
+      stencil: true, // Marks where models and tiles cover annotations; see SceneBuffer.
       logarithmicDepthBuffer: true,
     });
-    // Document the existing default explicitly: physical display shaders own
-    // their Reinhard response; a second renderer tone curve would double-map
-    // Sun/atmosphere/AP. This is not yet a scene-wide HDR compositing pipeline.
+    // Lit passes write light × exposure into one buffer; the response, the sRGB
+    // encoding and the dither run once, when the buffer is shown (#212).
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.NoToneMapping;
+    applySceneExposure(this.renderer, this.solarExposure.multiplier);
+    this.sceneBuffer = new SceneBuffer(this.renderer, {
+      samples: options.antialias ?? true ? this.deviceBudget.sceneBufferSamples : 0, maxBytes: this.deviceBudget.sceneBufferBytes,
+      authoredBytes: this.deviceBudget.sceneBufferAuthoredBytes,
+    });
     this.renderer.setPixelRatio(this.budgetedPixelRatio());
     this.renderer.setSize(canvas.clientWidth, canvas.clientHeight);
     // The backing store follows the canvas's device-pixel box (see
@@ -933,11 +982,7 @@ export class UniverseRenderer {
     // Selective bloom / Sun glare. Constructed before buildScene so emissive
     // bodies can be routed onto BLOOM_LAYER as they're added.
     if (options.bloom?.enabled) {
-      this.bloomEffect = new BloomEffect(
-        this.renderer, this.scene, this.camera,
-        canvas.clientWidth, canvas.clientHeight,
-        this.bloomConfigFor(options.bloom),
-      );
+      this.setBloom({ ...options.bloom, enabled: true });
     }
 
     // Register custom-geometry visualizers BEFORE buildScene so matching
@@ -1400,7 +1445,26 @@ export class UniverseRenderer {
   getBodyPoseContext() { return { et: this.bodyPoseEpoch, origin: this.bodyPoseOrigin }; }
 
   renderFrame(): void {
+    try {
+      this.drawFrame();
+      // The first photograph, drape or ring needs a target this buffer had no room for beside it: draw
+      // the frame again in one that has. At most once; a frame that is left short is replaced by the next.
+      if (this.sceneBuffer.outgrown) {
+        this.annotationPass.end();
+        if (this._mainViewUnseen || this.frozenCamera) this.renderer.setScissorTest(false);
+        this.drawFrame();
+      }
+      if (this.sceneBuffer.endFrame()) this.sceneBufferPixels = Infinity;
+    } finally {
+      this.annotationPass.end();
+      if (this._mainViewUnseen || this.frozenCamera) this.renderer.setScissorTest(false);
+    }
+  }
+
+  private drawFrame(): void {
     this._syncBackingStore();
+    // Passes would draw raw light to the canvas. The picture stays out until a buffer fits again.
+    if (!this.sceneBuffer.ready) return;
     const et = this.timeController.et;
     const canvasHeight = this.renderer.domElement.clientHeight;
     const halfFovTan = Math.tan((this.camera.fov * Math.PI / 180) / 2);
@@ -1484,19 +1548,14 @@ export class UniverseRenderer {
         bm.mesh.visible = !glyphActive;
       } else if (bm.hasModel) {
         this._placeholderHiddenByGlyph.delete(bm.body.name);
-        const MODEL_SHOW_PX = 2;   // Show model when > 2px
-        const MODEL_FADE_PX = 5;   // Fully opaque at 5px
         // Surface-locked bodies (rovers, landers): always show the model at full
         // opacity. They're tiny at planetary scale but there's no reason to hide
         // real geometry behind a placeholder dot — the model renders as a speck
         // until you're close enough to resolve it, same as in reality.
-        const isSurfaceLocked = !!bm.body.geometryData?.surfaceLock;
-        if (isSurfaceLocked || screenPixels >= MODEL_SHOW_PX) {
+        const opacity = modelOpacityAt(bm, screenPixels);
+        if (opacity !== null) {
           bm.setModelVisible(true);
           bm.mesh.visible = false;
-          const opacity = isSurfaceLocked
-            ? 1
-            : Math.min(1, (screenPixels - MODEL_SHOW_PX) / (MODEL_FADE_PX - MODEL_SHOW_PX));
           bm.setModelOpacity(opacity);
         } else if (this.minBodyPixels > 0) {
           // Too small for model: show placeholder as a dot (respects minBodyPixels)
@@ -1528,20 +1587,7 @@ export class UniverseRenderer {
       }
     }
 
-    for (const bm of this.bodyMeshes.values()) {
-      if (!bm.body.attached || !bm.present) continue;
-      let parentName = bm.body.parentName;
-      let opacity = 1;
-      for (let depth = 0; parentName && depth < 64; depth++) {
-        const parent = this.bodyMeshes.get(parentName);
-        if (!parent?.visible || !parent.attitudeAvailable || !parent.isModelVisible) break;
-        if (!parent.body.attached) opacity = parent.modelOpacity;
-        parentName = parent.body.attached ? parent.body.parentName : undefined;
-      }
-      bm.present = !!bm.body.parentName && !parentName && bm.attitudeAvailable && bm.hasModel && opacity > 0;
-      bm.setModelVisible(bm.present);
-      if (bm.present) bm.setModelOpacity(opacity);
-    }
+    this.showAttachedModels();
 
     this._occultationGeometry?.update(et);
 
@@ -1758,6 +1804,7 @@ export class UniverseRenderer {
     }
 
     this.updateShadowOccluders();
+    this.updateSolarIlluminance();
 
     // Adapt camera speeds to altitude above nearest body (before controls process input)
     this.cameraController.adaptSpeeds(this.bodyMeshes.values(), this.scaleFactor, (bm) => this.groundRadiusUnderCameraKm(bm));
@@ -1891,8 +1938,7 @@ export class UniverseRenderer {
     }
     // View transport must use the final current-frame camera, after tracking,
     // surface clamping, and refreshed eclipse occluders.
-    const maxSkyBrightness = this.updateAtmospheres(this.camera);
-    this.starField?.setSkyBrightness(maxSkyBrightness);
+    this.updateAtmospheres(this.camera);
     // After the atmosphere uniforms are current: selection reads their geometry.
     for (const bm of this.bodyMeshes.values()) if (bm.hasModel) bm.setModelAtmosphere(this.modelAtmosphere(bm));
     this.spatialRelationships.setVisible(!(this.cameraController.mode === CameraModeName.INSTRUMENT && this.instrumentView?.active));
@@ -1948,11 +1994,12 @@ export class UniverseRenderer {
     for (const [mesh, solar] of this.solarSources) {
       const center = mesh.getWorldPosition(new THREE.Vector3());
       const owner = mesh.parent as BodyMesh;
-      solar.update(this.camera, center, owner.displayRadius * this.scaleFactor, bufferHeight, owner.displayRadius, this.fixedSolarExposure());
+      solar.update(this.camera, center, owner.displayRadius * this.scaleFactor, bufferHeight, owner.displayRadius, this.solarExposure);
       solar.selectAtmosphere(this.camera, center, atmospheres);
       if (!showOptics) solar.uniforms.resolvedWeight.value = 1;
       if (showOptics && mesh.visible && (solarHaloStrength > 0 || solar.uniforms.resolvedWeight.value < 1)) {
-        drawSolarOptics = true;
+        if (this.solarOptics()) drawSolarOptics = true;
+        else solar.drawWithoutOptics();
       }
     }
 
@@ -2006,6 +2053,9 @@ export class UniverseRenderer {
     this.observationProjections.setTime(et);
     this.observationProjections.begin();
 
+    // Before the first view, so an object added since the last frame is right in every one.
+    this.annotationPass.begin(this.scene);
+
     // A windowed instrument feed renders before the main passes: Pass 1 clears
     // the whole buffer, so the pixels it borrowed under its window never reach
     // a screenshot, a video frame or the screen (#192).
@@ -2018,13 +2068,20 @@ export class UniverseRenderer {
     this._renderDebugFrame++;
 
     if (drawSolarOptics) {
-      this.sunGlareEffect ??= new SunGlareEffect(this.renderer);
-      drawSolarOptics = this.sunGlareEffect.beginFrame(this.camera, this.solarSources, solarHaloStrength);
+      drawSolarOptics = this.sunGlareEffect!.beginFrame(this.camera, this.solarSources, solarHaloStrength);
+    }
+
+    // Nobody sees the main view of a capture's detector picture, or of its frames before the picture.
+    // It still runs, since streaming, shadows and readiness follow it, but fills one pixel.
+    const mainUnseen = this._mainViewUnseen || !!this.frozenCamera && instrument?.pointing === 'acquisition' && !instrument.fullScreen;
+    if (mainUnseen) {
+      this.renderer.setScissor(0, 0, 1, 1);
+      this.renderer.setScissorTest(true);
     }
 
     // Pass 1: Bodies and atmosphere (layer 0) — log depth for cosmic scale.
-    // Overlays draw after the Sun because their transparent materials do not
-    // write depth and would otherwise be painted over by the solar disk.
+    // Everything up to `present` is scene light. Annotations draw after it, on the canvas.
+    this.sceneBuffer.bind();
     this.camera.layers.set(0);
     this.renderer.clear(true, true, true);
     this.renderer.render(this.scene, this.camera);
@@ -2060,16 +2117,6 @@ export class UniverseRenderer {
     }
     this.overlaySurfaceDepth.update(cubeDepthMeshes, this.camera.position);
     if (cubeDepthMeshes.length) this.renderer.render(this.overlaySurfaceDepth.scene, this.camera);
-
-    // Preserve body/solar depth: analysis overlays in front remain visible,
-    // while trajectories and sensor frustums behind the Sun remain occluded.
-    const overlayMask = this.camera.layers.mask;
-    try {
-      this.camera.layers.set(OVERLAY_LAYER);
-      this.renderer.render(this.scene, this.camera);
-    } finally {
-      this.camera.layers.mask = overlayMask;
-    }
 
     // Pass 1.5: Surface tiles — camera-relative rendering in separate scene.
     // Surface tiles live in tileScene (not the main scene) to avoid layer/z-fighting
@@ -2114,6 +2161,7 @@ export class UniverseRenderer {
     }
 
     if (hasVisibleModels) {
+      this.sceneBuffer.keepDepth();
       const savedNear = this.camera.near;
       const savedFar = this.camera.far;
 
@@ -2138,7 +2186,7 @@ export class UniverseRenderer {
       this.camera.layers.set(1);
       this.renderer.clearDepth();
       this.renderer.render(this.modelSurfaceDepth.scene, this.camera);
-      this.renderer.render(this.scene, this.camera);
+      this.sceneBuffer.drawForeground(() => this.renderer.render(this.scene, this.camera));
       // Observation drapes on art models share this pass's depth convention and near/far.
       if (!instrumentOnly) this.observationProjections.renderModels(this.renderer, this.camera);
 
@@ -2146,6 +2194,23 @@ export class UniverseRenderer {
       this.camera.near = savedNear;
       this.camera.far = savedFar;
       this.camera.updateProjectionMatrix();
+    }
+
+    // The one display step: response, sRGB encoding, dither. It leaves the canvas bound, with
+    // the depth of bodies and the Sun, and the nearest depth where tiles or models are drawn.
+    this.sceneBuffer.present();
+
+    // Analysis overlays in front of bodies remain visible, while trajectories
+    // and sensor frustums behind them or the Sun remain occluded.
+    const overlayMask = this.camera.layers.mask;
+    try {
+      this.sceneBuffer.drawBehindForeground(() => {
+        this.annotationPass.draw(this.renderer, this.scene, this.camera);
+        this.camera.layers.set(OVERLAY_LAYER);
+        this.renderer.render(this.scene, this.camera);
+      });
+    } finally {
+      this.camera.layers.mask = overlayMask;
     }
 
     this.camera.layers.enableAll();
@@ -2192,10 +2257,13 @@ export class UniverseRenderer {
     this._eventObservedView = this.viewObservationSignature();
 
     // The unresolved photosphere is visible with or without the optional halo.
-    if (showOptics) this.bloomEffect?.render();
+    if (showOptics && !mainUnseen) this.bloomEffect?.render();
     if (drawSolarOptics) {
       this.sunGlareEffect?.render(this.scene, this.camera, this.solarSources, solarHaloStrength, this.bodyMeshes.values());
     }
+
+    // Plugins see the scene as they left it.
+    this.annotationPass.end();
 
     // Plugins — after render
     for (const plugin of this.plugins) {
@@ -2289,6 +2357,15 @@ export class UniverseRenderer {
     }
   }
 
+  /**
+   * Keep running frames without filling the main view: loading, streaming and
+   * shadows go on, and one pixel is drawn. For a host that shows only its last
+   * frame, such as a capture, which turns it off before that frame.
+   */
+  setMainViewUnseen(unseen: boolean): void {
+    this._mainViewUnseen = unseen;
+  }
+
   private renderInstrumentFeed(et: number, iv: InstrumentView): void {
     try {
       if (iv.pointing === 'unavailable') {
@@ -2359,32 +2436,97 @@ export class UniverseRenderer {
       : shadows === 'source-limited' ? 'Terrain too coarse for shadows here' : null;
   }
 
+  /** Size, samples, format and memory of the scene-linear buffer; null before the first frame. */
+  getSceneBufferInfo(): SceneBufferInfo | null {
+    const { info } = this.sceneBuffer;
+    return info && this.sceneBufferPixels < Infinity && this.sceneBuffer.ready ? { ...info, limited: [...info.limited, 'resolution'] } : info;
+  }
+
+  /** Components are drawn as far as the model they belong to is. */
+  private showAttachedModels(): void {
+    for (const bm of this.bodyMeshes.values()) {
+      if (!bm.body.attached || !bm.present) continue;
+      let parentName = bm.body.parentName;
+      let opacity = 1;
+      for (let depth = 0; parentName && depth < 64; depth++) {
+        const parent = this.bodyMeshes.get(parentName);
+        if (!parent?.visible || !parent.attitudeAvailable || !parent.isModelVisible) break;
+        if (!parent.body.attached) opacity = parent.modelOpacity;
+        parentName = parent.body.attached ? parent.body.parentName : undefined;
+      }
+      bm.present = !!bm.body.parentName && !parentName && bm.attitudeAvailable && bm.hasModel && opacity > 0;
+      bm.setModelVisible(bm.present);
+      if (bm.present) bm.setModelOpacity(opacity);
+    }
+  }
+
+  /**
+   * What an instrument's picture holds is decided at its own camera and image height, whatever the main view shows:
+   * the same fade of small models, and no marker. The spacecraft that carries it is left out when its model is all around the
+   * camera: an instrument looks out of it, and would see its inside. Returns what puts the main view's state back.
+   */
+  private showForInstrument(view: InstrumentView): () => void {
+    const camera = view.camera, perRadius = view.imageHeight * camera.projectionMatrix.elements[5] / 2;
+    const were = [...this.bodyMeshes.values()].map(bm => ({ bm, present: bm.present, model: bm.isModelVisible, opacity: bm.modelOpacity, mesh: bm.mesh.visible, scale: bm.mesh.scale.clone() }));
+    const carriers = new Set<BodyMesh>();
+    for (let name = view.sensorName; name && view.pointing !== 'acquisition';) {
+      const body = this.universe.getBody(name), bm = this.bodyMeshes.get(name);
+      if (bm?.hasModel && !isNaturalBody(bm)) { if (bm.modelEncloses(camera.position)) carriers.add(bm); if (!bm.body.attached) break; }
+      name = body?.parentName;
+    }
+    for (const bm of this.bodyMeshes.values()) {
+      if (bm.body.attached || !bm.present || bm.isPoint || bm.sunVisual) continue;
+      if (bm.hasModel) {
+        const natural = isNaturalBody(bm);
+        if (!bm.attitudeAvailable) { if (!natural) bm.mesh.visible = false; continue; }
+        const distance = bm.position.distanceTo(camera.position);
+        const opacity = carriers.has(bm) ? null : modelOpacityAt(bm, distance > 0 ? bm.displayRadius * this.scaleFactor / distance * perRadius : Infinity);
+        bm.setModelVisible(opacity !== null);
+        bm.mesh.visible = opacity === null && natural && this.minBodyPixels > 0;
+        if (opacity !== null && opacity !== bm.modelOpacity) bm.setModelOpacity(opacity);
+      } else if (bm.mesh.visible && !isNaturalBody(bm)) bm.applyMeshScale(this.scaleFactor); // Not the main view's least size.
+    }
+    this.showAttachedModels();
+    return () => {
+      for (const { bm, present, model, opacity, mesh, scale } of were) {
+        bm.present = present;
+        bm.setModelVisible(model);
+        if (opacity !== bm.modelOpacity) bm.setModelOpacity(opacity);
+        bm.mesh.visible = mesh;
+        bm.mesh.scale.copy(scale);
+      }
+    };
+  }
+
   private renderInstrumentScene(): void {
     const view = this.instrumentView;
     if (!view) return;
+    const restore = this.showForInstrument(view);
     try {
-      const brightness = this.updateAtmospheres(view.camera);
-      this.starField?.setSkyBrightness(brightness);
+      this.updateAtmospheres(view.camera);
       for (const bm of this.bodyMeshes.values()) bm.beginSurfaceView(view.camera);
       // Archive comparison must show the independent surface and basemap.
-      view.render(this.renderer, this.scene, () => {
+      view.render(this.renderer, this.scene, this.sceneBuffer, () => {
         // The main view's order: projections onto the surface share its depth, before the
         // site tile pass clears depth and redraws it in its own camera-relative range.
         const projections = view.pointing !== 'acquisition';
         if (projections) this.observationProjections.renderInstrument(this.renderer, view.camera, this.bodyMeshes.values());
         this.renderSurfaceTiles(view.camera, null, projections);
-      });
+      }, this.annotationPass);
     } finally {
       // A failed feed must also restore the main camera's surface state.
+      restore();
       for (const bm of this.bodyMeshes.values()) bm.endSurfaceView(this.camera);
-      const brightness = this.updateAtmospheres(this.camera, false);
-      this.starField?.setSkyBrightness(brightness);
+      this.updateAtmospheres(this.camera, false);
     }
   }
 
   /** Refresh observer state; restoration reuses the main observer's sky LUT. */
-  private updateAtmospheres(camera: THREE.Camera, renderSkyView = true): number {
-    let maxSkyBrightness = 0;
+  private updateAtmospheres(camera: THREE.Camera, renderSkyView = true): void {
+    const instrument = camera === this.instrumentView?.camera ? this.instrumentView : null;
+    const height = instrument?.imageHeightPx(this.renderer.getPixelRatio()) ?? this.renderer?.getDrawingBufferSize(this._labelBufferSize).y ?? 1;
+    const { pixel, corner } = viewAngles(camera.projectionMatrix, height);
+    for (const bm of this.bodyMeshes.values()) if (bm.visible) bm.updateLimb(camera, pixel, corner);
     if (this.atmosphereMeshes.size > 0) {
       const sunBm = this.bodyMeshes.get('Sun');
       const sunPos = sunBm ? sunBm.position : new THREE.Vector3(0, 0, 0);
@@ -2402,6 +2544,7 @@ export class UniverseRenderer {
           const er = parentBm.ellipsoidRatios;
           atm.scale.set(s * er[0], s * er[1], s * er[2]);
           atm.updateMatrixWorld(true);
+          atm.setSurfaceDepth(parentBm.surfaceDepthKm);
           const atmOccluders = this._shadowOccluderCache.get(parentName);
           atm.update(
             camera.position, sunPos,
@@ -2410,19 +2553,15 @@ export class UniverseRenderer {
             atm.shellRadius * this.scaleFactor,
             camera === this.instrumentView?.camera ? 'instrument' : 'main',
             renderSkyView,
-            this.fixedSolarExposure(),
+            this.solarExposure.policy,
           );
-          const b = atm.getDaytimeSkyBrightness();
-          if (b > maxSkyBrightness) maxSkyBrightness = b;
 
           // Aerial perspective uniforms — refresh per frame so terrain compositing
           // tracks the sun and camera. Coefficients are scaled to 1/scene-unit.
           const apu = this.aerialPerspectiveUniforms.get(parentName);
           if (apu) {
             apu.uAPLightColor.value.copy((atm.material as THREE.ShaderMaterial).uniforms.lightColor.value);
-            apu.uSolarExposure.value = (atm.material as THREE.ShaderMaterial).uniforms.uSolarExposure.value;
             const sf = this.scaleFactor;
-            apu.uAPCameraWorldPos.value.copy(camera.position);
             apu.uAPSunWorldPos.value.copy(sunPos);
             apu.uAPPlanetWorldPos.value.copy(parentBm.position);
             // The globe is a child of BodyMesh, whose position changes each
@@ -2433,6 +2572,7 @@ export class UniverseRenderer {
             apu.uAPPlanetToWorld.value.copy(parentBm.mesh.matrixWorld);
             apu.uAPPlanetRadius.value = atm.planetRadius * sf;
             apu.uAPShellRadius.value = atm.shellRadius * sf;
+            viewAtmosphereFrom(apu, camera.position);
             // Schlick g→k (matches AtmosphereMesh).
             const g = atm.model.mie.g;
             apu.uAPMieK.value = 1.55 * g - 0.55 * g * g * g;
@@ -2441,7 +2581,178 @@ export class UniverseRenderer {
         }
       }
     }
-    return maxSkyBrightness;
+    this.exposeFor(camera);
+  }
+
+  /**
+   * Set the exposure of the view about to be drawn. In `automatic` each view has
+   * its own, metered at its own camera: an orbiter's instrument and a main view
+   * on the ground stand in different light. Fill light and city lights are not
+   * measured light, so they take back what the exposure adds.
+   */
+  private exposeFor(camera: THREE.Camera): void {
+    const automatic = this.solarExposure.policy === 'automatic';
+    // The other lighting modes replace sunlight by a light of their own, which is the same day and night.
+    const stops = automatic && this._lightingMode === 'natural' ? meteredStops(this.meteredBodies(camera), this.openSkyFor(camera)) + this.solarExposure.compensation : automatic ? 0 : this.solarExposure.stops;
+    if (automatic) this._shownStops[camera === this.camera ? 'main' : 'instrument'] = stops;
+    const multiplier = automatic ? 2 ** stops : this.solarExposure.multiplier;
+    this.renderer.toneMappingExposure = multiplier;
+    this.solarExposure.multiplier = multiplier;
+    const physical = this.starsArePhysical;
+    // Where nothing meters the light, a daytime sky has to hide the stars in another way.
+    this.starField?.setPhysicalExposure(physical ? multiplier : null, physical || this._enhancedStars ? 1 : this.openSkyUnderAir(camera, METER_MAX_STOPS) / METER_MAX_STOPS);
+    const shown = automatic ? 1 / multiplier : 1;
+    if (this.ambientLight) this.ambientLight.intensity = shown;
+    emissionShown.value = shown;
+  }
+
+  /** What a view of open space opens to. A scene without a Sun says nothing about its light, so it stays as it is. */
+  private openSkyFor(camera: THREE.Camera): number {
+    return this.bodyMeshes.has('Sun') ? this.openSkyUnderAir(camera, openSkyStops(camera, this.openSkySources(camera))) : 0;
+  }
+
+  private readonly _shownStops = { main: 0, instrument: 0 };
+
+  /** Whether a body is a world that lights the views near it. */
+  private isMeteredWorld(bm: BodyMesh): boolean {
+    return METERED_CLASSES.has(bm.body.classification ?? '') && bm.hasMeasuredRadius && bm.present && bm.visible;
+  }
+
+  /** Everything in the scene that could be sunlit, and the Sun, as `openSkyStops` takes them. */
+  private *openSkySources(camera: THREE.Camera): Iterable<OpenSkySource> {
+    const sun = this.bodyMeshes.get('Sun');
+    if (!sun) return;
+    const eye = camera.position, sf = this.scaleFactor, sunRadius = this._sunRadiusKm * sf;
+    const worlds = [...this.bodyMeshes.values()].filter(bm => bm !== sun && this.isMeteredWorld(bm));
+    const disks = worlds.map(bm => ({ bm, pos: bm.position, radius: bm.displayRadius * sf }));
+    // A smaller disk in front hides, or shades, its own size at most.
+    const hidden = (at: THREE.Vector3, radius: number, by: { pos: THREE.Vector3; radius: number }) =>
+      (1 - eclipseVisibilityAt(eye.x, eye.y, eye.z, at, radius, [by])) * Math.min(1, by.radius * eye.distanceTo(at) / (Math.max(radius, 1e-12) * eye.distanceTo(by.pos))) ** 2;
+    const left = (bm: BodyMesh, at: THREE.Vector3, radius: number) => {
+      let share = 1;
+      for (const by of disks) {
+        if (by.bm === bm) continue;
+        share *= 1 - hidden(at, radius, by);
+        if (share > 0) share *= 1 - (1 - eclipseVisibilityAt(at.x, at.y, at.z, sun.position, sunRadius, [by])) * Math.min(1, by.radius / Math.max(radius, 1e-12)) ** 2;
+      }
+      return share;
+    };
+    if (sun.present && sun.visible) {
+      const center = sun.position.clone().sub(eye);
+      const left = disks.reduce((share, by) => share * (1 - sunBehind(center, sunRadius, by.pos.clone().sub(eye), by.radius)), 1);
+      yield { kind: 'sun', center, radius: sunRadius, left,
+        light: (SOLAR_REFERENCE_DISTANCE_KM * sf / Math.max(sunRadius, eye.distanceTo(sun.position))) ** 2 };
+    }
+    for (const { bm, pos, radius } of disks) {
+      const atm = this.atmosphereMeshes.get(bm.body.name)?.atm, sky = atm?.visible ? atm.skyMeter : null;
+      // Ground this close is not a disk that others could hide.
+      const center = pos.clone().sub(eye), near = center.length() < 2 * radius;
+      yield { kind: 'globe', center, radius, sky, shown: bm.hasModel ? bm.drawnShare : 1, toSun: sun.position.clone().sub(pos).normalize(), left: near ? 1 : left(bm, pos, radius) };
+    }
+    for (const bm of this.bodyMeshes.values()) {
+      if (bm === sun || !bm.present || !bm.visible || bm.drawnShare <= 0 || this.isMeteredWorld(bm)) continue;
+      // A placeholder drawn at its least size marks a position: it counts for no more than its true size.
+      const radius = bm.isModelVisible ? bm.renderedRadius : bm.displayRadius * sf;
+      yield { kind: 'object', center: bm.position.clone().sub(eye), radius, shown: bm.drawnShare, left: left(bm, bm.position, radius) };
+    }
+    for (const { ring, parentName } of this.ringMeshes.values()) {
+      const parent = this.bodyMeshes.get(parentName);
+      if (!parent || !ring.visible || !parent.present || !parent.visible) continue;
+      yield { kind: 'ring', center: ring.position.clone().sub(eye), inner: ring.innerRadius * sf, outer: ring.outerRadius * sf, planetRadius: parent.displayRadius * sf,
+        normal: new THREE.Vector3(0, 1, 0).applyQuaternion(ring.quaternion), toSun: sun.position.clone().sub(ring.position).normalize(), left: 1 };
+    }
+  }
+
+  /** What the air over each world leaves of `openSkyStops` by day: the sky is in every picture there. */
+  private openSkyUnderAir(camera: THREE.Camera, stops: number): number {
+    const sun = this.bodyMeshes.get('Sun');
+    if (!sun) return stops;
+    for (const [name, { atm }] of this.atmosphereMeshes) {
+      const bm = this.bodyMeshes.get(name);
+      if (!bm || !atm.visible || !this.isMeteredWorld(bm)) continue;
+      const up = camera.position.clone().sub(bm.position), altitude = up.length() / this.scaleFactor - bm.displayRadius;
+      if (altitude > 3 * atm.model.heightKm) continue;
+      const mu = up.normalize().dot(sun.position.clone().sub(bm.position).normalize());
+      const { x, y, z } = camera.position;
+      stops = Math.min(stops, airStops(atm.skyMeter, altitude, mu, eclipseVisibilityAt(x, y, z, sun.position, this._sunRadiusKm * this.scaleFactor, this._shadowOccluderCache.get(name) ?? [])));
+    }
+    return stops;
+  }
+
+  /** Every world whose ground or air could light the camera. */
+  private *meteredBodies(camera: THREE.Camera): Iterable<MeteredBody> {
+    const sun = this.bodyMeshes.get('Sun');
+    if (!sun) return;
+    const sf = this.scaleFactor, sunRadius = this._sunRadiusKm * sf;
+    const lights = (bm: BodyMesh) => this.isMeteredWorld(bm);
+    let rays: THREE.Vector3[] | null = null;
+    for (const [name, bm] of this.bodyMeshes) {
+      if (!lights(bm)) continue;
+      const atm = this.atmosphereMeshes.get(name)?.atm;
+      const reach = Math.max((atm?.shellRadius ?? 0), bm.displayRadius * 1.3) * sf;
+      if (camera.position.distanceTo(bm.position) > reach) continue;
+      // The frame of the atmosphere's shaders: the ellipsoid as a sphere of its largest radius.
+      const [ex, ey, ez] = bm.ellipsoidRatios, k = 1 / sf;
+      const turn = bm.mesh.quaternion.clone().invert();
+      const local = (v: THREE.Vector3) => v.applyQuaternion(turn).multiply(new THREE.Vector3(k / ex, k / ey, k / ez));
+      const at = local(camera.position.clone().sub(bm.position)), r = at.length();
+      if (r === 0) continue;
+      const toSun = local(sun.position.clone().sub(bm.position)).normalize();
+      const occluders = atm?.visible ? this._shadowOccluderCache.get(name) : undefined;
+      let visible: SunVisibilityAt | null = null;
+      const up = camera.position.clone().sub(bm.position).normalize(), eye = camera.position, sunAt = sun.position;
+      const along = sunAt.clone().sub(eye).normalize().addScaledVector(up, -sunAt.clone().sub(eye).normalize().dot(up));
+      // With the Sun straight up or down any level direction will do: from the axis furthest from `up`.
+      if (along.lengthSq() < 1e-12) along.set(Math.abs(up.x) < 0.6 ? 1 : 0, Math.abs(up.x) < 0.6 ? 0 : 1, 0).cross(up);
+      along.normalize();
+      const across = along.clone().cross(up);
+      if (occluders?.length) {
+        visible = (x, y, z) => eclipseVisibilityAt(
+          eye.x + (along.x * x + up.x * y + across.x * z) * sf,
+          eye.y + (along.y * x + up.y * y + across.y * z) * sf,
+          eye.z + (along.z * x + up.z * y + across.z * z) * sf, sunAt, sunRadius, occluders);
+      }
+      yield { radiusKm: bm.displayRadius, altitudeKm: r - bm.displayRadius, sunUp: at.dot(toSun) / r,
+        sunRadius: sunRadius / camera.position.distanceTo(sun.position), sky: atm?.visible ? atm.skyMeter : null, visible,
+        view: (rays ??= pictureRays(camera)).flatMap((ray, i) => [ray.dot(along), ray.dot(up), ray.dot(across), pictureSamples[i][2]]),
+        seen: [...this.bodyMeshes.values()].filter(other => other !== bm && lights(other)).map((other, _i, all) => this.seenBody(camera, other, up, sun.position, all)) };
+    }
+  }
+
+  /** How much of a picture another world fills, and how much of that is lit. Continuous as it enters or leaves the frame, a shadow, or the back of another. */
+  private seenBody(camera: THREE.Camera, bm: BodyMesh, up: THREE.Vector3, sunAt: THREE.Vector3, others: readonly BodyMesh[]): SeenBody {
+    const to = bm.position.clone().sub(camera.position), distance = to.length();
+    const ahead = to.clone().applyQuaternion(camera.quaternion.clone().invert()), p = camera.projectionMatrix.elements;
+    const angle = Math.asin(Math.min(0.98, bm.displayRadius * this.scaleFactor / distance));
+    let share = 0;
+    if (ahead.z < 0) {
+      // Weighed as the sky is (`pictureSamples`): the middle most and the edge not at all. By plain area, the
+      // first sliver of a Moon at the edge of a night picture would close the exposure by stops at once.
+      const upTo = (v: number) => { const c = Math.max(-1, Math.min(1, v)); return c * (3 - c * c) / 4; };
+      const across = (at: number, half: number) => upTo(at + half) - upTo(at - half);
+      const size = Math.tan(angle);
+      share = Math.PI / 4 * across((p[0] * ahead.x + p[8] * ahead.z) / -ahead.z, p[0] * size) * across((p[5] * ahead.y + p[9] * ahead.z) / -ahead.z, p[5] * size);
+    }
+    // By night even a sliver counts for stops. So a tenth of its weight in the middle of the picture comes in over half
+    // the picture's height before the world itself does, evenly in stops, until more than that is in the picture.
+    const pull = new PictureFrame(camera).pull(to.clone().divideScalar(distance), angle);
+    if (pull > 0) {
+      const whole = Math.PI / 4 * Math.min(1, 1.5 * p[0] * Math.tan(angle)) * Math.min(1, 1.5 * p[5] * Math.tan(angle));
+      share = Math.max(share, 1e-10 * (Math.max(1e-10, 0.1 * whole) / 1e-10) ** pull - 1e-10);
+    }
+    let lit = 0.5 - 0.5 * sunAt.clone().sub(bm.position).normalize().dot(to.normalize());
+    if (share > 0) {
+      const eye = camera.position, sf = this.scaleFactor, radius = bm.displayRadius * sf;
+      for (const other of others) {
+        // A smaller disk in front hides its own size of it at most.
+        const front = { pos: other.position, radius: other.displayRadius * sf };
+        if (other !== bm) share *= 1 - (1 - eclipseVisibilityAt(eye.x, eye.y, eye.z, bm.position, radius, [front])) * Math.min(1, (front.radius * distance / (radius * eye.distanceTo(other.position))) ** 2);
+      }
+      for (const shade of this._shadowOccluderCache.get(bm.body.name) ?? []) {
+        lit *= 1 - (1 - eclipseVisibilityAt(bm.position.x, bm.position.y, bm.position.z, sunAt, this._sunRadiusKm * sf, [shade])) * Math.min(1, (shade.radius / radius) ** 2);
+      }
+    }
+    return { share, lit, up: to.dot(up) };
   }
 
   /**
@@ -2455,7 +2766,10 @@ export class UniverseRenderer {
   private budgetedPixelRatio(): number {
     const canvas = this.renderer?.domElement;
     const dpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio;
-    return budgetedPixelRatio(dpr, canvas?.clientWidth ?? 0, canvas?.clientHeight ?? 0, this.deviceBudget);
+    const width = canvas?.clientWidth ?? 0, height = canvas?.clientHeight ?? 0;
+    const ratio = budgetedPixelRatio(dpr, width, height, this.deviceBudget);
+    // Below one buffer pixel per CSS pixel if need be: the alternative is no picture.
+    return width * height * ratio * ratio > this.sceneBufferPixels ? Math.sqrt(this.sceneBufferPixels / (width * height)) : ratio;
   }
 
   /**
@@ -2486,6 +2800,34 @@ export class UniverseRenderer {
    */
   private _syncBackingStore(): void {
     if (typeof window === 'undefined') return;
+    const { domElement: canvas } = this.renderer;
+    // Pixels given up are asked for again when the canvas changes size, but not at every step of a drag.
+    const wanted = `${canvas.clientWidth}x${canvas.clientHeight}@${window.devicePixelRatio}`;
+    const now = performance.now();
+    if (now - this.sceneBufferFailedAt < SCENE_BUFFER_RETRY_MS) {
+      if (!this.sceneBuffer.ready) return;
+    } else if (this.sceneBufferPixels < Infinity && (wanted !== this.sceneBufferWanted || !this.sceneBuffer.ready)) {
+      this.sceneBufferPixels = Infinity;
+    }
+    if (this.sceneBufferPixels === Infinity) this.sceneBufferWanted = wanted;
+    for (let step = 0; ; step++) {
+      this.sizeBackingStore();
+      // The light buffer has the canvas's size, so when it does not fit, both shrink.
+      const last = step === (this.sceneBuffer.keepsLight ? SCENE_BUFFER_LATER_STEPS : SCENE_BUFFER_STEPS);
+      if (this.sceneBuffer.fit(canvas.width, canvas.height, last)) return;
+      this.sceneBufferFailedAt = now;
+      if (last) {
+        // Not `ready`: `drawFrame` waits.
+        if (!this.sceneBufferWarned) console.warn('[Cosmolabe] No graphics memory left for the picture at any size; trying again every few seconds.');
+        this.sceneBufferWarned = true;
+        return;
+      }
+      const { sceneBufferBytes } = this.deviceBudget;
+      this.sceneBufferPixels = Math.min(canvas.width * canvas.height * 0.7, sceneBufferBytes / sceneBufferPixelBytes(0));
+    }
+  }
+
+  private sizeBackingStore(): void {
     const dpr = this.budgetedPixelRatio();
     if (dpr !== this.renderer.getPixelRatio()) this.renderer.setPixelRatio(dpr);
     const pr = this.renderer.getPixelRatio();
@@ -2512,29 +2854,93 @@ export class UniverseRenderer {
   }
 
   /**
-   * Fixed mode freezes the HDR-to-display solar response across camera moves
-   * and time seeking. Legacy catalogs continue to use observer normalization.
-   * This does not calibrate detector imagery or the non-solar material pipeline.
+   * How bright scene light is shown (see `SolarExposurePolicy`): `automatic`,
+   * the default, metered at each view's camera, plus any `compensation` in stops; `normalized`, always the same;
+   * or `fixed-reference` with one multiplier for surfaces, sky, Sun and stars. Applies to the main and instrument views from the next
+   * frame. Annotations and photographs displayed as-is never change.
    */
   setSolarExposurePolicy(policy: SolarExposurePolicy): void {
     // Validate before mutating, so a bad external configuration cannot poison a frame.
-    resolveSolarDisplayExposure(policy, SOLAR_REFERENCE_DISTANCE_KM);
-    this.solarExposurePolicy = policy.mode === 'fixed-reference'
-      ? { mode: 'fixed-reference', exposure: policy.exposure }
-      : { mode: 'legacy-observer-adapted' };
+    this.solarExposure = resolveSolarExposure(policy);
+    this._shownStops.main = this._shownStops.instrument = this.solarExposure.stops;
+    this.renderer.toneMappingExposure = this.solarExposure.multiplier;
   }
 
-  getSolarExposureMetadata(): ReturnType<typeof solarExposureMetadata> {
-    return solarExposureMetadata(this.solarExposurePolicy);
+  /** The exposure contract of a view's last frame, for screenshots and exports. */
+  getSolarExposureMetadata(view: 'main' | 'instrument' = 'main'): ReturnType<typeof solarExposureMetadata> {
+    const { policy, multiplier, compensation } = this.solarExposure;
+    return solarExposureMetadata(policy === 'fixed-reference' ? { mode: policy, multiplier } : policy === 'automatic' ? { mode: policy, compensation } : { mode: policy }, this._shownStops[view], !this.starsArePhysical);
   }
 
-  private fixedSolarExposure(): number | undefined {
-    return this.solarExposurePolicy.mode === 'fixed-reference'
-      ? resolveSolarDisplayExposure(this.solarExposurePolicy, SOLAR_REFERENCE_DISTANCE_KM)
-      : undefined;
+  /**
+   * Draw the stars brighter than they are, the same at every exposure, in the main and
+   * instrument views: for finding constellations, not for what a camera would see. Off by
+   * default. The air still dims them, but they also show in a daytime sky.
+   */
+  get enhancedStars(): boolean { return this._enhancedStars; }
+  set enhancedStars(on: boolean) { this._enhancedStars = on; }
+  private _enhancedStars = false;
+
+  /**
+   * Whether stars have their true flux. Only an exposure that suits a dark sky can show that: one that is metered, or
+   * chosen in stops. `normalized`, the `shadow` and `flood` lighting modes and a scene without a Sun are exposed as
+   * for sunlit ground, where true stars would vanish, so enhanced ones are drawn there, faded by a daytime sky.
+   */
+  get starsArePhysical(): boolean {
+    const { policy } = this.solarExposure;
+    return !this._enhancedStars && (policy === 'fixed-reference' || policy === 'automatic' && this._lightingMode === 'natural' && this.bodyMeshes.has('Sun'));
   }
 
-  /** Get the bloom effect (null when disabled). */
+  /** Sunlight per body: 1 everywhere in `automatic` and `normalized`, (1 AU / d)² in `fixed-reference`. */
+  private updateSolarIlluminance(): void {
+    const sun = this.bodyMeshes.get('Sun');
+    const { policy } = this.solarExposure;
+    const at = (position: THREE.Vector3) => sun ? solarIlluminance(policy, position.distanceTo(sun.position) / this.scaleFactor) : 1;
+    for (const bm of this.bodyMeshes.values()) if (bm !== sun) bm.setSolarIlluminance(at(bm.position));
+    for (const [, { ring, parentName }] of this.ringMeshes) {
+      const parent = this.bodyMeshes.get(parentName);
+      if (parent) ring.setSolarIlluminance(at(parent.position));
+    }
+  }
+
+  private bloomWanted = false;
+
+  /**
+   * What the optical passes really do, whatever was asked for. `unsupported`: the
+   * device cannot draw to half floats. `memory`: their targets do not fit at this
+   * size. The Sun itself is always drawn; without its optical core (`sun` not
+   * `on`) a distant one is a plain dot.
+   */
+  get opticalEffects(): { bloom: OpticalEffectState; glare: OpticalEffectState; sun: OpticalEffectState; atmospheres: OpticalEffectState } {
+    if (!this.sceneBuffer.canDrawHalfFloat) {
+      const asked = this.bloomWanted ? 'unsupported' : 'off';
+      return { bloom: asked, glare: asked, sun: 'unsupported', atmospheres: 'unsupported' };
+    }
+    const enabled = this.bloomEffect?.enabled === true, sun = this.solarOpticsFailedAt > -Infinity ? 'memory' : 'on';
+    return {
+      bloom: !enabled ? 'off' : this.bloomEffect!.outOfMemory ? 'memory' : 'on',
+      glare: !enabled ? 'off' : sun === 'memory' || this.sunGlareEffect?.haloOutOfMemory ? 'memory' : 'on',
+      sun, atmospheres: 'on',
+    };
+  }
+
+  /** The Sun's optical pass, or null while this device has no half floats or no memory for it. */
+  private solarOptics(): SunGlareEffect | null {
+    if (this.sunGlareEffect || !this.sceneBuffer.canDrawHalfFloat) return this.sunGlareEffect;
+    const now = performance.now();
+    if (now - this.solarOpticsFailedAt < SCENE_BUFFER_RETRY_MS) return null;
+    const effect = new SunGlareEffect(this.renderer);
+    if (!effect.usable) {
+      effect.dispose();
+      this.solarOpticsFailedAt = now;
+      return null;
+    }
+    this.solarOpticsFailedAt = -Infinity;
+    return this.sunGlareEffect = effect;
+  }
+  private solarOpticsFailedAt = -Infinity;
+
+  /** Get the bloom effect (null when disabled, or on a device that cannot draw it; see `opticalEffects`). */
   getBloomEffect(): BloomEffect | null {
     return this.bloomEffect;
   }
@@ -2544,8 +2950,16 @@ export class UniverseRenderer {
    * Pass `{ enabled: true }` to lazily construct it on first call.
    */
   setBloom(config: BloomConfig): void {
+    if (config.enabled !== undefined) this.bloomWanted = config.enabled;
     if (config.enabled === false) this.sunGlareEffect?.releaseHaloTargets();
+    if (config.enabled) {
+      // What did not fit may fit now.
+      if (this.sunGlareEffect?.haloOutOfMemory) this.sunGlareEffect.releaseHaloTargets();
+      this.bloomEffect?.retry();
+      this.solarOpticsFailedAt = -Infinity;
+    }
     if (config.enabled && !this.bloomEffect) {
+      if (!this.sceneBuffer.canDrawHalfFloat) return; // `opticalEffects` says so.
       const canvas = this.renderer.domElement;
       this.bloomEffect = new BloomEffect(
         this.renderer, this.scene, this.camera,
@@ -3450,24 +3864,26 @@ export class UniverseRenderer {
   get atmosphereLightingTerms(): AtmosphereLightingTerms { return this._atmosphereLightingTerms; }
 
   /**
-   * The atmosphere on a model's solar path (#209), by physical position, not
-   * catalog ancestry (a lunar rover is not in Earth's air): one the model is
-   * inside, else one its Sun ray crosses from outside (limb, eclipse). Mirrors
-   * the shader's planet-space test in atmRayTransmittance. The current choice
-   * is kept within two shell radii, so an orbit crossing the terminator does
+   * The atmosphere that lights or veils a model (#209, #210), by physical position, not catalog
+   * ancestry (a lunar rover is not in Earth's air): one the model is inside, else one its Sun ray
+   * (limb, eclipse) or the main camera's sight line crosses. Mirrors the shader's planet-space tests.
+   * The current choice is kept within two shell radii, so an orbit crossing the terminator does
    * not recompile the model twice a revolution; out there the shader's own
-   * shell tests leave the Sun unattenuated and add no sky.
+   * shell tests leave the Sun unattenuated and add no sky or haze.
    */
   private modelAtmosphere(bm: BodyMesh): AerialPerspectiveUniforms | null {
     let best: AerialPerspectiveUniforms | null = null, bestRatio = Infinity;
     for (const apu of this.aerialPerspectiveUniforms.values()) {
       if (apu.uAPStrength.value <= 0) continue;
       const toPlanet = apu.uAPWorldToPlanet.value, k = apu.uAPModelUnitScale.value, shell = apu.uAPShellRadius.value;
-      const p = _modelAtmP.copy(bm.position).applyMatrix4(toPlanet).multiplyScalar(k);
-      const sun = _modelAtmSun.copy(apu.uAPSunWorldPos.value).applyMatrix4(toPlanet).multiplyScalar(k).sub(p).normalize();
-      const r = p.length(), b = p.dot(sun);
-      const onPath = r < shell || (b < 0 && r * r - b * b < shell * shell);
-      if ((onPath || (apu === bm.modelAtmosphereUniforms && r < 2 * shell)) && r / shell < bestRatio) {
+      const p = _modelAtmP.copy(bm.position).applyMatrix4(toPlanet).multiplyScalar(k), r = p.length();
+      const crosses = (towards: THREE.Vector3): boolean => {
+        const reach = towards.sub(p).length(), b = p.dot(towards.divideScalar(reach || 1));
+        return b < 0 && r * r - b * b < shell * shell && reach > -b - Math.sqrt(shell * shell - r * r + b * b);
+      };
+      const used = r < shell || crosses(_modelAtmSun.copy(apu.uAPSunWorldPos.value).applyMatrix4(toPlanet).multiplyScalar(k))
+        || crosses(_modelAtmSun.copy(apu.uAPEye.value));
+      if ((used || (apu === bm.modelAtmosphereUniforms && r < 2 * shell)) && r / shell < bestRatio) {
         best = apu;
         bestRatio = r / shell;
       }
@@ -5404,6 +5820,7 @@ export class UniverseRenderer {
     this.bloomEffect = null;
     this.modelSurfaceDepth.dispose();
     this.overlaySurfaceDepth.dispose();
+    this.sceneBuffer.dispose();
     this.siteForegroundDepth.dispose();
     this.surfaceTileHoldoutMaterial.dispose();
     this.renderer.dispose();
@@ -5489,6 +5906,7 @@ export class UniverseRenderer {
       // depth space. Only terrain beyond the nearest site envelope is cleared;
       // close ridges must still hide distant reconstructed pixels. Anything drawn
       // after this pass with the restored camera must not depth-test against it.
+      this.sceneBuffer.keepDepth();
       this.renderer.clearDepth();
       const foreground: THREE.Mesh[] = [];
       for (const bm of this.bodyMeshes.values()) {
@@ -5508,7 +5926,8 @@ export class UniverseRenderer {
         gridRelative = true;
         for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(savedPos);
       }
-      this.renderer.render(this.tileScene, camera);
+      const drawTiles = () => this.renderer.render(this.tileScene, camera);
+      this.sceneBuffer.drawForeground(drawTiles);
       if (main) {
         gridRelative = false;
         for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(null);
@@ -5881,7 +6300,7 @@ export class UniverseRenderer {
       if (body.geometryType === 'Globe' && body.geometryData) {
         const atmValue = body.geometryData.atmosphere;
         const atmParams = resolveAtmosphereParams(atmValue, body.name);
-        if (atmParams) {
+        if (atmParams && this.sceneBuffer.canDrawHalfFloat) {
           const radius = bm.displayRadius;
           // Pass renderer so AtmosphereMesh can build its multi-scattering LUT
           // (one-time render-to-texture; ~150 KB GPU memory per atmosphere).
@@ -5915,6 +6334,11 @@ export class UniverseRenderer {
     for (const [, { ring, parentName }] of this.ringMeshes) {
       this.bodyMeshes.get(parentName)?.enableRingShadowReceiving(
         RING_TEXTURE_PENDING, ring.innerRadius * this.scaleFactor, ring.outerRadius * this.scaleFactor);
+      const air = this.aerialPerspectiveUniforms.get(parentName);
+      if (air) {
+        this.atmosphereMeshes.get(parentName)!.atm.receiveRingShadow(ringShadowOf(air));
+        ring.enableAerialPerspective(air);
+      }
     }
 
     // Sun light. Directional rather than point because (a) the sun is far

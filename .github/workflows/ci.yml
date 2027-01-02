@@ -223,11 +223,19 @@ jobs:
               - 'scripts/test-sun-terrain-gpu.mjs'
               - 'scripts/test-observation-placement-gpu.mjs'
               - 'scripts/test-atmosphere-twilight-gpu.mjs'
+              - 'scripts/test-display-path-webgl.mjs'
+              - 'scripts/test-automatic-exposure-webgl.mjs'
+              - 'scripts/test-star-visibility-webgl.mjs'
+              - 'scripts/test-exposure-motion-webgl.mjs'
+              - 'scripts/test-horizon-overlays-webgl.mjs'
+              - 'scripts/test-scene-buffer-webgl.mjs'
+              - 'scripts/test-sky-irradiance-webgl.mjs'
               - 'scripts/test-site-mesh-depth-gpu.mjs'
               - 'scripts/test-surface-illumination-webgl.mjs'
               - 'scripts/test-terrain-solar-shadow-webgl.mjs'
               - 'scripts/test-terrain-texture-budget-webgl.mjs'
               - 'scripts/test-atmosphere-lut-atlas-webgl.mjs'
+              - 'scripts/test-atmosphere-geometry-webgl.mjs'
             # The embeddable workspace and its reference host (docs/embedding.md).
             embed:
               - 'apps/viewer/src/**'
@@ -339,7 +347,8 @@ jobs:
   embed:
     name: Embeddable workspace and reference host
     needs: changes
-    if: needs.changes.outputs.browser == 'true' || needs.changes.outputs.embed == 'true'
+    # Also for the stars job's own scripts: half of its drawing checks run here.
+    if: needs.changes.outputs.browser == 'true' || needs.changes.outputs.embed == 'true' || needs.changes.outputs.stars == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -355,6 +364,19 @@ jobs:
         run: node scripts/test-embed-package.mjs
       - name: Reference host acceptance (fixtures, sync, coverage, isolation, lifecycle)
         run: node scripts/test-embed-host.mjs
+      - name: GPU regressions for the sky, air and light buffer (#204, #212)
+        if: ${{ !cancelled() }}
+        run: bash scripts/ci/run-display-checks.sh air
+      - name: Upload the drawing checks' evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: display-checks-air
+          path: |
+            /tmp/display-path/
+            /tmp/sky-irradiance/
+          if-no-files-found: ignore
+          retention-days: 7
 
   capture:
     name: Command-line capture
@@ -407,24 +429,9 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: StarField readback and normal-viewer calibration
         run: bash scripts/ci/run-viewer-smoke.sh stars pr
-      - name: Site mesh and solar depth GPU regressions
-        run: |
-          node scripts/test-sun-gpu.mjs
-          node scripts/test-sun-viewer-gpu.mjs
-          node scripts/test-sun-terrain-gpu.mjs
-          node scripts/test-site-mesh-depth-gpu.mjs /tmp/site-mesh-depth
-      - name: Observation surface placement GPU regression
-        run: node scripts/test-observation-placement-gpu.mjs
-      - name: Atmosphere twilight GPU regression
-        run: node scripts/test-atmosphere-twilight-gpu.mjs
-      - name: Physical Sun illumination of terrain tiles (#204)
-        run: node scripts/test-surface-illumination-webgl.mjs
-      - name: Terrain solar shadows and their texture units (#205, #428)
-        run: CL_SHADOW_QUICK=1 node scripts/test-terrain-solar-shadow-webgl.mjs
-      - name: Terrain texture budget under WebGL (#428)
-        run: node scripts/test-terrain-texture-budget-webgl.mjs
-      - name: Atmosphere tables in one atlas, pixel parity and texture units (#428)
-        run: node scripts/test-atmosphere-lut-atlas-webgl.mjs
+      # The other half runs in the embed job, which has the time for it.
+      - name: GPU regressions for the Sun, shadows, site meshes and the display path (#204, #205, #212, #428)
+        run: bash scripts/ci/run-display-checks.sh sun
       - name: Upload StarField evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -436,6 +443,8 @@ jobs:
             /tmp/viewer-smoke-vite.log
             /tmp/site-mesh-depth/
             /tmp/surface-illumination/
+            /tmp/display-path/
+            /tmp/sky-irradiance/
             work/sun-rendering/
           if-no-files-found: ignore
           retention-days: 7
