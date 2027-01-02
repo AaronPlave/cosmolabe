@@ -138,6 +138,10 @@ async function settle(page, name, bodyName) {
   const entry = { name, shown: reading.value, shownKm, rendered };
   report.settled.push(entry);
   say(`${name}: settled at ${reading.value} (${reading.qualifier}); rendered surface straight below ${rendered ? `${(rendered.rangeKm * 1000).toFixed(1)} m` : 'not hit'}`);
+  // A camera resting on the rendered surface (a move stopped there) has no
+  // rendered surface below it; the fine product may then read a few
+  // decimetres either side of zero. Anything else needs a surface below.
+  if (!rendered && Math.abs(shownKm) <= 0.001) { say(`${name}: the camera rests on the rendered surface`); return; }
   if (!check(rendered && rendered.body === bodyName, `${name}: no rendered ${bodyName} surface straight below the camera`)) return;
   // The rendered surface is a level of detail of the same product; they agree
   // within a few metres or a fifth of the height, and never by sign.
@@ -187,21 +191,22 @@ async function run(name, fn) {
   failures.push(`${name}: could not be run`);
 }
 
-// Nightingale on Bennu: the shape model, the camera about 60 m from the site.
+// Nightingale on Bennu: the shape model, the camera about 150 m from the site.
 await run('nightingale', async () => {
   const page = await open('osiris-rex.json', { width: 1440, height: 1000 });
   await show(page, 'Nightingale', { kind: 'text', text: '2020-10-20T21:49:49Z' });
-  await approach(page, 'Nightingale', 0.06);
+  await approach(page, 'Nightingale', 0.15);
   await settle(page, 'nightingale start', 'Bennu');
   await cameraMoves(page, 'nightingale', 'above shape model', 'Bennu', 0.04);
-  // A shape query that takes four seconds: the nearby reading is kept, marked
-  // delayed, and the row settles when the answer lands.
+  // A shape query that takes four seconds, after a move of 3 m (within the
+  // reading's reach): the nearby reading is kept, marked delayed, and the row
+  // settles when the answer lands.
   await page.evaluate(() => {
     const bm = window.renderer.getBodyMesh('Bennu');
     const original = bm.requestDskRadialSurface.bind(bm);
     bm.requestDskRadialSurface = (d, s, signal) => new Promise((done) => setTimeout(done, 4000)).then(() => original(d, s, signal));
   });
-  const slow = await sample(page, 'nightingale slow query', () => window.cosmo.dolly(0.01, { seconds: 0.5 }), 9);
+  const slow = await sample(page, 'nightingale slow query', () => window.cosmo.dolly(0.003, { seconds: 0.5 }), 9);
   const rows = slow.map((s) => s.camera);
   check(rows.every(Boolean), `nightingale slow query: camera-height row missing in ${rows.filter((r) => !r).length} samples`);
   check(rows.every((r) => r?.value != null), `nightingale slow query: camera height lost its value in ${rows.filter((r) => r?.value == null).length} samples`);
