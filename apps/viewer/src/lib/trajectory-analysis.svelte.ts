@@ -229,6 +229,17 @@ function clearDirectResults() {
     }
 }
 onViewerEvent('unload', cancelPreflights);
+// A deleted search releases its measured results and their guards at once,
+// not at the next analysis (#338: thousands of results stayed in memory).
+onViewerEvent('events', () => {
+  const live = new Set(analysis.items.map(item => item.id));
+  for (const [id, entry] of stored)
+    if (!live.has(entry.event.queryId)) {
+      stored.delete(id);
+      analysisResultGuards.delete(`${entry.event.queryId}/${id}`);
+    }
+  for (const id of directItems) if (!live.has(id)) directItems.delete(id);
+});
 onViewerEvent('load', () => { cancelPreflights(); active?.abort(); stored.clear(); directItems.clear(); analysisResultGuards.clear(); });
 export function findViewerTrajectoryExtrema(query: TrajectoryExtremaQuery, options: TrajectoryAnalysisOptions = {}): Promise<TrajectoryExtremaResponse> {
   const invalid = validateTrajectoryExtremaQuery(query);

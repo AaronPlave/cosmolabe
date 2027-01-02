@@ -207,7 +207,22 @@
     // Dense mission metadata gets bounded overview representatives. Exact records
     // remain discoverable through the native activity chooser and control port.
     const activityBins = new Map<string, typeof drawn[number]>();
-    const ordinary = drawn.filter(d => d.event.kind !== 'mission-activity');
+    // Thousands of instants (every raw local valley) get bounded representatives
+    // too: one per family per half-pixel-ish bin, always keeping the selected and
+    // hovered ones. They overlap there anyway; the list and lanes keep them all.
+    const INSTANT_BINS = 800;
+    const instantsByFamily = new Map<string, number>();
+    for (const d of drawn) if (d.event.kind !== 'mission-activity' && d.span.end <= d.span.start) instantsByFamily.set(d.event.queryId, (instantsByFamily.get(d.event.queryId) ?? 0) + 1);
+    const instantBins = new Map<string, typeof drawn[number]>();
+    const ordinary = drawn.filter(d => {
+      if (d.event.kind === 'mission-activity') return false;
+      if (d.span.end > d.span.start || (instantsByFamily.get(d.event.queryId) ?? 0) <= INSTANT_BINS) return true;
+      if (isSelectedEvent(d.event) || (ef.previewId === d.event.id && ef.previewQueryId === d.event.queryId)) return true;
+      const key = `${d.event.queryId}:${Math.max(0, Math.min(INSTANT_BINS - 1, Math.floor(d.span.start * INSTANT_BINS)))}`;
+      if (instantBins.has(key)) return false;
+      instantBins.set(key, d);
+      return true;
+    });
     for (const d of drawn) if (d.event.kind === 'mission-activity') {
       const bin = Math.max(0, Math.min(199, Math.floor(d.span.start * 200)));
       const key = `${d.event.queryId}:${bin}`;

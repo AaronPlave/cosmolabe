@@ -229,6 +229,10 @@ describe('local height extrema and threshold spans (#338)',()=>{
     u.addBody(new Body({name:'relay',parentName:'Moon',trajectory:new FixedPointTrajectory([20,0,0])}));
     expect(currentEventResultRun(item.id)).toBeNull();
     expect(analysisResultGuards.get(`${item.id}/${events[0].id}`)?.()).toBe(false);
+    // Deleting the search releases every result's guard at once, not at the next analysis.
+    const { removeConfiguredQuery } = await import('../event-finder.svelte');
+    removeConfiguredQuery(item.id);
+    expect([...analysisResultGuards.keys()].filter(key => key.startsWith(`${item.id}/`))).toEqual([]);
   });
   it('refuses inconsistent threshold requests before running',async()=>{
     scene();
