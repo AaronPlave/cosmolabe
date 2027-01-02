@@ -229,10 +229,21 @@ try {
   step = 'cleanup';
   // Right before deleting: the keyboard steps framed a distant result, which
   // loads terrain for a new area, so memory is compared across the delete.
-  report.beforeDelete = { ...(await heapMB()), ...(await scene()) };
+  // Let terrain and imagery for the new view finish loading first: settled
+  // when two readings 3 s apart differ by under 2 MB (at most 60 s).
+  const settled = async () => {
+    let last = await heapMB();
+    for (let i = 0; i < 20; i++) {
+      await page.waitForTimeout(3000);
+      const now = await heapMB();
+      if (Math.abs(now.jsHeapMB - last.jsHeapMB) < 2) return now;
+      last = now;
+    }
+    return last;
+  };
+  report.beforeDelete = { ...(await settled()), ...(await scene()) };
   await page.evaluate((id) => window.cosmo.removeEventQuery(id), searched.queryId);
-  await page.waitForTimeout(1500);
-  report.afterDelete = { ...(await heapMB()), ...(await scene()) };
+  report.afterDelete = { ...(await settled()), ...(await scene()) };
   // What the search itself added (its results, before any list or marker).
   const resultsMB = report.afterSearchBeforeList.jsHeapMB - report.before.jsHeapMB;
   const freedMB = report.beforeDelete.jsHeapMB - report.afterDelete.jsHeapMB;
