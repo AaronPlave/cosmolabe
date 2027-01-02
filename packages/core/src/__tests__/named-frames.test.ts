@@ -15,8 +15,10 @@
  *     ECLIPB1950, GALACTIC);
  *   - SPICE's own IAU-1976 / IAU-1980 parameterized dynamic frames, defined
  *     in a frame kernel below, for MOD and TOD;
- *   - Vallado et al. (AIAA 2006-6753), the published TEME → J2000 and PEF
- *     example, for TEME and the Earth-fixed path.
+ *   - Vallado et al. (AIAA 2006-6753, Revision 2, Appendix C), the published
+ *     TEME and ITRF positions for 2004-04-06, for TEME and the Earth-fixed path.
+ *     The J2000 position for that epoch is a regression reference only: its
+ *     source has not been traced.
  */
 import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -364,22 +366,31 @@ describe('EME2000_IERS: FK5 J2000 with the IERS frame bias', () => {
   });
 });
 
-describe('TEME and Earth-fixed against Vallado’s published example', () => {
-  // AIAA 2006-6753, "Revisiting Spacetrack Report #3", the TEME example:
-  // 2004-04-06 07:51:28.386009 UTC, ΔUT1 = −0.4399619 s.
+describe('TEME and Earth-fixed against the published 2004-04-06 example', () => {
+  // AIAA 2006-6753 Revision 2, "Revisiting Spacetrack Report #3", Appendix C:
+  // 2004-04-06 07:51:28.386 UTC, ΔUT1 = −0.439961 s, xp = −0.140682″,
+  // yp = 0.333309″, and the TEME and ITRF positions below. (Revision 3 prints a
+  // TEME position 7 cm away.) The extra digits of the epoch and ΔUT1 are not in
+  // the paper; they move the result by millimetres.
   const et = etFromCalendarString('2004-04-06T07:51:28.386009Z');
   const rTeme: Vec3 = [5094.1801621, 6127.6446595, 6380.3445327];
+  const rItrf: Vec3 = [-1033.479383, 7901.2952754, 6380.3565958];
+  const [xp, yp] = [-0.140682 * ARCSEC, 0.333309 * ARCSEC];
+  /** ITRF before polar motion, which Cosmolabe does not model: the published
+   *  ITRF position with the published polar motion taken out, to first order. */
+  const rPef: Vec3 = [rItrf[0] - xp * rItrf[2], rItrf[1] + yp * rItrf[2], rItrf[2] + xp * rItrf[0] - yp * rItrf[1]];
+  /** NOT TRACED: the paper gives no J2000 position for this epoch. Kept as a
+   *  regression reference, so agreement with it is not external validation. */
   const rJ2000: Vec3 = [5102.5089579, 6123.0114007, 6378.1369282];
-  const rPef: Vec3 = [-1033.4750313, 7901.3055856, 6380.3445327];
 
   const dist = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
-  it('rotates TEME into J2000 to within a few metres', () => {
+  it('keeps TEME to J2000 within a few metres of the untraced regression reference', () => {
     const r = new FrameRegistry();
     expect(dist(r.transform(rTeme, 'TEME', 'EME2000', et), rJ2000)).toBeLessThan(0.005);
   });
 
-  it('rotates TEME into the Earth-fixed frame to within the UT1−UTC it neglects', () => {
+  it('rotates TEME into the published Earth-fixed position to within the UT1−UTC it neglects', () => {
     const r = new FrameRegistry();
     // UT1 ≈ UTC costs 0.44 s of Earth rotation here: ~0.26 km at this radius.
     expect(dist(r.transform(rTeme, 'TEME', 'ITRF', et), rPef)).toBeLessThan(0.3);

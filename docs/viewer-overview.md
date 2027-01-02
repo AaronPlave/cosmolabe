@@ -44,7 +44,8 @@ workflow limits, local assets and embedding options.
 The tool rail opens panels that can dock, float, resize or minimize. The
 timeline combines playback with activities, observations, searches and
 profiles as available. See the [viewer shell](ui-shell.md) and
-[renderer and availability inventory](../CAPABILITIES.md).
+[renderer and availability inventory](../CAPABILITIES.md). For how far to trust a
+number or a picture, see [verification and validation](verification-and-validation.md).
 
 ## Local setup and assets
 

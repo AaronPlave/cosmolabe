@@ -84,7 +84,10 @@ describe('UniformRotation', () => {
 });
 
 describe('EarthOrientationRotation', () => {
-  it('places an Earth-fixed position where Vallado example 3-15 has it in J2000', async () => {
+  it('places an Earth-fixed position near its J2000 reference for 2004-04-06', async () => {
+    // The Earth-fixed position is published in AIAA 2006-6753 Revision 2,
+    // Appendix C. The J2000 one is attributed to Vallado's textbook, example
+    // 3-15, and has not been checked against it.
     const { EarthOrientationRotation } = await import('../rotations/EarthOrientationRotation.js');
     const { etFromCalendarString } = await import('../time.js');
     const et = etFromCalendarString('2004-04-06T07:51:28.386009Z');

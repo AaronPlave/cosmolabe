@@ -98,6 +98,7 @@ describe('surface-site horizon crossings', () => {
     const { crossings } = await findCrossings(survey, 0);
     expect(crossings.map(c => c.direction)).toEqual(['rising', 'falling']);
     expect(crossings[0].et).toBeCloseTo(1000 - Math.sqrt(0.5e6), 2);
+    expect(crossings[1].et).toBeCloseTo(1000 + Math.sqrt(0.5e6), 2);
     const graze = await surveyScalar(et => -1e-6 * (et - 1000) ** 2, { window: { start: -3600, end: 7200 }, step: 3600, toleranceS: 1e-3 });
     expect((await findCrossings(graze, 0, 1e-6)).tangencies).toHaveLength(1);
   });
