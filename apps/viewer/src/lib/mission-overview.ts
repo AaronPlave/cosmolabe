@@ -128,6 +128,20 @@ export function overviewMilestone(a: OverviewActivity, referenceSpan: number): O
   return { id: `activity:${a.id}`, label: a.name, et: a.start, weight, ...(a.overview?.shortLabel ? { short: a.overview.shortLabel } : {}) };
 }
 
+/**
+ * The instants the overview's activity density counts (#344 Jan 2): every
+ * record that is neither a phase band nor a milestone tick, and that does
+ * not ask to stay out of the summary (`showInSummary: false`). Such records
+ * stay on their detailed tracks; the summary honors the flag for density as
+ * it does for milestones. The exceptions stay: interval phases are bands,
+ * and a record with a curated overview priority is a milestone.
+ */
+export function overviewDensityEts(activities: readonly OverviewActivity[], referenceSpan: number): number[] {
+  return activities
+    .filter(a => !isOverviewPhase(a) && a.kind !== 'phase' && a.showInSummary !== false && !overviewMilestone(a, referenceSpan))
+    .map(a => a.start);
+}
+
 export function missionOverviewModel(input: OverviewInput, widthPx: number): OverviewModel {
   const span = input.end - input.start;
   const width = Math.max(1, widthPx);

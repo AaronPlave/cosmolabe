@@ -139,9 +139,14 @@ try {
         await name.click();
         await page.waitForTimeout(200);
         await footerOneRow(page, `${tag}, focused footer`);
-        // A selected record: step to the next one.
-        await page.click('[aria-label^="Next "]').catch(() => {});
-        await page.waitForTimeout(300);
+        // A selected record: step to the next one, and check that one is selected.
+        const next = await page.$('[role="toolbar"][aria-label="Timeline navigator"] [aria-label^="Next "]:not([disabled])');
+        assert.ok(next, `${tag}: the focused navigator offers Next`);
+        await next.click();
+        await page.waitForFunction(() => {
+          const rec = document.querySelector('[role="toolbar"][aria-label="Timeline navigator"] .nav-record');
+          return !!rec && !/^Choose /.test(rec.getAttribute('aria-label') ?? '');
+        }, null, { timeout: 30000 });
         await footerOneRow(page, `${tag}, footer with a record selected`);
         const selected = await measure(page);
         assert.ok(near(selected.footerHeight, expanded.footerHeight), `${tag}: the footer stays ${expanded.footerHeight}px with a record selected (got ${selected.footerHeight})`);

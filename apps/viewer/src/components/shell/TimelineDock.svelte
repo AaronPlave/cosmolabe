@@ -36,7 +36,7 @@
   import TimelineNavigator from './TimelineNavigator.svelte';
   import TimelineNavigatorEmpty from './TimelineNavigatorEmpty.svelte';
   import MissionOverview, { type OverviewTip } from './MissionOverview.svelte';
-  import { isOverviewPhase, overviewMilestone, OVERVIEW_WEIGHT } from '../../lib/mission-overview';
+  import { isOverviewPhase, overviewMilestone, overviewDensityEts, OVERVIEW_WEIGHT } from '../../lib/mission-overview';
   import TimelineTrackManager from './TimelineTrackManager.svelte';
   import EventLane from './EventLane.svelte';
   import PluginTrackLane from './PluginTrackLane.svelte';
@@ -1275,7 +1275,7 @@
     const recordExtent = recordSpan(activities, observationRows, events);
     return {
       start: vs.scrubBaseMin, end: vs.scrubBaseMax, phases, encounters, recordExtent,
-      activityEts: milestones.filter(([a, m]) => !m && a.kind !== 'phase').map(([a]) => a.start),
+      activityEts: overviewDensityEts(activities, span),
       observationEts: observationRows.map(r => r.record.acquisitionEt ?? r.record.startEt),
       providers: bounded.length ? bounded.map(t => ({ id: t.track.id, label: t.track.label, queried: t.loaded ? [t.loaded] : [], known: t.known ?? null, failed: !!t.failed })) : null,
     };

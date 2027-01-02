@@ -202,7 +202,8 @@ function activities({ audit, encounters, at, aim, attitude, tour, utc }) {
         limitations: `Planned disposal, not flown. The kernel ends ${round(audit.finish.altitudeKm, 1)} km above Ganymede’s reference spheroid.` } })] : []),
     ...audit.sources.flatMap((s, i) => [
       ...(s.stepKm >= NOTABLE_STEP_KM ? [record(`step:${i + 1}`, `Trajectory source change: position steps ${km(s.stepKm)} km`, 'other', s.start, s.start, {
-        body: 'Sun', group: 'Trajectory source',
+        // Provenance, not a mission milestone: kept on its track, out of the summary (#344 Jan 2).
+        body: 'Sun', group: 'Trajectory source', showInSummary: false,
         provenance: { source: s.file, version: s.solution ?? 'reference', authority: 'estimated', timing: 'exact',
           limitations: `${s.stepFrom} ends here and the next file does not start from the same state. The spacecraft does not move; the two solutions differ.` } })] : []),
       record(`source:${i + 1}`, s.label.replace(/^NAIF /, ''), 'other', s.start, s.end, {

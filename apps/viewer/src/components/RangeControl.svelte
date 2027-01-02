@@ -100,18 +100,20 @@
   const uid = $props.id();
 </script>
 
-<span class="range-slot" class:inline={variant === 'inline'} style="width: calc({nameSlot} + 34px)">
 <Popover.Root bind:open>
   <Popover.Trigger
     class={cn(buttonVariants({ variant: 'toolbar', size: 'toolbar' }), 'range-btn', variant === 'inline' ? 'range-inline' : 'range-caption')}
     aria-label={`Time range: ${name}${extent ? `, ${extent}` : ''}`}
     title="Time range"
+    style="--range-slot: calc({nameSlot} + 34px)"
   >
     <span class="range-icon" aria-hidden="true"><CalendarRange /></span>
     <span class="range-name">{name}</span>
     <ChevronDown class="text-muted-foreground" />
   </Popover.Trigger>
-  <Popover.Content side="top" sideOffset={8} collisionPadding={8}
+  <!-- Anchored at the button's start, and the button is a fixed width, so
+       zooming from inside the open popover never moves it (#344 Jan 2). -->
+  <Popover.Content side="top" align="start" sideOffset={8} collisionPadding={8}
     class="range-popover w-[min(320px,calc(100vw-16px))] gap-4 p-4 max-h-(--bits-popover-content-available-height) overflow-y-auto">
     <Popover.Header class="gap-1.5">
       <Popover.Title>Time range</Popover.Title>
@@ -187,16 +189,15 @@
     {/if}
   </Popover.Content>
 </Popover.Root>
-</span>
 
 <style>
   /* Layout only: the control's look is the shared Button's toolbar size. */
-  :global(.range-btn) { flex: 0 1 auto; min-width: 0; justify-content: flex-start; }
-  /* A fixed slot, never wider with a longer name: the button keeps its
-     natural width inside it and ends in an ellipsis if a name ever exceeds
-     it, so a zoom never moves the axis (#344 Jan 1 browser check). */
-  .range-slot { display: inline-flex; flex: none; justify-content: flex-start; }
-  .range-slot :global(.range-btn) { max-width: 100%; }
+  /* Layout only: the control's look is the shared Button's toolbar size.
+     The button itself is the fixed slot, as wide as the longest name here
+     plus the chevron, with the name and chevron together at its start and
+     the surplus after them; the popover anchors to its start. A zoom never
+     changes its width, moves the axis or moves the open popover (#344 Jan 2). */
+  :global(.range-btn) { flex: none; width: var(--range-slot); min-width: 0; justify-content: flex-start; }
   /* The same foreground as the speed and Tracks labels (#344 Jan 1). */
   :global(.range-btn) .range-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
   .range-icon { display: none; }
@@ -205,7 +206,7 @@
   @media (max-width: 480px) {
     :global(.range-btn.range-inline) .range-name { display: none; }
     :global(.range-btn.range-inline) .range-icon { display: inline-flex; }
-    .range-slot.inline { width: auto !important; }
+    :global(.range-btn.range-inline) { width: auto; }
   }
   .range-check { display: inline-flex; width: 14px; }
   .range-section { margin: 0; color: var(--color-text-primary); font-size: var(--text-label); font-weight: 500; }

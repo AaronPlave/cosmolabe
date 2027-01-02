@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isOverviewPhase, missionOverviewModel, overviewMilestone, overviewWindow, OVERVIEW_WEIGHT } from '../mission-overview';
+import { isOverviewPhase, missionOverviewModel, overviewDensityEts, overviewMilestone, overviewWindow, OVERVIEW_WEIGHT } from '../mission-overview';
 
 const base = { start: 0, end: 1000 };
 
@@ -139,5 +139,34 @@ describe('overview encounter labels (#344 browser pass)', () => {
     // A label at either end runs inward instead of being dropped.
     expect(shown.find(e => e.id === 'a')?.anchor).toBe('start');
     expect(shown.find(e => e.id === 'd')?.anchor).toBe('end');
+  });
+});
+
+describe('overview summary honors showInSummary (#344 Jan 2)', () => {
+  const span = 1000;
+  const act = (id: string, start: number, end: number, extra: Record<string, unknown> = {}) =>
+    ({ id, name: id, kind: 'other', temporality: start === end ? 'instant' as const : 'interval' as const, start, end, ...extra });
+  it('leaves hidden instants and intervals out of the density, keeps ordinary activities in it', () => {
+    const list = [
+      act('hidden-instant', 100, 100, { showInSummary: false }),          // a trajectory discontinuity
+      act('hidden-interval', 200, 600, { showInSummary: false }),         // a source interval
+      act('ordinary', 300, 500),                                           // an ordinary long activity
+    ];
+    expect(overviewDensityEts(list, span)).toEqual([300]);
+  });
+  it('keeps phase bands and milestones out of the density, with a curated priority overriding showInSummary', () => {
+    const list = [
+      act('phase', 0, 800, { kind: 'phase' }),
+      act('flyby', 400, 400),                                              // a short record: a milestone
+      act('curated', 700, 700, { showInSummary: false, overview: { priority: 'landmark' } }),
+    ];
+    expect(overviewDensityEts(list, span)).toEqual([]);
+    expect(isOverviewPhase(list[0]!)).toBe(true);
+    expect(overviewMilestone(list[1]!, span)).not.toBeNull();
+    expect(overviewMilestone(list[2]!, span)?.weight).toBe(OVERVIEW_WEIGHT.landmark);
+  });
+  it('gives an empty density for a summary with nothing to show', () => {
+    expect(overviewDensityEts([act('a', 0, 900, { showInSummary: false }), act('b', 5, 5, { showInSummary: false })], span)).toEqual([]);
+    expect(overviewDensityEts([], span)).toEqual([]);
   });
 });

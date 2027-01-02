@@ -52,7 +52,12 @@ height and which track has focus; the components only draw what it returns.
 
 - **Mission overview.** Expanded, an optional strip above the detail axis
   (`MissionOverview`, model in `mission-overview.ts`): a stable frame of
-  reference, across the dock's full width with a small inset. Its marks
+  reference, across the dock's full width with a small inset. A record with
+  `showInSummary: false` (data provenance, such as Europa Clipper's trajectory
+  and pointing source records and its trajectory discontinuity) stays on its
+  detailed track and out of the summary: no milestone tick, no density, no
+  collapsed mark. Interval phases are still bands, and a curated overview
+  priority still makes a milestone (`overviewDensityEts`). Its marks
   region is never shorter than 20 px, so a mission with only encounters
   (Ingenuity) is as readable and grabbable as one with density bands, and a
   catalog without phases gets no empty phase band. It has its
@@ -143,6 +148,9 @@ height and which track has focus; the components only draw what it returns.
 - **Toolbar dividers.** Two inset dividers with the structural token: between
   playback and Tracks, and between the range and the clock. Speed, range and
   Tracks labels share one foreground; the clock is the prominent readout.
+  The range button is a fixed width (its longest name plus the chevron, the
+  name and chevron together at its start) and its popover anchors to its
+  start, so zooming from inside the open popover moves nothing.
   Collapsed, the speed keeps a slot as wide as its longest rate, so a rate
   change never moves the ruler.
 - **One gesture contract.** The ruler and every track plot share one
