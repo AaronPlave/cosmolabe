@@ -246,12 +246,19 @@ try {
   report.beforeDelete = { ...(await settled()), ...(await scene()) };
   // Heap totals also move with terrain tiles and kernel caches, so count the
   // measured results themselves in a heap snapshot, and say what holds any left.
+  // This runs on the dev server, where Svelte 5's development build keeps every
+  // updated state source in a module-level `source_stacks` Set that it never
+  // clears (the flush clears a local Set of the same name). Production builds
+  // have no such Set, so a result held only through it is counted as released,
+  // and how many it held is reported.
   const measured = ['trajectoryAnalysis', 'trajectoryInterval'];
+  const devOnly = ['source_stacks'];
   report.beforeDelete.measuredResults = retainedByProperty(await takeHeapSnapshot(cdp), measured, { paths: 0 }).count;
   await page.evaluate((id) => window.cosmo.removeEventQuery(id), searched.queryId);
   report.afterDelete = { ...(await settled()), ...(await scene()) };
-  const left = retainedByProperty(await takeHeapSnapshot(cdp), measured, { paths: 3 });
-  report.afterDelete.measuredResults = left.count;
+  const left = retainedByProperty(await takeHeapSnapshot(cdp), measured, { paths: 3, ignore: devOnly });
+  report.afterDelete.measuredResults = left.held;
+  report.afterDelete.heldOnlyByDevBuild = left.count - left.held;
   report.afterDelete.heldBy = left.paths;
   // What the search itself added (its results, before any list or marker).
   const resultsMB = report.afterSearchBeforeList.jsHeapMB - report.before.jsHeapMB;

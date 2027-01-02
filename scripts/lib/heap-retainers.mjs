@@ -34,8 +34,12 @@ function layout(snapshot) {
  * Objects that own a property named in `properties`, how many there are, and
  * for up to `paths` of them the shortest chain of strong references from the
  * heap's root (weak references do not keep anything alive).
+ *
+ * `ignore` names references not to follow, such as a development-only
+ * registry; `held` counts the objects still reachable without them, and the
+ * paths are shown for those.
  */
-export function retainedByProperty(snapshot, properties, { paths = 3 } = {}) {
+export function retainedByProperty(snapshot, properties, { paths = 3, ignore = [] } = {}) {
   const L = layout(snapshot);
   const { nodes, edges, strings } = snapshot;
   const count = nodes.length / L.nodeSize;
@@ -55,7 +59,8 @@ export function retainedByProperty(snapshot, properties, { paths = 3 } = {}) {
       if (L.edgeTypes[edges[e + L.eType]] === 'property' && wanted.has(strings[edges[e + L.eName]])) { targets.push(i); break; }
     }
   }
-  if (!targets.length || paths <= 0) return { count: targets.length, paths: [] };
+  if (!targets.length) return { count: 0, held: 0, paths: [] };
+  const skip = new Set(ignore);
 
   // Breadth-first from the root over strong edges: the first visit is the shortest path.
   const parentNode = new Int32Array(count).fill(-1), parentEdge = new Int32Array(count).fill(-1);
@@ -64,18 +69,20 @@ export function retainedByProperty(snapshot, properties, { paths = 3 } = {}) {
   while (head < tail) {
     const i = queue[head++];
     for (let e = firstEdge[i]; e < firstEdge[i + 1]; e += L.edgeSize) {
-      if (L.edgeTypes[edges[e + L.eType]] === 'weak') continue;
+      const type = L.edgeTypes[edges[e + L.eType]];
+      if (type === 'weak' || (skip.size && named(type) && skip.has(strings[edges[e + L.eName]]))) continue;
       const to = edges[e + L.eTo] / L.nodeSize;
       if (parentNode[to] !== -1) continue;
       parentNode[to] = i; parentEdge[to] = e; queue[tail++] = to;
     }
   }
+  const held = targets.filter((t) => parentNode[t] !== -1);
   const out = [];
-  for (const t of targets.slice(0, paths)) {
+  for (const t of (held.length ? held : targets).slice(0, paths)) {
     if (parentNode[t] === -1) { out.push(['(unreachable: garbage awaiting collection)']); continue; }
     const chain = [];
     for (let n = t; n !== 0; n = parentNode[n]) chain.push(`${edgeName(parentEdge[n])} → ${nodeName(n)}`);
     out.push(chain.reverse().slice(-14));
   }
-  return { count: targets.length, paths: out };
+  return { count: targets.length, held: held.length, paths: out };
 }

@@ -34,10 +34,16 @@ describe('retainedByProperty', () => {
   it('counts objects with the property and names the strong path to each', () => {
     const r = retainedByProperty(snapshot(), ['trajectoryAnalysis'], { paths: 2 });
     expect(r.count).toBe(2);
-    expect(r.paths[0]).toEqual(['Window → object Window', 'cache → object Map', '[0] → object Object']);
-    expect(r.paths[1]).toEqual(['(unreachable: garbage awaiting collection)']);
+    expect(r.held).toBe(1);
+    expect(r.paths).toEqual([['Window → object Window', 'cache → object Map', '[0] → object Object']]);
+  });
+  it('does not follow references it is told to ignore', () => {
+    const r = retainedByProperty(snapshot(), ['trajectoryAnalysis'], { ignore: ['cache'] });
+    expect(r.count).toBe(2);
+    expect(r.held).toBe(0);
+    expect(r.paths).toEqual([['(unreachable: garbage awaiting collection)'], ['(unreachable: garbage awaiting collection)']]);
   });
   it('reports none when nothing holds the property', () => {
-    expect(retainedByProperty(snapshot(), ['trajectoryInterval'])).toEqual({ count: 0, paths: [] });
+    expect(retainedByProperty(snapshot(), ['trajectoryInterval'])).toEqual({ count: 0, held: 0, paths: [] });
   });
 });
