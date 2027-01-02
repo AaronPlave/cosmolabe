@@ -19,11 +19,12 @@ describe('atmosphere planet frame', () => {
     const instrumentCamera = new THREE.PerspectiveCamera();
     let exposure: number | null = 1;
     const setPhysicalExposure = vi.fn((value: number | null) => { exposure = value; });
-    const beginSurfaceView = vi.fn(), endSurfaceView = vi.fn();
+    const beginSurfaceView = vi.fn(), endSurfaceView = vi.fn(), showMain = vi.fn();
     const state = {
+      showForInstrument: vi.fn(() => showMain),
       bodyMeshes: new Map([['Bennu', { beginSurfaceView, endSurfaceView }]]),
       camera, starField: { setPhysicalExposure }, renderer: {} as { toneMappingExposure?: number }, scene: {},
-      atmosphereMeshes: new Map(), _shownStops: { main: 0, instrument: 0 }, _lightingMode: 'natural', _enhancedStars: false,
+      atmosphereMeshes: new Map(), _shownStops: { main: 0, instrument: 0 }, _lightingMode: 'natural', _enhancedStars: false, starsArePhysical: true,
       solarExposure: resolveSolarExposure({ mode: 'automatic' }),
       meteredBodies: () => [], openSkyFor: (observer: THREE.Camera) => (observer === camera ? 2 : 9),
       exposeFor: (UniverseRenderer.prototype as unknown as { exposeFor: (camera: THREE.Camera) => void }).exposeFor,
@@ -40,10 +41,13 @@ describe('atmosphere planet frame', () => {
     expect(state.updateAtmospheres.mock.calls).toEqual([[instrumentCamera], [camera, false]]);
     expect(beginSurfaceView.mock.calls).toEqual([[instrumentCamera]]);
     expect(endSurfaceView.mock.calls).toEqual([[camera]]);
+    // What the instrument's own camera shows is put back before the main view is metered again.
+    expect(showMain).toHaveBeenCalledTimes(1);
+    expect(showMain.mock.invocationCallOrder[0]).toBeLessThan(state.updateAtmospheres.mock.invocationCallOrder[1]);
     expect(exposure).toBe(4);
     expect(state._shownStops).toEqual({ main: 2, instrument: 9 });
     // Enhanced stars are the same in both, whatever either is exposed at.
-    state._enhancedStars = true;
+    state._enhancedStars = true; state.starsArePhysical = false;
     state.exposeFor(instrumentCamera);
     expect(exposure).toBeNull();
   });

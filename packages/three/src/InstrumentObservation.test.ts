@@ -81,9 +81,9 @@ describe('instrument observation versus independent playback clock', () => {
     const calls: string[] = [], main = { name: 'main' };
     const body = (name: string) => ({ beginSurfaceView: (c: unknown) => calls.push(`begin ${name} ${c === iv.camera}`),
       endSurfaceView: (c: unknown) => calls.push(`end ${name} ${c === main}`) });
-    Object.assign(r, { camera: main, updateAtmospheres: () => {}, starField: null, bodyMeshes: new Map([['Moon', body('Moon')], ['Bennu', body('Bennu')]]) });
+    Object.assign(r, { camera: main, updateAtmospheres: () => {}, showForInstrument: () => () => calls.push('main view shown'), starField: null, bodyMeshes: new Map([['Moon', body('Moon')], ['Bennu', body('Bennu')]]) });
     (iv as Record<string, unknown>).render = () => { throw new Error('GPU draw failed'); };
     expect(() => r.renderInstrumentScene()).toThrow('GPU draw failed');
-    expect(calls).toEqual(['begin Moon true', 'begin Bennu true', 'end Moon true', 'end Bennu true']);
+    expect(calls).toEqual(['begin Moon true', 'begin Bennu true', 'main view shown', 'end Moon true', 'end Bennu true']);
   });
 });

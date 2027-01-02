@@ -319,17 +319,36 @@ nothing sunlit is in the picture or near it. What counts as sunlit:
 | --- | --- |
 | A planet, moon or small body | Its brightest lit part, less what an eclipse or a body in front takes. From half a pixel in radius, fully from five |
 | Its air, and the twilight past the terminator | By its light |
-| Rings, except in the planet's shadow; spacecraft | Yes |
-| The Sun | Out to 100 AU, until it is well behind a body |
+| Rings, except in the planet's shadow | Yes |
+| A spacecraft | As much as its model is drawn: from a radius of 2 pixels, where it starts to fade in, fully from 5. Less what an eclipse takes |
+| The Sun | Out to 100 AU, until it is well behind a body. A body hardly larger than the Sun hides it enough in the middle of a total eclipse, and one that leaves a ring or a crescent never does |
+| Markers, and a dot that stands in for a model too small to draw | No |
 
 Exposure is already closed when such a thing enters. It closes over half the picture's height around the
 frame, as a photographer shades a lens from a light just outside it. So nothing jumps, and no earlier frame
 is remembered. It knows nothing of terrain at the camera: a mountain in front of a sunlit moon does not open it.
 A catalog without a Sun stays at 0.
 
+How fast it changes follows how fast the picture does. Largest change in one frame of 60 a second, at the viewer's own speeds
+(`scripts/test-exposure-motion-webgl.mjs`):
+
+| Move | Stops | Largest change |
+| --- | --- | ---: |
+| Past Earth's limb, 60° a second | 15 → 0 → 15 | 0.75 |
+| Across Saturn's rings, 50° a second | 15 → 0 → 15 | 0.6 |
+| Zoom on the Moon, 4× a second | 7.4 → 0 → 7.4 | 0.23 |
+| Flight to a spacecraft from 50 km in a second | 15 → 0 | 5.5 |
+| Sunset from orbit, a minute each second | 0 → 13.4 | 0.17 |
+| Total eclipse, toward the Sun, ten minutes each second | 0 → 11.3 → 0 | 3.5 |
+| Partial and annular eclipse | 0 | 0 |
+
+With four times the frames each step is at most half as large, so none is a jump. The flight is quick because the
+spacecraft grows from 2 to 5 pixels within three frames.
+
 **Each view meters for itself.** An instrument in orbit and a main camera on the ground
 stand in different light, and an instrument picture must not change with where the user
-looks from. The two can therefore show the same surface at different brightness. For the
+looks from. Which models are drawn is also decided at the instrument's own camera and image size. The spacecraft
+that carries it is left out when the camera is inside its model. The two can therefore show the same surface at different brightness. For the
 same exposure in both, use `normalized` or `fixed-reference`.
 
 **In the viewer**, Display settings has an Exposure control: Automatic, Constant (`normalized`) or
@@ -349,7 +368,10 @@ dark beside a brighter sky.
   stops on Earth and Mars, with the Sun 14° up or lower. A turn has no steps.
 - The Sun's disk follows the exposure with [its own curve](#exceptions-and-limits), so a
   low Sun looks whiter than in `normalized`.
-- `shadow` and `flood` lighting are not metered. They show as in `normalized`.
+- `shadow` and `flood` lighting are not metered. They show as in `normalized`, with its stars.
+- In the middle of a total eclipse the picture opens by about 11 stops, and sunlight that grazes the edge of the Moon shows as a
+  broken ring less than a pixel wide. There is no corona.
+- A model that finishes loading while it is in view changes the exposure at once, as it changes the picture.
 - The first frame inside an atmosphere takes about 20 to 40 ms longer, once. A jump in time or
   place can add up to 9 ms, playing through a sunset up to 3 ms, and a steady view 0.2 ms.
 - Metered bodies are planets, moons, dwarf planets, asteroids and comets with a radius.
@@ -397,19 +419,25 @@ applied in the same frame, without easing. There should be only one meter, not t
 
 ### Stars
 
-The same in every exposure policy:
+Someone who turns the star field on gets stars in every dark sky. True flux can show them only at an exposure that suits the dark:
 
 | Star policy | Meaning |
 | --- | --- |
-| `physical-flux`, the default | V magnitude against the Sun's −26.74, divided by the solid angle of the pixel, times the multiplier |
-| `display-boost`, **Enhanced stars** | An option, off by default. Magnitude 0 integrates to 0.6 CSS pixels of linear light at any exposure: far brighter than physical next to a sunlit surface, and not dimmed by day |
+| `physical-flux`, in `automatic` and `fixed-reference` | V magnitude against the Sun's −26.74, divided by the solid angle of the pixel, times the multiplier |
+| `display-boost`, where nothing meters the light: `normalized`, `shadow` and `flood` lighting, and a catalog without a Sun in `automatic` | Magnitude 0 integrates to 0.6 CSS pixels of linear light at any exposure. Faded smoothly by a daytime sky |
+| `display-boost`, **Enhanced stars** | The same, as an option, off by default, and not dimmed by day |
 
 Turn the option on in Display settings, with `renderer.enhancedStars = true` or with `?enhancedStars=1`. View links carry it.
 
 Physical flux is conserved across pixel ratio, field of view and position in the
-frame. At the exposure of a sunlit surface no star is visible, so `normalized` shows none.
+frame. `fixed-reference` keeps it too, because comparing brightness is its purpose. At 0 stops it shows no
+star, and Display settings says how many stops they need.
 
-Nothing fades stars by day. They are in the picture, far darker than the sky in front of them. The air
+One pixel of a star holds at most 16,376, a quarter of the largest half float (65,504), so that samples, neighbours and bloom can add up.
+Sirius gets there below about 0.45° of view at 15 stops and 1080 rows. Its flux is exact until then, and it is white long
+before and after. The final pass reads light beyond the largest half float as white, whatever put it there.
+
+Nothing fades physical stars by day. They are in the picture, far darker than the sky in front of them. The air
 dims them once: the shell, drawn after them, multiplies what is behind it by its transmittance, by direction and
 colour ([#219](https://github.com/AaronPlave/cosmolabe/issues/219)). That is within 5% of an integral along the
 ray, from the zenith to the horizon and from the ground to orbit, and the edge of the shell is no step.
@@ -427,7 +455,7 @@ An instrument view draws stars at its own exposure.
 | `multiplier`, `stops` | Exposure, linear and in stops. In `automatic`, as metered for the last frame of the view asked for: `getSolarExposureMetadata('instrument')` for an instrument view |
 | `response` | `peak-shoulder-0.8` |
 | `unit` | `white-lambertian-normal-incidence=2/pi` |
-| `starPolicy` | `display-boost` or `physical-flux` |
+| `starPolicy` | `display-boost` or `physical-flux`: what is drawn, which can be the first without the option |
 | `rendering` | `display`: not a sensor simulation |
 | `exposure` | Fixed mode: the multiplier in the former relative-solar-centre unit. Otherwise `null`. |
 | `referenceDistanceKm` | 1 AU |
@@ -495,8 +523,9 @@ An instrument view draws stars at its own exposure.
 - `{ mode: 'fixed-reference', exposure }` still works and is deprecated. It is
   divided by 5760.9, the former 1 AU exposure. Use `multiplier` or `stops`.
 - Fixed mode now dims surfaces.
-- **Stars have their physical brightness in every mode.** `normalized` therefore shows none. `enhancedStars` brings back the
-  brighter ones, which nothing fades by day any more. A view shared before has them off too.
+- **Stars have their physical brightness in `automatic` and `fixed-reference`.** `normalized`, the `shadow` and `flood` lighting
+  modes and catalogs without a Sun keep the brighter ones, faded by day, so a view shared before looks as it did.
+  `enhancedStars` draws them everywhere, by day too.
 - Metadata: `radianceUnits` is replaced by `unit`, and `response` is no longer
   `reinhard-0.94`.
 - Material brightness has not moved below 0.8. Skies and haze are about twice as
@@ -525,6 +554,8 @@ npm run build
 export CHROMIUM_PATH=/usr/bin/chromium CL_CHROMIUM=/usr/bin/chromium
 node scripts/test-display-path-webgl.mjs         # response, dither, invariance, umbra, overlays, instrument
 node scripts/test-automatic-exposure-webgl.mjs   # gray card, no steps, seek and replay, unchanged parts, instrument view, view directions
+node scripts/test-exposure-motion-webgl.mjs      # exposure on drawn frames while the view moves, and as a spacecraft appears
+node scripts/test-star-visibility-webgl.mjs      # stars by day and night, narrow views, every policy; the Sun's width
 node scripts/capture-exposure-scenes.mjs gale    # real scenes in several modes, with a dev server running
 node scripts/atmosphere-reference.mjs            # Earth's air against an independent path tracer
 node scripts/test-scene-buffer-webgl.mjs         # memory steps and recovery, 8-bit storage, authored colour, missing half floats

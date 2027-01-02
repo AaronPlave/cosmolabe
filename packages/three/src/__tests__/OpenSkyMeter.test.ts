@@ -11,7 +11,7 @@ function camera(yaw = 0, fov = 60, aspect = 16 / 9) {
   const c = new THREE.PerspectiveCamera(fov, aspect); c.rotation.y = yaw * rad; c.updateMatrixWorld(); return c;
 }
 const earth = new SkyMeter(normalizeAtmosphere(getAtmospherePreset('Earth')!), 6378);
-const globe = (center: THREE.Vector3, radius: number, toSun = V(0, 0, 1), sky: SkyMeter | null = null, left = 1): OpenSkySource => ({ kind: 'globe', center, radius, toSun, sky, left });
+const globe = (center: THREE.Vector3, radius: number, toSun = V(0, 0, 1), sky: SkyMeter | null = null, left = 1): OpenSkySource => ({ kind: 'globe', center, radius, toSun, sky, shown: 1, left });
 /** A lit world of this angular radius, `off` degrees right of the axis at yaw 0. */
 const ahead = (degrees: number, off = 0, toSun?: THREE.Vector3) => globe(V(1e6 * Math.sin(off * rad), 0, -1e6 * Math.cos(off * rad)), 1e6 * Math.sin(degrees * rad), toSun);
 
@@ -35,7 +35,7 @@ describe('open space', () => {
   it('shuts before a sunlit thing enters, evenly, at any lens and size', () => {
     const things: [string, (off: number) => OpenSkySource][] = [
       ['a moon', off => ahead(0.5, off)], ['a world', off => ahead(8, off)], ['a crescent', off => ahead(8, off, V(-1, 0, -0.5).normalize())],
-      ['a spacecraft', off => ({ kind: 'object', center: V(Math.sin(off * rad), 0, -Math.cos(off * rad)), radius: 0.1, left: 1 })],
+      ['a spacecraft', off => ({ kind: 'object', center: V(Math.sin(off * rad), 0, -Math.cos(off * rad)), radius: 0.1, shown: 1, left: 1 })],
       ['the Sun', off => ({ kind: 'sun', center: V(Math.sin(off * rad), 0, -Math.cos(off * rad)), radius: 0.0046, light: 1, left: 1 })],
       ['rings', off => ({ kind: 'ring', center: V(10 * Math.sin(off * rad), 0, -10 * Math.cos(off * rad)), inner: 1.3, outer: 2.3, normal: V(0, 0.9, 0.3).normalize(), toSun: V(1, 0, 0), planetRadius: 1, left: 1 })]];
     for (const fov of [60, 20]) for (const [name, source] of things) {

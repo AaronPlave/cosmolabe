@@ -457,6 +457,23 @@ export class BodyMesh extends THREE.Object3D {
   get hasMeasuredRadius(): boolean { return this._hasMeasuredRadius; }
   get hasAerialPerspective(): boolean { return this.aerialPerspectiveEnabled; }
 
+  /**
+   * How much of this body is drawn, 0 to 1: its model at its opacity, or its globe or placeholder. A dot that stands in
+   * for a model too small to draw marks a position and is 0, as the model is when it takes over.
+   */
+  get drawnShare(): number {
+    if (this.isModelVisible) return this._modelOpacity;
+    return this.mesh.visible && !(this.hasModel && this.attitudeAvailable) ? 1 : 0;
+  }
+
+  /** Whether a point of the scene is inside the box around this body's model: then the model is all around it. */
+  modelEncloses(point: THREE.Vector3): boolean {
+    if (!this.modelContainer || !this.modelLocalBox) return false;
+    this.updateWorldMatrix(true, false);
+    this.modelContainer.updateWorldMatrix(false, false);
+    return this.modelLocalBox.containsPoint(this.modelContainer.worldToLocal(point.clone()));
+  }
+
   /** Radius, in scene units, of a sphere around what is drawn for this body: its model, or else its globe or placeholder. */
   get renderedRadius(): number {
     const box = this.isModelVisible ? this.modelLocalBox : null;

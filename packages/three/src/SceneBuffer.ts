@@ -177,7 +177,8 @@ export class SceneBuffer {
         ${DISPLAY_FINAL_GLSL}
         void main() {
           ivec2 pixel = ivec2(gl_FragCoord.xy);
-          vec3 light = texelFetch(sceneLight, pixel, 0).rgb;
+          // Light past the largest half float may be stored as infinite, which the response would turn into black.
+          vec3 light = min(texelFetch(sceneLight, pixel, 0).rgb, vec3(65504.0));
           // Empty space comes out as exactly 0; in software that is over half of this pass.
           if (max(light.r, max(light.g, light.b)) <= 0.0) gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
           else gl_FragColor = vec4(cosmolabeDisplay(light), 1.0);

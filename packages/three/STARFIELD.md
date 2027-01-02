@@ -37,8 +37,10 @@ boost, synthetic scintillation, or diffraction spikes.
 
 Two policies share that PSF (`docs/exposure-policy.md#stars`). By default a star has its
 **physical flux**: `stellarIrradiance(m)`, over the solid angle of the pixel, times the exposure of the
-view. The rest of this section, and the calibration below, is about **enhanced stars**, an option that is off
-by default (`UniverseRenderer.enhancedStars`).
+view. Light is held at 16,376 per pixel, a quarter of the largest half float, with its colour kept: below that flux is
+exact, and above it a pixel is white anyway. The rest of this section, and the calibration below, is about
+**enhanced stars**: an option that is off by default (`UniverseRenderer.enhancedStars`), and what is drawn where
+nothing meters the light.
 
 An enhanced star contributes total
 **pre-tone linear signal per CSS-pixel image** of

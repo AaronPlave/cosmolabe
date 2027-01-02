@@ -226,6 +226,7 @@ jobs:
               - 'scripts/test-display-path-webgl.mjs'
               - 'scripts/test-automatic-exposure-webgl.mjs'
               - 'scripts/test-star-visibility-webgl.mjs'
+              - 'scripts/test-exposure-motion-webgl.mjs'
               - 'scripts/test-horizon-overlays-webgl.mjs'
               - 'scripts/test-scene-buffer-webgl.mjs'
               - 'scripts/test-sky-irradiance-webgl.mjs'

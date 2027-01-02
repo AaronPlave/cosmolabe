@@ -108,8 +108,8 @@ export async function restoreView(state: ViewerViewState, signal?: AbortSignal, 
   for (const bodies of [...(eventState?.queries.map(q => q.query.bodies) ?? []), ...(profileState?.profiles.map(p => p.profile.bodies ?? {}) ?? [])]) {
     for (const body of Object.values(bodies)) if (!getUniverse()?.getBody(body!)) throw new ViewStateError(`Analysis context: body "${body}" is unavailable in this catalog.`);
   }
-  // A view shared before `automatic` existed is exposed as it was, but its stars are physical like everyone's: the
-  // brighter ones of its time were faded by day, and nothing does that now. A page opened with a fixed exposure keeps it.
+  // A view shared before `automatic` existed is exposed as it was, and `normalized` draws the brighter stars of its time,
+  // faded by day. A page opened with a fixed exposure keeps it.
   if (state.exposure) r?.setSolarExposurePolicy(state.exposure);
   else if (r?.getSolarExposureMetadata().mode === 'automatic') r.setSolarExposurePolicy({ mode: 'normalized' });
   if (r) r.enhancedStars = state.enhancedStars ?? false;

@@ -12,9 +12,9 @@ import { METER_ADAPTATION, METER_MAX_STOPS, limitStops, type SkyMeter } from './
 
 /** A light the picture is closed for. Positions are relative to the camera, in any one unit. */
 export type OpenSkySource =
-  | { kind: 'globe'; center: THREE.Vector3; radius: number; toSun: THREE.Vector3; sky: SkyMeter | null; /** Sunlight left by eclipses, and share not hidden by others, 0 to 1. */ left: number }
+  | { kind: 'globe'; center: THREE.Vector3; radius: number; toSun: THREE.Vector3; sky: SkyMeter | null; /** How much of it is drawn, 0 to 1: a model fades in. */ shown: number; /** Sunlight left by eclipses, and share not hidden by others, 0 to 1. */ left: number }
   /** A spacecraft or anything else whose lit side is not worked out: lit all over. */
-  | { kind: 'object'; center: THREE.Vector3; radius: number; left: number }
+  | { kind: 'object'; center: THREE.Vector3; radius: number; shown: number; left: number }
   /** Rings are as bright from either side, except in their planet's shadow or behind it. */
   | { kind: 'ring'; center: THREE.Vector3; inner: number; outer: number; normal: THREE.Vector3; toSun: THREE.Vector3; planetRadius: number; left: number }
   /** The Sun itself: `light` is its light at the camera against that at 1 AU, `left` is 1 less `sunBehind`. */
@@ -48,8 +48,13 @@ export function airStops(sky: SkyMeter, altitudeKm: number, sunUp: number, left 
   return stopsFor(left * sky.skylight(Math.min(h, even), sunUp) * Math.exp(-Math.max(0, h - even) / scale) / SUNLIT);
 }
 
-/** How deep behind a world the Sun has to be, in radians, for the picture to be open: as deep as the last sunlit peaks. At most half the world's own size. */
+/**
+ * How deep behind a world the Sun has to be, in radians, for the picture to be open: as deep as the last sunlit peaks.
+ * At most half the world's own size, and no deeper than the Sun can get: a moon the Sun's size hides it in the middle only.
+ */
 const SUN_DEPTH = 6 * Math.PI / 180;
+/** The least of that depth, in radii of the Sun: a world hardly larger than the Sun opens the picture part of the way, and one as large not at all. */
+const LEAST_DEPTH = 0.03;
 /**
  * How far the Sun is put out of the picture by a world in front, 0 to 1: 0 from the moment its edge shows.
  * One sliver of it is as good as all of it, so the picture closes on the way there and not at the first light.
@@ -58,7 +63,8 @@ export function sunBehind(sun: THREE.Vector3, sunRadius: number, center: THREE.V
   const far = sun.length(), distance = center.length();
   if (distance >= far) return 0;
   const angle = distance <= radius ? Math.PI / 2 : Math.asin(radius / distance);
-  return smoothstep(0, Math.min(SUN_DEPTH, angle / 2), angle - sun.angleTo(center) - Math.asin(Math.min(1, sunRadius / far)));
+  const sunAngle = Math.asin(Math.min(1, sunRadius / far));
+  return smoothstep(0, Math.min(SUN_DEPTH, angle / 2, Math.max(angle - sunAngle, LEAST_DEPTH * sunAngle)), angle - sun.angleTo(center) - sunAngle);
 }
 
 /** The frame of a picture, for how far outside it a direction is. */
@@ -126,7 +132,7 @@ function sourceStops(frame: PictureFrame, forward: THREE.Vector3, source: OpenSk
   }
   const radius = source.kind === 'ring' ? source.outer : source.radius;
   const angle = distance <= radius ? Math.PI / 2 : Math.asin(radius / distance);
-  const size = smoothstep(Math.log(SMALLEST), Math.log(WHOLE), Math.log(angle / frame.halfHeight));
+  const size = smoothstep(Math.log(SMALLEST), Math.log(WHOLE), Math.log(angle / frame.halfHeight)) * (source.kind === 'ring' ? 1 : source.shown);
   if (size <= 0) return METER_MAX_STOPS;
   const toCenter = source.center.clone().divideScalar(distance || 1);
   // Nothing of it comes near the picture.

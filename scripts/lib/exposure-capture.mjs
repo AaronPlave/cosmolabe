@@ -26,7 +26,8 @@ export function checkExposureMetadata(metadata, mode) {
     exposure: fixed ? metadata.exposure : null,
     response: 'peak-shoulder-0.8',
     unit: 'white-lambertian-normal-incidence=2/pi',
-    starPolicy: 'physical-flux',
+    // True flux needs an exposure that suits a dark sky: nothing opens `normalized`.
+    starPolicy: policy === 'normalized' ? 'display-boost' : 'physical-flux',
     referenceDistanceKm: distance,
     rendering: 'display',
   }, 'Live exposure metadata must match the requested reference contract');

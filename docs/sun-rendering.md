@@ -99,6 +99,11 @@ The reduction integrates visible texels using the same exposure, disk curve and 
 profile as the disk. It also measures the center of light so the core follows
 the visible side of a partly occulted disk.
 
+So below eight pixels the Sun is a point of light, not a disk of its true width. At half its peak it is 4 to 6.4 pixels wide.
+Its faint edge, down to 1% of white, reaches about 12 pixels, glare or not. On Mars at 20° of view and 360
+rows the true width is 6.2 pixels: the disk alone measures 6.4, both together 6.4 at half the peak, and 12.4 to the
+faint edge. The disk itself is within half a pixel of its true width in every view that draws it.
+
 The bloom toggle controls the optional solar halo and generic emissive bloom.
 The unresolved core is part of the photosphere presentation and draws with either
 setting. The core-only path uses the 10 × 10 source and 2 × 1 reduction targets.

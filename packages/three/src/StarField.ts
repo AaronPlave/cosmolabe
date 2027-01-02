@@ -22,6 +22,12 @@ export interface StarFieldOptions {
   linearFluxScale?: number;
 }
 
+/**
+ * Most light one star adds to a pixel, exposure included: a quarter of the largest half float (65,504), so that four
+ * such stars fit in one pixel. It is 16,000 times display white, so nothing that could be told apart is cut.
+ */
+export const STAR_LIGHT_LIMIT = 16376;
+
 export type StarCatalogStatus =
   | { state: 'unconfigured' }
   | { state: 'loading'; url: string }
@@ -41,8 +47,11 @@ export type StarCatalogStatus =
  *   scene-linear irradiance; dividing by the solid angle of the pixel it lands on
  *   gives radiance in the unit surfaces and sky use, times the view's exposure. Its
  *   integral over solid angle is the star's irradiance at any DPR and FOV.
- * - `display-boost`, "enhanced stars", an option: the CSS-pixel integral of a star's
+ * - `display-boost`, "enhanced stars", an option, and what is drawn where no exposure is
+ *   worked out (`UniverseRenderer.starsArePhysical`): the CSS-pixel integral of a star's
  *   signal is relativeFlux * linearFluxScale, whatever the exposure, DPR and FOV.
+ *
+ * Light is true up to `STAR_LIGHT_LIMIT` per pixel, which shows as white; beyond it the peak is cut, hue kept.
  *
  * The air in front dims and reddens both, once: the atmosphere shell, drawn after the
  * stars, multiplies what is behind it by its transmittance in each direction and channel
@@ -54,6 +63,7 @@ export class StarField extends THREE.Object3D {
   private points: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial> | null = null;
   private fluxScale: number;
   private physicalExposure: number | null = 1;
+  private boostShare = 1;
   private readonly psfSigmaCss: number;
   private readonly magLimit: number | undefined;
   private requestId = 0;
@@ -87,10 +97,12 @@ export class StarField extends THREE.Object3D {
 
   /**
    * The exposure multiplier of the view about to be drawn, for physical flux;
-   * `null` draws enhanced stars, the same at any exposure.
+   * `null` draws enhanced stars, the same at any exposure. `boostShare` is how much of
+   * those is left, 0 to 1, where a daytime sky should hide them.
    */
-  setPhysicalExposure(multiplier: number | null): void {
+  setPhysicalExposure(multiplier: number | null, boostShare = 1): void {
     this.physicalExposure = multiplier;
+    this.boostShare = boostShare;
   }
 
   /** Magnitude-zero signal of enhanced stars, in CSS-pixel units. */
@@ -139,6 +151,7 @@ export class StarField extends THREE.Object3D {
         uSigmaCss: { value: this.psfSigmaCss },
         uPixelRatio: { value: 1 },
         uLinearFluxScale: { value: this.fluxScale },
+        uBoostShare: { value: 1 },
         uPhysicalSignal: { value: 0 },
         uPhysicalStars: { value: false },
       },
@@ -147,6 +160,7 @@ export class StarField extends THREE.Object3D {
         uniform float uSigmaCss;
         uniform float uPixelRatio;
         uniform float uLinearFluxScale;
+        uniform float uBoostShare;
         uniform float uPhysicalSignal; // exposed radiance of V = 0 over one axial pixel
         uniform bool uPhysicalStars;
         varying vec3 vColor;
@@ -163,7 +177,7 @@ export class StarField extends THREE.Object3D {
           // A rectilinear pixel at angle t off the axis subtends cos^3(t) of an axial one.
           float cosine = max(-direction.z, 1e-3);
           float scale = uPhysicalStars ? uPhysicalSignal / (cosine * cosine * cosine)
-            : uLinearFluxScale * uPixelRatio * uPixelRatio;
+            : uBoostShare * uLinearFluxScale * uPixelRatio * uPixelRatio;
           vSignal = scale * pow(10.0, -0.4 * aMagnitude);
           vSigmaPx = uSigmaCss * uPixelRatio;
           // A 4-sigma footprint + guard pixels avoids clipping PSF energy.
@@ -197,7 +211,10 @@ export class StarField extends THREE.Object3D {
           float kernel = exp(-0.5 * r2 / (vSigmaPx * vSigmaPx))
                        / (6.28318530718 * vSigmaPx * vSigmaPx);
           // Scene light, exposure included: the shell behind which it is seen dims and reddens it.
-          gl_FragColor = vec4(vColor * (vSignal * kernel), 1.0);
+          vec3 light = vColor * (vSignal * kernel);
+          // A narrow view puts more light into a pixel than a half float holds.
+          light *= min(1.0, ${STAR_LIGHT_LIMIT.toFixed(1)} / max(max(light.r, light.g), max(light.b, 1.0)));
+          gl_FragColor = vec4(light, 1.0);
           #include <colorspace_fragment>
         }
       `,
@@ -216,6 +233,7 @@ export class StarField extends THREE.Object3D {
     points.onBeforeRender = (renderer, _scene, camera) => {
       material.uniforms.uPixelRatio.value = Math.max(1, renderer.getPixelRatio());
       const exposure = this.physicalExposure;
+      material.uniforms.uBoostShare.value = this.boostShare;
       material.uniforms.uPhysicalStars.value = exposure !== null;
       if (exposure !== null) {
         const viewport = renderer.getCurrentViewport(_viewport);

@@ -68,7 +68,7 @@ import {
   DEFAULT_SOLAR_EXPOSURE_POLICY, SOLAR_REFERENCE_DISTANCE_KM,
   resolveSolarExposure, solarExposureMetadata, solarIlluminance, type ResolvedSolarExposure, type SolarExposurePolicy,
 } from './SolarRadiometry.js';
-import { meteredStops, pictureSamples, type MeteredBody, type SeenBody, type SunVisibilityAt } from './ExposureMeter.js';
+import { METER_MAX_STOPS, meteredStops, pictureSamples, type MeteredBody, type SeenBody, type SunVisibilityAt } from './ExposureMeter.js';
 import { airStops, openSkyStops, PictureFrame, sunBehind, type OpenSkySource } from './OpenSkyMeter.js';
 import { RingMesh } from './RingMesh.js';
 import { RING_TEXTURE_PENDING, ringShadowOf } from './RingShadow.js';
@@ -298,6 +298,11 @@ export type OpticalEffectState = 'on' | 'off' | 'unsupported' | 'memory';
 
 /** Worlds with ground or air that can set the exposure around them. A spacecraft does not. */
 const METERED_CLASSES: ReadonlySet<string> = new Set(['planet', 'moon', 'dwarfPlanet', 'dwarf-planet', 'asteroid', 'comet']);
+/** Projected radius (CSS px) from which a model is drawn, and from which it is opaque. */
+const MODEL_SHOW_PX = 2, MODEL_FADE_PX = 5;
+/** Opacity of a model whose projected radius is `px`, or null where it is too small to draw. Something locked to the ground is always drawn. */
+const modelOpacityAt = (bm: BodyMesh, px: number): number | null => bm.body.geometryData?.surfaceLock ? 1
+  : px >= MODEL_SHOW_PX ? Math.min(1, (px - MODEL_SHOW_PX) / (MODEL_FADE_PX - MODEL_SHOW_PX)) : null;
 /** World directions spread over what a camera shows, for `pictureSamples`. */
 const pictureRays = (camera: THREE.Camera): THREE.Vector3[] => pictureSamples.map(([x, y]) =>
   new THREE.Vector3(x, y, 0.5).applyMatrix4(camera.projectionMatrixInverse).applyQuaternion(camera.quaternion).normalize());
@@ -1543,19 +1548,14 @@ export class UniverseRenderer {
         bm.mesh.visible = !glyphActive;
       } else if (bm.hasModel) {
         this._placeholderHiddenByGlyph.delete(bm.body.name);
-        const MODEL_SHOW_PX = 2;   // Show model when > 2px
-        const MODEL_FADE_PX = 5;   // Fully opaque at 5px
         // Surface-locked bodies (rovers, landers): always show the model at full
         // opacity. They're tiny at planetary scale but there's no reason to hide
         // real geometry behind a placeholder dot — the model renders as a speck
         // until you're close enough to resolve it, same as in reality.
-        const isSurfaceLocked = !!bm.body.geometryData?.surfaceLock;
-        if (isSurfaceLocked || screenPixels >= MODEL_SHOW_PX) {
+        const opacity = modelOpacityAt(bm, screenPixels);
+        if (opacity !== null) {
           bm.setModelVisible(true);
           bm.mesh.visible = false;
-          const opacity = isSurfaceLocked
-            ? 1
-            : Math.min(1, (screenPixels - MODEL_SHOW_PX) / (MODEL_FADE_PX - MODEL_SHOW_PX));
           bm.setModelOpacity(opacity);
         } else if (this.minBodyPixels > 0) {
           // Too small for model: show placeholder as a dot (respects minBodyPixels)
@@ -1587,20 +1587,7 @@ export class UniverseRenderer {
       }
     }
 
-    for (const bm of this.bodyMeshes.values()) {
-      if (!bm.body.attached || !bm.present) continue;
-      let parentName = bm.body.parentName;
-      let opacity = 1;
-      for (let depth = 0; parentName && depth < 64; depth++) {
-        const parent = this.bodyMeshes.get(parentName);
-        if (!parent?.visible || !parent.attitudeAvailable || !parent.isModelVisible) break;
-        if (!parent.body.attached) opacity = parent.modelOpacity;
-        parentName = parent.body.attached ? parent.body.parentName : undefined;
-      }
-      bm.present = !!bm.body.parentName && !parentName && bm.attitudeAvailable && bm.hasModel && opacity > 0;
-      bm.setModelVisible(bm.present);
-      if (bm.present) bm.setModelOpacity(opacity);
-    }
+    this.showAttachedModels();
 
     this._occultationGeometry?.update(et);
 
@@ -2455,9 +2442,66 @@ export class UniverseRenderer {
     return info && this.sceneBufferPixels < Infinity && this.sceneBuffer.ready ? { ...info, limited: [...info.limited, 'resolution'] } : info;
   }
 
+  /** Components are drawn as far as the model they belong to is. */
+  private showAttachedModels(): void {
+    for (const bm of this.bodyMeshes.values()) {
+      if (!bm.body.attached || !bm.present) continue;
+      let parentName = bm.body.parentName;
+      let opacity = 1;
+      for (let depth = 0; parentName && depth < 64; depth++) {
+        const parent = this.bodyMeshes.get(parentName);
+        if (!parent?.visible || !parent.attitudeAvailable || !parent.isModelVisible) break;
+        if (!parent.body.attached) opacity = parent.modelOpacity;
+        parentName = parent.body.attached ? parent.body.parentName : undefined;
+      }
+      bm.present = !!bm.body.parentName && !parentName && bm.attitudeAvailable && bm.hasModel && opacity > 0;
+      bm.setModelVisible(bm.present);
+      if (bm.present) bm.setModelOpacity(opacity);
+    }
+  }
+
+  /**
+   * What an instrument's picture holds is decided at its own camera and image height, whatever the main view shows:
+   * the same fade of small models, and no marker. The spacecraft that carries it is left out when its model is all around the
+   * camera: an instrument looks out of it, and would see its inside. Returns what puts the main view's state back.
+   */
+  private showForInstrument(view: InstrumentView): () => void {
+    const camera = view.camera, perRadius = view.imageHeight * camera.projectionMatrix.elements[5] / 2;
+    const were = [...this.bodyMeshes.values()].map(bm => ({ bm, present: bm.present, model: bm.isModelVisible, opacity: bm.modelOpacity, mesh: bm.mesh.visible, scale: bm.mesh.scale.clone() }));
+    const carriers = new Set<BodyMesh>();
+    for (let name = view.sensorName; name && view.pointing !== 'acquisition';) {
+      const body = this.universe.getBody(name), bm = this.bodyMeshes.get(name);
+      if (bm?.hasModel && !isNaturalBody(bm)) { if (bm.modelEncloses(camera.position)) carriers.add(bm); if (!bm.body.attached) break; }
+      name = body?.parentName;
+    }
+    for (const bm of this.bodyMeshes.values()) {
+      if (bm.body.attached || !bm.present || bm.isPoint || bm.sunVisual) continue;
+      if (bm.hasModel) {
+        const natural = isNaturalBody(bm);
+        if (!bm.attitudeAvailable) { if (!natural) bm.mesh.visible = false; continue; }
+        const distance = bm.position.distanceTo(camera.position);
+        const opacity = carriers.has(bm) ? null : modelOpacityAt(bm, distance > 0 ? bm.displayRadius * this.scaleFactor / distance * perRadius : Infinity);
+        bm.setModelVisible(opacity !== null);
+        bm.mesh.visible = opacity === null && natural && this.minBodyPixels > 0;
+        if (opacity !== null && opacity !== bm.modelOpacity) bm.setModelOpacity(opacity);
+      } else if (bm.mesh.visible && !isNaturalBody(bm)) bm.applyMeshScale(this.scaleFactor); // Not the main view's least size.
+    }
+    this.showAttachedModels();
+    return () => {
+      for (const { bm, present, model, opacity, mesh, scale } of were) {
+        bm.present = present;
+        bm.setModelVisible(model);
+        if (opacity !== bm.modelOpacity) bm.setModelOpacity(opacity);
+        bm.mesh.visible = mesh;
+        bm.mesh.scale.copy(scale);
+      }
+    };
+  }
+
   private renderInstrumentScene(): void {
     const view = this.instrumentView;
     if (!view) return;
+    const restore = this.showForInstrument(view);
     try {
       this.updateAtmospheres(view.camera);
       for (const bm of this.bodyMeshes.values()) bm.beginSurfaceView(view.camera);
@@ -2471,6 +2515,7 @@ export class UniverseRenderer {
       }, this.annotationPass);
     } finally {
       // A failed feed must also restore the main camera's surface state.
+      restore();
       for (const bm of this.bodyMeshes.values()) bm.endSurfaceView(this.camera);
       this.updateAtmospheres(this.camera, false);
     }
@@ -2553,7 +2598,9 @@ export class UniverseRenderer {
     const multiplier = automatic ? 2 ** stops : this.solarExposure.multiplier;
     this.renderer.toneMappingExposure = multiplier;
     this.solarExposure.multiplier = multiplier;
-    this.starField?.setPhysicalExposure(this._enhancedStars ? null : multiplier);
+    const physical = this.starsArePhysical;
+    // Where nothing meters the light, a daytime sky has to hide the stars in another way.
+    this.starField?.setPhysicalExposure(physical ? multiplier : null, physical || this._enhancedStars ? 1 : this.openSkyUnderAir(camera, METER_MAX_STOPS) / METER_MAX_STOPS);
     const shown = automatic ? 1 / multiplier : 1;
     if (this.ambientLight) this.ambientLight.intensity = shown;
     emissionShown.value = shown;
@@ -2600,12 +2647,13 @@ export class UniverseRenderer {
       const atm = this.atmosphereMeshes.get(bm.body.name)?.atm, sky = atm?.visible ? atm.skyMeter : null;
       // Ground this close is not a disk that others could hide.
       const center = pos.clone().sub(eye), near = center.length() < 2 * radius;
-      yield { kind: 'globe', center, radius, sky, toSun: sun.position.clone().sub(pos).normalize(), left: near ? 1 : left(bm, pos, radius) };
+      yield { kind: 'globe', center, radius, sky, shown: bm.hasModel ? bm.drawnShare : 1, toSun: sun.position.clone().sub(pos).normalize(), left: near ? 1 : left(bm, pos, radius) };
     }
     for (const bm of this.bodyMeshes.values()) {
-      if (bm === sun || !bm.present || !bm.visible || !(bm.isModelVisible || bm.mesh.visible) || this.isMeteredWorld(bm)) continue;
-      const radius = bm.renderedRadius;
-      yield { kind: 'object', center: bm.position.clone().sub(eye), radius, left: left(bm, bm.position, radius) };
+      if (bm === sun || !bm.present || !bm.visible || bm.drawnShare <= 0 || this.isMeteredWorld(bm)) continue;
+      // A placeholder drawn at its least size marks a position: it counts for no more than its true size.
+      const radius = bm.isModelVisible ? bm.renderedRadius : bm.displayRadius * sf;
+      yield { kind: 'object', center: bm.position.clone().sub(eye), radius, shown: bm.drawnShare, left: left(bm, bm.position, radius) };
     }
     for (const { ring, parentName } of this.ringMeshes.values()) {
       const parent = this.bodyMeshes.get(parentName);
@@ -2821,7 +2869,7 @@ export class UniverseRenderer {
   /** The exposure contract of a view's last frame, for screenshots and exports. */
   getSolarExposureMetadata(view: 'main' | 'instrument' = 'main'): ReturnType<typeof solarExposureMetadata> {
     const { policy, multiplier, compensation } = this.solarExposure;
-    return solarExposureMetadata(policy === 'fixed-reference' ? { mode: policy, multiplier } : policy === 'automatic' ? { mode: policy, compensation } : { mode: policy }, this._shownStops[view], this._enhancedStars);
+    return solarExposureMetadata(policy === 'fixed-reference' ? { mode: policy, multiplier } : policy === 'automatic' ? { mode: policy, compensation } : { mode: policy }, this._shownStops[view], !this.starsArePhysical);
   }
 
   /**
@@ -2832,6 +2880,16 @@ export class UniverseRenderer {
   get enhancedStars(): boolean { return this._enhancedStars; }
   set enhancedStars(on: boolean) { this._enhancedStars = on; }
   private _enhancedStars = false;
+
+  /**
+   * Whether stars have their true flux. Only an exposure that suits a dark sky can show that: one that is metered, or
+   * chosen in stops. `normalized`, the `shadow` and `flood` lighting modes and a scene without a Sun are exposed as
+   * for sunlit ground, where true stars would vanish, so enhanced ones are drawn there, faded by a daytime sky.
+   */
+  get starsArePhysical(): boolean {
+    const { policy } = this.solarExposure;
+    return !this._enhancedStars && (policy === 'fixed-reference' || policy === 'automatic' && this._lightingMode === 'natural' && this.bodyMeshes.has('Sun'));
+  }
 
   /** Sunlight per body: 1 everywhere in `automatic` and `normalized`, (1 AU / d)² in `fixed-reference`. */
   private updateSolarIlluminance(): void {

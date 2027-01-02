@@ -100,6 +100,14 @@
     void vs.frameTick;
     return getRenderer()?.enhancedStars ?? false;
   });
+  const starsArePhysical = $derived.by(() => {
+    void vs.frameTick;
+    return getRenderer()?.starsArePhysical ?? true;
+  });
+  const starsText = $derived(enhancedStars ? 'Brighter than real, at any exposure, and also in a daytime sky.'
+    : !starsArePhysical ? 'Nothing adjusts to a dark sky here, so stars are drawn brighter than real, and not by day.'
+      : exposure.mode === 'fixed-reference' ? 'Stars have their real brightness. They need about 10 stops or more to show.'
+        : 'Stars have their real brightness, so they show only in the dark.');
   const stopsText = (stops: number) => `${stops > 0 ? '+' : stops < 0 ? '−' : ''}${Math.abs(stops).toFixed(1)} ${Math.abs(stops) === 1 ? 'stop' : 'stops'}`;
   const exposureText = $derived(exposure.mode === 'automatic'
     ? vs.lightingMode === 'natural' ? `Adjusts to the light in view, like a camera. Now ${stopsText(exposure.stops)}.` : 'Adjusts only with Natural lighting.'
@@ -351,9 +359,7 @@
         <Checkbox checked={enhancedStars} aria-describedby="enhanced-stars-help" onCheckedChange={() => setEnhancedStars(!enhancedStars)} class="h-3.5 w-3.5" />
         <span class="flex-1 text-text-primary">Enhanced stars</span>
       </label>
-      <p class="ui-meta text-text-secondary px-3 pb-1" id="enhanced-stars-help">{enhancedStars
-        ? 'Brighter than real, at any exposure, and also in a daytime sky.'
-        : 'Stars have their real brightness, so they show only in the dark.'}</p>
+      <p class="ui-meta text-text-secondary px-3 pb-1" id="enhanced-stars-help">{starsText}</p>
     {/if}
 
     {#if hasAcquiredImagery}

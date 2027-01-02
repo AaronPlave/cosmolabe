@@ -140,8 +140,8 @@ export interface SolarExposureMetadata {
   rendering: 'display';
 }
 
-/** Data to attach to a screenshot or export. Only `automatic` depends on the camera and the time: `shown` is its stops there, compensation included. `enhancedStars`: the view draws `display-boost` stars. */
-export function solarExposureMetadata(policy: SolarExposurePolicy, shown?: number, enhancedStars = false): SolarExposureMetadata {
+/** Data to attach to a screenshot or export. Only `automatic` depends on the camera and the time: `shown` is its stops there, compensation included. `boostedStars`: the view draws `display-boost` stars, as `normalized` always does. */
+export function solarExposureMetadata(policy: SolarExposurePolicy, shown?: number, boostedStars = policy.mode !== 'automatic' && policy.mode !== 'fixed-reference'): SolarExposureMetadata {
   let resolved = resolveSolarExposure(policy);
   if (resolved.policy === 'automatic' && shown !== undefined) resolved = { ...resolved, multiplier: 2 ** shown, stops: shown };
   const fixed = resolved.policy === 'fixed-reference';
@@ -150,7 +150,7 @@ export function solarExposureMetadata(policy: SolarExposurePolicy, shown?: numbe
     ...resolved,
     response: DISPLAY_RESPONSE_NAME,
     unit: 'white-lambertian-normal-incidence=2/pi',
-    starPolicy: enhancedStars ? 'display-boost' : 'physical-flux',
+    starPolicy: boostedStars ? 'display-boost' : 'physical-flux',
     exposure: fixed ? resolved.multiplier * FIXED_REFERENCE_SOLAR_EXPOSURE : null,
     referenceDistanceKm: SOLAR_REFERENCE_DISTANCE_KM,
     rendering: 'display',
