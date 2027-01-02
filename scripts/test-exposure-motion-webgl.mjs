@@ -51,13 +51,15 @@ function helpers() {
     const c = v.camera, V = T.THREE.Vector3; c.fov = fov; c.near = 1e-12; c.position.set(...eye).multiplyScalar(k); c.up.set(...up); c.updateProjectionMatrix();
     v.cameraController.controls.target.set(...eye.map((x, i) => x + dir[i])).multiplyScalar(k); c.quaternion.setFromRotationMatrix(new T.THREE.Matrix4().lookAt(new V(), new V(...dir), c.up)); c.updateMatrixWorld(true);
   };
+  // The world the view is about, as the viewer always has one: sunlight is aimed at it.
+  const about = (v, name) => { v.cameraController.setOriginBody(v.getBodyMesh(name)); v.renderFrame(); };
   const at = (v, name) => v.getBodyMesh(name).position.clone().divideScalar(k).toArray();
   const turn = (a, b, t) => a.map((x, i) => Math.cos(t) * x + Math.sin(t) * b[i]);
   const unit = a => { const l = Math.hypot(...a); return a.map(x => x / l); }, minus = (a, b) => a.map((x, i) => x - b[i]), plus = (a, b, s = 1) => a.map((x, i) => x + s * b[i]);
   /** Each move: seconds, and a function that puts the view where it is after `t` seconds. */
   const moves = {
     // 20,000 km over the day side, turning 60 degrees a second: from dark sky to Earth and back.
-    limb: async () => { const v = await open(await catalog('earth-moon')); v.renderFrame(); const e = at(v, 'Earth'), s = unit(minus(at(v, 'Sun'), e)), eye = plus(e, s, 25000);
+    limb: async () => { const v = await open(await catalog('earth-moon')); about(v, 'Earth'); const e = at(v, 'Earth'), s = unit(minus(at(v, 'Sun'), e)), eye = plus(e, s, 25000);
       const toEarth = s.map(x => -x), across = unit([-toEarth[1], toEarth[0], 0]); return { v, seconds: 3, place: t => look(v, eye, turn(toEarth, across, (-90 + 60 * Math.min(t, 3 - t)) * rad), [0, 0, 1]) }; },
     // The viewer's flight to a selected body, a second long, from 50 km. And back out the same way.
     approach: async () => craft(false), departure: async () => craft(true),
@@ -65,7 +67,7 @@ function helpers() {
     rings: async () => { const v = await open(await catalog('atmosphere-saturn-shadow')), eye = [-90000, 90000, 330000];
       const toward = unit(minus([-100000, 0, 0], eye)), across = unit([toward[2], 0, -toward[0]]); return { v, seconds: 4, place: t => look(v, eye, turn(toward, across, (100 - 50 * Math.min(t, 4 - t)) * rad), [0, 1, 0]) }; },
     // On the Moon, a point of light from 3.6 million km, and out again: the lens 4 times longer each second.
-    zoom: async () => { const v = await open(await catalog('earth-moon')); v.renderFrame(); const m = at(v, 'Moon'), s = unit(minus(at(v, 'Sun'), m)), eye = plus(m, s, 3.6e6), dir = unit(minus(m, eye)), side = unit([-dir[1], dir[0], 0]);
+    zoom: async () => { const v = await open(await catalog('earth-moon')); about(v, 'Moon'); const m = at(v, 'Moon'), s = unit(minus(at(v, 'Sun'), m)), eye = plus(m, s, 3.6e6), dir = unit(minus(m, eye)), side = unit([-dir[1], dir[0], 0]);
       return { v, seconds: 4, place: t => look(v, eye, turn(dir, side, 0.6 * rad), [0, 0, 1], 60 * 4 ** -Math.min(t, 4 - t)) }; },
     // 400 km up, looking at the Sun as it sets behind Earth, a minute each second.
     'orbital sunset': async () => { const v = await open(await catalog('atmosphere-earth-eclipse')); v.getBodyMesh('Eclipse moon').visible = false;
