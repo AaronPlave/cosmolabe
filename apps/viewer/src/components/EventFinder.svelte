@@ -202,7 +202,13 @@
   let listWindow = $derived.by(() => {
     void scrollVersion;
     const list = resultsListEl, scroller = list?.closest<HTMLElement>('.instrument-body');
-    if (!virtual || !list || !scroller) return { first: 0, last: shownEvents.length, top: 0, bottom: 0 };
+    if (!virtual) return { first: 0, last: shownEvents.length, top: 0, bottom: 0 };
+    // Before the list is in the page, mount only a screenful: rendering every
+    // row once (thousands) left their nodes and listeners behind.
+    if (!list || !scroller) {
+      const last = Math.min(shownEvents.length, 40);
+      return { first: 0, last, top: 0, bottom: rowOffset(rowHeights, shownEvents.length) - rowOffset(rowHeights, last) };
+    }
     const listTop = list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
     return virtualWindow(rowHeights, scroller.scrollTop - listTop, scroller.scrollTop - listTop + scroller.clientHeight, OVERSCAN);
   });

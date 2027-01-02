@@ -142,7 +142,7 @@ try {
     const c = window.cosmo, id = 'check-height-native';
     c.upsertEventQuery({ id, label: id, enabled: true, visible: true, query: { id, kind: 'trajectory-extremum', bodies: { center: 'Saturn', observer: 'Cassini' }, window: w, abcorr: 'NONE',
       params: { metric: 'heightAboveReferenceEllipsoid', extremum: 'above', thresholdKm: threshold, scope: 'window', sampling: 'adaptive' }, step: 3600 } });
-    const search = await c.runEventQuery(id, { timeoutMs: 180_000 });
+    const search = await c.runEventQuery(id, { timeoutMs: 120_000 });
     const items = [];
     let page = c.getEventResultPage(id, { offset: 0, limit: 100 });
     items.push(...page.items);
