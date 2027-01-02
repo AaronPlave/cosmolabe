@@ -217,8 +217,14 @@ interpolation between two poses, because a full circle starts and ends at the
 same pose. Like a timed `gotoObject` it returns at once, so follow it with
 `wait` to let it play. A later `setCamera` stops it.
 
-`<mode>` is one of `free-orbit`, `sc-fixed`, `body-fixed`, `lvlh`, `chase`,
+`<mode>` is `auto`, or one of `free-orbit`, `sc-fixed`, `body-fixed`, `lvlh`, `chase`,
 `surface`, `surface-explorer`, `instrument`.
+
+`auto` is free orbit that adapts to a person's navigation near a surface
+([navigation](navigation.md#exploring-with-the-pointer-auto-and-the-other-modes)),
+the viewer's default. It acts only on a person's input, so a script's poses and
+moves are the same with it as with `free-orbit`, which turns it off. The viewer
+state reports it as `frame.mode` `free-orbit` with `frame.auto` `true`.
 
 `setFrame` frames the named object (as `frameObject`) **before** switching mode. Asking for
 body-fixed/Mars while still tracking Cassini would otherwise give a camera
@@ -527,7 +533,7 @@ ceiling. Three rules:
 | — | `viewpoint <name>` | Ours: named catalog viewpoints, with epochs. |
 | — | `select` / `deselect` | Ours. |
 | — | `frameObject`, `flyTo`, `jumpTo`, `stopFlight` | Ours: the navigation vocabulary ([navigation.md](navigation.md)), with an overview flight path. |
-| — | `setFrame <mode> [object]` | Ours: eight camera frames including LVLH and chase. |
+| — | `setFrame <mode> [object]` | Ours: eight camera frames including LVLH and chase, and `auto`. |
 | — | `clearLookAt` | Ours: the pair for `pointAtObject`, so a snapshot can clear an aim as well as set one. |
 | — | `runTo <seconds>` | Ours: the deterministic counterpart to `wait`. |
 | — | `snapshot()` | Ours. |

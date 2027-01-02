@@ -5,9 +5,10 @@
 import type { UniverseRenderer } from '@cosmolabe/three';
 import {
   vs, bodyChoices, togglePlay, reverse, faster, slower, stepForward, stepBackward,
-  setDisplayOption, setObservationDisplay, cycleCamera, flyToTracked, frameBody, stopFlight, resetCamera, getRenderer,
+  setDisplayOption, setObservationDisplay, flyToTracked, levelHorizon, returnToOrbit, surfaceBodyName, frameBody, stopFlight, resetCamera, getRenderer,
   toggleProbe, clearProbePin, navigateToSurfacePoint, showNextInstrument, applyViewPreset,
 } from './viewer-state.svelte';
+import { COMMON_MODES, chooseCameraMode, modeShortcut, modeUnavailable } from './camera-modes';
 import { exportCameraView, importCameraViewFromFile } from './camera-view-io';
 import { shell, openTool, isToolAvailable } from './shell.svelte';
 import { getUniverse } from './loader';
@@ -57,8 +58,13 @@ function getBuiltinCommands(): Command[] {
     })) : []),
     { id: 'cam:go-to-coordinates', label: 'Go to coordinates…', category: 'Camera', execute: () => { vs.navigateMode = 'coordinates'; openTool('navigate'); } },
     ...(vs.flight ? [{ id: 'cam:stop-flight', label: 'Stop camera flight', shortcut: shortcutFor('cam:escape'), category: 'Camera', execute: () => stopFlight() }] : []),
-    { id: 'cam:cycle', label: 'Cycle camera mode', shortcut: shortcutFor('cam:cycle'), category: 'Camera', execute: () => cycleCamera() },
-    { id: 'cam:reset', label: 'Reset to Free Orbit', shortcut: shortcutFor('cam:escape'), category: 'Camera', execute: () => resetCamera() },
+    { id: 'cam:modes', label: 'Choose camera mode…', shortcut: shortcutFor('cam:modes'), category: 'Camera', execute: () => { vs.cameraModesOpen = true; } },
+    ...COMMON_MODES.filter(mode => !modeUnavailable(mode.id)).map(mode => ({
+      id: mode.key!, label: `${mode.label} camera`, shortcut: modeShortcut(mode), category: 'Camera', execute: () => { chooseCameraMode(mode.id); },
+    })),
+    { id: 'cam:level', label: 'Level the horizon', shortcut: shortcutFor('cam:level'), category: 'Camera', execute: () => { levelHorizon(); } },
+    ...(surfaceBodyName() ? [{ id: 'cam:return-to-orbit', label: 'Return to orbit', category: 'Camera', execute: () => { returnToOrbit(); } }] : []),
+    { id: 'cam:reset', label: 'Reset camera', shortcut: shortcutFor('cam:escape'), category: 'Camera', execute: () => resetCamera() },
     { id: 'cam:export', label: 'Export camera view (download JSON)', category: 'Camera', execute: (r) => exportCameraView(r) },
     { id: 'cam:import', label: 'Import camera view (from file)', category: 'Camera', execute: (r) => { void importCameraViewFromFile(r); } },
 

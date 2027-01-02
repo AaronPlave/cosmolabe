@@ -25,7 +25,7 @@
   import TimelineDock from './components/shell/TimelineDock.svelte';
   import KeyboardHelp from './components/shell/KeyboardHelp.svelte';
   import ProbePanel from './components/ProbePanel.svelte';
-  import { vs, getRenderer, setDisplayOption, cycleCamera, flyToTracked, resetCamera, stopFlight, dismissGeographicContext, togglePlay, reverse, faster, slower, stepForward, stepBackward, selectBody, closeBodyInfo, effectiveCompactSheet, toggleProbe, setProbeActive, clearProbePin } from './lib/viewer-state.svelte';
+  import { vs, getRenderer, setDisplayOption, levelHorizon, flyToTracked, resetCamera, stopFlight, dismissGeographicContext, togglePlay, reverse, faster, slower, stepForward, stepBackward, selectBody, closeBodyInfo, effectiveCompactSheet, toggleProbe, setProbeActive, clearProbePin } from './lib/viewer-state.svelte';
   import {
     shell, toggleTool, closeTool, watchLayout,
     enableTool, disableTool, reclampFloats, topVisiblePanel, minimizePanel, isToolId, toggleExpanded, expandedPanel,
@@ -50,6 +50,7 @@
   import { cancelSitePick } from './lib/site-picking.svelte';
   import { escapeRegionPick } from './lib/observation-region-pick';
   import { heldCameraBindingForCode, matchKeyBinding } from './lib/keymap';
+  import { COMMON_MODES, chooseCameraMode } from './lib/camera-modes';
   import { startHeldCameraMove, stopHeldCameraMove, stopAllHeldCameraMoves } from './lib/held-camera-moves';
   import FaultToast from './components/shell/FaultToast.svelte';
   import { isIncidentalRuntimeError, recordViewerFault, recordViewerLog } from './lib/viewer-log.svelte';
@@ -168,6 +169,7 @@
   let rightClickStart = { x: 0, y: 0 };
   let rightDragged = false;
   function onWindowPointerMove(e: PointerEvent) {
+    if (longPress && Math.hypot(e.clientX - longPress.x, e.clientY - longPress.y) > 10) { clearTimeout(longPress.timer); longPress = null; }
     if ((e.buttons & 2) && (e.clientX - rightClickStart.x) ** 2 + (e.clientY - rightClickStart.y) ** 2 > 25) rightDragged = true;
   }
 
@@ -201,6 +203,12 @@
 
   /** Capture-phase pointerdown on window — records right-click start before CameraController blocks it */
   function onWindowPointerDown(e: PointerEvent) {
+    clearTimeout(longPress?.timer);
+    longPress = null;
+    if (e.pointerType === 'touch' && e.target === canvas && e.isPrimary) {
+      const { clientX: x, clientY: y } = e;
+      longPress = { x, y, timer: setTimeout(() => { longPress = null; openContextMenu(x, y); }, LONG_PRESS_MS) };
+    }
     if (e.button === 2) {
       rightDragged = false;
       rightClickStart = { x: e.clientX, y: e.clientY };
@@ -209,18 +217,27 @@
 
   /** Pointerup on window — detect right-click (no drag) and show context menu */
   function onWindowPointerUp(e: PointerEvent) {
+    clearTimeout(longPress?.timer);
+    longPress = null;
     if (e.button !== 2) return;
     const dx = e.clientX - rightClickStart.x;
     const dy = e.clientY - rightClickStart.y;
     if (rightDragged || dx * dx + dy * dy > 25) return; // dragged — don't show menu
+    openContextMenu(e.clientX, e.clientY);
+  }
 
+  /** A finger held still opens the menu a right-click does: touch has no second button. */
+  const LONG_PRESS_MS = 550;
+  let longPress: { x: number; y: number; timer: ReturnType<typeof setTimeout> } | null = null;
+
+  function openContextMenu(clientX: number, clientY: number) {
     const renderer = getCurrentRenderer();
     if (!renderer) return;
 
     // Use the renderer's pickBody which checks labels (screen-space) then meshes (raycast)
     const rect = canvas.getBoundingClientRect();
-    const screenX = e.clientX - rect.left;
-    const screenY = e.clientY - rect.top;
+    const screenX = clientX - rect.left;
+    const screenY = clientY - rect.top;
     const bodyName = renderer.pickBody(screenX, screenY);
     // The surface under the click, through the same scene hit as the probe
     // (#127): only a genuine hit offers surface navigation, never a lat/lon
@@ -228,7 +245,7 @@
     const hit = renderer.pickScene(screenX, screenY, 'probe');
     const surfacePoint = hit?.kind === 'surface' ? hit.point : null;
 
-    const at = toWorkspace(e.clientX, e.clientY);
+    const at = toWorkspace(clientX, clientY);
     contextMenu = { x: at.x, y: at.y, bodyName, surfacePoint };
   }
 
@@ -305,7 +322,14 @@
       case 'time:faster': faster(); return;
       case 'time:reverse': reverse(); return;
       case 'cam:fly-to': flyToTracked(); return;
-      case 'cam:cycle': cycleCamera(); return;
+      case 'cam:modes': vs.cameraModesOpen = !vs.cameraModesOpen; return;
+      case 'cam:auto': case 'cam:orbit': case 'cam:surface-explorer': case 'cam:surface-flight': {
+        // A mode that cannot be entered says why where the modes are chosen.
+        const mode = COMMON_MODES.find(m => m.key === binding.id)!;
+        if (chooseCameraMode(mode.id)) vs.cameraModesOpen = true;
+        return;
+      }
+      case 'cam:level': levelHorizon(); return;
       case 'disp:traj': setDisplayOption('trajectories', !vs.showTrajectories); return;
       case 'disp:labels': setDisplayOption('labels', !vs.showLabels); return;
       case 'disp:grid': setDisplayOption('grid', !vs.showGrid); return;
@@ -632,6 +656,7 @@
       input.removeEventListener('keydown', onKeydown);
       input.removeEventListener('keyup', onKeyup);
       window.removeEventListener('blur', stopAllHeldCameraMoves);
+      clearTimeout(longPress?.timer);
       input.removeEventListener('pointerdown', onWindowPointerDown, true);
       input.removeEventListener('pointerup', onWindowPointerUp);
       input.removeEventListener('pointermove', onWindowPointerMove, true);

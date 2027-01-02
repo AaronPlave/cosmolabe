@@ -224,6 +224,19 @@ describe('surfaceViewPlacement', () => {
     expect(len(s.eyeKm)).toBeCloseTo(3500.01, 9);
     expect(s.liftedKm).toBeGreaterThan(0);
   });
+  it('looks along another heading when asked, at the same range and height', () => {
+    for (const preset of ['oblique', 'surface'] as const) {
+      const north = surfaceViewPlacement(t, preset), east = surfaceViewPlacement(t, preset, { headingDeg: 90 });
+      const back = (pl: typeof north, axis: Vec3) => dot([pl.eyeKm[0] - t.positionKm[0], pl.eyeKm[1] - t.positionKm[1], pl.eyeKm[2] - t.positionKm[2]], axis);
+      expect(back(north, t.east)).toBeCloseTo(0, 9);
+      expect(back(east, t.north)).toBeCloseTo(0, 9);
+      expect(back(east, t.east)).toBeCloseTo(back(north, t.north), 9);
+      expect(back(east, t.east)).toBeLessThan(0);
+      expect(back(east, t.up)).toBeCloseTo(back(north, t.up), 9);
+    }
+    expect(surfaceViewPlacement(t, 'overhead', { headingDeg: 90 })).toEqual(surfaceViewPlacement(t, 'overhead'));
+    expect(() => surfaceViewPlacement(t, 'oblique', { headingDeg: Number.NaN })).toThrow(/Heading/);
+  });
   it('rejects a non-positive range', () => {
     expect(() => surfaceViewPlacement(t, 'overhead', { rangeKm: 0 })).toThrow(/positive/);
   });

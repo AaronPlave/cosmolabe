@@ -104,6 +104,85 @@ catalog viewpoint with an epoch does — but the two stay separate underneath.
 
 `gotoObject <object>`, Cosmographia's name, is a Jump.
 
+## Exploring with the pointer: Auto and the other modes
+
+**Auto** is the camera's default: free orbit that takes hold of whatever is
+being explored, so going from a whole globe to a rock on the ground and back
+needs no change of mode. It is a policy inside free orbit
+([`AdaptiveExploration`](../packages/three/src/controls/AdaptiveExploration.ts)),
+not another frame, and it decides what a gesture holds from the camera's
+anchor, the ground under the camera and what the tracked object is doing:
+
+| What is being explored | Plain drag, one finger | Right-drag, Ctrl+drag | Two fingers | Wheel, pinch |
+|---|---|---|---|---|
+| A globe from afar, a spacecraft in orbit or deep space, anything ambiguous | Orbits it, as free orbit always has | Free look | Pinch | Zooms; over a globe, on what the pointer is on |
+| The ground, from low over it | Pulls the ground along | Orbits the spot pressed on | Orbit, tilt and turn about what they are on | Zooms on what the pointer is on |
+| A chosen place (Explore here, Fly to here, Navigate, a named place) | Orbits the place, horizon level | Looks around | The same about the place | Changes the range to it |
+| A tracked vehicle that is landed, or low and slow | Orbits the vehicle, horizon level; it stays tracked | Looks around | The same about the vehicle | Changes the range to it |
+
+Near the ground, in any of the last three:
+
+- **Shift+drag** looks around from where the camera is, and a drag that starts
+  on the sky does too: there is nothing there to hold. A **middle-drag** always
+  moves over the ground.
+- <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move level with the ground
+  and <kbd>Z</kbd>/<kbd>C</kbd> up and down, at a pace that follows the height
+  over it; Shift is faster and Alt slower. <kbd>Q</kbd>/<kbd>E</kbd> turn.
+- Moving over the ground lets go of a chosen place or a vehicle, without moving
+  the view. Looking around does not. The mode picker then offers the way
+  **Back to** the vehicle.
+- "Up" is the normal of the body's reference ellipsoid, never the vehicle's own
+  attitude. The horizon comes level as the person moves the camera, never on
+  its own. <kbd>H</kbd> (*Level horizon*) levels it at once, and puts north up
+  looking straight down.
+- The camera stays 2 m clear of the decoded terrain or shape model.
+- Zooming out brings the view back over the body's centre, and free orbit takes
+  over again.
+- With one button and no modifier keys, the picker's **Drag** setting makes a
+  plain drag always move, orbit or look.
+
+What it will not do:
+
+- **Nothing but the person's navigation changes what Auto holds.** Time,
+  playback, scrubbing, terrain or shape refinement, streaming and scripted moves
+  do not. A vehicle that takes off or lands is reconsidered at the next drag or
+  zoom, not as it happens. A click is not navigation.
+- It changes hands without moving the view: below a quarter of a body radius
+  over the ground on the way down, above 0.3 on the way up, so it cannot flicker
+  between the two.
+- A spacecraft in orbit is never taken for a vehicle on the ground, however
+  close the camera is to it. What counts is the *vehicle's* height (under half a
+  percent of the radius, 1 to 50 km) and its speed (under half of orbital
+  speed), or that the catalog locks it to the surface.
+- An aim (**Look at**) keeps its precedence: while one is set, Auto is plain
+  free orbit. A free look, or clearing the aim, ends it.
+- Where terrain has not been decoded yet, the last relief sampled on the body
+  stands in, so a gap in streaming does not move the ground. A body without
+  radii has no ground, and is orbited.
+
+The other modes are deliberate choices. Choosing one takes the camera from Auto
+for as long as it lasts:
+
+- **Orbit** is plain free orbit at every height. Choosing it turns Auto off
+  until Auto is chosen again.
+- **Surface explorer** and **Surface flight** go down to the surface in view
+  (at walking height, or flying low). Entering them is a relocation, and Auto
+  never does it. When navigation leaves one of them (a Fly, Return to orbit),
+  Auto goes on.
+- The frames that hold the camera to a spacecraft, a body or a sensor are in the
+  Camera panel, and under [Camera frames](#camera-frames).
+
+The view context at the top of the viewport names the camera's mode and what
+Auto is holding. Clicking or tapping it, or <kbd>M</kbd>, opens the **mode
+picker**: the four modes, what each does, why one cannot be chosen now, and
+*Return to orbit*, *Level horizon* and *Back to …* where they apply. Directly:
+<kbd>1</kbd> Auto, <kbd>2</kbd> Orbit, <kbd>3</kbd> Surface explorer,
+<kbd>4</kbd> Surface flight. The palette has the same.
+
+`setFrame auto` turns Auto on in a script, and `setFrame free-orbit` is plain
+Orbit. A snapshot and a shared link keep the choice. A script's own poses and
+moves are the same in both: Auto only ever acts on a person's input.
+
 ## Camera frames
 
 The verbs work in the frames where the person sets the pose — free orbit,
@@ -150,9 +229,8 @@ is otherwise not obvious:
 
 - **Flying to _object_**, with a × to stop, while a flight owns the camera;
 - **Tracking _object_**, and the look-at target if there is one;
-- **Frame**, the camera frame, when it is not free orbit.
-
-It is hidden when the camera is in free orbit, tracking nothing and not flying.
+- **Camera**, the mode, and in Auto what it is holding. It opens the
+  [mode picker](#exploring-with-the-pointer-auto-and-the-other-modes).
 
 ## Surfaces
 
@@ -170,9 +248,11 @@ It is hidden when the camera is in free orbit, tracking nothing and not flying.
 | <kbd>Esc</kbd>, view context ×, "Stop camera flight" | Stop the flight |
 | Display settings — viewpoint list | Fly to the viewpoint (one that tracks a body is placed at once; `viewpoint` in a script always jumps) |
 | Tool rail — Navigate (map pin), or command palette — "Go to coordinates…" | Fly or Jump to a latitude/longitude on a body ([surface navigation](#surface-navigation)) |
-| Scene — right-click a surface | Zoom to here (a step closer), Fly to here (a fixed local view), Copy coordinates |
+| Scene — right-click a surface, or hold a finger on it | Explore here, View from here, Zoom to here (a step closer), Fly to here (a fixed local view), Copy coordinates |
+| Scene menu, mode picker, palette — "Return to orbit" | Fly straight up from the surface to a view of the whole body |
 | Point probe panel — Fly to here, Frame here; palette "Fly to probed point" | Fly or Jump to a fixed local view of the pinned point |
 | View context — × beside Target | Clear the surface target; the camera stays |
+| View context — Camera, <kbd>M</kbd>, <kbd>1</kbd>–<kbd>4</kbd> | Choose the camera mode |
 | Scripts and `ViewerControl` | All of the above by name |
 
 ## Surface navigation
@@ -206,8 +286,16 @@ never the camera's own position. Three surfaces name one:
 
   Distances scale with the body; *Advanced* overrides the altitude or slant
   range (km) or the eye height (m).
-- **Right-click a surface** in the scene, both along the line of sight the
-  point was clicked on, keeping the view direction:
+- **Right-click a surface** in the scene, or hold a finger on it. To go and
+  look around, facing the way the camera faced:
+  - **Explore here** flies in low beside the point (2 km away at most, 50 m on a
+    body the size of Bennu, and never further out than the camera already is)
+    with the point as the one to orbit.
+  - **View from here** flies to the point at eye height, looking along the
+    ground.
+
+  And along the line of sight the point was clicked on, keeping the view
+  direction:
   - **Zoom to here** cuts a quarter of the way in, each time: incremental,
     for closing in step by step.
   - **Fly to here** flies to a **fixed local view** of the point: a
@@ -291,8 +379,8 @@ How it moves:
   to the floor. The height is above the decoded terrain under the camera, so
   a crater floor or a basin below the datum is ground, not "below the
   surface". Any other navigation
-  ends the pivot; so does a right-drag or a movement key, as they end
-  tracking.
+  ends the pivot, and so does a movement key. So does a right-drag in plain
+  Orbit; in Auto it looks around and the place is kept.
 - Manual input stops the flight where it is, facing the place — as for any
   flight.
 - Time, the selection and measurements do not change. The view context shows
@@ -301,9 +389,10 @@ How it moves:
   reads 145.7658° W), never truncated — a narrow bar wraps instead. Its
   tooltip has the coordinates as entered, at their full precision and in
   their convention, and what surface the place is on. Its **×** (*Clear surface target*) lets go of the place
-  without moving the camera: no pivot, no terrain following, no readout; the
-  camera keeps its position and turns to face the body centre, which becomes
-  the orbit target again.
+  without moving the camera: no pivot, no terrain following, no readout. In
+  Auto near the ground the view stays as it is and the next drag pulls the
+  ground along. Otherwise the camera turns to face the body centre, which
+  becomes the orbit target again.
   During a flight it stops the flight where it is. Selection, time and
   panels stay as they are.
 

@@ -28,9 +28,11 @@ export interface TouchGestureHandlers {
   onDrag?(dx: number, dy: number): void;
   /**
    * Two-finger gesture, relative to the previous move: `scale` is the pinch
-   * ratio (>1 = fingers spreading = zoom in), `dx`/`dy` the centroid movement.
+   * ratio (>1 = fingers spreading = zoom in), `dx`/`dy` the centroid movement,
+   * `twist` how far the fingers turned about each other, radians, clockwise on
+   * screen.
    */
-  onPinch?(scale: number, dx: number, dy: number): void;
+  onPinch?(scale: number, dx: number, dy: number, twist: number): void;
   /**
    * The number of active fingers changed, with the gesture's new anchor in
    * client coordinates — the finger itself for one, the centroid for two.
@@ -55,6 +57,7 @@ export class TouchGestureTracker {
   private prevX = 0;
   private prevY = 0;
   private prevDist = 0;
+  private prevAngle = 0;
 
   constructor(private readonly handlers: TouchGestureHandlers) {}
 
@@ -92,7 +95,11 @@ export class TouchGestureTracker {
     this.prevX = cx;
     this.prevY = cy;
     this.prevDist = dist;
-    if (scale !== 1 || dx !== 0 || dy !== 0) this.handlers.onPinch?.(scale, dx, dy);
+    const angle = Math.atan2(b.y - a.y, b.x - a.x);
+    const turned = angle - this.prevAngle;
+    const twist = Math.atan2(Math.sin(turned), Math.cos(turned));
+    this.prevAngle = angle;
+    if (scale !== 1 || dx !== 0 || dy !== 0 || twist !== 0) this.handlers.onPinch?.(scale, dx, dy, twist);
   }
 
   up(e: PointerSample): void {
@@ -125,6 +132,7 @@ export class TouchGestureTracker {
       this.prevX = (a.x + b.x) / 2;
       this.prevY = (a.y + b.y) / 2;
       this.prevDist = Math.hypot(a.x - b.x, a.y - b.y);
+      this.prevAngle = Math.atan2(b.y - a.y, b.x - a.x);
     } else {
       this.prevX = 0;
       this.prevY = 0;

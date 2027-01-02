@@ -384,7 +384,8 @@ export class FakeViewer implements ViewerControl {
     this.log('setFrame', mode, body);
     if (body !== undefined && !this.known(body)) return false;
     if (body !== undefined) this.tracked = body;
-    this.frame = body === undefined ? { mode } : { mode, body };
+    const frame = mode === 'auto' ? { mode: 'free-orbit', auto: true } : { mode };
+    this.frame = body === undefined ? frame : { ...frame, body };
     return this.ok(true);
   }
 

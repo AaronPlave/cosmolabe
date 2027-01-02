@@ -9,6 +9,7 @@ import { probePoint } from './surface-point-fixture';
 import { builtInAgentMetadata } from '../ask/public-metadata';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAgentTools, createCapabilityTools, execute, parse, FRAME_MODES, LAYERS, VERB_LIST, type ScriptEventMap } from '@cosmolabe/control';
+import { CAMERA_MODES, activeMode, chooseCameraMode } from '../camera-modes';
 import { PlaceIndex, parseGeographicGeoJson, parseCoordinatePair, resolveGeographicTarget, type Universe, parseMissionActivities } from '@cosmolabe/core';
 import { placeCoordinates, selectPlace } from '../places';
 import * as placeActions from '../places';
@@ -171,6 +172,9 @@ function makeFakeRenderer(objects: string[]) {
     cameraController: {
       controls: { target: vec() },
       camera,
+      exploration: { upcoming: 'orbit', leftVehicle: null, groundBody: null, drag: 'auto' },
+      setAutoExploration: (on: boolean) => { log(`setAutoExploration(${on})`); },
+      get modeSubject() { return tracked; },
       /** The body a body-fixed frame rides on; tests that need one set it. */
       originBody: null as unknown,
       get mode() {
@@ -537,6 +541,50 @@ describe('setFrame', () => {
   it('refuses an unknown mode', () => {
     const control = createViewerControl();
     expect(control.setFrame('body_fixed')).toBe(false);
+  });
+
+  // #224: Auto is a policy on free orbit, not a frame: a script that names a
+  // frame gets that frame, and what it reads back replays.
+  it('keeps Auto until plain orbit is named, and says which it is', () => {
+    const control = createViewerControl();
+    Object.assign(renderer, { isTrajectoryVisible: () => true, isLabelVisible: () => true });
+    const frame = () => control.getViewerState().frame;
+    expect(frame()).toMatchObject({ mode: 'free-orbit', auto: true });
+    expect(control.snapshot()).toMatch(/^setFrame auto/m);
+
+    renderer.calls.length = 0;
+    expect(control.setFrame('free-orbit')).toBe(true);
+    expect(renderer.calls).toEqual(['setModeForBody(free-orbit, null)', 'setAutoExploration(false)']);
+    expect(frame().auto).toBeUndefined();
+    expect(control.snapshot()).toMatch(/^setFrame free-orbit/m);
+
+    // Already in free orbit, Auto comes back without touching the camera.
+    renderer.calls.length = 0;
+    expect(control.setFrame('auto')).toBe(true);
+    expect(renderer.calls).toEqual(['setAutoExploration(true)']);
+
+    // Another frame takes the camera from it for as long as it lasts.
+    control.setFrame('body-fixed', 'Titan');
+    expect(frame()).toEqual({ mode: 'body-fixed', body: 'Titan' });
+    expect(vs.cameraAuto).toBe(true);
+    expect(control.setFrame('auto', 'Saturn')).toBe(true);
+    expect(frame()).toEqual({ mode: 'free-orbit', body: 'Saturn', auto: true });
+  });
+
+  it('explains a mode that cannot be chosen, and does not switch', () => {
+    const control = createViewerControl();
+    control.untrack();
+    renderer.calls.length = 0;
+    expect(chooseCameraMode(CameraModeName.SURFACE_EXPLORER)).toMatch(/Surface explorer: needs an object/);
+    expect(renderer.calls).toEqual([]);
+    expect(activeMode().id).toBe('auto');
+    expect(chooseCameraMode(CameraModeName.FREE_ORBIT)).toBeNull();
+    expect(activeMode().label).toBe('Orbit');
+    expect(chooseCameraMode('auto')).toBeNull();
+  });
+
+  it('offers every controller mode once, and Auto', () => {
+    expect(CAMERA_MODES.map(m => m.id).sort()).toEqual(['auto', ...Object.values(CameraModeName)].sort());
   });
 });
 

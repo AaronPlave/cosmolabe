@@ -42,6 +42,17 @@ describe('snapshot', () => {
     expect(replayed.snapshotState()).toEqual(original.snapshotState());
   });
 
+  it('round-trips free orbit with and without Auto', async () => {
+    for (const frame of ['auto', 'free-orbit']) {
+      const original = new FakeViewer();
+      await execute(parse(`setFrame ${frame} Titan`), original);
+      expect(original.snapshot()).toContain(`setFrame ${frame} Titan`);
+      const replayed = new FakeViewer();
+      await execute(parse(original.snapshot()), replayed);
+      expect(replayed.snapshotState().frame).toEqual(original.snapshotState().frame);
+    }
+  });
+
   it('round-trips a default, untracked, unselected view too', async () => {
     const original = new FakeViewer();
     const replayed = new FakeViewer();

@@ -4,9 +4,10 @@ import { KeyboardControls } from './KeyboardControls.js';
 import { attachPointerInput } from './PointerInput.js';
 import type { KeyboardControlsConfig } from './KeyboardControls.js';
 import type { BodyMesh } from '../BodyMesh.js';
-import type { ViewpointDefinition } from '@cosmolabe/core';
+import { StateUnavailableError, type ViewpointDefinition } from '@cosmolabe/core';
 import {
   CameraModeName,
+  bodyWorldOrientation,
   type ICameraMode,
   type CameraModeContext,
   type CameraModeParams,
@@ -23,6 +24,19 @@ import { InstrumentMode } from './modes/InstrumentMode.js';
 import { SurfaceExplorerMode } from './modes/SurfaceExplorerMode.js';
 import { surfaceEntryPose } from './surfaceEntry.js';
 import type { CameraFrameFault } from './modes/FrameLockedMode.js';
+import { AdaptiveExploration, hasGround, rollOff, surfaceUp } from './AdaptiveExploration.js';
+
+/** A point on a body's surface the orbit turns about, in the body's mesh frame. */
+interface SurfacePivot {
+  body: BodyMesh;
+  local: THREE.Vector3;
+  lastQuat: THREE.Quaternion;
+  /**
+   * Only the ground in the middle of the view while Auto explores it (#224),
+   * which moves as the camera does, rather than a place navigation chose.
+   */
+  passing?: boolean;
+}
 
 /** A camera pose in scene coordinates. */
 export interface ViewpointPose {
@@ -428,9 +442,11 @@ export class CameraController {
    * mesh frame so it stays on the same ground as the body rotates. Live only
    * while that body is tracked; in free orbit the camera co-rotates with it.
    */
-  private _surfacePivot: { body: BodyMesh; local: THREE.Vector3; lastQuat: THREE.Quaternion } | null = null;
+  private _surfacePivot: SurfacePivot | null = null;
   /** A pivot to install with the origin switch a surface flight lands with. */
   private _pendingSurfacePivot: THREE.Vector3 | null = null;
+  /** The pending pivot is only Auto's own bookkeeping (`SurfacePivot.passing`). */
+  private _pendingPivotPassing = false;
   /**
    * Released surface navigation keeps the close-surface clearance floor.
    * Its orbit offset is zero: the body centre owns the orbit after release.
@@ -475,6 +491,19 @@ export class CameraController {
     return (this._activeMode as ICameraMode & { frameFault?: CameraFrameFault | null }).frameFault ?? null;
   }
 
+  /**
+   * Auto exploration (#224): the policy that adapts free orbit near the
+   * ground. Off unless the host turns it on, and then free orbit is plain.
+   */
+  readonly exploration: AdaptiveExploration;
+
+  /**
+   * The ground's radius, km, at an offset from a body's centre (scene frame,
+   * scene units), from its decoded terrain or shape model; null when unknown.
+   * Set by the renderer.
+   */
+  groundRadiusAt: ((bm: BodyMesh, offset: THREE.Vector3) => number | null) | null = null;
+
   /** Bound event handlers (for cleanup) */
   private readonly _detachPointerInput: () => void;
   private readonly _onWheel: (e: WheelEvent) => void;
@@ -517,6 +546,8 @@ export class CameraController {
     ]);
     this._activeMode = freeOrbit;
 
+    this.exploration = this._createExploration();
+
     // --- Right-button free look ---
     // Mouse and pen only: a finger has no second button, and TrackballControls
     // already gives touch a one-finger orbit and a two-finger pinch zoom.
@@ -524,35 +555,54 @@ export class CameraController {
     // TrackballControls — and, because the capture phase reaches the window
     // first, `App.svelte`'s window-level listener still sees the right-click
     // before this `stopPropagation`.
+    let touchX = 0, touchY = 0;
     this._detachPointerInput = attachPointerInput(domElement, {
       preventContextMenu: true,
       onButtonDown: (e) => {
         this._pressTravelPx = 0;
+        if (this.exploration.pressStart(e.button === 2 ? 'right' : e.button === 1 ? 'middle' : 'left',
+          { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey }, e.clientX, e.clientY)) return;
         if (e.button !== 2) return;
         e.stopPropagation();
         this._rightDragging = true;
       },
-      onButtonDrag: (dx, dy) => {
+      onButtonDrag: (dx, dy, e) => {
         this._notePressTravel(dx, dy);
+        this.exploration.moveDrag(dx, dy, e.clientX, e.clientY);
         if (!this._rightDragging) return;
         this._rightDragDx += dx;
         this._rightDragDy += dy;
       },
       onButtonUp: (e) => {
+        this.exploration.pressEnd();
         if (e.button === 2) this._rightDragging = false;
       },
-      onCancel: () => { this._rightDragging = false; },
+      onCancel: () => { this.exploration.pressEnd(); this._rightDragging = false; },
       // Two-finger drag pans. TrackballControls computes the same centroid
       // motion for touch, but only applies it when `noPan` is false — and
       // `noPan` is what keeps a right-mouse drag from panning *and* free
       // looking at once. Panning here keeps those two independent.
-      onPinch: (_scale, dx, dy) => {
+      onPinch: (scale, dx, dy, twist) => {
         this._noteManualInput();
+        touchX += dx;
+        touchY += dy;
+        if (this.exploration.pinch(scale, dx, dy, touchX, touchY, twist)) return;
         this._touchPanDx += dx;
         this._touchPanDy += dy;
       },
-      onDrag: (dx, dy) => this._notePressTravel(dx, dy),
-      onCountChange: () => { this._pressTravelPx = 0; },
+      onDrag: (dx, dy) => {
+        this._notePressTravel(dx, dy);
+        touchX += dx;
+        touchY += dy;
+        this.exploration.moveDrag(dx, dy, touchX, touchY);
+      },
+      onCountChange: (count, x, y) => {
+        this._pressTravelPx = 0;
+        touchX = x;
+        touchY = y;
+        if (count === 0) this.exploration.pressEnd();
+        else this.exploration.pressStart(count === 1 ? 'one-finger' : 'two-finger', { shift: false, ctrl: false }, x, y);
+      },
     });
 
     // Shift + wheel adjusts FOV instead of zooming. Capture phase to intercept
@@ -562,6 +612,13 @@ export class CameraController {
         // A plain wheel zooms — navigation. Shift+wheel changes the field of
         // view, which no flight touches, so it does not interrupt one.
         this._noteManualInput();
+        // Lines and pages as pixels; a trackpad pinch arrives as a Ctrl+wheel
+        // of a few units a step, far less than the fingers moved.
+        const px = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 100
+          : e.ctrlKey && Math.abs(e.deltaY) < 50 ? e.deltaY * 5 : e.deltaY;
+        if (this.exploration.wheel(px, e.clientX, e.clientY)) {
+          e.preventDefault();
+        }
         return;
       }
       e.preventDefault();
@@ -759,15 +816,16 @@ export class CameraController {
   // same ground as the body turns, and the point looked at becomes the orbit
   // pivot: wheel and drag then work about that point, not the body's centre.
 
-  /** The surface point the orbit turns about, in its body's mesh frame; null when none. */
+  /** The surface point navigation chose to orbit about, in its body's mesh frame; null when none. */
   get surfacePivot(): { body: BodyMesh; local: THREE.Vector3 } | null {
     const p = this._surfacePivot;
-    return p ? { body: p.body, local: p.local.clone() } : null;
+    return p && !p.passing ? { body: p.body, local: p.local.clone() } : null;
   }
 
   /** Whether surface navigation holds the camera: flying to a surface pose, landing, or pivoting about one. */
   get surfaceNavigating(): boolean {
-    return !!(this._surfacePivot || this._pendingSurfacePivot || this._anim?.surface);
+    return !!((this._surfacePivot && !this._surfacePivot.passing)
+      || (this._pendingSurfacePivot && !this._pendingPivotPassing) || this._anim?.surface);
   }
 
   /**
@@ -802,8 +860,12 @@ export class CameraController {
   }
 
   private _clearSurfacePivot(): void {
+    // Whatever is taking the pivot away is taking the camera too.
+    this.exploration.release();
+    this._levelling = null;
     this._surfacePivot = null;
     this._pendingSurfacePivot = null;
+    this._pendingPivotPassing = false;
     this._orbitOffset = null;
     this._pendingOrbitOffset = null;
   }
@@ -811,10 +873,14 @@ export class CameraController {
   /**
    * Release a surface point and resume orbiting the body's centre. Keep the
    * camera's location, but let its aim follow the body rather than the old
-   * ground coordinate. A flight stops where it is. False with no surface target.
+   * ground coordinate; with Auto on and the camera near the ground, keep the
+   * view too. A flight stops where it is. False with no surface target.
    */
   releaseSurface(): boolean {
     if (!this.surfaceNavigating) return false;
+    // Auto, near the ground: go on exploring around it with the view as it is.
+    if (!this._anim && !this._pendingOriginSwitch && this._activeMode.name === CameraModeName.FREE_ORBIT
+      && this.exploration.releaseSpot()) return true;
     const body = this._anim?.surface?.body ?? this._surfacePivot?.body ?? this._pendingOriginSwitch;
     const flight = this._anim?.surface;
     const landing = this._pendingOriginSwitch;
@@ -1304,6 +1370,9 @@ export class CameraController {
       }
     }
 
+    this.exploration.release();
+    this._levelling = null;
+
     // Deactivate current mode
     if (ctx) leaving.deactivate(ctx);
 
@@ -1647,7 +1716,9 @@ export class CameraController {
     this._carryOrbitFrameTo(body);
 
     const pivot = this._pendingSurfacePivot;
+    const passing = this._pendingPivotPassing;
     this._pendingSurfacePivot = null;
+    this._pendingPivotPassing = false;
     const offset = this._pendingOrbitOffset;
     this._pendingOrbitOffset = null;
     // Under the new origin the body is at the origin (or still where it was
@@ -1657,7 +1728,7 @@ export class CameraController {
       const q = surfaceAttitude(body);
       this.controls.target.copy(pivot).applyQuaternion(q).add(center);
       this._prevTargetPos.copy(this.controls.target);
-      this._surfacePivot = { body, local: pivot, lastQuat: q.clone() };
+      this._surfacePivot = { body, local: pivot, lastQuat: q.clone(), passing };
     } else if (offset) {
       this.controls.target.copy(offset).add(center);
       this._prevTargetPos.copy(this.controls.target);
@@ -2194,7 +2265,12 @@ export class CameraController {
       return;
     }
 
-    // --- FreeOrbit mode: existing behavior ---
+    // --- FreeOrbit mode ---
+
+    // Auto exploration, where the context calls for it; otherwise nothing.
+    if (this.exploration.step(dt, this.keyboard.axes())) { this._stepLevelling(dt); return; }
+
+    // Existing behavior from here on.
 
     // Right-click free look: the view leaves the tracked body
     if (this._applyFreeLook()) this._trackTarget = null;
@@ -2237,6 +2313,7 @@ export class CameraController {
     // Mouse left-drag orbit + scroll zoom; one-finger orbit + pinch zoom
     this._applyTouchPan();
     this.controls.update();
+    this.exploration.afterOrbit();
 
     // Keyboard: roll (Q/E), translation (WASD/ZC), slew
     this.keyboard.update(this.camera, this.controls.target, dt);
@@ -2263,6 +2340,62 @@ export class CameraController {
     // "below reference but above actual terrain" case (Jezero, Hellas, etc.)
     // that this static reference-radius guard would otherwise break.
     if (clampBody) this._guardSurface(clampBody, offCentre);
+    this._stepLevelling(dt);
+  }
+
+  /**
+   * Turn Auto exploration (#224) on or off, leaving the camera where it is and
+   * looking where it looks. Turned off while the view has wandered off the
+   * tracked object or the chosen spot, free orbit lets go of it, as it does
+   * after any free look, rather than swinging back to it.
+   */
+  setAutoExploration(on: boolean): void {
+    if (on === this.exploration.enabled) return;
+    this.exploration.setEnabled(on);
+    if (on || this._activeMode.name !== CameraModeName.FREE_ORBIT || this._anim) return;
+    const reach = Math.max(this.camera.position.distanceTo(this.controls.target), 1e-20);
+    const off = (p: THREE.Vector3) => this.controls.target.distanceTo(p) > 1e-6 * reach;
+    const pivot = this._surfacePivot;
+    if (pivot) {
+      const at = pivot.local.clone().applyQuaternion(surfaceAttitude(pivot.body)).add(pivot.body.position);
+      if (!off(at)) return;
+      pivot.passing = true;
+      pivot.local.copy(this.controls.target).sub(pivot.body.position).applyQuaternion(surfaceAttitude(pivot.body).clone().invert());
+    } else if (this._trackTarget && !this._orbitOffset && off(this._trackTarget.position)) {
+      this._trackTarget = null;
+    }
+  }
+
+  /** The body whose horizon the view is being levelled against. */
+  private _levelling: BodyMesh | null = null;
+
+  /**
+   * Turn the view about its line of sight until the horizon is level: the
+   * horizon of the ground being explored, of the tracked globe, or of the body
+   * the tracked object orbits. Looking straight down, north goes to the top.
+   * Nothing else about the view changes. False where a frame owns the view's
+   * orientation, or there is no such body.
+   */
+  levelHorizon(): boolean {
+    if (this._activeMode.name !== CameraModeName.FREE_ORBIT || this._anim) return false;
+    const subject = this.modeSubject;
+    const parent = subject?.body.parentName ? this._modeCtx?.bodyMeshes.get(subject.body.parentName) : undefined;
+    this._levelling = this.exploration.groundBody
+      ?? (subject && hasGround(subject) ? subject : parent && hasGround(parent) ? parent : null);
+    return this._levelling !== null;
+  }
+
+  private _stepLevelling(dt: number): void {
+    const bm = this._levelling;
+    if (!bm) return;
+    const attitude = surfaceAttitude(bm);
+    let off = rollOff(this.camera, surfaceUp(bm, attitude, this.camera.position));
+    if (off.horizontal < 0.1) off = rollOff(this.camera, new THREE.Vector3(0, 1, 0).applyQuaternion(attitude));
+    const done = Math.abs(off.roll) < 1e-4;
+    const turn = done ? off.roll : off.roll * (1 - Math.exp(-dt / 0.1));
+    this.camera.quaternion.premultiply(this._tmpQ.setFromAxisAngle(this.camera.getWorldDirection(this._tmpV1), turn)).normalize();
+    this.camera.up.set(0, 1, 0).applyQuaternion(this.camera.quaternion).normalize();
+    if (done) this._levelling = null;
   }
 
   /**
@@ -2388,6 +2521,97 @@ export class CameraController {
 
     this._detachPointerInput();
     this._domElement.removeEventListener('wheel', this._onWheel, { capture: true });
+  }
+
+  private _createExploration(): AdaptiveExploration {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const cc = this;
+    return new AdaptiveExploration({
+      camera: this.camera,
+      element: this._domElement,
+      get subject() { return cc.modeSubject; },
+      get tracked() { return cc._trackTarget; },
+      get free() { return cc._activeMode.name === CameraModeName.FREE_ORBIT && !cc._anim; },
+      get aimLocked() { return cc._lookAtTarget !== null; },
+      get scaleFactor() { return cc._modeCtx?.scaleFactor ?? 1e-6; },
+      get et() { return cc._modeCtx?.et ?? 0; },
+      body: (name) => cc._modeCtx?.bodyMeshes.get(name),
+      pick: (x, y) => cc._modeCtx?.pickSurface?.(x, y) ?? null,
+      groundRadiusKm: (bm, offset) => cc.groundRadiusAt?.(bm, offset) ?? null,
+      attitude: (bm) => surfaceAttitude(bm),
+      anchorGround: (bm, target) => {
+        const q = surfaceAttitude(bm);
+        const local = target.clone().sub(bm.position).applyQuaternion(q.clone().invert());
+        if (cc._surfacePivot?.body === bm && cc._trackTarget === bm) return true;
+        if (cc._originBody !== bm) {
+          // The scene moves onto the new origin at the start of a frame, as
+          // a flight's landing does, never in the middle of one.
+          cc._pendingOriginSwitch = bm;
+          cc._pendingSurfacePivot = local;
+          cc._pendingPivotPassing = true;
+          return false;
+        }
+        cc._trackTarget = bm;
+        cc._orbitOffset = null;
+        cc._surfacePivot = { body: bm, local, lastQuat: q.clone(), passing: true };
+        cc.controls.target.copy(target);
+        cc._prevTargetPos.copy(target);
+        return true;
+      },
+      anchorCentre: (bm) => {
+        cc._surfacePivot = null;
+        cc.controls.target.copy(bm.position);
+        cc._prevTargetPos.copy(bm.position);
+      },
+      setTarget: (target) => {
+        cc.controls.target.copy(target);
+        cc._prevTargetPos.copy(target);
+        const pivot = cc._surfacePivot;
+        if (!pivot?.passing) return;
+        pivot.lastQuat.copy(surfaceAttitude(pivot.body));
+        pivot.local.copy(target).sub(pivot.body.position).applyQuaternion(pivot.lastQuat.clone().invert());
+      },
+      get spot() {
+        const p = cc._surfacePivot;
+        return p && !p.passing ? p : null;
+      },
+      releaseSpot: () => { if (cc._surfacePivot) cc._surfacePivot = { ...cc._surfacePivot, passing: true }; },
+      speedKmS: (bm) => {
+        // From where it is a second apart: not every trajectory has a velocity.
+        // At the edge of its coverage only one of the two sides has a state.
+        const et = cc._modeCtx?.et ?? 0;
+        for (const dt of [1, -1]) {
+          try {
+            const a = bm.body.stateAt(et).position, b = bm.body.stateAt(et + dt).position;
+            return Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+          } catch (err) {
+            if (!(err instanceof StateUnavailableError)) throw err;
+          }
+        }
+        return null;
+      },
+      spinRate: (bm) => {
+        const et = cc._modeCtx?.et ?? 0, dt = 60;
+        const a = bodyWorldOrientation(bm, et, new THREE.Quaternion()), b = bodyWorldOrientation(bm, et + dt, new THREE.Quaternion());
+        return a && b ? a.angleTo(b) / dt : 0;
+      },
+      setTrackballZoom: (on) => { cc.controls.noZoom = !on; },
+      handTrackball: (enabled, travel) => {
+        const controls = cc.controls as unknown as {
+          _lastAngle: number; _movePrev: THREE.Vector2; _moveCurr: THREE.Vector2;
+          _zoomStart: THREE.Vector2; _zoomEnd: THREE.Vector2;
+        };
+        const reach = cc.camera.position.distanceTo(cc.controls.target);
+        const perUnit = reach * cc.controls.zoomSpeed / cc.controls.dynamicDampingFactor;
+        const left = (controls._zoomEnd.y - controls._zoomStart.y) * perUnit;
+        controls._lastAngle = 0;
+        controls._movePrev.copy(controls._moveCurr);
+        controls._zoomStart.copy(controls._zoomEnd);
+        if (enabled && travel && perUnit > 0) controls._zoomStart.y = controls._zoomEnd.y - travel / perUnit;
+        cc.controls.enabled = enabled;
+        return left;
+      },
+    });
   }
 
   private _startAnimation(

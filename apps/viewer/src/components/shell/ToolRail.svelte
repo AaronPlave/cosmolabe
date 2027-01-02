@@ -77,7 +77,7 @@
   const popoverClass = 'p-2.5 w-[min(22rem,calc(100cqw-16px))] border border-border-default bg-popover shadow-xl';
 
   function hint(tool: ToolDef): string {
-    if (tool.id === 'camera') return `Camera (${shortcutFor('cam:cycle')} cycles mode)`;
+    if (tool.id === 'camera') return `Camera (${shortcutFor('cam:modes')} chooses a mode)`;
     if (tool.id === 'debug' && faulted) return 'Diagnostics — a fault is active';
     const id = tool.id === 'instrument' ? 'instr:open' : `tool:${tool.id}`;
     const shortcut = shortcutFor(id);

@@ -62,6 +62,13 @@ export const FRAME_MODES = [
 ] as const;
 
 /**
+ * Free orbit with adaptive exploration on (#224): `setFrame auto`. Not a frame
+ * of its own: the viewer state reports `free-orbit` with `auto: true`, and it
+ * only ever acts on a person's input, never on a scripted pose or on time.
+ */
+export const AUTO_FRAME = { id: 'auto', label: 'Auto' } as const;
+
+/**
  * The layers `setLayer` accepts.
  *
  * Pinned against the viewer's `DISPLAY_OPTIONS` by the same test, for the same
@@ -82,7 +89,7 @@ export const FLIGHT_PATHS: readonly FlightPath[] = ['direct', 'overview'];
 /** The views `gotoCoordinates` accepts. */
 export const SURFACE_VIEWS: readonly SurfaceView[] = ['overhead', 'oblique', 'surface'];
 
-const FRAME_MODE_IDS = FRAME_MODES.map((m) => m.id);
+const FRAME_MODE_IDS = [AUTO_FRAME, ...FRAME_MODES].map((m) => m.id);
 const LAYER_IDS = LAYERS.map((l) => l.id);
 
 export type ParamType =
@@ -208,7 +215,7 @@ const time = (v: VerbValue): ScriptTime => v as ScriptTime;
 const vec = (v: VerbValue): ScriptVec3 => v as ScriptVec3;
 const optVec = (v: VerbValue): ScriptVec3 | undefined => v as ScriptVec3 | undefined;
 
-const FRAME_PRESETS: readonly VerbPreset[] = FRAME_MODES.map((m) => ({
+const FRAME_PRESETS: readonly VerbPreset[] = [AUTO_FRAME, ...FRAME_MODES].map((m) => ({
   id: `frame.${m.id}`,
   label: `${m.label} frame`,
   args: m.id,
@@ -438,7 +445,7 @@ export const VERB_LIST: readonly VerbSpec[] = [
   },
   {
     name: 'setFrame',
-    contract: { namespace: 'camera', writes: ['camera'], idempotent: true, observes: ['getViewerState'], expect: a => [state('getViewerState', [], 'frame.mode', a.mode), ...(a.object ? [state('getViewerState', [], 'frame.body', a.object)] : [])] },
+    contract: { namespace: 'camera', writes: ['camera'], idempotent: true, observes: ['getViewerState'], expect: a => [a.mode === AUTO_FRAME.id ? state('getViewerState', [], 'frame.auto', true) : state('getViewerState', [], 'frame.mode', a.mode), ...(a.object ? [state('getViewerState', [], 'frame.body', a.object)] : [])] },
     params: [
       { name: 'mode', type: 'enum', values: FRAME_MODE_IDS },
       { name: 'object', type: 'object', optional: true },
@@ -447,7 +454,7 @@ export const VERB_LIST: readonly VerbSpec[] = [
     method: 'setFrame',
     resolvesName: 'object',
     presets: FRAME_PRESETS,
-    help: `Switch camera frame (${FRAME_MODE_IDS.join(', ')}), optionally onto an object.`,
+    help: `Switch camera frame (${FRAME_MODE_IDS.join(', ')}), optionally onto an object. auto is free orbit that adapts to a person's navigation near a surface; free-orbit keeps plain orbit.`,
     invoke: (host, a) => host.setFrame(str(a[0]), optStr(a[1])),
   },
   {

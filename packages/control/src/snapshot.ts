@@ -14,7 +14,7 @@
  * `applyNamedViewpoint` exists because three copies of one rule drifted.
  */
 import type { ScriptVec3, ViewerSnapshotState } from './contracts.js';
-import { LAYERS } from './verbs.js';
+import { AUTO_FRAME, LAYERS } from './verbs.js';
 
 /**
  * A number the parser will read back as the same number.
@@ -58,11 +58,8 @@ export function snapshotScript(state: ViewerSnapshotState): string {
   // leave that tracking in place.
   lines.push(state.tracked ? `gotoObject ${quote(state.tracked)}` : 'untrack');
 
-  lines.push(
-    state.frame.body
-      ? `setFrame ${state.frame.mode} ${quote(state.frame.body)}`
-      : `setFrame ${state.frame.mode}`,
-  );
+  const frame = state.frame.auto ? AUTO_FRAME.id : state.frame.mode;
+  lines.push(state.frame.body ? `setFrame ${frame} ${quote(state.frame.body)}` : `setFrame ${frame}`);
 
   // Aim before pose. Pointing at an object drives the orbit centre every frame,
   // so it has to be established before the explicit target below rather than
