@@ -262,7 +262,7 @@ the Display panel and will see again next visit.
 
 ## The script console
 
-The viewer's **Script** tool (rail, or <kbd>`</kbd>) is a lightweight sequence
+The viewer's **Script** tool (under **More** on the rail, or <kbd>`</kbd>) is a lightweight sequence
 runner for the text language, not an embedded IDE. It is a shell panel rather
 than a dialog, so the scene it drives stays visible while a script runs.
 

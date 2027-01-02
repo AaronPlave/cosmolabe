@@ -7,7 +7,7 @@ Cosmolabe can be driven in natural language (#311): a model reads the request, c
 There are two parts, and they share everything:
 
 - **Agent tools** (`createAgentTools` in `@cosmolabe/control`, `viewer.agentTools` in an embed). `ViewerControl` exposed as tools an agent can call, each with a JSON-schema input.
-- **Ask Cosmolabe**. An optional prompt panel in the tool rail that runs a model over those tools.
+- **Ask Cosmolabe**. An optional prompt panel, under **More** on the tool rail, that runs a model over those tools.
 
 ## The tools
 
@@ -136,7 +136,7 @@ The provider is chosen on the server. The server holds the key, picks the model 
 
 ## Ask Cosmolabe in the viewer
 
-The prompt exists only when a model proxy is configured. Otherwise the standalone viewer is exactly the static app it was: no rail button, no palette entry.
+The prompt exists only when a model proxy is configured. Otherwise the standalone viewer is exactly the static app it was: no menu entry, no palette entry.
 
 | Variable | Meaning |
 | --- | --- |

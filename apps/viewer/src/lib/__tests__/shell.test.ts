@@ -5,7 +5,7 @@ import {
   watchLayout, isToolId, isMinimized, minimizePanel, toggleMinimized,
   isFloating, setFloat, dockPanel, floatOf, reclampFloats, activateSheet,
   raisePanel, panelZIndex, setPanelMounted, isPanelVisible, topVisiblePanel,
-  FLOAT_Z_BASE, isExpanded, toggleExpanded, expandedPanel, enableTool, type PanelKey,
+  FLOAT_Z_BASE, EXPANDED_Z, isExpanded, toggleExpanded, expandedPanel, enableTool, type PanelKey,
 } from '../shell.svelte';
 import { shortcutFor } from '../keymap';
 
@@ -130,20 +130,18 @@ describe('focus order', () => {
     expect(shell.panelOrder.at(-1)).toBe('info');
   });
 
-  it('stacks floating panels by that order, under transient overlay layers', () => {
+  it('stacks floating panels by that order, under an expanded one', () => {
     openTool('events');
     openTool('debug');
     expect(panelZIndex('debug')).toBeGreaterThan(panelZIndex('events'));
     expect(panelZIndex('events')).toBeGreaterThanOrEqual(FLOAT_Z_BASE);
-    // 25+ is reserved for transient overlays. A floating instrument stays in
-    // the workspace layer.
-    expect(panelZIndex('debug')).toBeLessThan(25);
+    expect(panelZIndex('debug')).toBeLessThan(EXPANDED_Z);
   });
 
   it('gives every panel a legal z-index even with none raised yet', () => {
     for (const key of PANEL_KEYS) {
       expect(panelZIndex(key)).toBeGreaterThanOrEqual(FLOAT_Z_BASE);
-      expect(panelZIndex(key)).toBeLessThan(25);
+      expect(panelZIndex(key)).toBeLessThan(EXPANDED_Z);
     }
   });
 });

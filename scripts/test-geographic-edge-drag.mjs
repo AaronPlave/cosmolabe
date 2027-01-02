@@ -18,6 +18,7 @@
  * CL_GPU=hardware (Chrome with Metal). */
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { toggleTool } from './lib/viewer-tools.mjs';
 
 const base = process.env.CL_VIEWER_URL ?? 'http://127.0.0.1:5188/';
 const hardware = process.env.CL_GPU === 'hardware';
@@ -34,7 +35,7 @@ try {
   await page.waitForFunction(() => window.renderer?.geographicVectors.featureCount > 0);
   await page.evaluate(() => window.renderer.applyNamedViewpoint('Gale regional'));
   await page.waitForTimeout(6000);
-  await page.getByRole('button', { name: 'Surface layers', exact: true }).click();
+  await toggleTool(page, 'Surface layers');
   await page.waitForTimeout(500);
   const open = page.getByRole('button', { name: 'Open Gale regions' });
   if (await open.count()) await open.click();

@@ -18,6 +18,7 @@ import { mkdirSync } from 'node:fs';
 import sharp from 'sharp';
 import { chromium } from 'playwright';
 import { viewerBrowserOptions } from './lib/viewer-browser.mjs';
+import { toggleTool } from './lib/viewer-tools.mjs';
 
 const [base = process.env.CL_VIEWER_URL ?? 'http://localhost:5173/', out = process.env.CL_CAPTURE_DIR ?? '/tmp/cosmolabe-earth-from-orbit'] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
@@ -107,7 +108,7 @@ try {
   await showing(DAY_A);
 
   // 3. The layer is discoverable and says which day it shows; the lighting caveat is stated.
-  await page.getByRole('button', { name: 'Surface layers', exact: true }).click();
+  await toggleTool(page, 'Surface layers');
   await page.getByRole('button', { name: 'Earth imagery', exact: true }).click();
   await page.getByText(`Acquired ${DAY_A} · follows time`).waitFor();
   await page.getByRole('button', { name: 'VIIRS daily true colour details' }).click();

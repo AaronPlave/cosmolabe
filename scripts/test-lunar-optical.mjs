@@ -12,6 +12,7 @@ import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
 import { loadDatasets } from './data-hosting/lib/datasets.mjs';
 import { rewriteCatalog } from './data-hosting/lib/hosted-catalogs.mjs';
+import { toggleTool } from './lib/viewer-tools.mjs';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:5198';
 const baseline = process.argv.includes('--baseline');
@@ -184,7 +185,7 @@ try {
     if (!baseline) assert.deepEqual(report.psrRequests, [], 'disabled PSR must make no requests, including its manifest');
     if (!baseline && !defaultOnly) {
       await pose(poses.shackleton);
-      await page.getByRole('button', { name: 'Surface layers', exact: true }).click();
+      await toggleTool(page, 'Surface layers');
       await page.getByRole('button', { name: 'Moon imagery', exact: true }).click();
       const nac = page.getByRole('checkbox', { name: 'Show Moon · NAC south-pole detail', exact: true });
       const psr = page.getByRole('checkbox', { name: 'Show PSR observations · stretched / indirectly lit', exact: true });

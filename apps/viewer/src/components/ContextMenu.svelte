@@ -3,9 +3,12 @@
   // the menu chooses which, and does not re-derive what any of them means.
   import { openBodyInfo, selectBody, trackBody, frameBody, flyToBody, lookAtBody, resetCamera, navigateToSurfacePoint } from '../lib/viewer-state.svelte';
   import type { SurfacePoint } from '@cosmolabe/three';
-  import { Info, Eye, Navigation, Focus, Maximize, MousePointerClick, RotateCcw, Route, ZoomIn, Copy } from 'lucide-svelte';
+  import { Info, Eye, Navigation, Focus, Maximize, MousePointerClick, RotateCcw, Camera, Route, ZoomIn, Copy } from 'lucide-svelte';
   import { copySurfacePointCoordinates } from '../lib/surface-coordinates';
   import { workspaceSize } from '../lib/workspace.svelte';
+  import { entry, openEntry } from '../lib/tool-registry.svelte';
+
+  const camera = entry('camera');
 
   interface Props {
     x: number;
@@ -49,7 +52,7 @@
   }
 
   // Clamp position to viewport
-  let menuStyle = $derived(`left: ${Math.min(x, workspaceSize().width - 200)}px; top: ${Math.min(y, workspaceSize().height - (surfacePoint ? 360 : 290))}px;`);
+  let menuStyle = $derived(`left: ${Math.min(x, workspaceSize().width - 200)}px; top: ${Math.min(y, workspaceSize().height - (surfacePoint ? 390 : 320))}px;`);
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -95,6 +98,11 @@
     <button class="ctx-item" onclick={handleResetCamera}>
       <RotateCcw size={13} /> Reset camera
     </button>
+    {#if camera.availability().state === 'ready'}
+      <button class="ctx-item" onclick={() => { openEntry(camera); onClose(); }} title="Mode, tracking and field of view">
+        <Camera size={13} /> Camera
+      </button>
+    {/if}
   </div>
 </div>
 

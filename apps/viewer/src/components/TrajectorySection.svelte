@@ -1,8 +1,10 @@
 <script lang="ts">
   import { ChevronDown } from 'lucide-svelte';
   import { Button } from '$lib/components/ui/button';
-  import { vs, getRenderer } from '../lib/viewer-state.svelte';
+  import { panelView, getRenderer } from '../lib/viewer-state.svelte';
   import { setTrajectoryDurations, trajectoryStreamingLimit } from '../lib/loader';
+
+  const vs = panelView('info');
 
   // How much of the selected object's trajectory is drawn around the clock:
   // the catalog's durations, overridden per object at runtime and reset to

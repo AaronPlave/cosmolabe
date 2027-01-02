@@ -68,7 +68,7 @@ explicit opt-in to the planetary GeoJSON extension. No new import UI is needed.
 
 ## Surface layers panel
 
-The viewer's **Surface layers** tool (rail, or "Surface layers" in the command
+The viewer's **Surface layers** tool (under **Surface** on the rail, or "Surface layers" in the command
 palette) is the one place for a scene's surface data. It has three views, and
 the selection decides which one shows (docs/design/surface-layers-ux.md):
 

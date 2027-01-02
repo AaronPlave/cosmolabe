@@ -20,9 +20,15 @@
   import { cancelAppearancePick } from '../lib/surface-appearance-pick.svelte';
   import { cancelSitePick } from '../lib/site-picking.svelte';
   import { claimRegionPick, releaseRegionPick, type RegionPickMode } from '../lib/observation-region-pick';
-  import { flyToBody, getRenderer, inspectObservationPhoto, setProbeActive, setTime, vs } from '../lib/viewer-state.svelte';
+  import { flyToBody, getRenderer, inspectObservationPhoto, setProbeActive, setTime, panelView } from '../lib/viewer-state.svelte';
 
-  let { active, providers }: { active: boolean; providers: readonly ObservationArchiveProvider[] } = $props();
+  const vs = panelView('observations');
+
+  let { active, providers, requested = null }: {
+    active: boolean; providers: readonly ObservationArchiveProvider[];
+    /** A body to search for, asked for from outside; `id` tells one request from the next. */
+    requested?: { target: string; id: number } | null;
+  } = $props();
   let target = $state('');
   let archive = $state('');
   let detector = $state('');
@@ -157,6 +163,19 @@
   $effect(() => {
     const body = selectedTarget;
     untrack(() => { if (body !== pickedBody && (pickedBody || picking)) clearRegionPicks(); });
+  });
+
+  $effect(() => {
+    const request = requested;
+    untrack(() => {
+      if (!request || request.target === selectedTarget || !targets.includes(request.target)) return;
+      // As choosing it in the form does, on the form, so the search is still theirs to run.
+      target = request.target;
+      detector = '';
+      clearRegionPicks();
+      reset();
+      editingSearch = true;
+    });
   });
 
   $effect(() => {

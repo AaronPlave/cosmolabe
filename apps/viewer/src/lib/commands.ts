@@ -6,10 +6,12 @@ import type { UniverseRenderer } from '@cosmolabe/three';
 import {
   vs, bodyChoices, togglePlay, reverse, faster, slower, stepForward, stepBackward,
   setDisplayOption, setObservationDisplay, cycleCamera, flyToTracked, frameBody, stopFlight, resetCamera, getRenderer,
-  toggleProbe, clearProbePin, navigateToSurfacePoint, showNextInstrument, applyViewPreset,
+  clearProbePin, navigateToSurfacePoint, showNextInstrument, applyViewPreset,
 } from './viewer-state.svelte';
 import { exportCameraView, importCameraViewFromFile } from './camera-view-io';
-import { shell, openTool, isToolAvailable } from './shell.svelte';
+import { shell } from './shell.svelte';
+import { CATEGORIES, ENTRIES, entry, openEntry, shortcutOf, stateOf, toggleEntry } from './tool-registry.svelte';
+import { workspace } from './workspace.svelte';
 import { getUniverse } from './loader';
 import { showReference } from './spatial-measurements.svelte';
 import { shortcutFor } from './keymap';
@@ -24,17 +26,53 @@ export interface Command {
   label: string;
   shortcut?: string;
   category: string;
+  /** Where else it is found, shown beside the label. */
+  hint?: string;
+  /** Matched by search as well as the label. */
+  keywords?: string;
   execute: (renderer: UniverseRenderer) => void;
 }
 
+/** Whether a search for `query` (lower case, trimmed) finds `command`. */
+export function matchesCommand(command: Command, query: string): boolean {
+  if (command.label.toLowerCase().includes(query)) return true;
+  // Short queries match labels only: "in" is in most descriptions.
+  return query.length > 2 && !!command.keywords?.toLowerCase().includes(query);
+}
+
 const r0 = getRenderer;
+
+const usable = (id: string) => entry(id).availability().state === 'ready';
+
+/**
+ * Every tool the rail, its flyouts and the Tools sheet offer, from the same
+ * registry. Choosing one opens, restores or raises it, and never closes it; the
+ * probe, a mode, says so when a press will end it.
+ */
+export function getToolCommands(): Command[] {
+  return ENTRIES.filter(e => e.availability().state === 'ready').map((e): Command => {
+    const ending = e.id === 'probe' && stateOf(e) === 'showing';
+    const category = CATEGORIES.find(c => c.id === e.category);
+    return {
+      id: `tool:${e.id}`,
+      label: ending ? 'Stop probing' : e.label,
+      hint: category?.label,
+      keywords: `${e.description} ${category?.label ?? ''}`,
+      shortcut: shortcutOf(e),
+      category: 'Tools',
+      execute: () => (ending ? toggleEntry(e) : openEntry(e)),
+    };
+  });
+}
 
 /** Built-in commands */
 function getBuiltinCommands(): Command[] {
   const center = vs.trackedBodyName ?? vs.selectedBodyName;
   return [
     // Catalog
-    { id: 'catalog:open', label: 'Open catalog…', shortcut: shortcutFor('catalog:open'), category: 'Catalog', execute: () => { shell.catalogBrowserOpen = true; } },
+    ...(workspace.ui.catalogBrowser ? [{ id: 'catalog:open', label: 'Open catalog…', shortcut: shortcutFor('catalog:open'), category: 'Catalog', execute: () => { shell.catalogBrowserOpen = true; } }] : []),
+
+    ...getToolCommands(),
 
     // Time
     { id: 'time:play', label: vs.playing ? 'Pause' : 'Play', shortcut: shortcutFor('time:play'), category: 'Time', execute: () => togglePlay() },
@@ -45,7 +83,6 @@ function getBuiltinCommands(): Command[] {
     { id: 'time:step-back', label: 'Step backward', shortcut: shortcutFor('time:step-back'), category: 'Time', execute: () => stepBackward() },
 
     // Camera
-    { id: 'cam:open', label: 'Camera panel', category: 'Camera', execute: () => openTool('camera') },
     { id: 'cam:fly-to', label: 'Fly to tracked body', shortcut: shortcutFor('cam:fly-to'), category: 'Camera', execute: () => flyToTracked() },
     { id: 'cam:fly-overview', label: 'Fly to tracked body via overview', category: 'Camera', execute: () => flyToTracked('overview') },
     { id: 'cam:frame', label: 'Frame tracked body', category: 'Camera', execute: () => frameBody() },
@@ -55,7 +92,8 @@ function getBuiltinCommands(): Command[] {
       category: 'Camera',
       execute: () => { const r = applyViewPreset(preset, center); if (!r.ok) recordViewerLog('warning', 'Camera view', `${preset} view of ${center} unavailable: ${r.reason}`); },
     })) : []),
-    { id: 'cam:go-to-coordinates', label: 'Go to coordinates…', category: 'Camera', execute: () => { vs.navigateMode = 'coordinates'; openTool('navigate'); } },
+    // These two are a panel's own actions, so they are offered where the panel is.
+    ...(usable('navigate') ? [{ id: 'cam:go-to-coordinates', label: 'Go to coordinates…', category: 'Camera', execute: () => { vs.navigateMode = 'coordinates'; openEntry(entry('navigate')); } }] : []),
     ...(vs.flight ? [{ id: 'cam:stop-flight', label: 'Stop camera flight', shortcut: shortcutFor('cam:escape'), category: 'Camera', execute: () => stopFlight() }] : []),
     { id: 'cam:cycle', label: 'Cycle camera mode', shortcut: shortcutFor('cam:cycle'), category: 'Camera', execute: () => cycleCamera() },
     { id: 'cam:reset', label: 'Reset to Free Orbit', shortcut: shortcutFor('cam:escape'), category: 'Camera', execute: () => resetCamera() },
@@ -91,15 +129,12 @@ function getBuiltinCommands(): Command[] {
     }),
 
     // Inspect
-    ...(isToolAvailable('observations') ? [{ id: 'obs:open', label: 'Open Observations', category: 'Inspect', execute: () => { shell.observationTarget = null; openTool('observations'); } }] : []),
-    { id: 'probe:toggle', label: vs.probeActive ? 'Stop probing' : 'Probe point', shortcut: shortcutFor('probe:toggle'), category: 'Inspect', execute: () => toggleProbe() },
     ...(vs.probePin ? [
       { id: 'probe:clear', label: 'Clear probed point', category: 'Inspect', execute: () => clearProbePin() },
       ...(vs.probePin ? [{ id: 'probe:fly', label: 'Fly to probed point', category: 'Camera', execute: () => { if (vs.probePin) navigateToSurfacePoint(vs.probePin, { animate: true, from: 'pin', verb: 'frame' }); } }] : []),
     ] : []),
 
     // Surface layers
-    { id: 'layers:open', label: 'Surface layers', category: 'Inspect', execute: () => openTool('layers') },
     ...(drawBody() ? [
       { id: 'draw:polygon', label: `Draw a polygon on ${drawBody()}`, category: 'Inspect', execute: () => startDrawing('polygon') },
       { id: 'draw:path', label: `Draw a path on ${drawBody()}`, category: 'Inspect', execute: () => startDrawing('line') },
@@ -107,12 +142,9 @@ function getBuiltinCommands(): Command[] {
     ] : []),
     ...geographicSelectionCommands(),
 
-    ...(isToolAvailable('ask') ? [{ id: 'ask:open', label: 'Ask Cosmolabe…', category: 'Inspect', execute: () => openTool('ask') }] : []),
-
     // Instrument
-    { id: 'instr:open', label: 'Open instrument view', shortcut: shortcutFor('instr:open'), category: 'Display', execute: () => openTool('instrument') },
     // Sensor cycling is an explicit palette action, separate from open/focus.
-    { id: 'instr:cycle', label: 'Next instrument sensor', category: 'Display', execute: () => showNextInstrument() },
+    ...(usable('instrument') ? [{ id: 'instr:cycle', label: 'Next instrument sensor', category: 'Display', execute: () => showNextInstrument() }] : []),
   ];
 }
 

@@ -14,6 +14,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { toggleTool, toolsReady } from './lib/viewer-tools.mjs';
 
 const output = process.env.CL_OUTPUT ?? 'work/geographic/drawing';
 const base = process.env.CL_VIEWER_URL ?? 'http://127.0.0.1:5188/';
@@ -45,11 +46,11 @@ try {
 
   const load = async () => {
     await page.goto(`${base}?catalog=test-catalogs/geographic-vectors`);
-    await page.getByRole('button', { name: 'Surface layers', exact: true }).waitFor();
+    await toolsReady(page);
     await page.waitForFunction(() => window.renderer?.geographicVectors.featureCount > 0);
   };
   const panelOpen = () => page.locator('[aria-label="Mars surface layers"], .layer-view, [aria-label="Selected feature"], .layer-form').count();
-  const openPanel = async () => { if (!(await panelOpen())) await page.getByRole('button', { name: 'Surface layers', exact: true }).click(); };
+  const openPanel = async () => { if (!(await panelOpen())) await toggleTool(page, 'Surface layers'); };
   const showLayers = async () => {
     await openPanel();
     while (!(await page.locator('[aria-label="Mars surface layers"]').count())) {
@@ -448,7 +449,7 @@ try {
   assert.ok(barBox.y + barBox.height <= dock.y, 'the bar is above the dock');
   assert.ok(barBox.y > 200, 'scene remains above the bar');
   // Closing the layers sheet: the bar stays clear of whatever the sheet shows now, or drops to the dock.
-  await page.locator('.compact-dock').getByRole('button', { name: 'Surface layers' }).click();
+  await toggleTool(page, 'Surface layers');
   await page.waitForTimeout(400);
   const after = { sheet: await page.locator('[data-sheet]').boundingBox(), bar: await bar.boundingBox() };
   results.compact.afterClosing = after;

@@ -8,6 +8,7 @@ import { chromium } from 'playwright';
 import { viewerBrowserOptions } from './lib/viewer-browser.mjs';
 import { etToDate } from '../packages/core/dist/index.js';
 import { createProxy, anthropicProvider } from '../examples/ask-proxy/server.mjs';
+import { toggleTool } from './lib/viewer-tools.mjs';
 
 assert.equal(process.env.ASK_MISSION_LIVE, '1', 'Set ASK_MISSION_LIVE=1 to authorize paid public-scene inference');
 assert.ok(process.env.ANTHROPIC_API_KEY, 'Configured Anthropic key required');
@@ -62,7 +63,7 @@ try {
         await page.evaluate(() => { for (const layer of window.cosmo.getImagery('Mars').layers) if (layer.optional) window.cosmo.setImageryVisible('Mars', layer.id, false); });
       }
       if (scenario.id === 'geographic') {
-        await page.getByRole('button', { name: 'Surface layers', exact: true }).click();
+        await toggleTool(page, 'Surface layers');
         await page.getByRole('button', { name: 'Open Jezero synthetic science', exact: true }).click();
         await page.getByRole('option', { name: 'Jezero science target Point', exact: true }).click();
         await page.getByRole('button', { name: 'Edit a copy', exact: true }).click();

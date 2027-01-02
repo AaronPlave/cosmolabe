@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
+import { toggleTool } from './lib/viewer-tools.mjs';
 const [base, out] = process.argv.slice(2);
 assert.ok(base && out, 'VIEWER_URL OUTPUT_DIR required');
 await mkdir(out, { recursive: true });
@@ -34,7 +35,7 @@ try {
   await page.waitForFunction(() => window.__cosmolabe?.assetsReady, null, { timeout: 120000 });
   await page.evaluate(() => { window.cosmo.setPlaying(false); window.cosmo.viewpoint('Moon Overview'); });
   await page.waitForTimeout(4000);
-  await page.getByRole('button', { name: 'Surface layers', exact: true }).click();
+  await toggleTool(page, 'Surface layers');
   await page.getByRole('button', { name: 'Draw', exact: true }).click();
   await drawPoint();
   const layers = await stored();

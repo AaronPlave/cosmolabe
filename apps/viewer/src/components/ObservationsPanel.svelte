@@ -12,18 +12,25 @@
     loadedObservations, matchesObservation, observationControl as control, observationLocationLabel, observationReplayLabel, observationUtc, type LoadedObservation,
   } from '../lib/observation-control.svelte';
   import {
-    compareObservationExposure, comparisonExposure, getRenderer, inspectObservationPhoto, previewObservationSelection, vs,
+    compareObservationExposure, comparisonExposure, getRenderer, inspectObservationPhoto, previewObservationSelection, panelView,
+    isPanelInUse,
   } from '../lib/viewer-state.svelte';
   import { observationProjectionControl as projections } from '../lib/observation-projection-control';
   import { formatObservationResolution } from '../lib/observation-format';
   import { imageDisplayAction, imageDisplayLabel, imageProjectionId, imageWindowLabel, setPersistentImage, toggleSurfaceImage, useAuthoredImageTiming } from '../lib/observation-image-display';
   import { shell, toolDef } from '../lib/shell.svelte';
+  import { observationsOf } from '../lib/body-tools';
+  import { untrack } from 'svelte';
+
+  const vs = panelView('observations');
 
   let { onClose }: { onClose: () => void } = $props();
   const renderer = $derived.by(() => { void vs.observationRevision; return getRenderer(); });
   const providers = $derived(workspace.embedded ? workspace.observationArchives : defaultObservationProviders(renderer));
   const count = $derived(loadedObservations().length);
   let archive = $state(false);
+  // Put away, it keeps its search and results but stops fetching for them.
+  const inUse = $derived(isPanelInUse('observations'));
   let revision = $state(0);
   let error = $state('');
   let replaying = $state(false);
@@ -35,6 +42,21 @@
       archive = false;
       error = '';
     }
+  });
+
+  /** Opened for a body: go to the view that has it, whichever was showing. */
+  let archiveRequest = $state.raw<{ target: string; id: number } | null>(null);
+  let answered = 0;
+  $effect(() => {
+    const id = shell.observationRequest;
+    const target = shell.observationTarget;
+    if (id === answered) return;
+    answered = id;
+    untrack(() => {
+      error = '';
+      archive = target !== null && observationsOf(target) === 'archive';
+      if (archive && target) archiveRequest = { target, id };
+    });
   });
 
   function photoProvider(id: string | null) {
@@ -120,13 +142,13 @@
         </Button>
       </div>
       <div class="observation-view discover" class:hidden={!archive}>
-        {#key renderer}<ObservationArchiveSearch active={archive} {providers} />{/key}
+        {#key renderer}<ObservationArchiveSearch active={archive && inUse} {providers} requested={archiveRequest} />{/key}
       </div>
     {/if}
     <div class="observation-view scene" class:hidden={archive && providers.length > 0}>
       {#if error}<p class="ui-helper text-warning" role="alert">{error}</p>{/if}
       {#key renderer}
-      <ObservationRecordList initialTarget={shell.observationTarget ?? ''} onChoose={choose} active={!archive} {photoProvider}
+      <ObservationRecordList request={shell.observationRequest} initialTarget={shell.observationTarget ?? ''} onChoose={choose} active={!archive && inUse} {photoProvider}
         onPreview={row => previewObservationSelection(row?.selections[0] ?? null)}>
         {#snippet listActions()}
           {#if count}

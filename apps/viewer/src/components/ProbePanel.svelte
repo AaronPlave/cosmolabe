@@ -10,7 +10,7 @@
   import { Copy, Check, Ruler, Navigation, Maximize, MoveUpRight } from 'lucide-svelte';
   import { formatLocalSolarTime, formatSpatialDistance, surfacePointEndpoint, surfacePointTargetGeometry, type SurfaceTargetResult } from '@cosmolabe/core';
   import { Button } from '$lib/components/ui/button';
-  import { vs, getRenderer, clearProbePin, navigateToSurfacePoint, bodyChoices } from '../lib/viewer-state.svelte';
+  import { panelView, getRenderer, clearProbePin, navigateToSurfacePoint, bodyChoices } from '../lib/viewer-state.svelte';
   import { getUniverse } from '../lib/loader';
   import { probeTarget, probeTargetChoices, effectiveProbeTarget, formatSignedDegrees, formatAzimuth, poleNote, probeStateKey } from '../lib/probe-target.svelte';
   import SurfaceScienceReadings from './SurfaceScienceReadings.svelte';
@@ -19,6 +19,8 @@
   import { siteAnalysisUnsupported, siteProfileId, siteProfileLabel } from '../lib/site-analysis-support';
   import { TrendingUp } from 'lucide-svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
+
+  const vs = panelView('probe');
 
   interface Props {
     width?: number;

@@ -9,6 +9,7 @@ import { chromium } from 'playwright';
 import { createSpiceBindings } from 'cspice-wasm';
 import { encodeViewState } from '@cosmolabe/control';
 import { viewerBrowserOptions } from './lib/viewer-browser.mjs';
+import { toggleTool } from './lib/viewer-tools.mjs';
 
 const url = new URL('?catalog=test-catalogs/lro-mission&test=1', process.env.CL_VIEWER_URL ?? 'http://localhost:5240/');
 const product = process.env.CL_LRO_PUBLICATION ?? 'apps/viewer/.naif-publication/lro-mission';
@@ -394,7 +395,7 @@ try {
   const distantEpoch = manifest.partial ? heldEt : startup;
   await seek(distantEpoch);
   await position(distantEpoch);
-  await page.getByRole('button', { name: 'Observations', exact: true }).first().click();
+  await toggleTool(page, 'Observations');
   await page.getByRole('button', { name: 'Discover', exact: true }).click();
   await page.getByLabel('Product ID', { exact: true }).fill('nac.m110636472lc');
   await page.getByRole('button', { name: 'Find observations', exact: true }).click();

@@ -1,8 +1,8 @@
 <script lang="ts">
   /**
    * A genuine, newly raised fault surfaces once as a transient message — the
-   * same pattern as the view-link notice — and then lives in Diagnostics, whose
-   * rail button turns red while it is active. No permanent chrome.
+   * same pattern as the view-link notice — and then lives in Diagnostics:
+   * the rail's More carries a badge while it is active. No permanent chrome.
    */
   import { untrack } from 'svelte';
   import { viewerLog } from '../../lib/viewer-log.svelte';

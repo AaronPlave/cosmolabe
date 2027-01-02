@@ -167,16 +167,20 @@
     font-family: var(--font-sans);
     font-size: 13px;
     -webkit-font-smoothing: antialiased;
+    /* What the browser draws itself, select popups and scrollbars among it, follows
+       the viewer's palette and not the system's or a host page's. */
+    color-scheme: dark;
   }
 
-  /* Native select popups follow the viewer palette under either OS preference. */
-  select { color-scheme: dark; }
-
-  /* Scrollbar */
+  /* Scrollbar. Setting `scrollbar-width` or `scrollbar-color` on an element turns
+     these rules off for it, so leave both alone and let every scroller match. */
   ::-webkit-scrollbar { width: 5px; height: 5px; }
   ::-webkit-scrollbar-track { background: transparent; }
   ::-webkit-scrollbar-thumb { background: var(--color-border-active); border-radius: 3px; }
   ::-webkit-scrollbar-thumb:hover { background: var(--color-text-muted); }
+  @supports not selector(::-webkit-scrollbar) {
+    * { scrollbar-width: thin; scrollbar-color: var(--color-border-active) transparent; }
+  }
 
   button:focus-visible,
   [role='button']:focus-visible,

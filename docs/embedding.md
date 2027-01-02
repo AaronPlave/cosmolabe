@@ -77,8 +77,9 @@ await viewer.dispose();
   rejects with `ActivityConflictError` (`conflicts: { owner, message }[]`); see
   [Activities](#activities).
 - `ui` turns off major features: `timeline`, `toolRail`, `analysisPanels` (tool
-  panels, inspector, probe), `catalogBrowser`, `homeScreen`, `shortcuts`. The
-  catalog browser and home screen default off when embedded.
+  panels, inspector, probe, and their entries on the rail and in search),
+  `catalogBrowser`, `homeScreen`, `shortcuts`. The catalog browser and home
+  screen default off when embedded.
 - **One workspace per page.** The viewer's stores are module singletons, so a
   second concurrent `mountCosmolabe` rejects. `dispose()` releases the renderer
   and its WebGL context, workers, SPICE, sources, subscriptions, panels,

@@ -1,10 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { TERRAIN_DEBUG_MODES, type TerrainDebugMode, type TerrainPerformanceMetrics, type SolarShadowDebugMode } from '@cosmolabe/three';
-  import { vs, getRenderer } from '../lib/viewer-state.svelte';
+  import { panelView, getRenderer, isPanelOnScreen } from '../lib/viewer-state.svelte';
   import { toolDef } from '../lib/shell.svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
   import ViewerLogPanel from './shell/ViewerLogPanel.svelte';
+
+  const vs = panelView('debug');
 
   interface Props {
     onClose: () => void;
@@ -85,9 +87,12 @@
   const mb = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   const fixed = (v: number) => v.toFixed(v < 10 ? 2 : 1);
 
-  onMount(() => {
+  // Sampled only while it can be seen. A hidden panel's history has a gap, not a cost.
+  $effect(() => {
+    if (!isPanelOnScreen('debug')) return;
     let running = true;
     let lastSample = performance.now();
+    frameCount = 0;
 
     const loop = () => {
       if (!running) return;
@@ -114,10 +119,11 @@
       requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);
-
-    // The shadow view is panel-local: closing the panel returns to the normal image, so it can never be left on unseen.
-    return () => { running = false; getRenderer()?.setTerrainShadowDebug(0); };
+    return () => { running = false; };
   });
+
+  // The shadow view is panel-local: closing the panel returns to the normal image, so it can never be left on unseen.
+  onMount(() => () => getRenderer()?.setTerrainShadowDebug(0));
 
   // Renderer stats — re-derive each frame
   let info = $derived.by(() => {

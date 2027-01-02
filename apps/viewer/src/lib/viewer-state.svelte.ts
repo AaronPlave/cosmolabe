@@ -8,6 +8,7 @@ import { normalizeGridSettings, type GridSettings } from '@cosmolabe/control';
  * that exported $state is either never reassigned, or wrapped in an object
  * whose properties are mutated. We use the latter.
  */
+import { untrack as withoutTracking } from 'svelte';
 import {
   etToDate, geodeticToBodyFixed, navigationReference, resolveGeographicTarget, surfacePointTarget, surfaceViewPlacement, pointFrameRangeKm,
   withTerrainElevation, withoutTerrainCoverage, onShapeModel, describeNavigationTarget, compactTargetLabel, GeographicNavigationError, ViewpointError,
@@ -25,7 +26,7 @@ import { surfaceNavDebugEnabled, surfaceNavLog, surfaceNavSnapshot, describeTarg
 import { surfaceBasemapPreferenceKey, loadPrefs, savePrefs } from './persistence';
 import { LoadProgress, type LoadPhase } from './load-progress';
 import { windowFollowing } from './scrubber-math';
-import { openTool, closeTool, isToolOpen, isPanelVisible, restorePanel, shell, isMinimized } from './shell.svelte';
+import { openTool, closeTool, isToolOpen, isPanelVisible, restorePanel, shell, isMinimized, type PanelKey } from './shell.svelte';
 import { workspaceNode } from './workspace.svelte';
 import { faultIdentity, clearViewerFault, recordViewerFault, recordViewerLog, setViewerFault } from './viewer-log.svelte';
 import { navigateToPlace, selectPlace, viewportPlace } from './places';
@@ -397,8 +398,38 @@ export function effectiveCompactSheet() {
   return null;
 }
 
+/**
+ * Whether a panel is the one in use, rather than put away. A phone's Tools sheet
+ * only covers it, so work in progress there carries on underneath.
+ */
+export function isPanelInUse(key: PanelKey): boolean {
+  return !isMinimized(key) && (shell.layout !== 'compact' || effectiveCompactSheet() === key);
+}
+
+/** Whether a panel's contents can be seen: in use, and not covered or in zen mode. */
+export function isPanelOnScreen(key: PanelKey): boolean {
+  return isPanelInUse(key) && !shell.zen && !(shell.layout === 'compact' && shell.toolsSheetOpen);
+}
+
+/**
+ * `vs` for one panel's readouts. A panel that is out of sight stays mounted, to
+ * keep what the user put in it, but the clock and the frame no longer wake it: it
+ * works its readouts out again when it is next on screen. What it reads is always
+ * the current value.
+ */
+export function panelView(key: PanelKey): typeof vs {
+  // Not a proxy of `vs` itself: the engine reads a proxied target's own property
+  // again after the trap, and that read would subscribe to it after all.
+  return new Proxy({} as typeof vs, {
+    get: (_, name: keyof typeof vs) => ((name === 'et' || name === 'frameTick') && !isPanelOnScreen(key)
+      ? withoutTracking(() => vs[name])
+      : vs[name]),
+    set: (_, name, value) => Reflect.set(vs, name, value),
+  });
+}
+
 export function bodyInfoVisible() {
-  return vs.bodyInfoOpen && !isMinimized('info') && (shell.layout !== 'compact' || effectiveCompactSheet() === 'info');
+  return vs.bodyInfoOpen && isPanelInUse('info');
 }
 export function toggleBodyInfo() {
   if (bodyInfoVisible()) closeBodyInfo();
@@ -431,10 +462,6 @@ export function setProbeActive(active: boolean) {
   if (active) for (const end of probeExclusive) end();
   vs.probeActive = active;
   _renderer?.setPointProbeActive(active);
-}
-
-export function toggleProbe() {
-  setProbeActive(!vs.probeActive);
 }
 
 /** Clear the pinned probe point without leaving probe mode. */
@@ -929,7 +956,8 @@ export function unbindRenderer() {
 
 /**
  * Palette command: open the Instrument view window, or step to the next sensor
- * once it is on screen. Wraps around. The `I` shortcut only opens/raises.
+ * once it is on screen. Wraps around. The `I` shortcut opens or raises it, and
+ * never changes the sensor.
  */
 export function showNextInstrument() {
   if (!isPanelVisible('instrument')) {

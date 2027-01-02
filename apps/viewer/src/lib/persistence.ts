@@ -21,6 +21,12 @@ export interface ViewerPrefs {
   surfaceBasemaps: Record<string, string | null>;
   surfaceInterpolation: Record<string, Record<string, ImageryInterpolation>>;
   fov: number;
+  /** Tools pinned to the rail, by registry id. `null` follows the defaults. */
+  pinnedTools: string[] | null;
+  /** The rail lists its tools by name instead of opening flyouts. */
+  railExpanded: boolean;
+  /** Groups folded in that list, by category id. Null until the user folds or opens one. */
+  railFoldedGroups: string[] | null;
 }
 
 const DEFAULTS: ViewerPrefs = {
@@ -37,6 +43,9 @@ const DEFAULTS: ViewerPrefs = {
   surfaceBasemaps: {},
   surfaceInterpolation: {},
   fov: 60,
+  pinnedTools: null,
+  railExpanded: false,
+  railFoldedGroups: null,
 };
 
 export function loadPrefs(): ViewerPrefs {

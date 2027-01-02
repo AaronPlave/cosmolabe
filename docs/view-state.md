@@ -1,6 +1,6 @@
 # Shareable viewer state (v1)
 
-Choose **Copy view link** in the tool rail to copy the current catalog, epoch,
+Choose **Views > Copy view link** in the tool rail to copy the current catalog, epoch,
 view, selection/tracking, field of view, playback rate/state, and reference layer
 toggles. The same link includes configured Event Finder queries, the current draft,
 and the selected event when present. Copy only writes to the clipboard; it leaves

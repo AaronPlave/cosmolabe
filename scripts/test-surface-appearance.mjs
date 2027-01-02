@@ -7,6 +7,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { PNG } from 'pngjs';
 import pixelmatch from 'pixelmatch';
+import { toggleTool } from './lib/viewer-tools.mjs';
 
 const base = process.env.SURFACE_VIEWER_URL ?? 'http://127.0.0.1:5182';
 const output = 'docs/validation/surface-appearance';
@@ -161,10 +162,10 @@ try {
     await page.getByLabel('Minimum elevation km').fill('-100');
     await page.getByLabel('Minimum elevation km').press('Tab');
     // All three modes hand the pointer to the newest tool.
-    await page.getByRole('button', { name: 'Probe point', exact: true }).click();
+    await toggleTool(page, 'Probe point');
     await page.getByText('Pick minimum on surface', { exact: true }).click();
     assert.equal(await page.evaluate(() => window.renderer.pointProbeActive), false);
-    await page.getByRole('button', { name: 'Probe point', exact: true }).click();
+    await toggleTool(page, 'Probe point');
     await page.getByRole('button', { name: 'Cancel point pick' }).waitFor({ state: 'hidden' });
     await page.getByText('Pick minimum on surface', { exact: true }).click();
     await page.getByRole('button', { name: 'Geometry', exact: true }).click();

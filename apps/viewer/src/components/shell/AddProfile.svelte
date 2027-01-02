@@ -11,6 +11,7 @@
   import { profileControl } from '../../lib/profile-control';
   import { profileQuantity } from '../../lib/profile-sampling';
   import { Plus } from 'lucide-svelte';
+  import { shell } from '../../lib/shell.svelte';
   import * as Popover from '$lib/components/ui/popover';
   import ProfileConfig from './ProfileConfig.svelte';
 
@@ -21,7 +22,9 @@
 
   let { compact = false }: Props = $props();
 
-  let open = $state(false);
+  // In the shell, because Timeline profile opens it as a tool too. Collapsing
+  // the timeline removes this button, and the form with it.
+  $effect(() => () => { shell.profileFormOpen = false; });
 
   /**
    * A new row starts pinned to something useful: the tracked body to the
@@ -40,11 +43,11 @@
 
   function add(profile: ContinuousProfileConfiguration) {
     profileControl.upsertProfile({ id: `continuous-profile-${crypto.randomUUID()}`, profile, label: profileQuantity(profile.quantity)?.label ?? profile.quantity });
-    open = false;
+    shell.profileFormOpen = false;
   }
 </script>
 
-<Popover.Root bind:open>
+<Popover.Root bind:open={shell.profileFormOpen}>
   <Popover.Trigger
     class="add-profile-btn {compact ? 'compact' : ''}"
     title="Add a continuous profile — distance, speed, range rate or phase angle — on this time axis"
@@ -54,7 +57,7 @@
   </Popover.Trigger>
   <Popover.Portal>
     <Popover.Content side="top" align="start" sideOffset={6} class="w-80 max-w-[calc(100cqw-16px)] p-3">
-      {#if open}
+      {#if shell.profileFormOpen}
         <ProfileConfig initial={seed()} submitLabel="Add" onSubmit={add} />
       {/if}
     </Popover.Content>

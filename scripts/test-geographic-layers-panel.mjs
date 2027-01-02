@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { toggleTool, toolsReady } from './lib/viewer-tools.mjs';
 
 const output = process.env.CL_OUTPUT ?? 'work/geographic/layers-panel';
 const base = process.env.CL_VIEWER_URL ?? 'http://127.0.0.1:5188/';
@@ -26,7 +27,7 @@ try {
   page.on('console', m => { if (m.type() === 'error' && !/favicon|Failed to load resource/.test(m.text())) errors.push(m.text()); });
 
   await page.goto(`${base}?catalog=test-catalogs/geographic-vectors`);
-  await page.getByRole('button', { name: 'Surface layers' }).waitFor();
+  await toolsReady(page);
   await page.waitForFunction(() => window.renderer?.geographicVectors.featureCount > 0);
   const scene = () => page.evaluate(() => {
     const v = window.renderer.geographicVectors;
@@ -42,7 +43,7 @@ try {
 
   // Scenario 1: show a hidden layer and open a named feature.
   // Set-up (not counted): the Jezero layer starts hidden.
-  await page.getByRole('button', { name: 'Surface layers' }).click();
+  await toggleTool(page, 'Surface layers');
   await marsList.waitFor();
   assert.ok(await page.locator('[aria-label="Moon surface layers"]').count());
   results.marsLayer = (await marsList.locator('li.layer').first().innerText()).replace(/\s+/g, ' ');
@@ -50,7 +51,9 @@ try {
   await page.getByRole('button', { name: 'Close Surface layers' }).click();
   scenario = 'showLayerAndOpenFeature';
   const before = await page.evaluate(() => window.renderer.camera.position.toArray());
-  await act(() => page.getByRole('button', { name: 'Surface layers' }).click());
+  // Two presses unless the user pins it: its category, then its row.
+  counted[scenario] = 1;
+  await act(() => toggleTool(page, 'Surface layers'));
   await act(() => marsList.getByRole('button', { name: 'Show Jezero synthetic science' }).click());
   await act(() => page.getByRole('searchbox', { name: 'Search all features' }).fill('traverse'));
   const results1 = page.getByRole('list', { name: 'Search results' }).getByRole('button');
@@ -160,7 +163,7 @@ try {
   await page.getByRole('searchbox', { name: 'Search features' }).fill('');
 
   results.actions = counted;
-  assert.ok(counted.showLayerAndOpenFeature <= 4, `scenario 1 in ${counted.showLayerAndOpenFeature} actions`);
+  assert.ok(counted.showLayerAndOpenFeature <= 5, `scenario 1 in ${counted.showLayerAndOpenFeature} actions`);
   assert.ok(counted.select3dFlyInspect <= 3, `scenario 2 in ${counted.select3dFlyInspect} actions`);
 
   // Phone layout: the panel is the one sheet.
@@ -175,9 +178,9 @@ try {
   // A dense layer: 1,601 features, a bounded number of rendered rows, and search that keeps up.
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`${base}?catalog=test-catalogs/geographic-vectors-jezero-dense`);
-  await page.getByRole('button', { name: 'Surface layers' }).waitFor();
+  await toolsReady(page);
   await page.waitForFunction(() => window.renderer?.geographicVectors.featureCount > 0);
-  if (!(await page.locator('.feature-browser').count())) await page.getByRole('button', { name: 'Surface layers' }).click();
+  if (!(await page.locator('.feature-browser').count())) await toggleTool(page, 'Surface layers');
   // The only layer opens straight to its features.
   await page.locator('.feature-browser').waitFor();
   const denseCount = await page.locator('.layer-view .meta').innerText();

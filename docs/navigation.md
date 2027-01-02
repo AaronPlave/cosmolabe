@@ -38,9 +38,10 @@ including scripts, embedded control and event selections. Double-click selects
 and flies without opening it. Camera drags (including a drag returning to its
 start), touch pans and pinches do not select.
 
-Open Body Info explicitly from the rail or the body's context menu. The rail
-uses the selected body, falling back to the tracked body. Selecting another body
-updates an open inspector in place. Closing it with X, the rail or Escape keeps
+Open Body Info explicitly from the rail's Explore menu, the phone bar's Info
+button, search or the body's context menu. Except for the context menu, these use
+the selected body, falling back to the tracked body. Selecting another body
+updates an open inspector in place. Closing it with X, its flyout row, a pin or Escape keeps
 selection and navigation intact. These rules also apply to compact layouts.
 Ordinary globe meshes have no hover hotspot; discrete labels and annotation or
 tool previews retain their feedback. Scene hover pauses during camera gestures.
@@ -169,7 +170,7 @@ It is hidden when the camera is in free orbit, tracking nothing and not flying.
 | Command palette — "Frame tracked body" | Frame |
 | <kbd>Esc</kbd>, view context ×, "Stop camera flight" | Stop the flight |
 | Display settings — viewpoint list | Fly to the viewpoint (one that tracks a body is placed at once; `viewpoint` in a script always jumps) |
-| Tool rail — Navigate (map pin), or command palette — "Go to coordinates…" | Fly or Jump to a latitude/longitude on a body ([surface navigation](#surface-navigation)) |
+| Tool rail — Explore, then Navigate, or command palette — "Go to coordinates…" | Fly or Jump to a latitude/longitude on a body ([surface navigation](#surface-navigation)) |
 | Scene — right-click a surface | Zoom to here (a step closer), Fly to here (a fixed local view), Copy coordinates |
 | Point probe panel — Fly to here, Frame here; palette "Fly to probed point" | Fly or Jump to a fixed local view of the pinned point |
 | View context — × beside Target | Clear the surface target; the camera stays |
@@ -181,8 +182,7 @@ Fly and Jump also take a **place on a body** rather than the body as a whole
 (#190). The place is the target — what the camera looks at and then orbits —
 never the camera's own position. Three surfaces name one:
 
-- **Navigate** (the map pin among the tool rail's panels, in both the side
-  and the compact bottom rail; "Go to coordinates…" in the command palette;
+- **Navigate** (under Explore on the tool rail and in the phone's Tools sheet; "Go to coordinates…" in the command palette;
   `gotoCoordinates` in a script and on `ViewerControl`): a tool panel, so it
   docks, floats, minimizes and stays open beside the scene after Jump or Fly
   for trying the next place or view (on a phone the sheet minimizes, values

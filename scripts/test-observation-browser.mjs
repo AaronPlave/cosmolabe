@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { viewerBrowserOptions } from './lib/viewer-browser.mjs';
+import { showTool, toggleTool } from './lib/viewer-tools.mjs';
 
 const base = process.env.CL_VIEWER_URL ?? 'http://127.0.0.1:5218/';
 const browser = await chromium.launch(viewerBrowserOptions());
@@ -12,7 +13,7 @@ const requests = [];
 page.on('request', request => requests.push({ url: request.url(), range: request.headers().range }));
 page.on('pageerror', error => errors.push(error.message));
 const ready = () => page.waitForFunction(() => window.cosmo?.getScene()?.ready, null, { timeout: 120_000 });
-const tool = () => page.getByRole('button', { name: 'Observations', exact: true }).first();
+const tool = () => ({ click: () => toggleTool(page, 'Observations') });
 const recordList = () => page.getByRole('list', { name: 'Observations in scene' });
 const archiveRows = () => page.getByRole('list', { name: 'Archive results' }).locator(':scope > li > button');
 const discover = () => page.getByRole('button', { name: 'Discover', exact: true });
@@ -359,7 +360,7 @@ try {
     await inScene().click();
     await page.getByLabel('Search observations in scene').fill(lunarProduct);
     await recordList().getByRole('button', { name: /^nac\.m101014528lc / }).click();
-    await page.getByRole('button', { name: 'Body info', exact: true }).first().click();
+    await showTool(page, 'Body info');
     const inspector = page.getByRole('region', { name: 'Surface observation' });
     await inspector.getByText('2009-06-30 15:21:01.040 UTC', { exact: true }).waitFor();
     await inspector.getByText('2009-06-30 15:21:02.864 UTC', { exact: true }).waitFor();

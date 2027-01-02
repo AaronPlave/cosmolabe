@@ -11,6 +11,7 @@ import sharp from 'sharp';
 import { viewerBrowserOptions } from './lib/viewer-browser.mjs';
 import { loadDatasets } from './data-hosting/lib/datasets.mjs';
 import { rewriteCatalog } from './data-hosting/lib/hosted-catalogs.mjs';
+import { toggleTool } from './lib/viewer-tools.mjs';
 
 const base = process.env.CL_VIEWER_URL ?? 'http://localhost:5173';
 const captures = process.env.ASTEROID_CAPTURE_DIR;
@@ -402,7 +403,7 @@ async function ryuguBaseline(page) {
   await pointAt(page, 'Ryugu', 92.5, -8.3, 1.4);
   assert.equal((await stats()).globalRenders, offStats.globalRenders);
 
-  await page.getByRole('button', { name: 'Surface layers', exact: true }).click();
+  await toggleTool(page, 'Surface layers');
   await page.getByRole('button', { name: 'Ryugu imagery', exact: true }).click();
   const basemap = page.getByRole('combobox', { name: 'Basemap', exact: true });
   assert.equal(await basemap.inputValue(), 'dsk-basemap');
@@ -2483,7 +2484,7 @@ async function solarShadowBennu(page) {
   if (process.env.ASTEROID_V21_QUERY === '1') await qualifyLeafQueries(page, sourceTree);
   if (process.env.ASTEROID_SHADOW_TEMPORAL === '1') await closeShadowSequence(page, sourceTree);
 
-  await page.getByRole('button', { name: 'Surface layers', exact: true }).click();
+  await toggleTool(page, 'Surface layers');
   await page.getByRole('button', { name: 'Bennu imagery', exact: true }).click();
   const basemap = page.getByRole('combobox', { name: 'Basemap', exact: true });
   await pointAt(page, 'Bennu', poses[1][1], poses[1][2], 0.33);
@@ -2540,7 +2541,7 @@ async function stationaryBennu(page, records) {
   await page.goto(url.href, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.__cosmolabe?.assetsReady && window.renderer.getBodyMesh('Bennu').dskTiles?.imagery,
     null, { timeout: 120000 });
-  await page.getByRole('button', { name: 'Surface layers', exact: true }).click();
+  await toggleTool(page, 'Surface layers');
   await page.getByRole('button', { name: 'Bennu imagery', exact: true }).click();
   const basemap = page.getByRole('combobox', { name: 'Basemap', exact: true });
   const [lon, lat] = [59.017, -29.405];
@@ -2629,7 +2630,7 @@ async function nativeInterpolation(page, records) {
   await waitForBennuTiles(page);
   await page.getByRole('button', { name: 'Display', exact: true }).click();
   await page.getByRole('combobox', { name: 'Lighting', exact: true }).selectOption('flood');
-  await page.getByRole('button', { name: 'Surface layers', exact: true }).click();
+  await toggleTool(page, 'Surface layers');
   await page.getByRole('button', { name: 'Bennu imagery', exact: true }).click();
   const selector = page.getByRole('combobox', { name: 'Basemap', exact: true });
   const report = [];
@@ -2757,7 +2758,7 @@ async function acceptAsteroids(page, errors, requests) {
   await capture(page, 'bennu-roc-saxum-orbital');
   console.log('Bennu orbital', bennu.tiles, await cost(page));
 
-  await page.getByRole('button', { name: 'Surface layers', exact: true }).click();
+  await toggleTool(page, 'Surface layers');
   await page.getByRole('button', { name: 'Bennu imagery', exact: true }).click();
   const basemap = page.getByRole('combobox', { name: 'Basemap', exact: true });
   assert.equal(await basemap.inputValue(), 'dsk-photography');

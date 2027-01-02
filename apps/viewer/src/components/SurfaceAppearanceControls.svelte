@@ -3,7 +3,9 @@
   import { setSurfaceAppearance } from '../lib/appearance-control';
   import { onDestroy } from 'svelte';
   import { appearancePick, startAppearancePick, cancelAppearancePick, validAppearanceBound } from '../lib/surface-appearance-pick.svelte';
-  import { getRenderer, vs } from '../lib/viewer-state.svelte';
+  import { getRenderer, panelView } from '../lib/viewer-state.svelte';
+
+  const vs = panelView('info');
 
   let { bodyName }: { bodyName: string } = $props();
   let bodyMesh = $derived.by(() => {

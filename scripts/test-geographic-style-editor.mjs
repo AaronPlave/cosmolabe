@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { toggleTool, toolsReady } from './lib/viewer-tools.mjs';
 
 const output = process.env.CL_OUTPUT ?? 'work/geographic/style-editor';
 const base = process.env.CL_VIEWER_URL ?? 'http://127.0.0.1:5188/';
@@ -27,10 +28,10 @@ try {
 
   const open = async () => {
     await page.goto(`${base}?catalog=test-catalogs/geographic-vectors`);
-    await page.getByRole('button', { name: 'Surface layers' }).waitFor();
+    await toolsReady(page);
     await page.waitForFunction(() => window.renderer?.geographicVectors.featureCount > 0);
     // Fly over Jezero so every geometry type is on screen.
-    if (!(await page.locator('[aria-label="Mars surface layers"], .layer-view').count())) await page.getByRole('button', { name: 'Surface layers' }).click();
+    if (!(await page.locator('[aria-label="Mars surface layers"], .layer-view').count())) await toggleTool(page, 'Surface layers');
     if (await page.locator('[aria-label="Mars surface layers"]').count()) await page.getByRole('button', { name: 'Open Jezero synthetic science' }).click();
     await page.getByRole('radio', { name: 'features' }).click();
     await page.getByRole('option', { name: 'region Area', exact: true }).click();

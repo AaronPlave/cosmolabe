@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { vs, closeBodyInfo, getRenderer, flyToBody, comparisonExposure, compareObservationExposure, etToUtcString } from '../lib/viewer-state.svelte';
+  import { panelView, closeBodyInfo, getRenderer, flyToBody, comparisonExposure, compareObservationExposure, etToUtcString } from '../lib/viewer-state.svelte';
   import { stateNotices, provenanceNotes } from '../lib/state-fault';
   import { getUniverse } from '../lib/loader';
   import { ReadoutTerrain, type InfoRow } from '@cosmolabe/three';
@@ -14,10 +14,14 @@
   import SurfaceAppearanceControls from './SurfaceAppearanceControls.svelte';
   import ImageryLayersSection from './ImageryLayersSection.svelte';
   import TrajectorySection from './TrajectorySection.svelte';
-  import { isToolAvailable, openTool, shell } from '../lib/shell.svelte';
+  import BodyTools from './BodyTools.svelte';
+  import { isToolAvailable, openTool } from '../lib/shell.svelte';
+  import { requestObservations } from '../lib/body-tools';
   import { observationProjectionControl } from '../lib/observation-projection-control';
   import { loadedObservations, matchesObservation, observationUtc } from '../lib/observation-control.svelte';
   import { formatObservationResolution } from '../lib/observation-format';
+
+  const vs = panelView('info');
 
   const cameraTerrain = new ReadoutTerrain();
   const parentTerrain = new ReadoutTerrain();
@@ -538,6 +542,8 @@
       </div>
     {/if}
 
+    <BodyTools bodyName={vs.selectedBodyName} />
+
     {#key vs.selectedBodyName}
       <TrajectorySection bodyName={vs.selectedBodyName} />
     {/key}
@@ -548,7 +554,7 @@
         <span data-observation-image-summary>Observation images · {observationImages.filter(p => p.display === 'drawn').length} displayed ·
           {observationImages.filter(p => p.visible).length} enabled</span>
         {#if isToolAvailable('observations')}
-          <button class="underline" onclick={() => { shell.observationTarget = vs.selectedBodyName; openTool('observations'); }}>Manage</button>
+          <button class="underline" onclick={() => { requestObservations(vs.selectedBodyName); openTool('observations'); }}>Manage</button>
         {/if}
       </div>
     {/if}

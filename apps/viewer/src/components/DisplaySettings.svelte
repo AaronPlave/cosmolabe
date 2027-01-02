@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ANGULAR_GRID_STEPS } from '@cosmolabe/control';
-  import { vs, setGridSettings, setDisplayOption, setSensorFrustumMode, setObservationDisplay, setImageryLighting, setLighting, setTerrainShadowMode } from '../lib/viewer-state.svelte';
+  import { panelView, setGridSettings, setDisplayOption, setSensorFrustumMode, setObservationDisplay, setImageryLighting, setLighting, setTerrainShadowMode } from '../lib/viewer-state.svelte';
 
   import { observationControl } from '../lib/observation-control.svelte';
   import { getRenderer } from '../lib/viewer-state.svelte';
@@ -13,6 +13,8 @@
   import Checkbox from '$lib/components/ui/checkbox/checkbox.svelte';
   import Separator from '$lib/components/ui/separator/separator.svelte';
   import { shortcutFor } from '../lib/keymap';
+
+  const vs = panelView('display');
 
   interface Props {
     onClose: () => void;

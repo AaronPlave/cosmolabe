@@ -6,6 +6,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
+import { toggleTool } from './lib/viewer-tools.mjs';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:5296';
 const out = process.argv[3] ?? 'work/lunar-textured-lighting';
@@ -318,7 +319,7 @@ async function run() {
     await capture('original-natural', time);
     await page.evaluate(() => window.renderer.setLightingMode('flood'));
     await capture('original-flood', time);
-    await page.getByRole('button', { name: 'Surface layers', exact: true }).click();
+    await toggleTool(page, 'Surface layers');
     await page.getByRole('button', { name: 'Moon imagery' }).click();
     const control = page.getByRole('checkbox', { name: /Show WAC normalized reflectance/ });
     await control.click();

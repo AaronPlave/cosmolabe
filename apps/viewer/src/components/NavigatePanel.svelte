@@ -1,6 +1,8 @@
 <script lang="ts" module>
   import type { CoordinateOrder, LatitudeConvention, LongitudeDirection } from '@cosmolabe/core';
 
+  const vs = panelView('navigate');
+
   /**
    * The form, kept for the session rather than per mount: closing the panel
    * and opening it again starts from the last place, convention and view.
@@ -30,7 +32,7 @@
   import * as Popover from '$lib/components/ui/popover';
   import SegmentedControl from '$lib/components/ui/segmented-control.svelte';
   import { parseCoordinatePair, describeNavigationTarget } from '@cosmolabe/core';
-  import { vs, coordinateBodies, resolveCoordinateTarget, goToCoordinates } from '../lib/viewer-state.svelte';
+  import { panelView, coordinateBodies, resolveCoordinateTarget, goToCoordinates } from '../lib/viewer-state.svelte';
   import { shell, toolDef, minimizePanel } from '../lib/shell.svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
   import PlacesPanel from './PlacesPanel.svelte';

@@ -17,6 +17,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { toggleTool } from './lib/viewer-tools.mjs';
 
 const base = process.env.CL_VIEWER_URL ?? 'http://127.0.0.1:5188/';
 const output = process.env.CL_OUTPUT ?? 'work/geographic/close-handles';
@@ -39,7 +40,7 @@ try {
   await page.waitForTimeout(6000);
 
   // Copy the Aeolis Mons area into annotations: selected and editable at once.
-  await page.getByRole('button', { name: 'Surface layers', exact: true }).click();
+  await toggleTool(page, 'Surface layers');
   await page.waitForTimeout(500);
   const open = page.getByRole('button', { name: 'Open Gale regions' });
   if (await open.count()) await open.click();

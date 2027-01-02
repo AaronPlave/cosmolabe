@@ -543,7 +543,7 @@ south pole with the LRO SPK edge found as a gap, and Jezero → Mars relay).
 
 Velocity vectors, frame axes and angles between directions are spatial
 relationships, alongside the distance, direction and angle measurements, in the
-viewer’s **Reference Geometry** tool ("Geometry" on the tool rail). They
+viewer’s **Reference Geometry** tool ("Geometry", pinned to the tool rail and under **Analyze**). They
 share one semantic model (`packages/core/src/geometry/spatial-relationships.ts`),
 one renderer (`SpatialRelationshipLayer`) and one viewer item list, so they have
 the same hover, selection, visibility, callouts and URL sharing as measurements.
