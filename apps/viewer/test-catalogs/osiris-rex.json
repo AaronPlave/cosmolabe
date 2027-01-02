@@ -2022,6 +2022,7 @@
     {
       "version": 1,
       "id": "osiris-rex:launch",
+      "overview": {"priority": "landmark", "shortLabel": "Launch"},
       "vehicle": "OSIRIS-REx",
       "body": "Earth",
       "mission": "OSIRIS-REx",
@@ -2045,6 +2046,7 @@
     {
       "version": 1,
       "id": "osiris-rex:outbound",
+      "overview": {"priority": "minor"},
       "vehicle": "OSIRIS-REx",
       "body": "Earth",
       "mission": "OSIRIS-REx",
@@ -2068,6 +2070,7 @@
     {
       "version": 1,
       "id": "osiris-rex:earth-assist",
+      "overview": {"priority": "major", "shortLabel": "Earth assist"},
       "vehicle": "OSIRIS-REx",
       "body": "Earth",
       "mission": "OSIRIS-REx",
@@ -2091,6 +2094,7 @@
     {
       "version": 1,
       "id": "osiris-rex:arrival",
+      "overview": {"priority": "landmark", "shortLabel": "Bennu arrival"},
       "vehicle": "OSIRIS-REx",
       "body": "Bennu",
       "mission": "OSIRIS-REx",
@@ -2114,6 +2118,7 @@
     {
       "version": 1,
       "id": "osiris-rex:mapping",
+      "overview": {"priority": "minor"},
       "vehicle": "OSIRIS-REx",
       "body": "Bennu",
       "mission": "OSIRIS-REx",
@@ -2137,6 +2142,7 @@
     {
       "version": 1,
       "id": "osiris-rex:candidates",
+      "overview": {"priority": "minor"},
       "vehicle": "OSIRIS-REx",
       "body": "Bennu",
       "mission": "OSIRIS-REx",
@@ -2160,6 +2166,7 @@
     {
       "version": 1,
       "id": "osiris-rex:selection",
+      "overview": {"priority": "major", "shortLabel": "Site chosen"},
       "vehicle": "OSIRIS-REx",
       "body": "Bennu",
       "mission": "OSIRIS-REx",
@@ -2183,6 +2190,7 @@
     {
       "version": 1,
       "id": "osiris-rex:recon",
+      "overview": {"priority": "minor"},
       "vehicle": "OSIRIS-REx",
       "body": "Bennu",
       "mission": "OSIRIS-REx",
@@ -2206,6 +2214,7 @@
     {
       "version": 1,
       "id": "osiris-rex:orbit-departure",
+      "overview": {"priority": "minor"},
       "vehicle": "OSIRIS-REx",
       "body": "Bennu",
       "mission": "OSIRIS-REx",
@@ -2229,6 +2238,7 @@
     {
       "version": 1,
       "id": "osiris-rex:checkpoint",
+      "overview": {"priority": "minor"},
       "vehicle": "OSIRIS-REx",
       "body": "Bennu",
       "mission": "OSIRIS-REx",
@@ -2252,6 +2262,7 @@
     {
       "version": 1,
       "id": "osiris-rex:matchpoint",
+      "overview": {"priority": "minor"},
       "vehicle": "OSIRIS-REx",
       "body": "Bennu",
       "mission": "OSIRIS-REx",
@@ -2275,6 +2286,7 @@
     {
       "version": 1,
       "id": "osiris-rex:contact",
+      "overview": {"priority": "landmark", "shortLabel": "Sample collection"},
       "vehicle": "OSIRIS-REx",
       "body": "Bennu",
       "mission": "OSIRIS-REx",
@@ -2298,6 +2310,7 @@
     {
       "version": 1,
       "id": "osiris-rex:backaway",
+      "overview": {"priority": "minor"},
       "vehicle": "OSIRIS-REx",
       "body": "Bennu",
       "mission": "OSIRIS-REx",
@@ -2321,6 +2334,7 @@
     {
       "version": 1,
       "id": "osiris-rex:revisit",
+      "overview": {"priority": "minor"},
       "vehicle": "OSIRIS-REx",
       "body": "Bennu",
       "mission": "OSIRIS-REx",
@@ -2344,6 +2358,7 @@
     {
       "version": 1,
       "id": "osiris-rex:depart",
+      "overview": {"priority": "major", "shortLabel": "Depart Bennu"},
       "vehicle": "OSIRIS-REx",
       "body": "Bennu",
       "mission": "OSIRIS-REx",
@@ -2367,6 +2382,7 @@
     {
       "version": 1,
       "id": "osiris-rex:release",
+      "overview": {"priority": "minor"},
       "vehicle": "Sample Return Capsule",
       "body": "Earth",
       "mission": "OSIRIS-REx",
@@ -2390,6 +2406,7 @@
     {
       "version": 1,
       "id": "osiris-rex:entry",
+      "overview": {"priority": "minor"},
       "vehicle": "Sample Return Capsule",
       "body": "Earth",
       "mission": "OSIRIS-REx",
@@ -2413,6 +2430,7 @@
     {
       "version": 1,
       "id": "osiris-rex:landing",
+      "overview": {"priority": "landmark", "shortLabel": "Sample return"},
       "vehicle": "Sample Return Capsule",
       "body": "Earth",
       "mission": "OSIRIS-REx",

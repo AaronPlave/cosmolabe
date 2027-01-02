@@ -63,10 +63,11 @@ export type KernelResidencyState = 'resident' | 'pending' | 'absent' | 'failed';
 
 /**
  * Where the indexed kernels that cover one epoch stand, as a whole: none cover
- * it, all are resident, some are on their way or not asked for, or some failed
- * and none is on its way.
+ * it, all are resident, some are on their way (`pending`: an actual request),
+ * some are not asked for and none is on its way (`absent`), or some failed
+ * and none is on its way or unasked.
  */
-export type ArchiveReadiness = 'uncovered' | 'resident' | 'pending' | 'failed';
+export type ArchiveReadiness = 'uncovered' | 'resident' | 'pending' | 'absent' | 'failed';
 
 /**
  * What a streamed source's offline index says about one object (a CK
@@ -85,8 +86,31 @@ export interface ArchiveIndex {
   readonly complete: boolean;
   /** Where the kernels covering `et` stand. Cheap and allocation-free: called on the rendering path. */
   readinessAt(et: number): ArchiveReadiness;
+  /**
+   * What the kernels actually asked for and on their way cover (residency
+   * `pending`), for the timeline's Loading spans. Optional: a source that
+   * can't say reports no requests, so nothing reads as loading.
+   */
+  requestedCoverage?(): readonly CoverageInterval[];
+  /**
+   * Every indexed kernel's window start and end, ascending: where readiness
+   * can change. Between two neighbours the set of covering kernels is fixed,
+   * so one readiness read describes the whole stretch. Optional: without it,
+   * spans can only split where the union, holdings or requests do.
+   */
+  boundaries?(): readonly number[];
   /** For a fault only: the kernels around `et`, with relation and residency. */
   candidatesAt(et: number): readonly KernelCandidate[];
+  /**
+   * Ask the source to load this object's kernels for `et`: what the scene
+   * draws there needs them. A source that loads on demand (streamed CK
+   * structures) plans them; one that loads everything ignores it. Cheap and
+   * repeated: called each time an evaluation for display finds the data not
+   * resident, so a part that is hidden until its data arrives still asks for
+   * it (#344 Dec 27: an articulated part whose kernels nobody else asked for
+   * stayed hidden, because the fault came before the call that asks).
+   */
+  request?(et: number): void;
 }
 
 /**

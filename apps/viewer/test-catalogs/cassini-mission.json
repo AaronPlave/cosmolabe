@@ -157,6 +157,7 @@
     {
       "version": 1,
       "id": "cassini:launch",
+      "overview": {"priority": "landmark", "shortLabel": "Launch"},
       "name": "Launch",
       "kind": "other",
       "vehicle": "Cassini",
@@ -182,6 +183,7 @@
     {
       "version": 1,
       "id": "cassini:venus-1",
+      "overview": {"priority": "minor", "shortLabel": "Venus 1"},
       "name": "Venus 1 flyby",
       "kind": "flyby",
       "vehicle": "Cassini",
@@ -208,6 +210,7 @@
     {
       "version": 1,
       "id": "cassini:venus-2",
+      "overview": {"priority": "minor", "shortLabel": "Venus 2"},
       "name": "Venus 2 flyby",
       "kind": "flyby",
       "vehicle": "Cassini",
@@ -234,6 +237,7 @@
     {
       "version": 1,
       "id": "cassini:earth",
+      "overview": {"priority": "minor", "shortLabel": "Earth"},
       "name": "Earth flyby",
       "kind": "flyby",
       "vehicle": "Cassini",
@@ -260,6 +264,7 @@
     {
       "version": 1,
       "id": "cassini:jupiter",
+      "overview": {"priority": "major", "shortLabel": "Jupiter"},
       "name": "Jupiter flyby",
       "kind": "flyby",
       "vehicle": "Cassini",
@@ -286,6 +291,7 @@
     {
       "version": 1,
       "id": "cassini:phoebe",
+      "overview": {"priority": "major", "shortLabel": "Phoebe"},
       "name": "Phoebe flyby",
       "kind": "flyby",
       "vehicle": "Cassini",
@@ -312,6 +318,7 @@
     {
       "version": 1,
       "id": "cassini:soi",
+      "overview": {"priority": "landmark", "shortLabel": "Saturn arrival"},
       "name": "Saturn Orbit Insertion burn",
       "kind": "other",
       "vehicle": "Cassini",
@@ -338,6 +345,7 @@
     {
       "version": 1,
       "id": "cassini:titan-ta",
+      "overview": {"priority": "minor", "shortLabel": "Titan Ta"},
       "name": "Titan Ta flyby",
       "kind": "flyby",
       "vehicle": "Cassini",
@@ -364,6 +372,7 @@
     {
       "version": 1,
       "id": "cassini:huygens-release",
+      "overview": {"priority": "landmark", "shortLabel": "Huygens"},
       "name": "Huygens probe release",
       "kind": "other",
       "vehicle": "Cassini",
@@ -389,6 +398,7 @@
     {
       "version": 1,
       "id": "cassini:enceladus-e2",
+      "overview": {"priority": "minor", "shortLabel": "Enceladus E2"},
       "name": "Enceladus E2 flyby",
       "kind": "flyby",
       "vehicle": "Cassini",
@@ -415,6 +425,7 @@
     {
       "version": 1,
       "id": "cassini:hyperion",
+      "overview": {"priority": "minor", "shortLabel": "Hyperion"},
       "name": "Hyperion flyby",
       "kind": "flyby",
       "vehicle": "Cassini",
@@ -441,6 +452,7 @@
     {
       "version": 1,
       "id": "cassini:iapetus",
+      "overview": {"priority": "major", "shortLabel": "Iapetus"},
       "name": "Iapetus flyby",
       "kind": "flyby",
       "vehicle": "Cassini",
@@ -467,6 +479,7 @@
     {
       "version": 1,
       "id": "cassini:enceladus-e21",
+      "overview": {"priority": "minor", "shortLabel": "E21"},
       "name": "Enceladus E21 deep plume pass",
       "kind": "flyby",
       "vehicle": "Cassini",
@@ -493,6 +506,7 @@
     {
       "version": 1,
       "id": "cassini:titan-t126",
+      "overview": {"priority": "major", "shortLabel": "Final Titan"},
       "name": "Final Titan flyby (T126)",
       "kind": "flyby",
       "vehicle": "Cassini",
@@ -519,6 +533,7 @@
     {
       "version": 1,
       "id": "cassini:final-plunge",
+      "overview": {"priority": "landmark", "shortLabel": "End of mission"},
       "name": "Final plunge into Saturn",
       "kind": "other",
       "vehicle": "Cassini",

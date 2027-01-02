@@ -232,10 +232,16 @@ try {
   const ghost = track.locator('.requested-playhead');
   const shown = await page.evaluate(() => window.renderer.timeController.et);
   const dragTo = (u) => page.mouse.move(box.x + u * box.width, box.y + 4);
+  // The ruler shares the tracks' gestures: a drag from the playhead scrubs
+  // (a drag from the background would pan the window instead).
+  const playheadU = () => page.evaluate(() => {
+    const w = window.cosmo.getTimelineWindow();
+    return (window.renderer.timeController.et - w.start) / (w.end - w.start);
+  });
   const startDrag = async () => {
-    await dragTo(0.83);
+    await dragTo(await playheadU());
     await page.mouse.down();
-    for (const u of [0.86, 0.91, 0.95, 0.985]) await dragTo(u);
+    for (const u of [0.3, 0.6, 0.9, 0.985]) await dragTo(u);
     assert.equal(await ghost.getAttribute('title'), 'Scrub preview');
     assert.ok(Math.abs(parseFloat(await ghost.evaluate((el) => el.style.left)) - 98.5) < 1);
     assert.equal(await page.evaluate(() => window.renderer.timeController.et), shown);
@@ -249,7 +255,7 @@ try {
 
     await startDrag();
     await page.mouse.up();
-    assert.equal(await ghost.getAttribute('title'), 'Requested time');
+    assert.match(await ghost.getAttribute('title'), /^Requested time/);
     await page.waitForFunction(() => window.renderer.timeController.holding);
     await shot('cassini-scrub-held');
     const latest = await page.evaluate(() => window.renderer.timeController.requestedEt);

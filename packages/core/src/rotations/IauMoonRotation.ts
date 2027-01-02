@@ -1,3 +1,4 @@
+import { ANALYTIC_INVENTORY, type CoverageInventory } from '../coverage-inventory.js';
 import type { Quaternion, RotationModel } from './RotationModel.js';
 import { poleRotation } from './UniformRotation.js';
 
@@ -16,6 +17,9 @@ const PM = [3.561, 0.1208, -0.0642, 0.0158, 0.0252, -0.0066, -0.0047, -0.0046, 0
 
 /** IAU_MOON for SPICE-free scenes: what CSPICE computes from pck00011. */
 export class IauMoonRotation implements RotationModel {
+  /** Closed form at any time: no data to load (see `CoverageInventory.basis`). */
+  coverageInventory(): CoverageInventory { return ANALYTIC_INVENTORY; }
+
   readonly sourceFrame = 'EquatorJ2000';
   readonly bodyFixedFrame = 'IAU_MOON';
 

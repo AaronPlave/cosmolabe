@@ -6,13 +6,14 @@ import type { UniverseRenderer } from '@cosmolabe/three';
 import {
   vs, bodyChoices, togglePlay, reverse, faster, slower, stepForward, stepBackward,
   setDisplayOption, setObservationDisplay, cycleCamera, flyToTracked, frameBody, stopFlight, resetCamera, getRenderer,
-  toggleProbe, clearProbePin, navigateToSurfacePoint, showNextInstrument, applyViewPreset,
+  toggleProbe, clearProbePin, navigateToSurfacePoint, showNextInstrument, applyViewPreset, recenterOnPlayhead, detachTimelineFollow,
 } from './viewer-state.svelte';
 import { exportCameraView, importCameraViewFromFile } from './camera-view-io';
 import { shell, openTool, isToolAvailable } from './shell.svelte';
 import { getUniverse } from './loader';
 import { showReference } from './spatial-measurements.svelte';
 import { shortcutFor } from './keymap';
+import { navigateTimeline } from './timeline.svelte';
 import { recordViewerLog } from './viewer-log.svelte';
 import { geo, clearGeographicSelection, findFeature, goToFeature } from './geographic-layers.svelte';
 import { drawBody, startDrawing } from './geographic-editing.svelte';
@@ -39,6 +40,10 @@ function getBuiltinCommands(): Command[] {
     // Time
     { id: 'time:play', label: vs.playing ? 'Pause' : 'Play', shortcut: shortcutFor('time:play'), category: 'Time', execute: () => togglePlay() },
     { id: 'time:reverse', label: 'Reverse', shortcut: shortcutFor('time:reverse'), category: 'Time', execute: () => reverse() },
+    { id: 'timeline:prev-seek', label: 'Previous record & seek', shortcut: shortcutFor('timeline:prev-seek'), category: 'Time', execute: () => { navigateTimeline(-1, true); } },
+    { id: 'timeline:recenter', label: 'Recenter timeline on playhead', shortcut: shortcutFor('timeline:recenter'), category: 'Time', execute: () => recenterOnPlayhead() },
+    { id: 'timeline:follow', label: vs.followPlayhead ? 'Stop following the playhead' : 'Follow the playhead', category: 'Time', execute: () => { if (vs.followPlayhead) detachTimelineFollow(); else recenterOnPlayhead(); } },
+    { id: 'timeline:next-seek', label: 'Next record & seek', shortcut: shortcutFor('timeline:next-seek'), category: 'Time', execute: () => { navigateTimeline(1, true); } },
     { id: 'time:faster', label: 'Faster', shortcut: shortcutFor('time:faster'), category: 'Time', execute: () => faster() },
     { id: 'time:slower', label: 'Slower', shortcut: shortcutFor('time:slower'), category: 'Time', execute: () => slower() },
     { id: 'time:step-fwd', label: 'Step forward', shortcut: shortcutFor('time:step-fwd'), category: 'Time', execute: () => stepForward() },

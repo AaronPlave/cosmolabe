@@ -42,4 +42,15 @@ describe('view URLs', () => {
     const bad = { ...state, events: { ...state.events, version: 99 } };
     expect(() => requestedView(`?view=${encodeURIComponent(JSON.stringify(bad))}`)).toThrow(/Event context.*version/);
   });
+
+  it('carries the timeline window, Follow, focus and track layout, validated both ways (#344)', () => {
+    const state = requestedView(new URL(frozen, page).search)!;
+    const timeline = { version: 1 as const, window: { start: 773300000, end: 773400000 }, follow: false, focused: 'event#0',
+      tracks: { grouping: 'type' as const, hidden: ['activity:flights'], heights: { 'profile#0': 90 } } };
+    const url = new URL(viewLink({ ...state, timeline }, page));
+    expect(requestedView(url.search)!.timeline).toEqual(timeline);
+    expect(() => viewLink({ ...state, timeline: { version: 1, tracks: { grouping: 'vehicle' } } as never }, page)).toThrow(/grouping/);
+    // Links without a timeline part (every earlier link) still decode.
+    expect(requestedView(new URL(frozen, page).search)!.timeline).toBeUndefined();
+  });
 });

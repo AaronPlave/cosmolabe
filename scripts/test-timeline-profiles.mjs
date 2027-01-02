@@ -73,35 +73,53 @@ try {
   const narrow = await page.evaluate(() => window.cosmo.getProfile('philae-distance'));
   assert.equal(narrow.status, 'available');
   assert.equal(narrow.timeline.missing, 0, 'clipped native samples are not missing trajectory data');
-  // Disabled profiles retain ordinary native edit/remove/show controls.
+  // A disabled profile keeps its row and its configuration; applying a
+  // configuration turns it back on. Track actions live in the row's menu
+  // (⋯, or right-click the label): Remove from timeline keeps the profile,
+  // Delete removes it after a confirmation (#344 owner review).
   await page.evaluate(() => {
     const c = window.cosmo, def = c.getProfile('philae-distance').definition;
     c.upsertProfile({ ...def, enabled: false });
   });
-  await row.getByRole('button', { name: 'Show profile', exact: true }).waitFor();
+  await page.waitForFunction(() => window.cosmo.getProfile('philae-distance').definition.enabled === false);
   assert.equal(await row.locator('path.trace').count(), 0);
   await row.locator('.tl-label-main').click();
   await page.locator('[data-slot=popover-content] select').first().selectOption('range');
   await page.getByRole('button', { name: 'Apply', exact: true }).click();
-  await row.getByRole('button', { name: 'Show profile', exact: true }).click();
   await page.waitForFunction(() => window.cosmo.getProfile('philae-distance').timeline.traceVisible);
   assert.equal(await page.evaluate(() => window.cosmo.getProfile('philae-distance').definition.enabled), true);
-  await row.getByRole('button', { name: 'Hide profile', exact: true }).click();
+  const trackMenu = async () => {
+    await row.locator('.tl-label-main').click({ button: 'right' });
+    const menu = page.getByRole('menu', { name: /track actions$/ });
+    await menu.waitFor();
+    return menu;
+  };
+  await (await trackMenu()).getByRole('menuitem', { name: 'Remove from timeline', exact: true }).click();
   await page.waitForFunction(() => window.cosmo.getProfile('philae-distance').definition.visible === false);
-  await row.getByRole('button', { name: 'Show profile', exact: true }).click();
+  assert.equal(await page.evaluate(() => window.cosmo.listProfiles().total), 1, 'Remove from timeline keeps the profile');
+  // Back through the track manager's Add search.
+  await page.getByRole('button', { name: 'Timeline tracks: add and manage', exact: true }).click();
+  await page.getByRole('button', { name: 'Add track', exact: true }).click();
+  await page.getByRole('button', { name: /Add back/ }).first().click();
+  await page.waitForFunction(() => window.cosmo.getProfile('philae-distance').definition.visible === true);
+  await page.keyboard.press('Escape');
   await row.locator('.tl-label-main').click();
   await page.locator('[data-slot=popover-content] select').first().selectOption('range-rate');
   await page.getByRole('button', { name: 'Apply', exact: true }).click();
   assert.equal(await page.evaluate(() => window.cosmo.getProfile('philae-distance').definition.profile.quantity), 'range-rate');
-  await page.evaluate(() => { const c = window.cosmo; c.upsertProfile({ ...c.getProfile('philae-distance').definition, enabled: false }); });
-  await row.getByRole('button', { name: 'Remove profile', exact: true }).click();
+  const menu = await trackMenu();
+  await menu.getByRole('menuitem', { name: 'Delete profile…', exact: true }).click();
+  await menu.getByRole('menuitem', { name: 'Delete profile', exact: true }).click();
   assert.equal(await page.evaluate(() => window.cosmo.listProfiles().total), 0);
-  // Native Add uses the same semantic adapter and is visible to a host read.
-  await page.getByRole('button', { name: 'Add profile', exact: true }).click();
+  // Native Add (the track manager's New profile…) uses the same semantic
+  // adapter and is visible to a host read.
+  await page.getByRole('button', { name: 'Timeline tracks: add and manage', exact: true }).click();
+  await page.getByRole('button', { name: 'Add track', exact: true }).click();
+  await page.getByRole('button', { name: /^Geometry profile/ }).click();
   const config = page.locator('[data-slot=popover-content]');
   await config.locator('select').nth(1).selectOption('Philae');
   await config.locator('select').nth(2).selectOption('67P/Churyumov-Gerasimenko');
-  await config.getByRole('button', { name: 'Add', exact: true }).click();
+  await config.getByRole('button', { name: 'Add profile', exact: true }).click();
   const native = await page.evaluate(() => window.cosmo.listProfiles().items);
   assert.equal(native.length, 1);
   assert.equal(native[0].profile.bodies.observer, 'Philae');

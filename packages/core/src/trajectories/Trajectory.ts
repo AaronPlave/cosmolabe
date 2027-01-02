@@ -1,5 +1,6 @@
 import type { Vec3 } from '../spice-injection.js';
 import type { StateAvailability } from '../availability.js';
+import type { CoverageInventory } from '../coverage-inventory.js';
 
 export interface CartesianState {
   position: Vec3;
@@ -42,4 +43,9 @@ export interface Trajectory {
    * availability already requires evaluating the state. Unavailable states are null.
    */
   stateWithAvailabilityAt?(et: number): { state: CartesianState | null; availability: StateAvailability };
+  /**
+   * Where this model has data, as metadata: declared or held intervals, with
+   * no state evaluated (#344). For timelines; not a scientific read.
+   */
+  coverageInventory?(): CoverageInventory;
 }

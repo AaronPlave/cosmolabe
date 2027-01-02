@@ -25,7 +25,7 @@
   import TimelineDock from './components/shell/TimelineDock.svelte';
   import KeyboardHelp from './components/shell/KeyboardHelp.svelte';
   import ProbePanel from './components/ProbePanel.svelte';
-  import { vs, getRenderer, setDisplayOption, cycleCamera, flyToTracked, resetCamera, stopFlight, dismissGeographicContext, togglePlay, reverse, faster, slower, stepForward, stepBackward, selectBody, closeBodyInfo, effectiveCompactSheet, toggleProbe, setProbeActive, clearProbePin } from './lib/viewer-state.svelte';
+  import { vs, getRenderer, setDisplayOption, cycleCamera, flyToTracked, resetCamera, stopFlight, dismissGeographicContext, togglePlay, reverse, faster, slower, stepForward, stepBackward, recenterOnPlayhead, selectBody, closeBodyInfo, effectiveCompactSheet, toggleProbe, setProbeActive, clearProbePin } from './lib/viewer-state.svelte';
   import {
     shell, toggleTool, closeTool, watchLayout,
     enableTool, disableTool, reclampFloats, topVisiblePanel, minimizePanel, isToolId, toggleExpanded, expandedPanel,
@@ -50,6 +50,7 @@
   import { cancelSitePick } from './lib/site-picking.svelte';
   import { escapeRegionPick } from './lib/observation-region-pick';
   import { heldCameraBindingForCode, matchKeyBinding } from './lib/keymap';
+  import { navigateTimeline, zoomTimeline, stepZoomAnchor, TIMELINE_ZOOM_STEP } from './lib/timeline.svelte';
   import { startHeldCameraMove, stopHeldCameraMove, stopAllHeldCameraMoves } from './lib/held-camera-moves';
   import FaultToast from './components/shell/FaultToast.svelte';
   import { isIncidentalRuntimeError, recordViewerFault, recordViewerLog } from './lib/viewer-log.svelte';
@@ -266,6 +267,11 @@
       return;
     }
 
+    // Space and Enter on a focused control press that control (a timeline
+    // chevron, a menu item): they never also play or pause (#344 Dec 28).
+    if ((e.key === ' ' || e.key === 'Enter') && e.target instanceof Element
+      && e.target.closest('button, a[href], summary, [role="button"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="radio"], [role="checkbox"], [role="switch"], [role="tab"]')) return;
+
     const renderer = getRenderer();
     if (!renderer) return;
 
@@ -287,6 +293,10 @@
     }
 
     if (!binding) return;
+    // A control that reads these keys itself (a slider, a list, a menu's
+    // type-ahead) keeps them; the timeline's zoom doesn't take them there.
+    if (binding.id.startsWith('timeline:zoom-') && e.target instanceof Element
+      && e.target.closest('[role="slider"], [role="spinbutton"], [role="listbox"], [role="menu"], [role="combobox"], select')) return;
     if (binding.id.startsWith('cam:dolly-') || binding.id.startsWith('cam:crane-')) {
       e.preventDefault();
       if (!e.repeat) startHeldCameraMove(binding.id);
@@ -304,6 +314,11 @@
       case 'time:slower': slower(); return;
       case 'time:faster': faster(); return;
       case 'time:reverse': reverse(); return;
+      case 'timeline:prev-seek': navigateTimeline(-1, true); return;
+      case 'timeline:next-seek': navigateTimeline(1, true); return;
+      case 'timeline:recenter': recenterOnPlayhead(); return;
+      case 'timeline:zoom-in': zoomTimeline(1 / TIMELINE_ZOOM_STEP, stepZoomAnchor()); return;
+      case 'timeline:zoom-out': zoomTimeline(TIMELINE_ZOOM_STEP, stepZoomAnchor()); return;
       case 'cam:fly-to': flyToTracked(); return;
       case 'cam:cycle': cycleCamera(); return;
       case 'disp:traj': setDisplayOption('trajectories', !vs.showTrajectories); return;

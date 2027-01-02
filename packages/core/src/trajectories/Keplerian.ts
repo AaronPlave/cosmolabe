@@ -1,3 +1,4 @@
+import { ANALYTIC_INVENTORY, type CoverageInventory } from '../coverage-inventory.js';
 import type { Vec3 } from '../spice-injection.js';
 import type { CartesianState, Trajectory } from './Trajectory.js';
 
@@ -13,6 +14,9 @@ export interface KeplerianElements {
 }
 
 export class KeplerianTrajectory implements Trajectory {
+  /** Closed form at any time: no data to load (see `CoverageInventory.basis`). */
+  coverageInventory(): CoverageInventory { return ANALYTIC_INVENTORY; }
+
   readonly period: number;
 
   constructor(private readonly elements: KeplerianElements) {

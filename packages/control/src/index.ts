@@ -12,6 +12,7 @@ export type {
   ScriptActivityFilter,
   ScriptAvailability,
   ScriptObjectState,
+  ScriptTimelineLayout,
   ViewerSnapshotState,
   ViewerState,
   CircleDirection,

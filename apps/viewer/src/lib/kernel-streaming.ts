@@ -345,7 +345,7 @@ export class KernelStreaming {
     });
     // Faults read the whole source, not only the pool: data on its way or that
     // failed to load is not reported as a gap (#43).
-    this.archive = residencyArchive(manifest, (name) => this.residency.state(name));
+    this.archive = residencyArchive(manifest, (name) => this.residency.state(name), (id) => this.requestStructure(id));
     setKernelArchive(spice, this.archive);
   }
 
@@ -386,6 +386,20 @@ export class KernelStreaming {
     return new Set(this.demand.keys());
   }
 
+  /**
+   * A display evaluation needs CK structure `id` and found it not resident:
+   * plan it, as a pxform through the guard would (#344 Dec 27). The renderer
+   * asks every frame while it waits, which also keeps the demand alive.
+   */
+  requestStructure(id: number): void {
+    if (!this.hasCkRefs || this.disposed) return;
+    const now = performance.now();
+    const added = !this.demand.has(id);
+    this.demand.set(id, now);
+    if (added) this.queueReplan();
+    this.scheduleDemandExpiry(now);
+  }
+
   /** CK structures `frames` depend on; null when every CK must be assumed. */
   structuresFor(frames: readonly string[]): ReadonlySet<number> | null {
     if (!this.hasCkRefs) return null;
@@ -396,8 +410,10 @@ export class KernelStreaming {
    * Whether attitude in `frames` can be answered at `et`, from the CKs those
    * frames need. Asking registers them as wanted, so the pool plans them.
    */
-  attitudeReadiness(et: number, frames: readonly string[]): 'ready' | 'pending' | 'failed' {
-    if (!this.hasCkRefs) return this.residency.readiness(et).status;
+  attitudeReadiness(et: number, frames: readonly string[]): 'ready' | 'pending' | 'not-loaded' | 'failed' {
+    // Loading only for an actual request; files nobody asked for are not loaded (#344).
+    const word = (r: ReturnType<KernelResidency['readiness']>) => (r.status === 'pending' && !r.requested ? 'not-loaded' as const : r.status);
+    if (!this.hasCkRefs) return word(this.residency.readiness(et));
     const structures = this.structuresFor(frames);
     const now = performance.now();
     let added = false;
@@ -415,7 +431,7 @@ export class KernelStreaming {
     const key = frames.join('|');
     const memo = this.attitudeMemo.get(key);
     if (memo && memo.revision === this.residency.revision && memo.et === et) return 'ready';
-    const status = this.residency.readiness(et, structures ? { structures } : {}).status;
+    const status = word(this.residency.readiness(et, structures ? { structures } : {}));
     // Failed or staged fetches can change readiness without a pool revision.
     if (status === 'ready') {
       if (this.attitudeMemo.size > 256) this.attitudeMemo.clear();

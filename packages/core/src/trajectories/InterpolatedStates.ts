@@ -1,3 +1,4 @@
+import { usableSpans, type CoverageInventory } from '../coverage-inventory.js';
 import type { CoverageInterval, StateAvailability } from '../availability.js';
 import type { Vec3 } from '../spice-injection.js';
 import type { CartesianState, Trajectory } from './Trajectory.js';
@@ -37,6 +38,12 @@ export class InterpolatedStatesTrajectory implements Trajectory {
 
   samplingBreakpoints(start: number, end: number): readonly number[] {
     return this.records.filter(record => record.et >= start && record.et <= end).map(record => record.et);
+  }
+
+  /** The records' own coverage; fixed once loaded. */
+  coverageInventory(): CoverageInventory {
+    // The records are the whole source: outside them, no data.
+    return { basis: 'complete', revision: `records:${this.records.length}`, spans: usableSpans(this.coverage) };
   }
 
   availabilityAt(et: number): StateAvailability {

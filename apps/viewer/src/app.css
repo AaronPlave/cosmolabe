@@ -44,6 +44,8 @@
   --color-accent: #6eaaff;
   --color-accent-hover: #88bbff;
   --color-accent-muted: rgba(110, 170, 255, 0.12);
+  /* A selected or focused row in a list or the timeline: one quiet tint. */
+  --row-selected-bg: rgba(110, 170, 255, 0.075);
   --color-success: #4ade80;
   --color-warning: #fbbf24;
   --color-error: #f87171;
@@ -103,11 +105,18 @@
   --color-panel-header: rgba(20, 22, 27, 0.62);
   --color-chrome-border: var(--color-border-default);
   --color-chrome-divider: var(--color-border-subtle);
+  /* Two divider roles for the timeline (#344 Dec 30): structural rules
+     between regions and sections, subtle rules between rows. */
+  --color-divider-structural: var(--color-border-strong);
+  --color-divider-subtle: var(--color-border);
+  --color-chrome-inset: rgba(255, 255, 255, 0.02);
   --color-chrome-highlight: rgba(220, 230, 247, 0.035);
   --color-chrome-active: #d5d7dc;
   --color-chrome-active-bg: rgba(220, 224, 232, 0.09);
   --color-control-hover: var(--color-hover);
   --color-control-pressed: rgba(220, 224, 232, 0.12);
+  /* A press in progress: a step above hover (#344 Jan 1). */
+  --color-control-active: rgba(220, 224, 232, 0.2);
   --shadow-float: 0 14px 38px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.28);
 
   /* Shared shell feedback. Keeping these in one place prevents the rail,
@@ -201,7 +210,7 @@
     background:
       linear-gradient(180deg, var(--color-chrome-highlight), transparent 18px),
       var(--color-panel);
-    box-shadow: inset 0 1px rgba(255, 255, 255, 0.02);
+    box-shadow: inset 0 1px var(--color-chrome-inset);
   }
 
   .shell-divider {
@@ -364,6 +373,68 @@
     font-size: var(--text-metadata);
     line-height: 14px;
   }
+  /* One separator between a name and its secondary part ("Encounters ·
+     Cassini"), drawn by layout rather than by text whitespace, so its
+     spacing survives nested spans and flex gaps. */
+  .tl-sep-before::before {
+    content: '\00B7';
+    display: inline-block;
+    margin: 0 0.4em;
+    color: var(--color-text-muted);
+  }
+  .tl-label-main .tl-primary + .tl-secondary { margin-left: -4px; }
+  .tl-label-main .tl-primary + .tl-secondary::before {
+    content: '\00B7';
+    display: inline-block;
+    margin: 0 0.4em;
+    color: var(--color-text-muted);
+  }
+  /* A cluster of records too close to tell apart (#344): one vocabulary in
+     every lane and the transport. A capsule only where its count fits (the
+     aggregation decides, with the renderer's own budget); elsewhere a
+     low-profile density mark at the members' true extent, never a blob
+     that reads as one record. Counts and extents are in its tooltip. */
+  .tl-cluster {
+    /* The one cluster primitive: these win over any lane's own mark styles
+       (a point glyph's centering transform, a bar's fade or radius), so a
+       counted cluster looks and sits the same in every lane, the activity
+       lanes and the ruler included (#344 re-review). The box is the
+       aggregation's computed extent: never shifted, never widened. */
+    display: flex !important;
+    align-items: center;
+    justify-content: center;
+    padding: 0 !important;
+    border: 0;
+    border-radius: 4px !important;
+    transform: none !important;
+    opacity: 1 !important;
+    background: color-mix(in srgb, var(--ev, var(--bar, #8ab)) 34%, var(--color-surface-1, #0c0d10)) !important;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ev, var(--bar, #8ab)) 70%, transparent) !important;
+    color: var(--color-text-primary) !important;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    overflow: hidden;
+    cursor: pointer;
+  }
+  .tl-cluster span { padding: 0 4px; pointer-events: none; }
+  /* Low-profile density where a readable count can't fit: a quiet solid
+     strip at the members' true extent, not a lone record and not ticks. */
+  .tl-cluster.density {
+    top: auto !important;
+    bottom: 1px !important;
+    height: 4px !important;
+    min-width: 2px;
+    border-radius: 2px !important;
+    box-shadow: none !important;
+    background: color-mix(in srgb, var(--ev, var(--bar, #8ab)) 60%, transparent) !important;
+  }
+  .tl-cluster.active { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ev, var(--bar, #8ab)) 100%, white 20%) !important; }
+  .tl-cluster.selected { box-shadow: inset 0 0 0 2px var(--color-text-primary) !important; z-index: 2; }
+  .tl-cluster:hover, .tl-cluster:focus-visible, .tl-cluster.previewed { box-shadow: inset 0 0 0 1px rgb(255 255 255 / 75%) !important; z-index: 1; }
+
   /* The readout token (12 px). Only the clock is sized up, explicitly. */
   .tl-num {
     font-family: var(--font-mono);
@@ -378,6 +449,12 @@
      content, so a plot can never spill into — and double-paint — the next. */
   :root, :host {
     --tl-label-inset: 9px;
+    /* Row hierarchy (#344 Dec 27): every track label reserves one chevron
+       column, so names align whether or not a row discloses children. A
+       grouped track sits one indent step inside its group heading; a
+       channel inside its track sits one more. */
+    --tl-chevron-col: 16px;
+    --tl-indent-step: 10px;
     /* One stacking order for the timeline. A transient label or callout is
        never under structural chrome. */
     --tl-z-plot: 1;
@@ -392,8 +469,21 @@
     grid-template-columns: var(--tl-gutter, 0px) var(--tl-axis, 1fr) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
     min-height: 0;
-    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    /* Rules between tracks are the layout's (#344 Jan 1: `.track-slot` and
+       `.track-group` in TimelineDock), not each row's, so every kind of
+       track shares one policy. A row draws a rule only as a boundary. */
+    border-top: 1px solid transparent;
     transition: background var(--duration-chrome) var(--ease-chrome);
+  }
+  /* A timeline drag in progress: no text selection anywhere until release. */
+  html[data-tl-dragging], html[data-tl-dragging] * {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  /* The timeline's labels and gaps are manipulation surface, not text. */
+  .timeline .tl-label, .timeline .tl-readout, .timeline .track-group {
+    -webkit-user-select: none;
+    user-select: none;
   }
   .tl-row.inspected {
     background: rgba(255, 255, 255, 0.022);
@@ -412,7 +502,7 @@
   }
   /* Where event lanes give way to profiles: a firmer rule, not a row. */
   .tl-row.boundary {
-    border-top-color: rgba(255, 255, 255, 0.13);
+    border-top-color: var(--color-divider-structural);
   }
 
   /* Columns pinned: an overlaid (out-of-flow) label must not let the plot
@@ -425,16 +515,66 @@
      Profiles heading) uses the same token. */
   .tl-label {
     --tl-label-pad: 4px;
+    position: relative;
     display: flex;
     align-items: center;
     gap: 2px;
     min-width: 0;
-    padding: 0 10px 0 calc(var(--tl-label-inset) - var(--tl-label-pad));
+    /* The cell holds real, full-height targets side by side and nothing
+       overlaid (#344 Dec 28): the inset and indent, an optional disclosure
+       chevron, the selection button filling the rest (its own padding keeps
+       the chevron column, so names align), then the row's controls. */
+    align-items: stretch;
+    padding: 0 0 0 calc(var(--tl-label-inset) + var(--tl-indent, 0px) - var(--tl-label-pad));
+  }
+  .tl-label > button.tl-label-main,
+  .tl-label > .src-head > button.tl-label-main {
+    align-self: stretch;
+    align-items: center;
+    padding-left: calc(var(--tl-chevron-col) + var(--tl-label-pad));
+    padding-right: 10px;
+  }
+  /* A row that discloses children puts its chevron in the reserved column. */
+  .tl-label.has-disclosure > .src-head > button.tl-label-main,
+  .tl-label.has-disclosure > button.tl-label-main {
+    padding-left: var(--tl-label-pad);
+  }
+  .tl-label > .tl-disclosure, .tl-label > .src-head > .tl-disclosure,
+  .tl-label > .tl-label-controls { align-self: center; }
+  /* A channel inside a track: one more step in, and quieter. */
+  .tl-label.level-3 {
+    align-items: center;
+    padding-left: calc(var(--tl-label-inset) + var(--tl-indent, 0px) + var(--tl-chevron-col) + var(--tl-indent-step));
+  }
+  .tl-label.level-3 .tl-secondary { color: var(--color-text-muted); }
+  /* One disclosure control for groups and tracks: same chevron, column,
+     pointer, hover and focus. It sits above the label button's full-cell
+     selection target, so a press on it never selects the row. */
+  .tl-disclosure {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: var(--tl-chevron-col);
+    height: 18px;
+    padding: 0;
+    border: none;
+    border-radius: 3px;
+    background: none;
+    color: var(--color-text-muted);
+    cursor: pointer;
+  }
+  .tl-disclosure:hover, .tl-disclosure:focus-visible {
+    color: var(--color-text-primary);
+    background: var(--color-control-hover);
   }
   .tl-label.top {
     align-items: flex-start;
     padding-top: 4px;
   }
+  .tl-label.top > button.tl-label-main { align-items: flex-start; }
   .tl-label-main {
     display: flex;
     flex: 1;
@@ -453,8 +593,30 @@
   button.tl-label-main {
     cursor: pointer;
   }
-  button.tl-label-main:hover {
-    background: var(--color-control-hover);
+  /* The left cell selects its track through a real button that fills the
+     cell beside the chevron and the controls (#344 Dec 28: an invisible
+     full-cell overlay competed with the chevron for presses). Selection
+     stays apart from collapse. */
+  .tl-label-controls { position: relative; }
+  .tl-label:hover button.tl-label-main .tl-primary,
+  button.tl-label-main:hover .tl-primary {
+    color: var(--color-text-primary) !important;
+  }
+  /* The focused track — the one the navigator and [ / ] step — has one
+     treatment on every kind of row (#344 re-review): a quiet full-row tint
+     across gutter, plot and readout, and a brighter name. No border, no
+     filled label: the marks keep their own selected, active and hover
+     states on top of it. `.row-selected` is the same treatment for any
+     other list in the app. */
+  .tl-row.focused,
+  .activity-lane.focused,
+  .row-selected {
+    background: var(--row-selected-bg);
+  }
+  .tl-row.focused .tl-label-main .tl-primary,
+  .activity-lane.focused .tl-label-main .tl-primary,
+  .row-selected .tl-primary {
+    color: var(--color-text-primary) !important;
   }
   /* The first character is never clipped; long labels ellipsize right. */
   .tl-label-main .tl-primary {
@@ -486,22 +648,6 @@
   .tl-label-controls:focus-within {
     opacity: 1;
   }
-  .tl-icon-btn {
-    display: flex;
-    padding: 3px;
-    border: none;
-    border-radius: 3px;
-    background: none;
-    color: var(--color-text-muted);
-    cursor: pointer;
-  }
-  .tl-icon-btn:hover {
-    color: var(--color-text-primary);
-    background: var(--color-control-hover);
-  }
-  .tl-icon-btn.danger:hover {
-    color: var(--color-error);
-  }
 
   /* Phone: a header line — label, readout, controls — over a full-width
      plot. The label's children join the row's grid directly. Touch has no
@@ -518,16 +664,14 @@
   }
   .tl-row.stacked .tl-label-main {
     grid-area: label;
-    align-self: center;
-    padding-left: 0;
+    align-self: stretch;
+    align-items: center;
+    padding-left: calc(var(--tl-indent, 0px) + var(--tl-chevron-col) - var(--tl-label-pad));
   }
   .tl-row.stacked .tl-label-controls {
     grid-area: controls;
     align-items: center;
     opacity: 1;
-  }
-  .tl-row.stacked .tl-icon-btn {
-    padding: 2px 5px;
   }
   .tl-row.stacked .tl-readout {
     grid-area: readout;
@@ -571,6 +715,7 @@
   [data-tl-cursor='playhead'],
   [data-tl-cursor='playhead'] .tl-row,
   [data-tl-cursor='playhead'] .tl-plot,
+  [data-tl-cursor='playhead'] .tl-axis,
   [data-tl-cursor='scrub'],
   [data-tl-cursor='scrub'] * {
     cursor: ew-resize;
@@ -590,6 +735,13 @@
     padding-right: var(--tl-rail-end, 0px);
     overflow: hidden;
     white-space: nowrap;
+  }
+  /* Right-aligned text that is too long ends in an ellipsis; it never loses
+     its start off the rail's left edge (#344 Dec 30). */
+  .tl-readout > * {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .tl-readout.top {
     justify-content: flex-start;

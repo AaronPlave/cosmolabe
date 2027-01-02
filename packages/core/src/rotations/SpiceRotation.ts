@@ -1,7 +1,9 @@
+import type { DataProvenance } from '../plugins/PluginData.js';
+import { archiveSpans, ANALYTIC_INVENTORY, subtractCoverage, type CoverageInventory } from '../coverage-inventory.js';
 import type { SpiceInstance } from '../spice-injection.js';
-import { StateUnavailableError, kernelsAround, unionCoverage, type CoverageInterval, type KernelCandidate, type KernelCoverage, type StateAvailability } from '../availability.js';
+import { StateUnavailableError, intersectCoverage, kernelsAround, unionCoverage, type CoverageInterval, type KernelCandidate, type KernelCoverage, type StateAvailability } from '../availability.js';
 import { kernelArchiveOf, kernelSourcesOf, type ArchiveIndex, type KernelArchiveProvider } from '../kernel-sources.js';
-import { resolveCkStructure, type CkResolution } from '../frame-metadata.js';
+import { resolveCkStructure, isAnalyticFrame, frameInfoOf, type CkResolution } from '../frame-metadata.js';
 import { spiceFrameGeneration } from '../trajectories/SpiceTrajectory.js';
 import type {
   InertialFrameName,
@@ -18,6 +20,8 @@ export interface SpiceRotationOptions {
    * TK frame mounted on a CK frame. Never inferred from the frame name.
    */
   readonly ckId?: number;
+  /** The catalog's declared product classification, if it states one. */
+  readonly classification?: DataProvenance['classification'];
 }
 
 export class SpiceRotation implements RotationModel {
@@ -50,6 +54,8 @@ export class SpiceRotation implements RotationModel {
   private readonly poolGeneration: { readonly current: number };
   private structureGeneration = -1;
   private resolution: CkResolution = { kind: 'unknown', why: 'unsupported' };
+  /** Whether the frame's definition makes it a closed-form model (see `isAnalyticFrame`). */
+  private analyticFrame = false;
   private ckGeneration = -1;
   private ckCoverage: readonly CoverageInterval[] | undefined;
   private ckKernels: readonly KernelCoverage[] | undefined;
@@ -103,6 +109,7 @@ export class SpiceRotation implements RotationModel {
     this.structureGeneration = this.poolGeneration.current;
     const explicit = this.options.ckId;
     this.resolution = explicit !== undefined ? { kind: 'ck', structure: explicit } : resolveCkStructure(this.spice, this.bodyFixedFrame);
+    this.analyticFrame = this.resolution.kind === 'not-ck' && isAnalyticFrame(frameInfoOf(this.spice, this.bodyFixedFrame));
   }
 
   private queryCk(): void {
@@ -155,23 +162,29 @@ export class SpiceRotation implements RotationModel {
    * attitude meanwhile), and a source gap only when the index is complete;
    * a partial index leaves an uncovered epoch to SPICE.
    */
-  private sourceFault(et: number): { gap: boolean; fault: StateAvailability } | undefined {
+  private sourceFault(et: number, display = false): { gap: boolean; fault: StateAvailability } | undefined {
     const index = this.archiveIndex();
     if (!index) return undefined;
     const readiness = index.readinessAt(et);
     if (readiness === 'resident') return undefined;
+    // What the scene draws asks for its data: without this, the fault comes
+    // before the pxform that would have asked, and a part nobody else needs
+    // stays hidden for good. A readout or a coverage read never loads.
+    if (display && (readiness === 'absent' || readiness === 'pending')) index.request?.(et);
     if (readiness === 'uncovered') {
       if (!index.complete) return undefined;
       const fault = this.outsideCoverage(et, index.coverage, false);
       return { gap: true, fault: { ...fault, kernels: index.candidatesAt(et) } };
     }
-    const loading = readiness === 'pending';
+    const reason = readiness === 'pending' ? 'pending' : readiness === 'absent' ? 'not-loaded' : 'load-failed';
     return {
       gap: false,
       fault: {
         available: false,
-        reason: loading ? 'pending' : 'load-failed',
-        message: loading ? `${this.bodyFixedFrame} pointing is loading.` : `${this.bodyFixedFrame} pointing kernels failed to load.`,
+        reason,
+        message: reason === 'pending' ? `${this.bodyFixedFrame} pointing is loading.`
+          : reason === 'not-loaded' ? `${this.bodyFixedFrame} pointing for this time is not loaded.`
+          : `${this.bodyFixedFrame} pointing kernels failed to load.`,
         epoch: et,
         ...(index.complete ? { coverage: index.coverage } : {}),
         kernels: index.candidatesAt(et),
@@ -227,14 +240,58 @@ export class SpiceRotation implements RotationModel {
     return { available: true, epoch: et, ...(coverage ? { coverage } : {}) };
   }
 
+  /** Declared pointing coverage when the catalog gives it; otherwise undetermined (never sampled). */
+  /**
+   * The attitude's coverage for the timeline, from metadata only: the
+   * catalog's declared windows; else the loaded C-kernels carrying this
+   * structure (held), plus, in a streamed scene, what this structure's own
+   * archive index covers but isn't loaded (not loaded). A complete index
+   * proves the rest is a gap; otherwise the rest is undetermined.
+   */
+  coverageInventory(): CoverageInventory {
+    const classification = this.options.classification;
+    const extra = { sourceId: `spice:${this.bodyFixedFrame}`, ...(classification ? { classification } : {}) };
+    this.resolveStructure();
+    // An inertial frame is a fixed transform, and a text-PCK body-fixed frame
+    // (IAU_SATURN) evaluates its rotation elements: both at any time, with no
+    // data to load. A binary-PCK frame (MOON_PA_DE421) has finite segments
+    // and is not analytic: its coverage stays undetermined here (#344 Dec 27).
+    if (!this.coverage && this.analyticFrame) return ANALYTIC_INVENTORY;
+    this.queryCk();
+    const loaded = this.ckCoverage ?? [];
+    const index = this.archiveIndex();
+    const revision = `ck:${this.coverage ? 'declared:' : ''}${this.poolGeneration.current}`;
+    if (this.coverage) {
+      // The catalog's windows say where pointing should be, not that it is
+      // loaded: inside them, held CK data is held, what the archive index
+      // has unloaded is not loaded (or loading), and the rest is declared only.
+      const declared = this.coverage;
+      const held = intersectCoverage(declared, loaded);
+      const indexed = index ? intersectCoverage(declared, index.coverage) : undefined;
+      const known = archiveSpans(held, indexed, index?.requestedCoverage?.(), extra, index);
+      const rest = subtractCoverage(declared, unionCoverage([...held, ...(indexed ?? [])]))
+        .map(w => ({ start: w.start, end: w.end, state: 'declared' as const, sourceId: extra.sourceId }));
+      return { basis: 'declared', revision, spans: [...known, ...rest].sort((x, y) => x.start - y.start), ...this.fallbackField() };
+    }
+    // An eager pool with a known CK structure: the loaded CKs are everything.
+    const eager = !kernelArchiveOf(this.spice) && this.ckLookup === 'read';
+    if (!loaded.length && !index) return { basis: eager ? 'complete' : 'undetermined', revision, spans: [], ...this.fallbackField() };
+    const spans = archiveSpans(loaded, index?.coverage, index?.requestedCoverage?.(), extra, index);
+    return { basis: eager || index?.complete ? 'complete' : 'declared', revision, spans, ...this.fallbackField() };
+  }
+
+  private fallbackField(): { fallbackFrame?: string } {
+    return this.fallbackFrame ? { fallbackFrame: this.fallbackFrame } : {};
+  }
+
   rotationAt(et: number): Quaternion {
-    return this.evaluate(et).q;
+    return this.evaluate(et, true).q;
   }
 
   /** The attitude at `et`, and whether it came from the fallback frame. */
-  private evaluate(et: number): { q: Quaternion; fallback: boolean } {
+  private evaluate(et: number, display = false): { q: Quaternion; fallback: boolean } {
     const declared = this.coverage !== undefined;
-    const source = declared ? undefined : this.sourceFault(et);
+    const source = declared ? undefined : this.sourceFault(et, display);
     if (source?.gap && this.fallbackFrame) {
       return { q: rotationMatrixToQuaternion(this.spice.pxform(this.inertialFrame, this.fallbackFrame, et)), fallback: true };
     }

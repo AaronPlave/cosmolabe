@@ -15,6 +15,7 @@
  */
 import { surfacePointTargetGeometry, type EtInterval, type SurfacePointEndpoint, type Universe } from '@cosmolabe/core';
 import { formatKm } from './event-query';
+import { aggregateSpans, type AggregatedMark } from './timeline-aggregate';
 
 /** Absolute position lookup, in km. `Universe.absolutePositionOf` in the app. */
 export type PositionOf = (body: string, et: number) => readonly [number, number, number];
@@ -304,6 +305,47 @@ export function eventRelevantToProfile(
   return names.has(bodies.observer.toLowerCase()) && names.has(bodies.target.toLowerCase());
 }
 
+/** Which timeline events a profile row draws behind its trace (#344 Dec 31). */
+export type ProfileAnnotationMode = 'related' | 'all' | 'none';
+
+/**
+ * The events a profile draws, from the underlying records, before any
+ * aggregation, so a related event never disappears for having clustered
+ * with an unrelated one on the ruler (#344 Dec 31).
+ *
+ * - `related` (the default): events whose participant metadata names both
+ *   bodies the profile measures between, in any role. This is a heuristic on
+ *   the metadata the events carry; it infers no missing participants and
+ *   makes no claim that other events are irrelevant to the quantity.
+ * - `all`: every timeline event in view.
+ * - `none`: no events.
+ *
+ * A selected or previewed event always shows, whatever the mode but `none`.
+ */
+export function profileAnnotations<T extends { participants: Readonly<Record<string, string | undefined>>; selected: boolean; previewed: boolean }>(
+  events: readonly T[],
+  bodies: Pick<ProfileBodies, 'observer' | 'target'> | null,
+  mode: ProfileAnnotationMode,
+): T[] {
+  if (mode === 'none') return [];
+  if (mode === 'all') return [...events];
+  return events.filter(e => e.selected || e.previewed || (bodies != null && eventRelevantToProfile(e.participants, bodies)));
+}
+
+/**
+ * A profile's own marks, after `profileAnnotations` (#344 Jan 1): events the
+ * plot can't tell apart at its pixel width become one quiet density mark at
+ * their true extent, so All on thousands of events stays legible and cheap.
+ * A selected or previewed event always stays its own mark. The row's hover
+ * targets are its single marks, the same membership it draws.
+ */
+export function profileTickMarks<T extends { fraction: number; endFraction: number; selected: boolean; previewed: boolean }>(
+  ticks: readonly T[], widthPx: number,
+): AggregatedMark<T>[] {
+  return aggregateSpans(ticks.map(t => ({ item: t, start: t.fraction, end: Math.max(t.fraction, t.endFraction) })),
+    { widthPx: Math.max(1, widthPx), keep: t => t.selected || t.previewed });
+}
+
 /**
  * Values for an expanded row's faint gridlines: the view's top, middle and
  * bottom. Three is enough to read a value off a 100 px row without turning
@@ -312,4 +354,36 @@ export function eventRelevantToProfile(
 export function gridValues(series: Pick<ProfileSeries, 'min' | 'max'>): number[] {
   if (!(series.max > series.min)) return [];
   return [series.max, (series.max + series.min) / 2, series.min];
+}
+
+/**
+ * The stretches of a streamed profile still being computed, as fractions of
+ * the plot (#344 Dec 31): each run of pending samples, widened by half a
+ * sample step either side so a lone pending sample still shows. Computed
+ * samples and settled gaps (null and not pending) are left out, so the plot
+ * can draw pending time differently from missing data.
+ */
+export function pendingRuns(
+  ets: readonly number[],
+  pending: readonly boolean[],
+  xOf: (et: number) => number,
+): { from: number; to: number }[] {
+  const n = Math.min(ets.length, pending.length);
+  const runs: { from: number; to: number }[] = [];
+  const half = (i: number, dir: -1 | 1) => {
+    const j = i + dir;
+    return j >= 0 && j < ets.length ? (xOf(ets[j]!) - xOf(ets[i]!)) / 2 : 0;
+  };
+  let start = -1;
+  for (let i = 0; i <= n; i++) {
+    const on = i < n && pending[i];
+    if (on && start < 0) start = i;
+    if (!on && start >= 0) {
+      const from = Math.max(0, xOf(ets[start]!) + half(start, -1));
+      const to = Math.min(1, xOf(ets[i - 1]!) + half(i - 1, 1));
+      if (to > from) runs.push({ from, to });
+      start = -1;
+    }
+  }
+  return runs;
 }

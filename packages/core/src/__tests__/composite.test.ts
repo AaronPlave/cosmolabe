@@ -103,3 +103,41 @@ describe('Body.activeParentAt', () => {
     expect(body.activeParentAt(500)).toBe('Moon');   // after last arc
   });
 });
+
+describe('CompositeTrajectory availability (#344)', () => {
+  // A stand-in arc that knows why it has no data: indexed, not loaded.
+  const notLoaded = {
+    startTime: 0, endTime: 100,
+    stateAt: () => ({ position: [NaN, NaN, NaN] as [number, number, number], velocity: [NaN, NaN, NaN] as [number, number, number] }),
+    availabilityAt: (et: number) => ({ available: false as const, reason: 'not-loaded' as const, message: 'Indexed, not loaded.', epoch: et }),
+  };
+
+  it("forwards the active arc's structured reason, not a generic one", () => {
+    const composite = new CompositeTrajectory([
+      { trajectory: new FixedPointTrajectory([1, 0, 0]), startTime: 0, endTime: 10, centerName: 'Sun' },
+      { trajectory: notLoaded, startTime: 10, endTime: 20, centerName: 'Saturn' },
+    ]);
+    expect(composite.availabilityAt(5)).toMatchObject({ available: true });
+    expect(composite.availabilityAt(15)).toMatchObject({ available: false, reason: 'not-loaded' });
+    expect(composite.stateWithAvailabilityAt(15).state).toBeNull();
+  });
+
+  it('a body placed on a composite parent names that parent and its reason', async () => {
+    const { Universe } = await import('../Universe.js');
+    const u = new Universe();
+    u.addBody(new Body({ name: 'Sun', trajectory: new FixedPointTrajectory([0, 0, 0]) }));
+    u.addBody(new Body({
+      name: 'Cassini',
+      trajectory: new CompositeTrajectory([
+        { trajectory: new FixedPointTrajectory([1, 0, 0]), startTime: 0, endTime: 10, centerName: 'Sun' },
+        { trajectory: notLoaded, startTime: 10, endTime: 20, centerName: 'Sun' },
+      ]),
+    }));
+    u.addBody(new Body({ name: 'Probe', trajectory: new FixedPointTrajectory([1, 0, 0]), parentName: 'Cassini' }));
+    expect(u.stateAvailability('Cassini', 15).position).toMatchObject({ available: false, reason: 'not-loaded' });
+    const probe = u.stateAvailability('Probe', 15).position;
+    expect(probe).toMatchObject({ available: false, reason: 'dependency' });
+    expect(probe.dependencies?.[0]).toMatchObject({ body: 'Cassini', channel: 'position', availability: { reason: 'not-loaded' } });
+    expect(u.stateAvailability('Probe', 5).position.available).toBe(true);
+  });
+});

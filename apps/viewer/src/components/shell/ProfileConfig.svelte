@@ -25,11 +25,13 @@
     onMoveUp?: () => void;
     onMoveDown?: () => void;
     onRemove?: () => void;
+    /** A Cancel action in the same row, before the primary action (the new-profile form). */
+    onCancel?: () => void;
   }
 
   let {
     initial, submitLabel, onSubmit,
-    visible, onToggleVisible, onMoveUp, onMoveDown, onRemove,
+    visible, onToggleVisible, onMoveUp, onMoveDown, onRemove, onCancel,
   }: Props = $props();
 
   // Form-local copies; the popover remounts this on each open.
@@ -116,7 +118,8 @@
     {#if onRemove}
       <button class="cfg-action danger" onclick={onRemove}><Trash2 size={12} /> Remove</button>
     {/if}
-    <Button size="sm" onclick={submit}>{submitLabel}</Button>
+    {#if onCancel}<Button variant="ghost" onclick={onCancel}>Cancel</Button>{/if}
+    <Button onclick={submit}>{submitLabel}</Button>
   </div>
 </div>
 

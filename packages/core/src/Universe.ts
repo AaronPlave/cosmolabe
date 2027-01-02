@@ -1,6 +1,7 @@
+import { usableSpans, type CoverageInventory } from './coverage-inventory.js';
 import type { SurfaceRasterDefinition } from './catalog/SurfaceRaster.js';
 import { MissionActivityStore } from './MissionActivity.js';
-import { StateUnavailableError, type StateAvailability, type UnavailableReason } from './availability.js';
+import { StateUnavailableError, type StateAvailability, type StateDependency, type UnavailableReason } from './availability.js';
 import { surfaceTrajectoryAvailability, type SurfaceTrajectoryAvailability } from './geometry/surface-trajectory.js';
 import type { TerrainDatum } from './geographic/coordinates.js';
 import type { SpiceInstance } from './spice-injection.js';
@@ -474,7 +475,17 @@ export class Universe {
         ? this.resolveAbsolutePosition(bodyName, et, 'scientific', evaluated.state)
         : this.absolutePositionOf(bodyName, et);
       if (isNaN(absolute[0])) {
-        position = { ...position, available: false, reason: 'dependency', message: `${body.name}'s own state is available, but a body or frame it is placed relative to is not.` };
+        // Name the body in the placement chain that fails, with its own
+        // structured answer (not loaded, loading, failed, outside coverage),
+        // so a dependency never reads as a bare "unavailable" (#344).
+        const blocker = this.placementBlocker(body, et);
+        position = blocker
+          ? {
+            ...position, available: false, reason: 'dependency',
+            message: `${body.name}'s own state is available, but ${blocker.body}, which it is placed relative to, is not${blocker.availability.message ? `: ${blocker.availability.message}` : '.'}`,
+            dependencies: [blocker],
+          }
+          : { ...position, available: false, reason: 'dependency', message: `${body.name}'s own state is available, but a body or frame it is placed relative to is not.` };
       }
     }
     const rotation = body.rotation;
@@ -494,6 +505,56 @@ export class Universe {
     // (an inspector, a host, a bug report) still says when it was true.
     const stamp = (a: StateAvailability): StateAvailability => a.epoch === undefined ? { ...a, epoch: et } : a;
     return { position: stamp(position), attitude: attitude && stamp(attitude) };
+  }
+
+  /** The first body up `body`'s placement chain at `et` whose own position is unavailable, with its answer. */
+  private placementBlocker(body: Body, et: number): StateDependency | null {
+    const seen = new Set<string>([body.name]);
+    let name = body.activeParentAt(et);
+    while (name && !seen.has(name)) {
+      seen.add(name);
+      const parent = this.getBody(name);
+      if (!parent) return { body: name, channel: 'position', availability: { available: false, reason: 'unbound', message: `No body named ${name}.`, epoch: et } };
+      const t = parent.trajectory;
+      const own = t.stateWithAvailabilityAt?.(et).availability ?? t.availabilityAt?.(et);
+      const answer = own ?? (isNaN(parent.stateAt(et).position[0]) ? { available: false, message: 'Ephemeris unavailable at this epoch.' } : { available: true });
+      if (!answer.available) return { body: parent.name, channel: 'position', availability: answer.epoch === undefined ? { ...answer, epoch: et } : answer };
+      name = parent.activeParentAt(et);
+    }
+    return null;
+  }
+
+  /**
+   * Where a body's position and attitude have data, as metadata only (#344):
+   * each model's declared or held coverage, with no state evaluated, for
+   * timelines. Models without an inventory: a known start and end is
+   * `bounds`; none is an analytic model, `continuous`. `attitude` is
+   * undefined for a body with no rotation model. A parent chain's coverage is
+   * not folded in; exact-time reads (`stateAvailability`) still check it.
+   */
+  coverageInventory(bodyName: string): {
+    position: CoverageInventory | null;
+    attitude?: CoverageInventory;
+    /** The body's own existence window (catalog startTime/endTime), when declared. */
+    existence?: { start?: number; end?: number };
+    /** The body its position is expressed relative to (static parent), when known. */
+    center?: string;
+  } {
+    const body = this.getBody(bodyName);
+    if (!body) return { position: null };
+    const t = body.trajectory;
+    // A trajectory with no inventory but declared bounds: data is declared
+    // there, not shown to be resident. With neither, coverage is not
+    // established (never assumed continuous and usable).
+    const position = t.coverageInventory?.() ?? (t.startTime != null && t.endTime != null && t.endTime >= t.startTime
+      ? { basis: 'bounds' as const, revision: `bounds:${t.startTime}:${t.endTime}`, spans: usableSpans([{ start: t.startTime, end: t.endTime }]) }
+      : { basis: 'continuous' as const, revision: 'continuous', spans: [] });
+    const r = body.rotation;
+    const attitude = r ? r.coverageInventory?.() ?? { basis: 'continuous' as const, revision: 'continuous', spans: [] } : undefined;
+    const existence = body.existsFrom != null || body.existsUntil != null
+      ? { ...(body.existsFrom != null ? { start: body.existsFrom } : {}), ...(body.existsUntil != null ? { end: body.existsUntil } : {}) }
+      : undefined;
+    return { position, attitude, ...(existence ? { existence } : {}), ...(body.parentName ? { center: body.parentName } : {}) };
   }
 
   /** A body's position relative to its active parent, in the scene frame. */

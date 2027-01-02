@@ -6,8 +6,10 @@ export { StateUnavailableError, intersectCoverage, coverageAround, kernelsAround
 export type { StateAvailability, UnavailableReason, CoverageInterval, KernelCoverage, KernelCandidate, StateDependency } from './availability.js';
 export { kernelSourcesOf, spkSourcesOf, setKernelArchive, kernelArchiveOf } from './kernel-sources.js';
 export type { KernelSourceProvider, KernelArchiveProvider, ArchiveIndex, ArchiveReadiness, KernelResidencyState } from './kernel-sources.js';
-export { frameMetadataOf, resolveCkStructure } from './frame-metadata.js';
+export { frameMetadataOf, resolveCkStructure, isAnalyticFrame } from './frame-metadata.js';
 export type { FrameInfo, FrameMetadataProvider, CkResolution } from './frame-metadata.js';
+export { usableSpans, overlayUsable, subtractCoverage, composeInventories, archiveSpans, ANALYTIC_INVENTORY } from './coverage-inventory.js';
+export type { CoverageInventory, CoverageSpan, CoverageSpanState } from './coverage-inventory.js';
 export { MissionStateManager, MissionStateTrajectory, MissionStateRotation } from './mission-state.js';
 export type {
   MissionStateSource, MissionStateSink, MissionStateChannel, MissionStateChange, PositionConvention, AttitudeConvention,

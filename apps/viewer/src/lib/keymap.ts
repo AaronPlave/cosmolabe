@@ -12,6 +12,8 @@ export interface KeyBinding {
   scope?: KeyScope;
   primary?: boolean;
   shift?: boolean;
+  /** Another key for a binding already listed: dispatched, not shown twice in help. */
+  alias?: boolean;
 }
 
 /** The one inventory used by keyboard dispatch, command labels and help. */
@@ -31,6 +33,14 @@ export const KEYMAP: readonly KeyBinding[] = [
   { id: 'time:slower', key: 'ArrowDown', display: 'Down', label: 'Slower', category: 'Time' },
   { id: 'time:faster', key: 'ArrowUp', display: 'Up', label: 'Faster', category: 'Time' },
   { id: 'time:reverse', key: 'r', display: 'R', label: 'Reverse time', category: 'Time' },
+  { id: 'timeline:prev-seek', key: '{', display: 'Shift+[', label: 'Previous record & seek', category: 'Time', shift: true },
+  { id: 'timeline:next-seek', key: '}', display: 'Shift+]', label: 'Next record & seek', category: 'Time', shift: true },
+  { id: 'timeline:recenter', key: '.', display: '.', label: 'Recenter the timeline on the playhead and follow it', category: 'Time' },
+  // The timeline's zoom (#344 Dec 30): the same step and anchor as the
+  // range menu's buttons. + needs Shift on many keyboards; = is the same key.
+  { id: 'timeline:zoom-in', key: '=', display: '+', label: 'Zoom the timeline in', category: 'Time' },
+  { id: 'timeline:zoom-in', key: '+', display: '+', label: 'Zoom the timeline in', category: 'Time', shift: true, alias: true },
+  { id: 'timeline:zoom-out', key: '-', display: '−', label: 'Zoom the timeline out', category: 'Time' },
   { id: 'cam:fly-to', key: 'f', display: 'F', label: 'Fly to tracked body', category: 'Camera' },
   { id: 'cam:cycle', key: 'm', display: 'M', label: 'Cycle camera mode', category: 'Camera' },
   { id: 'cam:dolly-in', key: '[', code: 'BracketLeft', display: '[', label: 'Dolly in (hold)', category: 'Camera' },

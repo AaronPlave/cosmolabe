@@ -14,23 +14,22 @@
    * without turning into a dashboard. On a phone the row stacks its label,
    * value and controls in a header line over a full-width plot.
    */
+  import { buttonVariants } from '$lib/components/ui/button';
+  import { cn } from '$lib/utils.js';
   import { siteAnalysisUnsupported } from '../../lib/site-analysis-support';
   import { siteFrameIsBodyFrame, streamedSiteElevation, streamedSiteFrameProblem } from '../../lib/streamed-site-analysis';
   import { SiteFrameGate, SITE_FRAME_VALID, identityOf } from '../../lib/site-frame-gate';
   import { observeProfileRow, profileSignature, profileControl } from '../../lib/profile-control';
   import { siteFrameProblem, type ConfiguredContinuousProfile, type ContinuousProfileConfiguration } from '@cosmolabe/core';
   import { vs, getRenderer } from '../../lib/viewer-state.svelte';
-  import {
-    resolveProfile,
-    moveConfiguredProfile,
-  } from '../../lib/analysis.svelte';
+  import { resolveProfile } from '../../lib/analysis.svelte';
   import {
     timeline, timelineFraction, toggleRowExpanded, ghostEt, TL_HEAD_PX,
     type ProfileEventTick,
   } from '../../lib/timeline.svelte';
   import {
-    profileQuantity, sampleProfile, sampleCountFor, profilePath, quantityAt, valueY, gridValues,
-    seriesValueAt, eventRelevantToProfile,
+    profileQuantity, sampleProfile, sampleCountFor, profilePath, pendingRuns, quantityAt, valueY, gridValues,
+    seriesValueAt, profileAnnotations, profileTickMarks,
     type PositionOf, type ProfileBodies,
   } from '../../lib/profile-sampling';
   import { inWindow } from '../../lib/scrubber-math';
@@ -38,10 +37,14 @@
   import { getStreamedAnalysis, getStreamedProfileSampler } from '../../lib/loader';
   import { streamedSpiceName } from '../../lib/event-finder.svelte';
   import type { StreamedSeries } from '../../lib/streamed-profiles';
-  import { Eye, EyeOff, ChevronsUpDown, ChevronsDownUp, Trash2 } from 'lucide-svelte';
+  import { ChevronsUpDown, ChevronsDownUp } from 'lucide-svelte';
+  import TrackMenu from './TrackMenu.svelte';
+  import type { TrackDescriptor } from '../../lib/timeline-tracks';
   import PlotCursor from './PlotCursor.svelte';
   import * as Popover from '$lib/components/ui/popover';
   import ProfileConfig from './ProfileConfig.svelte';
+  import SegmentedControl from '$lib/components/ui/segmented-control.svelte';
+  import { trackLayout, setTimelineProfileAnnotation } from '../../lib/timeline-layout.svelte';
 
   interface Props {
     item: ConfiguredContinuousProfile;
@@ -52,13 +55,14 @@
     /** Row height, px: the row's mode (normal or expanded), set by the stack. */
     height: number;
     ticks: readonly ProfileEventTick[];
-    first: boolean;
-    last: boolean;
     /** The first profile after the event lanes: a slightly firmer rule. */
     boundary?: boolean;
+    /** The track, for its actions menu. */
+    track?: TrackDescriptor;
   }
 
-  let { item, axisWidth, wide, height, ticks, first, last, boundary = false }: Props = $props();
+  let { item, axisWidth, wide, height, ticks, boundary = false, track }: Props = $props();
+  let menu = $state<ReturnType<typeof TrackMenu>>();
 
   const W = 1000; // viewBox width; fractions map onto it directly
   const rowId = $derived(`profile:${item.id}`);
@@ -74,9 +78,6 @@
   const inspectedRow = $derived(timeline.hoverRow === rowId);
 
   const shown = $derived(item.enabled && item.visible);
-  function toggleVisible() {
-    profileControl.upsertProfile({ id: item.id, profile: item.profile, enabled: true, visible: !shown });
-  }
 
   const spec = $derived(profileQuantity(item.profile.quantity));
 
@@ -201,6 +202,12 @@
   const yOf = (value: number) => PAD + valueY(value, series!, IH);
   const path = $derived(series ? profilePath(series, W, IH, streamedSeries && series === streamedSeries ? timelineFraction : undefined) : '');
   const hasData = $derived(!!series && series.values.some((v) => v != null));
+  // Samples still being computed, drawn where they are in the plot (#344
+  // Dec 31): a quiet hatch over those stretches only, from each sample's
+  // real readiness. Computed traces stay drawn; a settled gap stays blank.
+  const pendingSpans = $derived(streamedSeries && series === streamedSeries && !streamedSeries.failed
+    ? pendingRuns(streamedSeries.ets, streamedSeries.pending, timelineFraction) : []);
+  const hatchId = $props.id();
   // What the control API reports of this row: still-computing samples apart
   // from settled gaps, and each gap by the drawn samples either side of it.
   const observed = $derived.by(() => {
@@ -261,30 +268,41 @@
     return drawn == null ? null : yOf(drawn);
   });
 
-  // Events drawn behind this trace: by default only those between its own
-  // bodies, so a profile does not become a barcode of every family. A
-  // selected or previewed event shows on every profile.
-  const shownTicks = $derived(
-    ticks.filter((t) => t.selected || t.previewed || (bodies != null && eventRelevantToProfile(t.participants, bodies))),
-  );
+  // Events drawn behind this trace: only those between its own bodies, so a
+  // profile does not become a barcode of every family, and a hovered or
+  // selected phase elsewhere never floods the plot (#344 re-review). The
+  // dock's hover targets for this row are exactly these marks
+  // (`profileTickRelevant`), so hovering the trace reads a value, not an
+  // unrelated event's card.
+  // Saved with the track layout and shared views (#344 Jan 1).
+  const annotationMode = $derived(trackLayout.layout.annotations[`profile:${item.id}`] ?? 'related');
+  const shownTicks = $derived(profileAnnotations(ticks, bodies, annotationMode));
+  // Then this row's own pixel aggregation: singles drawn as before, the rest
+  // as quiet density marks at their true extent (#344 Jan 1).
+  const tickMarks = $derived(profileTickMarks(shownTicks, axisWidth || W));
+  const singleTicks = $derived(tickMarks.flatMap(m => (m.kind === 'one' ? [m.item] : [])));
+  const clusterTicks = $derived(tickMarks.flatMap(m => (m.kind === 'cluster' ? [{ start: m.start, end: m.end, count: m.items.length }] : [])));
 
   let configOpen = $state(false);
 
   function apply(profile: ContinuousProfileConfiguration) {
-    profileControl.upsertProfile({ id: item.id, profile, label: profileQuantity(profile.quantity)?.label ?? profile.quantity });
+    // Applying a configuration turns a disabled profile back on.
+    profileControl.upsertProfile({ id: item.id, profile, label: profileQuantity(profile.quantity)?.label ?? profile.quantity, enabled: true });
     configOpen = false;
   }
 
   const pair = $derived(bodies ? spec?.site && item.profile.site ? `${item.profile.site.label ?? `${bodies.observer} site`} → ${bodies.target}` : `${bodies.observer} → ${bodies.target}` : 'choose bodies');
   const rangeText = $derived(series && hasData && spec ? `${spec.format(series.min)} – ${spec.format(series.max)}` : '');
   const readoutText = $derived(readout != null && spec ? `${readoutApprox ? '≈ ' : ''}${spec.format(readout)}` : '—');
-  const icon = $derived(wide ? 11 : 13);
+  const computing = $derived(!!streamedSeries && !streamedSeries.failed && streamedSeries.progress < 1);
+  const computingPercent = $derived(streamedSeries ? Math.min(99, Math.floor(streamedSeries.progress * 100)) : 0);
   const closing = $derived(spec?.id === 'range-rate' && readout != null && readout < 0);
 </script>
 
 <div
   class="tl-row"
   class:stacked={!wide}
+  class:focused={!!track && timeline.focusedTrack === track.id}
   class:boundary
   class:hidden-row={!shown}
   class:inspected={inspectedRow}
@@ -296,7 +314,7 @@
        the eye and the trash sit beside it. Units live with the value. -->
   <div data-tl-no-axis class="tl-label" class:top={tall && wide}>
     <Popover.Root bind:open={configOpen}>
-      <Popover.Trigger class="tl-label-main" title="{spec?.label ?? item.profile.quantity} · {pair} — configure">
+      <Popover.Trigger class="tl-label-main" oncontextmenu={(e: MouseEvent) => menu?.contextMenu(e)} title="{spec?.label ?? item.profile.quantity} · {pair} — configure">
         <span class="tl-primary">{spec?.label ?? item.profile.quantity}</span>
         <span class="tl-secondary">{pair}</span>
       </Popover.Trigger>
@@ -307,12 +325,17 @@
             initial={item.profile}
             submitLabel="Apply"
             onSubmit={apply}
-            visible={shown}
-            onToggleVisible={() => { toggleVisible(); configOpen = false; }}
-            onMoveUp={first ? undefined : () => moveConfiguredProfile(item.id, -1)}
-            onMoveDown={last ? undefined : () => moveConfiguredProfile(item.id, 1)}
-            onRemove={() => { configOpen = false; profileControl.removeProfile(item.id); }}
           />
+          <!-- Which timeline events this row draws behind its trace (#344
+               Dec 31). Applies at once; "Related" matches event participant
+               metadata against this profile's two bodies. -->
+          <div class="mt-3 flex flex-col gap-1.5">
+            <span class="ui-meta">Events on this profile</span>
+            <SegmentedControl label="Events on this profile"
+              options={[{ value: 'related', label: 'Related' }, { value: 'all', label: 'All' }, { value: 'none', label: 'None' }]}
+              value={annotationMode} onValueChange={v => setTimelineProfileAnnotation(`profile:${item.id}`, v as 'related' | 'all' | 'none')} />
+            {#if annotationMode === 'related'}<p class="ui-meta text-muted-foreground">Events whose listed participants include both bodies, in any role, plus any selected or previewed event. Events with incomplete participant data may be left out.</p>{/if}
+          </div>
           {/if}
         </Popover.Content>
       </Popover.Portal>
@@ -320,31 +343,16 @@
     <span class="tl-label-controls">
       {#if shown}
         <button
-          class="tl-icon-btn"
+          class={cn(buttonVariants({ variant: 'ghost', size: 'icon-row' }), 'text-muted-foreground')}
           onclick={() => toggleRowExpanded(item.id)}
           aria-pressed={expanded}
           aria-label={expanded ? 'Collapse profile row' : 'Expand profile row'}
           title={expanded ? 'Collapse row' : 'Expand row'}
         >
-          {#if expanded}<ChevronsDownUp size={icon} />{:else}<ChevronsUpDown size={icon} />{/if}
+          {#if expanded}<ChevronsDownUp />{:else}<ChevronsUpDown />{/if}
         </button>
       {/if}
-      <button
-        class="tl-icon-btn"
-        onclick={toggleVisible}
-        aria-label={shown ? 'Hide profile' : 'Show profile'}
-        title={shown ? 'Hide profile' : 'Show profile'}
-      >
-        {#if shown}<Eye size={icon} />{:else}<EyeOff size={icon} />{/if}
-      </button>
-      <button
-        class="tl-icon-btn danger"
-        onclick={() => profileControl.removeProfile(item.id)}
-        aria-label="Remove profile"
-        title="Remove profile"
-      >
-        <Trash2 size={icon} />
-      </button>
+      {#if track}<TrackMenu bind:this={menu} {track} />{/if}
     </span>
   </div>
 
@@ -366,21 +374,44 @@
         <!-- Events behind the trace, in the shared vocabulary but quiet, so
              the trace stays the row's content. Relationship-aware: see
              `shownTicks`. -->
-        {#each shownTicks as tick (tick.id)}
+        {#each clusterTicks as c, k (k)}
+          {#if c.end * W - c.start * W >= 2}
+            <rect class="event-density" x={c.start * W} y="0" width={(c.end - c.start) * W} height={PH} />
+          {:else}
+            <line class="event-density-line" x1={c.start * W} x2={c.start * W} y1="0" y2={PH} />
+          {/if}
+        {/each}
+        {#each singleTicks as tick (tick.id)}
           {#if tick.endFraction > tick.fraction}
-            <rect
-              class="event-span" class:emphasis={tick.selected || tick.previewed} class:active={tick.active}
-              data-ev-kind={tick.kind} data-ev-state={tick.state}
-              x={tick.fraction * W} width={(tick.endFraction - tick.fraction) * W} y="0" height={PH}
-            />
+            <!-- An interval is its two edges, never a fill: a long phase
+                 stays out of the way of the values being read. -->
+            {#each [tick.fraction, tick.endFraction] as f, k (k)}
+              {#if f >= 0 && f <= 1}
+                <line
+                  class="event-tick edge" class:emphasis={tick.selected} class:active={tick.active}
+                  data-ev-kind={tick.kind} data-ev-state={tick.state}
+                  x1={f * W} x2={f * W} y1="0" y2={PH}
+                />
+              {/if}
+            {/each}
           {:else}
             <line
-              class="event-tick" class:emphasis={tick.selected || tick.previewed} class:active={tick.active}
+              class="event-tick" class:emphasis={tick.selected} class:active={tick.active}
               data-ev-kind={tick.kind} data-ev-state={tick.state}
               x1={tick.fraction * W} x2={tick.fraction * W} y1="0" y2={PH}
             />
           {/if}
         {/each}
+        {#if pendingSpans.length}
+          <defs>
+            <pattern id="{hatchId}-pending" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+              <line class="pending-hatch" x1="0" y1="0" x2="0" y2="6" />
+            </pattern>
+          </defs>
+          {#each pendingSpans as run, k (k)}
+            <rect class="pending-span" x={run.from * W} y="0" width={(run.to - run.from) * W} height={PH} fill="url(#{hatchId}-pending)" />
+          {/each}
+        {/if}
         {#if path}
           <path class="trace" d={path} transform="translate(0 {PAD})" />
         {/if}
@@ -412,9 +443,7 @@
         <button class="plot-note tl-secondary" onclick={() => getStreamedProfileSampler()?.retry()}>SPICE sample load failed. Retry</button>
       {:else if vs.kernelBuffer && !streamedBodies}
         <span class="plot-note tl-secondary">Streamed profiles require SPICE-backed bodies</span>
-      {:else if streamedSeries && streamedSeries.progress < 1}
-        <span class="plot-note tl-secondary">Computing exact SPICE samples… {Math.round(streamedSeries.progress * 100)}%</span>
-      {:else if series && !hasData}
+      {:else if series && !hasData && !computing}
         <span class="plot-note tl-secondary">No state for this pair in view</span>
       {/if}
       {#if !wide}<PlotCursor />{/if}
@@ -422,7 +451,15 @@
 
     <div data-tl-no-axis class="tl-readout" class:top={tall && wide} title={rangeText ? `In view: ${rangeText}` : undefined}>
       <span class="tl-num" class:preview={ghost != null} class:closing>{readoutText}</span>
-      {#if wide && rangeText && !tall && PH >= 40}<span class="tl-secondary tl-num range">{rangeText}</span>{/if}
+      <!-- Exact samples still arriving: said in the rail, not over the
+           trace, and never 100% until they are all in. -->
+      {#if computing}<span class="tl-secondary tl-num computing" title="Computing exact SPICE samples for this window">Computing {computingPercent}%</span>{/if}
+      <!-- The range in view: max over min where the row has room for two
+           lines, else one line that ends in an ellipsis (#344 Dec 30). -->
+      {#if wide && rangeText && !tall && PH >= 40}
+        {#if PH >= 52 && series && spec}<span class="tl-secondary tl-num range" title={computing ? 'Provisional until every sample is computed' : undefined}>max {computing ? '≈ ' : ''}{spec.format(series.max)}</span><span class="tl-secondary tl-num range" title={computing ? 'Provisional until every sample is computed' : undefined}>min {computing ? '≈ ' : ''}{spec.format(series.min)}</span>
+        {:else}<span class="tl-secondary tl-num range" title={computing ? 'Provisional until every sample is computed' : undefined}>{computing ? '≈ ' : ''}{rangeText}</span>{/if}
+      {/if}
     </div>
   {/if}
 </div>
@@ -464,28 +501,23 @@
     pointer-events: none;
   }
   /* Events behind a profile: the vocabulary's colour, desaturated by
-     opacity. Selected, previewed and active raise it. */
+     opacity; an interval only as its two dashed edges. A selected relevant
+     event and the active one raise it. */
   .event-tick {
     stroke: var(--ev);
     stroke-width: 1;
     opacity: 0.4;
   }
-  .event-span {
-    fill: var(--ev);
-    opacity: 0.08;
+  .event-tick.edge {
+    stroke-dasharray: 2 3;
+    opacity: 0.3;
   }
   .event-tick.active {
     opacity: 0.6;
   }
-  .event-span.active {
-    opacity: 0.14;
-  }
   .event-tick.emphasis {
     stroke-width: 2;
     opacity: 0.95;
-  }
-  .event-span.emphasis {
-    opacity: 0.22;
   }
 
   .value-dot {
@@ -539,6 +571,13 @@
     font-size: var(--text-metadata);
     color: var(--color-text-muted);
   }
+  /* Events too close to tell apart at this width: one quiet mark. */
+  .event-density { fill: var(--color-text-muted); opacity: 0.1; }
+  .event-density-line { stroke: var(--color-text-muted); stroke-width: 1; opacity: 0.35; vector-effect: non-scaling-stroke; }
+  /* Pending samples: a quiet hatch, never a fill that reads as data. */
+  .pending-hatch { stroke: var(--color-text-muted); stroke-width: 1; opacity: 0.28; vector-effect: non-scaling-stroke; }
+  .pending-span { pointer-events: none; }
+  :global(.tl-readout) .computing { font-size: var(--text-metadata); white-space: nowrap; }
   .closing,
   :global(.tl-readout) .closing {
     color: var(--color-success);

@@ -339,6 +339,18 @@ function beginSearch(
  * the kernel count, the chosen bodies and the window, so dropping kernels onto a
  * scene or moving the window re-evaluates it.
  */
+/**
+ * A search kind a streamed mission cannot run yet, in plain words, or null.
+ * Shown on the kind itself, before anything is configured. Eclipses and
+ * occultations need each body's shape and orientation (body-fixed frames and
+ * their kernels) over the whole search window, which streamed missions do
+ * not load for searches yet.
+ */
+export const STREAMED_OCCULTATION_UNSUPPORTED = 'Eclipse and occultation searches are not yet supported in streamed missions.';
+export function streamedKindUnsupported(kind: string): string | null {
+  return kind === 'occultation' && getStreamedAnalysis() ? STREAMED_OCCULTATION_UNSUPPORTED : null;
+}
+
 export function currentSearchUnavailable(): EventSearchFault | null {
   // This is read inside the form's derived state. Cache refresh belongs to
   // ensureCoverageCurrent's effect/search caller, never a reactive read.
@@ -382,7 +394,7 @@ function searchUnavailable(form: EventQueryForm | null, kind: EventKind<never>, 
     // are planned from the manifest, and each chunk's own working set is
     // assessed in its worker before that chunk is searched (see
     // `chunkedProvider`): a gap there refuses the search, naming the span.
-    if (kind.kind === 'occultation') return { code: 'unavailable', message: 'Streamed occultation searches need body-fixed frame dependencies.' };
+    if (kind.kind === 'occultation') return { code: 'unavailable', message: STREAMED_OCCULTATION_UNSUPPORTED };
     // A catalog body is searched only through the SPICE object its trajectory
     // reads, so one the worker cannot reproduce is refused rather than
     // replaced by a same-named kernel object. A name the catalog does not

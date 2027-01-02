@@ -1,3 +1,5 @@
+import type { DataProvenance } from '../plugins/PluginData.js';
+import { archiveSpans, type CoverageInventory } from '../coverage-inventory.js';
 import type { SpiceInstance, Vec3 } from '../spice-injection.js';
 import { kernelsAround, type CoverageInterval, type KernelCandidate, type StateAvailability } from '../availability.js';
 import { kernelArchiveOf, spkSourcesOf, type ArchiveIndex, type KernelArchiveProvider } from '../kernel-sources.js';
@@ -92,6 +94,8 @@ export class SpiceTrajectory implements Trajectory {
     private readonly target: string,
     private readonly center: string,
     private readonly spiceFrameName: string,
+    /** The catalog's declared product classification, if it states one. */
+    private readonly classification?: DataProvenance['classification'],
   ) {
     this.poolGeneration = spiceCoverageGeneration(spice) as { current: number };
   }
@@ -132,6 +136,26 @@ export class SpiceTrajectory implements Trajectory {
 
   availabilityAt(et: number): StateAvailability {
     return this.stateWithAvailabilityAt(et).availability;
+  }
+
+  /**
+   * The target's coverage for the timeline, from metadata only: the SPK
+   * windows the pool holds (held), plus, in a streamed scene, what the
+   * target's own archive index covers but isn't loaded (not loaded). A
+   * complete index proves the rest is a gap; otherwise it is undetermined.
+   */
+  coverageInventory(): CoverageInventory {
+    this.queryCoverage();
+    const revision = `spk:${this._coverageGeneration}`;
+    const extra = { sourceId: `spice:${this.target}`, ...(this.classification ? { classification: this.classification } : {}) };
+    const index = this.archiveIndex();
+    // An eager pool (no archive) is everything there is: outside its windows, a gap.
+    const eager = !kernelArchiveOf(this.spice);
+    if (!this._coverage.length && !index) return eager && this._idcode !== undefined ? { basis: 'complete', revision, spans: [] } : { basis: 'undetermined', revision, spans: [] };
+    // Held data, and of what the index covers but isn't held, what has
+    // actually been asked for (loading) apart from what hasn't (not loaded).
+    const spans = archiveSpans(this._coverage, index?.coverage, index?.requestedCoverage?.(), extra, index);
+    return { basis: eager || index?.complete ? 'complete' : 'declared', revision, spans };
   }
 
   /**
@@ -195,11 +219,13 @@ export class SpiceTrajectory implements Trajectory {
         : reason === 'after-coverage' ? `After ${this.target}'s SPK coverage.` : `In a gap in ${this.target}'s SPK coverage.`;
       return { coverage, fault: { available: false, reason, message, coverage, epoch: et, kernels: index.candidatesAt(et) } };
     }
-    const loading = readiness === 'pending';
+    const reason = readiness === 'pending' ? 'pending' : readiness === 'absent' ? 'not-loaded' : 'load-failed';
     return { coverage, fault: {
-      available: false, reason: loading ? 'pending' : 'load-failed', epoch: et, kernels: index.candidatesAt(et),
+      available: false, reason, epoch: et, kernels: index.candidatesAt(et),
       ...(coverage ? { coverage } : {}),
-      message: loading ? `${this.target}'s trajectory is loading.` : `${this.target}'s trajectory kernels failed to load.`,
+      message: reason === 'pending' ? `${this.target}'s trajectory is loading.`
+        : reason === 'not-loaded' ? `${this.target}'s trajectory for this time is not loaded.`
+        : `${this.target}'s trajectory kernels failed to load.`,
     } };
   }
 

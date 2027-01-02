@@ -3,6 +3,9 @@ import {
   PROFILE_QUANTITIES,
   plotBounds,
   profilePath,
+  pendingRuns,
+  profileAnnotations,
+  profileTickMarks,
   profileQuantity,
   quantityAt,
   sampleCountFor,
@@ -135,4 +138,59 @@ it('native timeline samples mark sampled-source endpoints and interior gaps miss
     (name, et) => u.absolutePositionOf(name, et));
   expect(result.values).toEqual([null, 100, 105, 110, null, 120, 125, 130, null]);
   expect(quantityAt('range-rate', { observer: 'Origin', target: 'Sampled' }, 0, (name, et) => u.absolutePositionOf(name, et))).toBeNull();
+});
+
+describe('pendingRuns', () => {
+  const ets = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+  const xOf = (t: number) => t / 10;
+  it('draws each run of pending samples, widened half a step, apart from computed samples', () => {
+    const pending = ets.map(t => t >= 3 && t <= 5);
+    expect(pendingRuns(ets, pending, xOf)).toEqual([{ from: 0.25, to: 0.55 }]);
+  });
+  it('keeps separate runs separate and clamps at the edges', () => {
+    const pending = ets.map(t => t === 0 || t === 10 || t === 6);
+    const runs = pendingRuns(ets, pending, xOf);
+    expect(runs.map(r => [r.from, r.to].map(v => Math.round(v * 100) / 100))).toEqual([[0, 0.05], [0.55, 0.65], [0.95, 1]]);
+  });
+  it('is empty when nothing is pending, so settled gaps are never drawn as pending', () => {
+    expect(pendingRuns(ets, ets.map(() => false), xOf)).toEqual([]);
+  });
+});
+
+describe('profileAnnotations', () => {
+  const ev = (id: string, a: string, b: string, extra: Partial<{ selected: boolean; previewed: boolean }> = {}) =>
+    ({ id, participants: { observer: a, target: b }, selected: false, previewed: false, ...extra });
+  const bodies = { observer: 'Cassini', target: 'Titan' };
+  // A dense cluster: three records at nearly the same time, one related.
+  const dense = [ev('enceladus', 'Cassini', 'Enceladus'), ev('titan', 'cassini', 'TITAN'), ev('rhea', 'Cassini', 'Rhea')];
+  it('keeps a related record that would have clustered with unrelated ones', () => {
+    expect(profileAnnotations(dense, bodies, 'related').map(e => e.id)).toEqual(['titan']);
+  });
+  it('always keeps a selected or previewed record in Related', () => {
+    const list = [...dense.slice(0, 1), ev('rhea', 'Cassini', 'Rhea', { selected: true }), ev('mimas', 'Cassini', 'Mimas', { previewed: true })];
+    expect(profileAnnotations(list, bodies, 'related').map(e => e.id)).toEqual(['rhea', 'mimas']);
+  });
+  it('draws every record in All and none in None', () => {
+    expect(profileAnnotations(dense, bodies, 'all')).toHaveLength(3);
+    expect(profileAnnotations(dense, bodies, 'none')).toEqual([]);
+  });
+  it('shows only selected or previewed records when the profile has no two bodies yet', () => {
+    expect(profileAnnotations(dense, null, 'related')).toEqual([]);
+  });
+});
+
+describe('profileTickMarks', () => {
+  const tick = (id: string, f: number, extra: Partial<{ selected: boolean; previewed: boolean }> = {}) =>
+    ({ id, fraction: f, endFraction: f, selected: false, previewed: false, ...extra });
+  it('folds thousands of events the plot cannot tell apart into density marks', () => {
+    const many = Array.from({ length: 5000 }, (_, i) => tick(`e${i}`, i / 5000));
+    const marks = profileTickMarks(many, 800);
+    expect(marks.length).toBeLessThan(800);
+    expect(marks.reduce((n, m) => n + (m.kind === 'one' ? 1 : m.items.length), 0)).toBe(5000);
+  });
+  it('keeps a selected or previewed event its own mark inside a dense stretch', () => {
+    const dense = [tick('a', 0.5), tick('b', 0.5001, { selected: true }), tick('c', 0.5002), tick('d', 0.5003, { previewed: true })];
+    const singles = profileTickMarks(dense, 800).flatMap(m => (m.kind === 'one' ? [m.item.id] : []));
+    expect(singles).toEqual(expect.arrayContaining(['b', 'd']));
+  });
 });

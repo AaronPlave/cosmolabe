@@ -46,9 +46,37 @@ export type CkResolution =
   | { readonly kind: 'not-ck'; readonly frameClass: number }
   | { readonly kind: 'unknown'; readonly why: 'undefined-frame' | 'derived-frame' | 'unsupported' | 'lookup-failed'; readonly detail?: string };
 
-const INERTIAL = 1;
-const PCK = 2;
+/** SPICE frame classes (frinfo): inertial and PCK body-fixed. */
+export const INERTIAL_FRAME_CLASS = 1;
+/** SPICE frame class of a PCK body-fixed frame (IAU_SATURN): orientation from the PCK's rotation elements. */
+export const PCK_FRAME_CLASS = 2;
+const INERTIAL = INERTIAL_FRAME_CLASS;
+const PCK = PCK_FRAME_CLASS;
 const CK = 3;
+
+/**
+ * Whether a frame's orientation is a closed-form model that evaluates at any
+ * time with no data to load, from its definition alone (#344 Dec 27): an
+ * inertial frame, or a PCK frame whose class id is its own center body (the
+ * text PCK rotation elements of IAU_SATURN, IAU_MOON). A PCK frame with any
+ * other class id reads a binary PCK (MOON_PA_DE421, ITRF93), whose segments
+ * have finite coverage: that is never analytic, and one good evaluation does
+ * not make it so. Anything else is not settled here.
+ */
+export function isAnalyticFrame(info: FrameInfo | null | undefined): boolean {
+  if (!info) return false;
+  if (info.frameClass === INERTIAL) return true;
+  return info.frameClass === PCK && info.classId === info.center;
+}
+
+/** The frame's definition, or null when the engine has none or cannot read it. */
+export function frameInfoOf(engine: unknown, frame: string): FrameInfo | null {
+  try {
+    return frameMetadataOf(engine)?.frameInfo(frame) ?? null;
+  } catch {
+    return null;
+  }
+}
 
 /** Resolve `frame`'s CK structure from the pool's frame definitions. */
 export function resolveCkStructure(engine: unknown, frame: string): CkResolution {

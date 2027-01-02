@@ -46,7 +46,7 @@ Drop this file into the viewer (or pass it to `CatalogLoader.load()`) and you ge
 | `name` | Display name for the scene |
 | `version` | Optional schema version string |
 | `defaultTime` | ISO-8601 timestamp the scene opens at |
-| `missionExtent` | Optional `{ "start", "end" }`: the span the timeline shows as **Full mission**. Without it, that is every `spacecraft`’s existence window (or coverage) together with every activity. A scene with neither shows the span of its data. Times outside it stay reachable |
+| `missionExtent` | Optional `{ "start", "end" }`: the span the timeline's range control names **Mission**. Without it, that is every `spacecraft`’s existence window (or coverage) together with every activity. A scene with neither shows the span of its data, named **Full range**. Times outside it stay reachable |
 | `defaultViewpoint` | Name of a `Viewpoint` item to start the camera on |
 | `items` | Array of bodies, viewpoints, and visualizers |
 

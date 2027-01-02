@@ -8,8 +8,13 @@ import type { DataProvenance } from './plugins/PluginData.js';
  * and a configuration that cannot be honoured. Never "use the last value".
  */
 export type UnavailableReason =
-  /** Inside what the source can serve, not loaded yet (requested or queued). */
+  /** Inside what the source can serve, asked for and on its way (requested, queued or loading). */
   | 'pending'
+  /**
+   * Inside what the source can serve, but not asked for: nothing is on its
+   * way. Not a gap in the source, and not a load in progress.
+   */
+  | 'not-loaded'
   /**
    * Inside what the source can serve, but fetching or furnishing the data
    * failed. Not a gap in the source: a retry may succeed.

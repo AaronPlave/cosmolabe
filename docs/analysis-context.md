@@ -144,9 +144,11 @@ selection before it closes any panel.
 
 ## Continuous profiles on the timeline
 
-Profiles render as rows in the timeline's expanded depth
-(`components/shell/ProfileLanes.svelte`, one `ProfileRow.svelte` per item), in
-the order of the enabled `continuous-profile` items in `analysis.items`.
+Profiles render as rows in the timeline's expanded depth (one
+`ProfileRow.svelte` per item, placed by the dock's track model), by default in
+the order of the `continuous-profile` items in `analysis.items`. A personal
+timeline layout can reorder, hide or resize the rows without changing the
+items (see [UI shell](ui-shell.md#timeline)).
 Disabled items are not drawn; hidden ones stay listed, dimmed, with their eye
 toggle. There is no built-in set: each row names its own `quantity` — `range`,
 `relative-speed`, `range-rate` or `phase-angle` to start with
