@@ -213,6 +213,12 @@
     return virtualWindow(rowHeights, scroller.scrollTop - listTop, scroller.scrollTop - listTop + scroller.clientHeight, OVERSCAN);
   });
   let windowedEvents = $derived(virtual ? shownEvents.slice(listWindow.first, listWindow.last) : shownEvents);
+  // A derived value is recomputed only when something reads it, and keeps its
+  // last value until then. Once the list is hidden (its search deleted or
+  // cleared), nothing reads these, so they would keep the old results alive,
+  // thousands of them for a raw height search (#338). Reading them here lets
+  // them drop the old arrays as soon as the results change.
+  $effect(() => { void shownEvents; void windowedEvents; });
   $effect(() => {
     const scroller = resultsListEl?.closest<HTMLElement>('.instrument-body');
     if (!scroller) return;
