@@ -114,18 +114,18 @@ function checkCameraSegment(name, samples, datum) {
 
 /**
  * Wait for the camera height to settle: a reading taken where the camera is
- * (not the latest one nearby), with the same value three reads running. Then
+ * (not the latest one nearby), with the same value five reads running. Then
  * compare it with the rendered surface straight below the camera.
  */
 async function settle(page, name, bodyName) {
   let last = null, same = 0, reading = null;
-  for (let i = 0; i < 80 && same < 3; i++) {
+  for (let i = 0; i < 100 && same < 5; i++) {
     await page.waitForTimeout(300);
     reading = (await read(page)).camera;
     same = reading?.status === 'ok' && reading.reading === 'current' && reading.value != null && reading.value === last ? same + 1 : 0;
     last = reading?.value ?? null;
   }
-  if (!check(same >= 3, `${name}: camera height did not settle (last ${JSON.stringify(reading)})`)) return;
+  if (!check(same >= 5, `${name}: camera height did not settle (last ${JSON.stringify(reading)})`)) return;
   const rendered = await page.evaluate((bodyName) => {
     const r = window.renderer, bm = r.getBodyMesh(bodyName), cam = r.camera;
     const q = cam.quaternion.clone();
@@ -159,14 +159,17 @@ function parseKm(text) {
 
 /** Orbit, crane, zoom out and in, each continuous and with the clock paused. */
 async function cameraMoves(page, name, datum, bodyName, scaleKm) {
+  // Moves at a pace a person would use close to a surface: tens of metres over
+  // several seconds. (In software rendering a frame takes about half a second,
+  // so one read-and-query cycle is about a second.)
   checkCameraSegment(`${name} orbit`, await sample(page, `${name} orbit`, () => window.cosmo.circleCenter('right', 45, { seconds: 4 }), 4), datum);
   await settle(page, `${name} after orbit`, bodyName);
   checkCameraSegment(`${name} crane`, await sample(page, `${name} crane`, new Function(`window.cosmo.crane(${scaleKm / 2}, { seconds: 3 })`), 3), datum);
   await settle(page, `${name} after crane`, bodyName);
-  checkCameraSegment(`${name} zoom out`, await sample(page, `${name} zoom out`, new Function(`window.cosmo.dolly(${scaleKm}, { seconds: 3 })`), 3), datum);
+  checkCameraSegment(`${name} zoom out`, await sample(page, `${name} zoom out`, new Function(`window.cosmo.dolly(${scaleKm}, { seconds: 6 })`), 6), datum);
   await settle(page, `${name} after zoom out`, bodyName);
   // In by less than out, so the camera stays clear of the surface.
-  checkCameraSegment(`${name} zoom in`, await sample(page, `${name} zoom in`, new Function(`window.cosmo.dolly(${-0.7 * scaleKm}, { seconds: 3 })`), 3), datum);
+  checkCameraSegment(`${name} zoom in`, await sample(page, `${name} zoom in`, new Function(`window.cosmo.dolly(${-0.7 * scaleKm}, { seconds: 6 })`), 6), datum);
   await settle(page, `${name} after zoom`, bodyName);
 }
 
