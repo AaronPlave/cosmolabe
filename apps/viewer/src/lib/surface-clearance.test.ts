@@ -101,6 +101,25 @@ describe('ShapeClearance', () => {
     expect(final.valueKm).toBeCloseTo(0.032, 9);
   });
 
+  it('sends a second query when the camera leaves the first one\'s reach, and no more than two', async () => {
+    const { mesh, requests } = bennu({ resident: false });
+    const onSettle = vi.fn();
+    const shape = new ShapeClearance(onSettle);
+    shape.read(mesh, [0.35, 0, 0], 'camera', 0);
+    requests[0].settle();
+    await vi.waitFor(() => expect(onSettle).toHaveBeenCalledTimes(1));
+    // 100 m up: a 25 m reach. A small move waits on its one query.
+    shape.read(mesh, [0.35, 0.01, 0], 'camera', 100);
+    shape.read(mesh, [0.35, 0.012, 0], 'camera', 200);
+    expect(requests).toHaveLength(2);
+    // Beyond the reach of that query's position: a second goes out at once.
+    shape.read(mesh, [0.35, 0.05, 0], 'camera', 300);
+    expect(requests).toHaveLength(3);
+    // Two in flight is the limit, however far the camera goes.
+    shape.read(mesh, [0.35, 0.1, 0], 'camera', 400);
+    expect(requests).toHaveLength(3);
+  });
+
   it('holds a reading only within a reach proportional to its clearance', async () => {
     const { mesh, requests } = bennu({ resident: false });
     const onSettle = vi.fn();

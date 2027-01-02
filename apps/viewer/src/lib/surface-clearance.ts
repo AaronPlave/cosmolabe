@@ -32,8 +32,15 @@ const SHAPE_REACH_FRACTION = 0.25;
 /** The smallest such reach, km: close to the surface the clearance itself is not a useful scale. */
 const SHAPE_MIN_REACH_KM = 0.01;
 const SHAPE_HOLD_MAX_MS = 30_000;
-/** A moving subject's reading is refreshed at most this often (one query in flight at a time). */
+/** A moving subject's reading is refreshed at most this often. */
 const REFRESH_MS = 50;
+/**
+ * Queries in flight at once. A second is sent only when the subject has left
+ * the reach of the first's position, so a camera moving faster than a query
+ * answers is not left waiting for an answer it can no longer use. The older
+ * query still completes (its tiles stay loaded, and its answer is kept).
+ */
+const MAX_INFLIGHT = 2;
 /** Transient query failures in a row before the reading settles as unavailable; waits between tries. */
 const RETRY_DELAYS_MS = [500, 2000, 8000];
 const RECENT_ANSWERS = 8;
@@ -83,7 +90,7 @@ interface ShapeAnswer {
 export class ShapeClearance {
   private key: string | null = null;
   private answers: ShapeAnswer[] = [];
-  private inflight: AbortController | null = null;
+  private inflight: { controller: AbortController; direction: Vec3 }[] = [];
   private failures = 0;
   private retryAt = 0;
   private source: { id: string; version: string } | null = null;
@@ -118,7 +125,8 @@ export class ShapeClearance {
     const exhausted = this.failures >= RETRY_DELAYS_MS.length;
     // Ask when there is no answer here, or a moving subject's answer is old.
     const wanted = !near || (separation > SAME_DEG && now - near.at >= REFRESH_MS);
-    if (wanted && !this.inflight && !exhausted && now >= this.retryAt) this.request(bm, position, now);
+    if (wanted && !exhausted && now >= this.retryAt && this.inflight.length < MAX_INFLIGHT
+      && (this.inflight.length === 0 || this.outOfReach(this.inflight[this.inflight.length - 1].direction, position))) this.request(bm, position, now);
     const provenance = { sourceId: this.source?.id, sourceVersion: this.source?.version };
     if (near) {
       const status = separation <= SAME_DEG ? 'current' : 'held';
@@ -133,14 +141,22 @@ export class ShapeClearance {
   }
 
   private reset(key: string | null, canonical?: { id: string; version: string } | null): void {
-    this.inflight?.abort();
-    this.inflight = null;
+    for (const q of this.inflight) q.controller.abort();
+    this.inflight = [];
     this.key = key;
     this.answers = [];
     this.failures = 0;
     this.retryAt = 0;
     this.requests = 0;
     this.source = canonical ? { id: canonical.id, version: canonical.version } : null;
+  }
+
+  /** A position `position` is out of reach of one asked at `asked`, judged by the latest answer's clearance. */
+  private outOfReach(asked: Vec3, position: Vec3): boolean {
+    const last = this.answers.filter(a => a.surfaceKm != null).at(-1);
+    if (!last) return false;
+    const reach = Math.max(SHAPE_MIN_REACH_KM, SHAPE_REACH_FRACTION * Math.abs(Math.hypot(...last.direction) - last.surfaceKm!));
+    return Math.hypot(position[0] - asked[0], position[1] - asked[1], position[2] - asked[2]) > reach;
   }
 
   /** The answer along this direction, or else the closest one still within reach of where it was taken. */
@@ -166,13 +182,13 @@ export class ShapeClearance {
 
   private request(bm: BodyMesh, position: Vec3, now: number): void {
     const controller = new AbortController();
-    this.inflight = controller;
+    const direction: Vec3 = [position[0], position[1], position[2]];
+    this.inflight.push({ controller, direction });
     this.requests++;
     const key = this.key;
-    const direction: Vec3 = [position[0], position[1], position[2]];
     const settle = (answer: ShapeAnswer | null) => {
       if (controller.signal.aborted || key !== this.key) return;
-      this.inflight = null;
+      this.inflight = this.inflight.filter(q => q.controller !== controller);
       if (answer) {
         this.answers = [...this.answers.filter(a => angleDeg(a.direction, direction) > SAME_DEG), answer].slice(-RECENT_ANSWERS);
         this.failures = 0;
