@@ -162,9 +162,9 @@ async function cameraMoves(page, name, datum, bodyName, scaleKm) {
   // Moves at a pace a person would use close to a surface: tens of metres over
   // several seconds. (In software rendering a frame takes about half a second,
   // so one read-and-query cycle is about a second.)
-  checkCameraSegment(`${name} orbit`, await sample(page, `${name} orbit`, () => window.cosmo.circleCenter('right', 45, { seconds: 4 }), 4), datum);
+  checkCameraSegment(`${name} orbit`, await sample(page, `${name} orbit`, () => window.cosmo.circleCenter('right', 45, { seconds: 8 }), 8), datum);
   await settle(page, `${name} after orbit`, bodyName);
-  checkCameraSegment(`${name} crane`, await sample(page, `${name} crane`, new Function(`window.cosmo.crane(${scaleKm / 2}, { seconds: 3 })`), 3), datum);
+  checkCameraSegment(`${name} crane`, await sample(page, `${name} crane`, new Function(`window.cosmo.crane(${scaleKm / 2}, { seconds: 6 })`), 6), datum);
   await settle(page, `${name} after crane`, bodyName);
   checkCameraSegment(`${name} zoom out`, await sample(page, `${name} zoom out`, new Function(`window.cosmo.dolly(${scaleKm}, { seconds: 6 })`), 6), datum);
   await settle(page, `${name} after zoom out`, bodyName);
@@ -247,9 +247,15 @@ function checkClearance(name, samples) {
   const rows = samples.map((s) => s.clearance);
   check(rows.every(Boolean), `${name}: clearance row missing in ${rows.filter((r) => !r).length} samples`);
   const first = rows.findIndex((r) => r?.value != null);
-  const shown = rows.slice(Math.max(0, first)).map((r) => `${r?.status}|${r?.qualifier}`);
-  const kinds = new Set(shown);
+  const shown = rows.slice(Math.max(0, first));
+  // One status and no delay through ordinary sampling. The ± is the surface
+  // model's own error where sampled, so it may change where the data does
+  // (a finer grid arriving), but it must not flicker.
+  const kinds = new Set(shown.map((r) => `${r?.status}|${r?.qualifier?.replace(/±[^·]*/, '±').trim()}`));
   check(first >= 0 && kinds.size === 1, `${name}: clearance presentation changed during ordinary sampling: ${[...kinds].join(' , ')}`);
+  check(!shown.some((r) => r?.qualifier?.includes('delayed')), `${name}: clearance marked delayed during ordinary playback`);
+  const boundChanges = statusChanges(shown.map((r) => ({ status: r?.qualifier })));
+  check(boundChanges <= 2, `${name}: clearance ± changed ${boundChanges} times`);
   const heights = samples.map((s) => s.panelHeight);
   check(Math.max(...heights) - Math.min(...heights) <= 1, `${name}: panel height moved between ${Math.min(...heights)} and ${Math.max(...heights)} px`);
   say(`${name}: ${rows.length} samples, presentations ${[...kinds].join(' , ')}, panel ${Math.min(...heights)}–${Math.max(...heights)} px`);

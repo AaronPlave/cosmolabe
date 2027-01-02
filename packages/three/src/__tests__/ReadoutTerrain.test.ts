@@ -182,6 +182,30 @@ describe('reach of a held reading (#349)', () => {
   });
 });
 
+describe('coarse grids (#349)', () => {
+  it('refines a reading answered by a coarser grid: asks for the finest, and is not current until it answers', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    let state: 'parent-fallback' | 'finest' = 'parent-fallback', elevationKm = 0.16, revision = 1;
+    const requestTerrainDetail = vi.fn();
+    const body = {
+      get terrainRevision() { return revision; },
+      sampleResidentTerrainSteps: () => (function* () { yield; return { elevationKm }; })(),
+      terrainCubeCoverage: () => ({ state, availableLevel: 8, residentLevel: state === 'finest' ? 8 : 3, residentTileId: null }),
+      requestTerrainDetail,
+    } as unknown as BodyMesh;
+    const readout = new ReadoutTerrain();
+    const point = { latDeg: -89.7, lonDeg: 0.8, heightKm: 0.5 };
+    const coarse = readout.read(body, point, 0);
+    expect(coarse).toMatchObject({ status: 'held', refining: true });
+    expect(coarse.altitudeKm).toBeCloseTo(0.34, 9);
+    expect(requestTerrainDetail).toHaveBeenCalledWith(-89.7, 0.8);
+    // The finest grid arrives: the revision moves on, and the place is read again.
+    state = 'finest'; elevationKm = 0; revision = 2;
+    const fine = readout.read(body, point, 100);
+    expect(fine).toMatchObject({ status: 'current', refining: false, altitudeKm: 0.5 });
+  });
+});
+
 describe('terrain revisions (#349)', () => {
   it('holds a completed reading through terrain refinement, marked as refining, until the new terrain answers', () => {
     vi.spyOn(performance, 'now').mockReturnValue(0);

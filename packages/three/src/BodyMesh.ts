@@ -2124,6 +2124,11 @@ export class BodyMesh extends THREE.Object3D {
     return this.terrainManager?.cubeCoverage(latDeg, lonDeg) ?? null;
   }
 
+  /** Ask for the finest CPU terrain at a point, where a coarser grid answers there now (cube grids only). */
+  requestTerrainDetail(latDeg: number, lonDeg: number): void {
+    this.terrainManager?.requestCubeDetail(latDeg, lonDeg);
+  }
+
   /** Experimental cube-sphere CPU grid residency (#149); null when the terrain has no cube grids. */
   get terrainCubeStats(): TerrainManager['cubeStats'] {
     return this.terrainManager?.cubeStats ?? null;

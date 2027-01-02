@@ -16,6 +16,9 @@ interface Reading {
   source: string | null;
 }
 
+/** Wall-clock gap between requests for finer terrain under a coarse reading, ms. */
+const DETAIL_REQUEST_MS = 500;
+
 /** The clock as the caller sees it: the epoch now and the playback rate (0 when paused). */
 export interface ReadoutClock { et: number; rate: number }
 
@@ -80,7 +83,8 @@ export interface TerrainReadout {
 /** A live altitude readout. Cold preparation/intersection both yield; each
  * call advances at most 64 chunks or 1ms of cooperative work. */
 export class ReadoutTerrain {
-  private cached: (Reading & { sample: TerrainSample | null }) | null = null;
+  private cached: (Reading & { sample: TerrainSample | null; coarse?: boolean }) | null = null;
+  private detailRequestedAt = -Infinity;
   private pending: (Reading & { steps: Generator<void, TerrainSample | null> }) | null = null;
 
   /** Drop held and in-flight readings. */
@@ -157,7 +161,12 @@ export class ReadoutTerrain {
       for (let i = 0; i < 64; i++) {
         const step = pending.steps.next();
         if (step.done) {
-          this.cached = { body, subject, revision, position: pending.position, at: pending.at, et: pending.et, source: pending.source, sample: step.value };
+          // A coarser ancestor grid answering where the product has finer data
+          // is a real reading of that grid, but not yet of the product: it is
+          // refined (the finer grid is asked for, and its arrival re-samples).
+          const coverage = step.value ? body.terrainCubeCoverage?.(pending.position.latDeg, pending.position.lonDeg) : null;
+          this.cached = { body, subject, revision, position: pending.position, at: pending.at, et: pending.et, source: pending.source, sample: step.value,
+            coarse: coverage?.state === 'parent-fallback' };
           this.pending = null;
           break;
         }
@@ -165,7 +174,11 @@ export class ReadoutTerrain {
       }
     }
     const cached = this.cached;
-    const refining = !!cached && cached.revision !== revision;
+    if (cached?.coarse && now - this.detailRequestedAt >= DETAIL_REQUEST_MS) {
+      this.detailRequestedAt = now;
+      body.requestTerrainDetail?.(cached.position.latDeg, cached.position.lonDeg);
+    }
+    const refining = !!cached && (cached.revision !== revision || !!cached.coarse);
     const here = !!cached && !refining && same(cached);
     if (!cached?.sample) {
       return { altitudeKm: null, status: this.pending || !here ? 'pending' : 'uncovered', sample: null, ageMs: cached ? now - cached.at : null, refining: false };
