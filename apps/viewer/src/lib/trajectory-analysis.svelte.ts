@@ -167,6 +167,15 @@ export async function analyzeTrajectoryExtrema(request: ScriptExtremaRequest, op
   const response = await runAnalysis(result.query, options, undefined, { scene, universe, generation });
   result.response = response;
   result.status = response.status;
+  // Stopped before it finished (cancelled, superseded or the catalog changed):
+  // nothing is reported as a finding, and no data shortfall is implied.
+  if (response.status === 'cancelled' || response.status === 'stale') {
+    result.reason = null;
+    result.message = response.status === 'stale'
+      ? 'The catalog changed while this analysis ran; its results were discarded. Ask again to search the new catalog.'
+      : 'The analysis was cancelled before it finished; no results are reported. Coverage gaps it had already seen are listed in its faults.';
+    return result;
+  }
   if ((request.find ?? 'best') !== 'best') {
     // Every local extremum or span is an answer; there is no single winner.
     // Scope counts describe the searched intervals, never the events they produced.

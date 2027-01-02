@@ -234,6 +234,16 @@ describe('local height extrema and threshold spans (#338)',()=>{
     removeConfiguredQuery(item.id);
     expect([...analysisResultGuards.keys()].filter(key => key.startsWith(`${item.id}/`))).toEqual([]);
   });
+  it('reports a search cancelled mid-run as cancelled, never as missing data',async()=>{
+    scene(1,Array.from({length:3001},(_,i)=>({et:i,position:[i%2?12:11,0,0] as [number,number,number],velocity:[0,0,0] as [number,number,number]})));
+    const stop=new AbortController();
+    let aborted=false;
+    const r=await analyzeTrajectoryExtrema({...request,find:'local',minProminenceKm:0,scope:{kind:'windows',windows:[{start:0,end:3000}]}},
+      {signal:stop.signal,onProgress:()=>{ if(!aborted){ aborted=true; stop.abort(); } }});
+    expect(r).toMatchObject({status:'cancelled',started:true,reason:null,winnerId:null});
+    expect(r.message).toMatch(/cancelled before it finished/);
+    expect(r.response!.results).toEqual([]);
+  });
   it('refuses inconsistent threshold requests before running',async()=>{
     scene();
     for (const bad of [{find:'above' as const},{find:'below' as const,thresholdKm:1},{thresholdKm:1},{find:'local' as const,thresholdKm:Number.NaN}])
