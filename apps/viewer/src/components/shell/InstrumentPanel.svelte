@@ -49,6 +49,17 @@
     onClose?: () => void;
     /** Rendered to the right of the title — small readouts or per-panel controls. */
     actions?: Snippet;
+    /**
+     * What the panel is showing, in a plain phrase ("Flying over the Moon"),
+     * under the title in the header itself. `subtitleTitle` is its tooltip.
+     */
+    subtitle?: string | null;
+    subtitleTitle?: string | null;
+    /**
+     * The body scrolls but is not padded: the content pads its own blocks, so
+     * a block can run edge to edge (a section boundary, a lead area).
+     */
+    flush?: boolean;
     /** Offers an expand-to-workspace presentation (`shell.panels[key].expanded`). */
     expandable?: boolean;
     /** The body is one flexible region filling the panel, unpadded and unscrolled. */
@@ -56,7 +67,7 @@
     children: Snippet;
   }
 
-  let { key, title, width = 320, initialHeightVh, onClose, actions, expandable = false, fill = false, children }: Props = $props();
+  let { key, title, width = 320, initialHeightVh, onClose, actions, subtitle = null, subtitleTitle = null, flush = false, expandable = false, fill = false, children }: Props = $props();
 
   let root = $state<HTMLElement | null>(null);
 
@@ -187,15 +198,24 @@
 >
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <header
-    class="panel-header flex h-[34px] shrink-0 items-center gap-2 border-b px-3"
+    class="panel-header flex shrink-0 items-center gap-2 border-b px-3"
+    class:h-[34px]={!subtitle || minimized}
+    class:with-subtitle={!!subtitle && !minimized}
     class:draggable={key != null && !compact}
     class:border-transparent={minimized}
     onpointerdown={onHeaderPointerDown}
     ondblclick={() => key != null && toggleMinimized(key)}
   >
-    <h2 class="panel-title min-w-0 flex-1 truncate font-semibold uppercase text-text-secondary" title={title}>
-      {title}
-    </h2>
+    {#if subtitle && !minimized}
+      <div class="min-w-0 flex-1">
+        <h2 class="panel-title panel-name truncate" title={title}>{title}</h2>
+        <p class="panel-subtitle truncate" title={subtitleTitle ?? subtitle} data-panel-subtitle>{subtitle}</p>
+      </div>
+    {:else}
+      <h2 class="panel-title min-w-0 flex-1 truncate font-semibold uppercase text-text-secondary" title={title}>
+        {title}
+      </h2>
+    {/if}
 
     {#if actions && !minimized}{@render actions()}{/if}
 
@@ -245,7 +265,7 @@
   </header>
 
   {#if !minimized}
-    <div class="instrument-body min-h-0 overflow-y-auto overflow-x-hidden" class:fill>
+    <div class="instrument-body min-h-0 overflow-y-auto overflow-x-hidden" class:fill class:flush>
       {@render children()}
     </div>
 
@@ -296,6 +316,34 @@
     border-color: var(--color-chrome-divider);
     background: var(--color-panel-header);
   }
+  /* Name, then what it is doing, in the header itself. */
+  .panel-header.with-subtitle { padding-block: 7px; }
+  /* With a subtitle the object's name leads (sentence case, primary text) and
+   * the description under it is secondary but readable; one line each, so the
+   * header's height never changes with the description. */
+  .panel-title.panel-name {
+    color: var(--color-text-primary);
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 0;
+    line-height: 1.3;
+  }
+  .panel-subtitle {
+    margin: 1px 0 0;
+    color: var(--color-text-secondary);
+    font-family: var(--font-sans);
+    font-size: var(--text-interface);
+    line-height: var(--leading-interface);
+  }
+  /* Section headings in every panel: sentence case, readable weight and
+   * contrast, one step above row labels (#349). */
+  .instrument-body :global(.ui-section-label) {
+    color: var(--color-text-primary);
+    font-size: var(--text-interface);
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
+  }
   .panel-title {
     font-family: var(--font-sans);
     font-size: var(--text-panel-title);
@@ -309,6 +357,7 @@
     font-weight: 420;
     line-height: var(--leading-interface);
   }
+  .instrument-body.flush { padding: 0; }
   .instrument-body.fill {
     display: flex;
     flex: 1;

@@ -86,6 +86,8 @@ export { IauMoonRotation } from './rotations/IauMoonRotation.js';
 export { EarthOrientationRotation } from './rotations/EarthOrientationRotation.js';
 export { SpiceRotation } from './rotations/SpiceRotation.js';
 export { TrajectoryNadirRotation } from './rotations/TrajectoryNadirRotation.js';
+export { NadirRotation } from './rotations/NadirRotation.js';
+export { SurfaceUpRotation } from './rotations/SurfaceUpRotation.js';
 export { FixedRotation } from './rotations/FixedRotation.js';
 export { FixedEulerRotation } from './rotations/FixedEulerRotation.js';
 export { InterpolatedRotation, parseQFile } from './rotations/InterpolatedRotation.js';
@@ -216,6 +218,7 @@ export type {
 // search is expressed in, the SPICE GF boundary it runs against, and the
 // timeline/3D integration selecting an event drives. See docs/event-model.md.
 export * from './geometry/events/index.js';
+export { relativeMotion, differentiate, continuousState, frameContinuous, type RelativeMotion, type VelocitySource } from './geometry/relative-motion.js';
 
 // Observations (#28, Phase 2) — one model for Cosmographia observations,
 // sensor `active` windows and planetary-archive products, plus the sensor

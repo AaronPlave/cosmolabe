@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CollapsibleSection from './shell/CollapsibleSection.svelte';
   /**
    * The Camera tool (#224): mode, tracking, aim and framing up front; presets,
    * held moves and saved views behind disclosure. Every action goes through the same viewer-state verbs as
@@ -111,16 +112,16 @@
   <Separator class="my-1" />
 
   <!-- Less frequent controls, collapsed until wanted -->
-  <details class="px-3 py-1" bind:open={viewsOpen}>
-    <summary class="ui-section-label cursor-pointer select-none">Views and movement</summary>
+  <CollapsibleSection class="px-3 py-1" divider={false} bind:open={viewsOpen}>
+    {#snippet summary()}Views and movement{/snippet}
     <!-- Mounted only while open: its availability checks resolve views against the clock. -->
     {#if viewsOpen}<CameraControls />{/if}
-  </details>
+  </CollapsibleSection>
 
   {#if viewpoints.length > 0}
     <Separator class="my-1" />
-    <details class="px-3 py-1">
-      <summary class="ui-section-label cursor-pointer select-none">Saved views</summary>
+    <CollapsibleSection class="px-3 py-1" divider={false}>
+      {#snippet summary()}Saved views{/snippet}
       <select class="{select} my-1" aria-label="Viewpoint" bind:value={selectedViewpoint}
         onchange={() => { if (selectedViewpoint) applyViewpoint(selectedViewpoint, { animate: true }); }}>
         <option value="">-- select --</option>
@@ -134,7 +135,7 @@
         <button class={btn} title="Download current view as JSON" aria-label="Download view" onclick={() => { const r = getRenderer(); if (r) exportCameraView(r); }}><Download size={12} /></button>
         <button class={btn} title="Load view from JSON file" aria-label="Load view" onclick={async () => { const r = getRenderer(); if (!r) return; await importCameraViewFromFile(r); refreshViewpoints(); }}><Upload size={12} /></button>
       </div>
-    </details>
+    </CollapsibleSection>
   {/if}
 </InstrumentPanel>
 

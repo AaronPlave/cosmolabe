@@ -61,6 +61,14 @@ export interface FrameDefinition {
   readonly spiceName?: string;
   /** True when `toICRF` does not depend on `et`; the registry caches it. */
   readonly isStatic?: boolean;
+  /** For a declared frame, the frame it is defined against: its rotation depends on that one. */
+  readonly base?: string;
+  /**
+   * Whether `toICRF` at `et` comes from SPICE (`pxform`) rather than from an
+   * analytic model or a rotation model. SPICE-supplied rotations can change
+   * supplying segment between two epochs without the registry seeing it.
+   */
+  suppliedBySpice?(et: number, registry: FrameRegistry): boolean;
   /** Rotation taking vectors in this frame to ICRF at `et` (row-major), or
    *  undefined when the frame cannot be resolved at that epoch. */
   toICRF(et: number, registry: FrameRegistry): RotationMatrix | undefined;
@@ -181,6 +189,7 @@ function earthFrame(
       }
       return mat3Transpose(j2000To(et));
     },
+    suppliedBySpice: (et, registry) => !!spiceName && registry.spiceToJ2000(spiceName, et) !== undefined,
   };
 }
 
@@ -276,6 +285,7 @@ export class FrameRegistry {
       aliases: spec.aliases,
       kind: spec.kind ?? baseDef?.kind ?? 'inertial',
       isStatic: baseDef?.isStatic,
+      base,
       toICRF: (et, registry) => {
         const b = registry.toICRF(base, et);
         return b ? mat3Mul(b, offset) : undefined;
@@ -432,6 +442,24 @@ export class FrameRegistry {
     }
   }
 
+  /**
+   * SPICE's own rotation and its time derivative from `spiceName` to J2000 at
+   * `et` (the blocks of `sxform`), when the engine offers `sxform` and SPICE
+   * can produce it, which for a CK needs angular velocity. The derivative is
+   * the supplying segment's own, so it is valid at a segment boundary where a
+   * finite difference of rotations is not. Undefined otherwise.
+   */
+  spiceRateToJ2000(spiceName: string, et: number): { rotation: RotationMatrix; rate: RotationMatrix } | undefined {
+    const engine = this.spice as (SpiceInstance & { sxform?: (from: string, to: string, et: number) => ArrayLike<number> }) | undefined;
+    if (!engine || typeof engine.sxform !== 'function' || this.spiceUnknown.has(spiceName)) return undefined;
+    let m: ArrayLike<number>;
+    try { m = engine.sxform(spiceName, 'J2000', et); } catch { return undefined; }
+    if (!m || m.length !== 36) return undefined;
+    const block = (row: number) => [0, 1, 2].flatMap(r => [0, 1, 2].map(c => m[(row + r) * 6 + c])) as unknown as RotationMatrix;
+    const rotation = block(0), rate = block(3);
+    return [...rotation, ...rate].every(Number.isFinite) ? { rotation, rate } : undefined;
+  }
+
   private bodyFixedDefinition(key: string): FrameDefinition {
     const bodyKey = key.slice(IAU_PREFIX.length);
     return {
@@ -449,6 +477,14 @@ export class FrameRegistry {
         }
         return registry.spiceToJ2000(key, et);
       },
+      // With a usable rotation model the model answers (a SPICE-backed model
+      // is the caller's to recognize); otherwise SPICE does.
+      suppliedBySpice: (et, registry) => {
+        const rotation = this.bodyRotation?.(bodyKey);
+        const modelled = !!rotation && (!rotation.bodyFixedFrame || normalizeFrameKey(rotation.bodyFixedFrame) === key)
+          && registry.toICRF(rotation.sourceFrame, et) !== undefined;
+        return !modelled;
+      },
     };
   }
 
@@ -462,6 +498,7 @@ export class FrameRegistry {
         ? 'body-fixed' : 'inertial',
       spiceName: name,
       toICRF: (et, registry) => registry.spiceToJ2000(name, et),
+      suppliedBySpice: () => true,
     };
   }
 }

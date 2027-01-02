@@ -456,8 +456,8 @@ try{
       assert.ok(sample.nav?.settled,`flight ${number} fraction ${fraction}: ${JSON.stringify(sample.nav)}`);
       assert.ok(sample.estimatedClearanceM>=-.5,`estimated flight below physical representation: ${JSON.stringify(sample)}`);
       assert.ok(sample.modelPositionErrorM<.001,'displayed model is not at its catalog-derived position');
-      const readout=await page.locator('.ui-data-row').filter({hasText:'Above Mars terrain'}).locator('.ui-readout').innerText();
-      assert.match(readout,/^-?\d+ m$/,'ground-level inspector must show metre units');
+      const readout=await page.locator('[data-readout="clearance"] [data-readout-value]').innerText();
+      assert.match(readout,/^-?\d+(\.\d)? m$/,'ground-level inspector must show metre units');
       assert.ok(Math.abs(parseFloat(readout)-sample.estimatedClearanceM)<=.6,`inspector mixes radial and normal height: ${readout} versus ${sample.estimatedClearanceM} m`);
       result.playback.push({flight:number,fraction,et,...point,...sample,inspectorClearance:readout});
       if(fraction===.5)await page.locator('canvas').first().screenshot({path:`${out}/flight-${number}-estimated.png`});

@@ -244,6 +244,8 @@ export function formatMetric(metric: EventMetric): string {
 
 /** Adaptive distance, shared by event metrics and timeline profiles. */
 export function formatKm(km: number): string {
+  // A value that rounds to zero reads 0.0 m, never −0.0 m.
+  if (Math.abs(km) < 5e-5) km = 0;
   const abs = Math.abs(km);
   if (abs < 1) return `${(km * 1000).toFixed(1)} m`;
   if (abs < 1000) return `${km.toFixed(1)} km`;

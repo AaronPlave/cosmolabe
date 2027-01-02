@@ -242,14 +242,16 @@
     color: var(--color-text-muted);
   }
 
+  /* Section headings everywhere: 12 px, medium-strong weight, secondary
+   * contrast, one step above row labels (#349). */
   .ui-section-label {
     font-family: var(--font-sans);
-    font-size: var(--text-section);
+    font-size: var(--text-label);
     font-weight: 600;
     line-height: var(--leading-interface);
-    letter-spacing: 0.06em;
+    letter-spacing: 0.04em;
     text-transform: uppercase;
-    color: var(--color-text-muted);
+    color: var(--color-text-secondary);
   }
 
   .appearance-slider {

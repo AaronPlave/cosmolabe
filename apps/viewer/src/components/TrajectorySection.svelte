@@ -1,16 +1,18 @@
 <script lang="ts">
   import { ChevronDown } from 'lucide-svelte';
+  import { CompositeTrajectory, SpiceTrajectory } from '@cosmolabe/core';
   import { Button } from '$lib/components/ui/button';
+  import CollapsibleSection from './shell/CollapsibleSection.svelte';
   import { vs, getRenderer } from '../lib/viewer-state.svelte';
-  import { setTrajectoryDurations, trajectoryStreamingLimit } from '../lib/loader';
+  import { getUniverse, setTrajectoryDurations, trajectoryStreamingLimit } from '../lib/loader';
+  import { UNITS, bufferLimitNote, formatDuration, humanDuration, pickUnit, type DurationUnit } from '../lib/trajectory-display';
 
   // How much of the selected object's trajectory is drawn around the clock:
   // the catalog's durations, overridden per object at runtime and reset to
   // them; and whether its line and its mission overview are shown.
   let { bodyName }: { bodyName: string } = $props();
 
-  const UNITS = { h: 3600, d: 86400, yr: 365.25 * 86400 } as const;
-  type Unit = keyof typeof UNITS;
+  type Unit = DurationUnit;
   type Side = 'past' | 'future';
 
   let rev = $state(0);
@@ -32,7 +34,6 @@
     };
   });
 
-  const pickUnit = (s: number): Unit => (s >= 2 * UNITS.yr ? 'yr' : s >= 2 * UNITS.d ? 'd' : 'h');
   let units = $state<Record<Side, Unit>>({ past: 'd', future: 'd' });
   let initializedUnit = $state(false);
   $effect(() => {
@@ -43,12 +44,8 @@
     }
   });
 
-  const fmt = (s: number, unit: Unit) => String(Number((s / UNITS[unit]).toPrecision(8)));
-  const human = (s: number) => {
-    const u = pickUnit(s);
-    const v = s / UNITS[u];
-    return `${Number.isInteger(v) ? v : v.toFixed(1)} ${u}`;
-  };
+  const fmt = formatDuration;
+  const human = humanDuration;
   const drawnExtent = $derived.by(() => {
     if (!vs.kernelBuffer || !info?.durations?.overridden || info.visible === false) return null;
     // Geometry is written on render, including while the displayed time is held.
@@ -88,83 +85,112 @@
   }
 
   const streamedLimit = $derived(vs.kernelBuffer ? trajectoryStreamingLimit() : null);
-  const outsideBudget = $derived(streamedLimit != null && info?.durations &&
-    Math.max(info.durations.past, info.durations.future) > streamedLimit);
+  // Whether this object's own states come from the stream: only then can the
+  // stream's buffer cut its trail (a planet from an eager ephemeris is not).
+  const streamedTrajectory = $derived.by(() => {
+    void vs.kernelRevision;
+    const body = getUniverse()?.getBody(bodyName);
+    const t = body?.trajectory instanceof CompositeTrajectory && body.existsAt(vs.et) ? body.trajectory.arcAt(vs.et).trajectory : body?.trajectory;
+    return t instanceof SpiceTrajectory && t.streamed;
+  });
+  const limitNote = $derived(info?.durations
+    ? bufferLimitNote({ streamedTrajectory, limitSeconds: streamedLimit, past: info.durations.past, future: info.durations.future }) : null);
+  let open = $state(false);
 </script>
 
 {#if info}
-  <div class="mt-2 pt-2 border-t border-border" data-trajectory-section>
-    <div class="mb-1 flex min-h-6 items-center justify-between">
-      <span class="ui-section-label">Trajectory</span>
+  <CollapsibleSection bind:open data-trajectory-section>
+    {#snippet summary()}Trajectory{/snippet}
+    {#snippet actions()}
       {#if info.durations?.overridden || info.colors?.overridden}
         <Button variant="ghost" size="xs" class="text-text-muted" onclick={reset} title="Restore catalog durations and colors">Reset</Button>
       {/if}
-    </div>
-    <div class="flex flex-col gap-0.5">
+    {/snippet}
+    <div class="trajectory-body">
       {#if info.durations}
-        <label class="ui-data-row items-center">
-          <span class="ui-label">Show line</span>
-          <input type="checkbox" checked={info.visible !== false} onchange={toggleLine} data-trajectory-line />
-        </label>
-        <div class="trajectory-fields">
-          {#each [['past', 'Past'], ['future', 'Future']] as const as [key, label] (key)}
-            <span class="ui-label">{label}</span>
-            {#if info.colors}
-              <input type="color" class="trajectory-color" value={info.colors[key]} aria-label="{label} trajectory color" title="{label} trajectory color"
-                oninput={(e) => { getRenderer()?.setTrajectoryColor(bodyName, key, e.currentTarget.value); rev++; }} />
-            {:else}
-              <span></span>
-            {/if}
-            <div class="duration-field">
-              <input
-                class="duration-value ui-readout"
-                type="number"
-                min="0"
-                step="any"
-                value={fmt(info.durations[key], units[key])}
-                onchange={(e) => apply(key, e.currentTarget)}
-                aria-label="{label} trajectory duration in {units[key]}"
-                data-trajectory-duration={key}
-              />
-              <div class="duration-suffix">
-                <select class="duration-unit ui-meta" bind:value={units[key]} aria-label="{label} trajectory duration unit">
-                  {#each Object.keys(UNITS) as u (u)}<option value={u}>{u}</option>{/each}
-                </select>
-                <ChevronDown class="pointer-events-none absolute right-1 top-1/2 -translate-y-1/2" size={10} aria-hidden="true" />
+        <div class="trajectory-group" role="group" aria-labelledby="trajectory-trail-{bodyName}">
+          <label class="ui-data-row items-center">
+            <span class="ui-label" id="trajectory-trail-{bodyName}">Past and future path</span>
+            <input type="checkbox" checked={info.visible !== false} onchange={toggleLine} data-trajectory-line aria-label="Show past and future path" />
+          </label>
+          <div class="trajectory-fields">
+            {#each [['past', 'Past'], ['future', 'Future']] as const as [key, label] (key)}
+              <span class="ui-label">{label}</span>
+              {#if info.colors}
+                <input type="color" class="trajectory-color" value={info.colors[key]} aria-label="{label} trajectory color" title="{label} trajectory color"
+                  oninput={(e) => { getRenderer()?.setTrajectoryColor(bodyName, key, e.currentTarget.value); rev++; }} />
+              {:else}
+                <span></span>
+              {/if}
+              <div class="duration-field">
+                <input
+                  class="duration-value ui-readout"
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={fmt(info.durations[key], units[key])}
+                  title={`${info.durations[key]} s`}
+                  onchange={(e) => apply(key, e.currentTarget)}
+                  aria-label="{label} trajectory duration in {units[key]}"
+                  data-trajectory-duration={key}
+                />
+                <div class="duration-suffix">
+                  <select class="duration-unit ui-meta" bind:value={units[key]} aria-label="{label} trajectory duration unit">
+                    {#each Object.keys(UNITS) as u (u)}<option value={u}>{u}</option>{/each}
+                  </select>
+                  <ChevronDown class="pointer-events-none absolute right-1 top-1/2 -translate-y-1/2" size={10} aria-hidden="true" />
+                </div>
               </div>
-            </div>
-          {/each}
+            {/each}
+          </div>
+          {#if drawnExtent}
+            <p class="hint" data-trajectory-drawn>
+              Drawn extent · {drawnExtent}.
+              {#if vs.kernelRequestedEt != null}
+                Showing the last ready time.
+              {:else}
+                Kernel availability and coverage can shorten or split the line.
+              {/if}
+            </p>
+          {/if}
+          {#if limitNote}<p class="hint warn" data-trajectory-limit>{limitNote}</p>{/if}
+          {#if !info.durations.overridden}
+            <p class="hint">Catalog default. Changes apply to this object until reset.</p>
+          {/if}
         </div>
-        {#if drawnExtent}
-          <p class="hint" data-trajectory-drawn>
-            Drawn extent · {drawnExtent}.
-            {#if vs.kernelRequestedEt != null}
-              Showing the last ready time.
-            {:else}
-              Kernel availability and coverage can shorten or split the line.
-            {/if}
-          </p>
-        {/if}
-        {#if !info.durations.overridden}
-          <p class="hint">Catalog default. Changes apply to this object until reset.</p>
-        {/if}
       {/if}
       {#if info.overview}
-        <label class="ui-data-row items-center">
-          <span class="ui-label" title="A precomputed, display-only path of the whole mission. It fades near the camera and gives way to the live trail.">Mission overview</span>
-          <input type="checkbox" checked={info.overviewVisible} onchange={toggleOverview} data-trajectory-overview />
-        </label>
-      {/if}
-      {#if outsideBudget && streamedLimit != null}
-        <p class="hint warn">Trajectory settings can extend the kernel buffer up to {human(streamedLimit)} per side.</p>
-      {:else if streamedLimit != null && info.durations}
-        <p class="hint">Streamed detail can extend up to {human(streamedLimit)} each way.</p>
+        <div class="trajectory-group" role="group">
+          <label class="overview-toggle">
+            <input type="checkbox" checked={info.overviewVisible} onchange={toggleOverview} data-trajectory-overview aria-describedby="trajectory-overview-help-{bodyName}" />
+            <span class="ui-label">Show full mission path</span>
+          </label>
+          <p class="hint" id="trajectory-overview-help-{bodyName}">The whole mission, precomputed for display. It fades near the camera and gives way to the path above.</p>
+        </div>
       {/if}
     </div>
-  </div>
+  </CollapsibleSection>
 {/if}
 
 <style>
+  .trajectory-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-ui-3);
+    padding: var(--space-ui-2) 0 var(--space-ui-1);
+  }
+  .trajectory-group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-ui-1);
+  }
+  .overview-toggle {
+    display: flex;
+    align-items: center;
+    gap: var(--space-ui-2);
+    min-height: 1.35rem;
+    cursor: pointer;
+  }
   .trajectory-fields {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 8rem);
@@ -227,9 +253,10 @@
     outline-offset: -1px;
   }
   .hint {
-    margin-top: 2px;
-    color: var(--color-text-muted);
-    font-size: var(--text-metadata);
+    margin: 0;
+    color: var(--color-text-secondary);
+    font-size: var(--text-helper);
+    line-height: var(--leading-helper);
   }
   .hint.warn {
     color: var(--color-warning, #e0b050);

@@ -93,7 +93,7 @@ try {
       }, { panel, names, scene });
       await page.waitForTimeout(1200);
       if (names) await page.waitForFunction(() => window.renderer.placeNames.metrics.drawn > 0, {}, { timeout: 120000 });
-      if (panel && scene === 'ingenuity') await page.waitForFunction(() => document.body.innerText.includes('Above Mars terrain'), {}, { timeout: 120000 });
+      if (panel && scene === 'ingenuity') await page.waitForFunction(() => /^-?\d/.test(document.querySelector('[data-readout="clearance"] [data-readout-value]')?.textContent.trim() ?? ''), {}, { timeout: 120000 });
       if (visual && names) {
         await page.evaluate(() => {
           window.checkPlaceAttachments = () => {

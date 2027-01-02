@@ -160,6 +160,16 @@ export class SpiceTrajectory implements Trajectory {
     return { state: available ? state : null, availability };
   }
 
+  /**
+   * Whether this body's states come from a streamed kernel source, which
+   * loads only a window around the clock: then a long trail can be cut by
+   * the stream's buffer. False for an eager pool or a body the source does
+   * not index.
+   */
+  get streamed(): boolean {
+    return this.archiveIndex() !== undefined;
+  }
+
   private indexCache: { archive: KernelArchiveProvider; idcode: number; index: ArchiveIndex | undefined } | undefined;
 
   /** The source's offline index for this body, held per archive (static; residency is read live). */
@@ -201,6 +211,16 @@ export class SpiceTrajectory implements Trajectory {
       ...(coverage ? { coverage } : {}),
       message: loading ? `${this.target}'s trajectory is loading.` : `${this.target}'s trajectory kernels failed to load.`,
     } };
+  }
+
+  /**
+   * The loaded SP-kernels whose windows contain `et` for this target, by the
+   * name each is furnished under, from the pool's shared index. Empty when
+   * the engine cannot name kernels. Which segment SPICE evaluates among
+   * several is not determined; this names the candidates only.
+   */
+  kernelsAt(et: number): string[] {
+    return (this.kernelsField(et).kernels ?? []).filter(k => k.relation === 'covers-epoch').map(k => k.kernel);
   }
 
   /**

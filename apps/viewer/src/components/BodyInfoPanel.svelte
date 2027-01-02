@@ -3,7 +3,13 @@
   import { stateNotices, provenanceNotes } from '../lib/state-fault';
   import { getUniverse } from '../lib/loader';
   import { ReadoutTerrain, type InfoRow } from '@cosmolabe/three';
-  import { CompositeTrajectory } from '@cosmolabe/core';
+  import * as THREE from 'three';
+  import { CompositeTrajectory, type StateAvailability } from '@cosmolabe/core';
+  import { formatKm } from '../lib/event-query';
+  import { stateSources, type ChannelSource } from '../lib/state-sources';
+  import { buildInspector, classificationLabel, inspectorMotionFacts, isNaturalBody, surfaceState, windowMotion, type CameraHeightFact, type InspectorContext, type Readout, type ReferenceChoice } from '../lib/body-inspector';
+  import { ShapeClearance, clearanceSurface, clearanceWithoutPosition, terrainClearance, type ClearanceReading } from '../lib/surface-clearance';
+  import CollapsibleSection from './shell/CollapsibleSection.svelte';
   import { ChevronRight, CircleAlert, Loader2, TriangleAlert } from 'lucide-svelte';
   import { Navigation } from 'lucide-svelte';
   import { Button } from '$lib/components/ui/button';
@@ -127,89 +133,79 @@
     return r.camera.position.distanceTo(bm.position) / r.scaleFactor;
   });
 
-  // Altitude above the body's surface at the lat under the camera. Uses the
-  // body's IAU oblate radius — `displayRadius` is the equatorial value, and
-  // would give wildly wrong altitudes near the poles of a flattened body
-  // (Mars: ~20 km gap, Earth: ~21 km gap).
-  let altitude = $derived.by((): { value: number; sampled: boolean } | null => {
+  // Clearance to the reference body's physical surface, from the same
+  // body-fixed position as every other readout: tiled terrain through the
+  // shared bounded readout, a shape model through its own resident or
+  // streamed queries. Re-read when an asynchronous shape query lands.
+  let shapeSettled = $state(0);
+  /** A lead label longer than this (about what fits half of a phone-width panel) takes the full width rather than wrapping beside its neighbour. */
+  const LEAD_LABEL_CHARS = 18;
+  const shapeClearance = new ShapeClearance(() => shapeSettled++);
+  // The camera's own height above a shape model, kept apart from the subject's.
+  const cameraShape = new ShapeClearance(() => shapeSettled++);
+  $effect(() => () => { shapeClearance.dispose(); cameraShape.dispose(); });
+
+  // The camera's height above a named surface: the selected natural body
+  // itself, or the body the inspector measures the selected object against.
+  // A spacecraft's own geometry is not a surface to be above, so with no
+  // such body the metric is omitted rather than repeating camera distance.
+  // Uses the body's IAU oblate radius — `displayRadius` is the equatorial
+  // value, and would give wildly wrong altitudes near the poles of a
+  // flattened body (Mars: ~20 km gap, Earth: ~21 km gap).
+  const cameraSurfaceBody = $derived.by((): string | null => {
+    const name = vs.selectedBodyName;
+    if (!name) return null;
+    if (isNaturalBody(bodyEntry?.classification)) return name;
+    return motionFacts?.reference?.name ?? null;
+  });
+  let altitude = $derived.by((): CameraHeightFact | null => {
     void vs.et;
     void vs.frameTick;
     const r = getRenderer();
-    if (!r || !vs.selectedBodyName || distance == null) return null;
-    const bm = r.getBodyMesh(vs.selectedBodyName);
-    if (!bm) return null;
-    // Convert camera position into the body's body-fixed frame to find the
-    // subpoint latitude.
+    const surfaceBody = cameraSurfaceBody;
+    if (!r || !surfaceBody) return null;
+    const bm = r.getBodyMesh(surfaceBody);
+    if (!bm || !bm.present) return null;
+    const distance = r.camera.position.distanceTo(bm.position) / r.scaleFactor;
+    const surface = clearanceSurface(bm);
+    // A shape model (an asteroid): the height above the shape itself, radially,
+    // from the same camera-independent product as the subject's clearance.
+    // Its body-fixed frame is the body's own orientation with no axis swap, as
+    // the renderer's own shape picking uses (the terrain convention swaps Y
+    // and Z, and applied to a shape model it points at the wrong surface).
+    // The render proxy's radius is never a physical datum.
+    if (surface === 'shape') {
+      void shapeSettled;
+      const p = r.camera.position.clone().sub(bm.position).divideScalar(r.scaleFactor)
+        .applyQuaternion(bm.bodyToWorldQuaternion(new THREE.Quaternion()).invert());
+      if (p.lengthSq() === 0) return null;
+      const c = cameraShape.read(bm, [p.x, p.y, p.z], 'camera');
+      return { valueKm: c.valueKm, surface: 'shape', status: c.status, bodyName: surfaceBody, ageMs: c.ageMs, reason: c.reason, delayed: c.delayed };
+    }
+    // Convert camera position into the body's body-fixed frame (terrain convention).
     const toCam = r.camera.position.clone().sub(bm.position);
     const bf = toCam.divideScalar(r.scaleFactor).applyQuaternion(bm.mesh.quaternion.clone().invert());
     const len = bf.length();
     if (len < 1e-10) return null;
     const bodyFixedPoint = { xKm: bf.x, yKm: -bf.z, zKm: bf.y };
-    const terrainPosition = bm.terrainBodyFixedToGeodetic(bodyFixedPoint);
-    // This latitude is intentionally planetocentric: surfaceRadiusAtLat()
+    // Tiled terrain: always the terrain, never the reference figure in its
+    // place. The camera moves without the clock, so its readings carry no
+    // epoch; while it moves, the latest completed reading nearby is shown, and
+    // without one the row says it is sampling, with the metric unchanged.
+    if (surface === 'terrain') {
+      const terrainPosition = bm.terrainBodyFixedToGeodetic(bodyFixedPoint);
+      if (terrainPosition?.heightKm == null) return { valueKm: null, surface: 'terrain', status: 'unavailable', bodyName: surfaceBody, reason: 'terrain cannot be queried here' };
+      const t = cameraTerrain.read(bm, { ...terrainPosition, heightKm: terrainPosition.heightKm }, undefined, 'camera');
+      return { valueKm: t.altitudeKm, surface: 'terrain', status: t.status, bodyName: surfaceBody, ageMs: t.ageMs, delayed: t.delayed,
+        reason: t.status === 'uncovered' ? 'no terrain data here' : undefined };
+    }
+    // Otherwise above the body's catalog radii (its ellipsoid or sphere); a
+    // body with none has no physical reference figure, so no height. This
+    // latitude is intentionally planetocentric: surfaceRadiusAtLat()
     // intersects the ellipsoid along the camera's radial direction.
+    if (!bm.body.radii) return null;
     const radialLatDeg = Math.asin(Math.max(-1, Math.min(1, bf.y / len))) * (180 / Math.PI);
-    const terrainAltitude = terrainPosition?.heightKm != null
-      ? cameraTerrain.altitude(bm, { ...terrainPosition, heightKm: terrainPosition.heightKm }, undefined, 'camera') : null;
-    const referenceAltitude = distance - bm.surfaceRadiusAtLat(radialLatDeg);
-    const sampled = terrainAltitude != null;
-    return {
-      // Both public heights use the terrain datum's normal coordinate. Adding
-      // that height to a directional radius mixes geodetic and radial values.
-      value: terrainAltitude ?? referenceAltitude,
-      sampled,
-    };
-  });
-
-  // Body's altitude above the parent body's surface in two flavors:
-  // - aboveTerrain: bounded-refresh readout at the body's sampled lat/lon on the parent's
-  //   rendered terrain. Null if the parent has no terrain, or no tile yet
-  //   has decoded CPU coverage for that lat/lon.
-  // - aboveRef: distance from parent's center minus parent's reference
-  //   radius (IAU mean). Always defined when a parent exists. Less useful
-  //   visually (negative numbers below sea level) but a deterministic fallback.
-  let bodyAltitudes = $derived.by((): { aboveTerrain: number | null; aboveRef: number | null; parentBmName: string | null } => {
-    void vs.et;
-    void vs.frameTick;
-    const r = getRenderer();
-    if (!r || !vs.selectedBodyName) return { aboveTerrain: null, aboveRef: null, parentBmName: null };
-    const bm = r.getBodyMesh(vs.selectedBodyName);
-    if (!bm || !bm.body.parentName) return { aboveTerrain: null, aboveRef: null, parentBmName: null };
-    const parentBm = r.getBodyMesh(bm.body.parentName);
-    if (!parentBm) return { aboveTerrain: null, aboveRef: null, parentBmName: null };
-    // The mesh keeps its last drawn position when state is missing, so
-    // measuring it would report a height the body does not have now.
-    const parentBmName = bm.body.parentName;
-    const u = getUniverse();
-    if (u && (!u.stateAvailability(vs.selectedBodyName, vs.et).position.available
-      || !u.stateAvailability(parentBmName, vs.et).position.available)) {
-      return { aboveTerrain: null, aboveRef: null, parentBmName };
-    }
-    const dist = bm.position.distanceTo(parentBm.position) / r.scaleFactor;
-    // Compute the subpoint latitude on the parent body so radii (sphere or
-    // oblate) work correctly for both readouts.
-    const toBody = bm.position.clone().sub(parentBm.position);
-    const invQ = parentBm.mesh.quaternion.clone().invert();
-    const bf = toBody.clone().divideScalar(r.scaleFactor).applyQuaternion(invQ);
-    const ecefX = bf.x, ecefY = -bf.z, ecefZ = bf.y;
-    const rr = Math.sqrt(ecefX * ecefX + ecefY * ecefY + ecefZ * ecefZ);
-    // The radial latitude is retained only for the reference-ellipsoid
-    // intersection fallback. Terrain tiles are indexed by geodetic latitude.
-    const radialLatDeg = rr > 1e-10
-      ? Math.asin(Math.max(-1, Math.min(1, ecefZ / rr))) * (180 / Math.PI)
-      : 0;
-    const bodyFixedPoint = { xKm: ecefX, yKm: ecefY, zKm: ecefZ };
-    const terrainPosition = parentBm.terrainBodyFixedToGeodetic(bodyFixedPoint);
-    const refRadius = parentBm.surfaceRadiusAtLat(radialLatDeg);
-    const aboveRef = dist - refRadius;
-
-    let aboveTerrain: number | null = null;
-    if (parentBm.hasTerrain && rr > 1e-10 && terrainPosition?.heightKm != null) {
-      // Keyed by the selected body: two bodies over the same parent never
-      // share a held or in-flight reading.
-      aboveTerrain = parentTerrain.altitude(parentBm, { ...terrainPosition, heightKm: terrainPosition.heightKm }, undefined, bm);
-    }
-    return { aboveTerrain, aboveRef, parentBmName };
+    return { valueKm: distance - bm.surfaceRadiusAtLat(radialLatDeg), surface: 'reference', status: 'current', bodyName: surfaceBody };
   });
 
   let selectedStateAvailability = $derived.by(() => {
@@ -221,24 +217,6 @@
     const u = getUniverse();
     const name = vs.selectedBodyName;
     return name && u?.getBody(name) ? u.stateAvailability(name, vs.et) : null;
-  });
-
-  // Compute live state vector
-  let stateInfo = $derived.by(() => {
-    if (!selectedStateAvailability?.position.available) return null;
-    const r = getRenderer();
-    if (!r || !vs.selectedBodyName) return null;
-    const bm = r.getBodyMesh(vs.selectedBodyName);
-    if (!bm) return null;
-    const state = bm.body.stateAt(vs.et);
-    if (!state) return null;
-    const [x, y, z] = state.position;
-    const [vx, vy, vz] = state.velocity;
-    // No state at this epoch: say nothing rather than NaN km.
-    if (![x, y, z, vx, vy, vz].every(Number.isFinite)) return null;
-    const range = Math.sqrt(x * x + y * y + z * z);
-    const speed = Math.sqrt(vx * vx + vy * vy + vz * vz);
-    return { range, speed };
   });
 
   /**
@@ -311,28 +289,143 @@
     return sections;
   });
 
-  function formatDist(km: number | null): string {
-    if (km == null) return '--';
-    if (km < 1) return `${(km * 1000).toFixed(0)} m`;
-    if (km < 1000) return `${km.toFixed(1)} km`;
-    if (km < 1e6) return `${(km / 1000).toFixed(1)}K km`;
-    if (km < 1e9) return `${(km / 1e6).toFixed(2)}M km`;
-    return `${(km / 1.496e8).toFixed(3)} AU`;
-  }
+  /**
+   * Universe-derived facts for the inspector (#349): ground-relative motion in
+   * the active parent's body-fixed frame, inertial motion about its centre,
+   * the osculating conic and heliocentric geometry, all from `Universe.stateIn`
+   * so they agree with host reads, measurements and the Event Finder.
+   */
+  // The reference last shown for the selected object: kept while the
+  // positions needed to decide it are missing, so readouts do not switch
+  // coordinate systems as data arrives.
+  let shownReference: { name: string; reference: ReferenceChoice } | undefined;
+  const motionFacts = $derived.by(() => {
+    void vs.missionStateRevision;
+    void vs.kernelRevision;
+    void vs.kernelBufferRevision;
+    // Host activity replacement or removal at a paused time re-reads the state.
+    void vs.activities;
+    const et = vs.et, name = vs.selectedBodyName, u = getUniverse(), r = getRenderer();
+    if (!name || !u || !r) return null;
+    const facts = inspectorMotionFacts(u, name, et, {
+      positionAvailable: !!selectedStateAvailability?.position.available,
+      referenceSurface: (reference) => {
+        const mesh = r.getBodyMesh(reference);
+        return mesh ? { datum: mesh.terrainDatum ?? undefined, frame: mesh.bodyFixedFrame } : undefined;
+      },
+      previousReference: shownReference?.name === name ? shownReference.reference : undefined,
+    });
+    const ref = facts?.reference;
+    if (ref?.basis) shownReference = { name, reference: { name: ref.name, basis: ref.basis } };
+    return facts;
+  });
 
-  function formatSpeed(kms: number): string {
-    if (kms < 1) return `${(kms * 1000).toFixed(1)} m/s`;
-    return `${kms.toFixed(2)} km/s`;
+  const clearance = $derived.by((): ClearanceReading => {
+    void vs.frameTick;
+    void shapeSettled;
+    const f = motionFacts, r = getRenderer();
+    const ref = f?.reference?.name;
+    const mesh = ref ? r?.getBodyMesh(ref) : undefined;
+    // The surface kind comes from the reference body, not from whether the
+    // subject's position is known: during a gap the metric stays, with why.
+    const surface = clearanceSurface(mesh);
+    if (!f?.bodyFixed || surface === 'none') return clearanceWithoutPosition(mesh, f?.positionAvailable === false ? 'No position now' : 'Position not resolved here');
+    if (surface === 'shape') return shapeClearance.read(mesh!, f.bodyFixed.position, f.name);
+    // Keyed by the selected body: two bodies over the same parent never share a reading.
+    return terrainClearance(parentTerrain, mesh!, f.bodyFixed.position, f.name, { et: vs.et, rate: vs.playing ? vs.rate : 0 });
+  });
+
+  // Operational state is a function of time, activities and motion only:
+  // a camera move or terrain refinement at a fixed time cannot change it.
+  const operational = $derived.by(() => {
+    const f = motionFacts;
+    if (!f?.surfaceAsset) return null;
+    return surfaceState(f.activities, vs.et, f.windowSamples ? windowMotion(f.windowSamples) : 'unknown', f.surfaceAsset, f.positionAvailable, f.parked);
+  });
+
+  // The context last shown for this object: the latch that stops layout flips.
+  let shownContext: { name: string; context: InspectorContext } | undefined;
+  const inspector = $derived.by(() => {
+    const f = motionFacts;
+    if (!f) return null;
+    const model = buildInspector({
+      ...f,
+      // While the clock runs the subject moves, and each reading trails it.
+      clearance,
+      surfaceState: operational?.state,
+      stateBasis: operational?.basis,
+      stateEvidence: operational?.evidence,
+      speAngleDeg: speAngle,
+      camera: { rangeKm: distance, height: altitude },
+      // The selected body's own radius is a nominal reference when a shape model carries its real figure.
+      ownShapeModel: clearanceSurface(vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName) : undefined) === 'shape',
+      utc: (et) => etToUtcString(et),
+    }, shownContext?.name === f.name ? shownContext.context : undefined);
+    shownContext = { name: f.name, context: model.context };
+    return model;
+  });
+  // The lead keeps a line for qualifiers only where one can come and go (a
+  // surface reading's delay or reason), so plain lead pairs carry no blank line.
+  const reserveLeadQualifier = $derived(!!inspector?.primary.some(r => r.qualifier != null || r.id === 'clearance'));
+
+  // The stock orbital-elements rows are replaced by the inspector's own, which
+  // name their centre, frame and epoch.
+  const otherPluginSections = $derived(pluginSections.filter(section => section.id !== 'orbital-elements'));
+
+  /**
+   * Where the selected object's state comes from, per channel (#349, #43):
+   * classification and authority apart from availability, the product and
+   * its version when the source states them, and an explicit unknown.
+   */
+  function sourceRows(a: StateAvailability | undefined, missing: string, model: ChannelSource | null): { value: string; detail: string | null; title: string | null } {
+    if (!a) return { value: model?.kind ?? missing, detail: null, title: null };
+    if (!a.available) return { value: 'Unavailable now', detail: null, title: null };
+    // What the source states (classification, product, version), else the
+    // model actually evaluated and its covering kernels; never a description.
+    const kind = a.classification === 'planned' ? 'Predicted' : a.classification === 'synthetic' ? 'Simulated'
+      : a.classification ? a.classification[0].toUpperCase() + a.classification.slice(1) : null;
+    const product = a.provenance?.source ?? a.sourceId ?? null;
+    const files = model?.files ?? [];
+    const filesLine = files.length ? (files.length === 1 ? shortId(files[0]!) : `${shortId(files[0]!)} and ${files.length - 1} more`) : null;
+    const detail = [kind && model ? model.kind : null, product ? shortId(product) : filesLine, a.provenance?.version ? `version ${a.provenance.version}` : null,
+      a.authority === 'exploratory' ? 'exploratory data' : a.authority === 'host' ? 'supplied by the host' : null].filter(Boolean).join(' · ') || null;
+    const value = kind ?? model?.kind ?? (detail ? 'Kind not stated' : 'Source not stated');
+    return { value, detail, title: files.length ? files.join('\n') : null };
+  }
+  const selectedSources = $derived.by(() => {
+    void vs.kernelRevision;
+    void vs.kernelBufferRevision;
+    void vs.missionStateRevision;
+    const u = getUniverse();
+    const name = vs.selectedBodyName;
+    return u && name ? stateSources(u, name, vs.et) : null;
+  });
+  /** The coverage interval holding now, or where it ends and resumes around a gap, in UTC. */
+  const positionCoverage = $derived.by((): { from: string | null; to: string | null; note: string | null } | null => {
+    const a = selectedStateAvailability?.position, et = vs.et;
+    const intervals = a?.coverage;
+    if (!intervals?.length) return null;
+    const here = intervals.find(c => c.start <= et && et <= c.end);
+    if (here) return { from: etToUtcString(here.start), to: etToUtcString(here.end), note: intervals.length > 1 ? `Interval ${intervals.indexOf(here) + 1} of ${intervals.length}` : null };
+    const before = intervals.filter(c => c.end < et).at(-1), after = intervals.find(c => c.start > et);
+    return { from: after ? etToUtcString(after.start) : null, to: before ? etToUtcString(before.end) : null, note: 'Now is in a gap: data ended and resumes at these times' };
+  });
+  /**
+   * A product id for people: a URL or path is shown by its file name, any
+   * other id as written; long ones are shortened in the middle. The full id
+   * is on demand (title).
+   */
+  function shortId(id: string): string {
+    const pathLike = /^[a-z][a-z0-9+.-]*:\/\/|^[./~]|^[^\s()]+\/[^\s()]+$/i.test(id) && !/\s/.test(id);
+    // A path keeps its last part; a named product drops a trailing note in brackets.
+    const name = pathLike ? (id.split(/[?#]/)[0]!.replace(/\/+$/, '').split('/').pop() || id) : (id.replace(/\s*\([^()]*\)\s*$/, '') || id);
+    return name.length > 32 ? `${name.slice(0, 14)}…${name.slice(-12)}` : name;
   }
 
   function flyTo() {
     if (vs.selectedBodyName) flyToBody(vs.selectedBodyName);
   }
 
-  function classificationLabel(classification: string): string {
-    if (classification === 'dwarfplanet') return 'Dwarf planet';
-    return classification.replaceAll('-', ' ').replace(/^./, (c) => c.toUpperCase());
-  }
 </script>
 
 {#snippet archivedPhoto(source?: string | null)}
@@ -348,8 +441,31 @@
   {/if}
 {/snippet}
 
+<!-- A value that may wrap breaks only between its parts: latitude and
+     longitude each stay whole with their hemisphere letter. -->
+{#snippet readoutValue(r: Readout)}
+  {#if r.value != null && r.id === 'lat-lon'}
+    {#each r.value.split(', ') as part, i (i)}{#if i > 0}<wbr />{/if}<span class="value-part">{part}{i === 0 ? ',' : ''}</span>{/each}
+  {:else}{r.value ?? '—'}{/if}
+{/snippet}
+
+{#snippet readoutRows(list: readonly Readout[])}
+  {#each list as r (r.id)}
+    <div class="ui-data-row" data-readout={r.id} data-readout-kind={r.height ? 'height' : undefined} data-status={r.status} data-reading={r.reading} data-wide={r.wide ? '' : undefined}>
+      <span class="ui-label" title={r.help}>{r.label}</span>
+      <span class="readout-value">
+        <span class="ui-readout" data-readout-value>{@render readoutValue(r)}</span>
+        {#if r.qualifier}<span class="readout-qualifier" title={r.qualifier}>{r.qualifier}</span>{/if}
+      </span>
+    </div>
+  {/each}
+{/snippet}
+
 {#if vs.bodyInfoOpen}
-  <InstrumentPanel key="info" title={observationTitle ?? vs.selectedBodyName ?? "Body Info"} width={observationTitle ? 380 : 320} onClose={closeBodyInfo}>
+  <!-- The name, and under it what the object is doing, in the shared header. -->
+  <InstrumentPanel key="info" title={observationTitle ?? vs.selectedBodyName ?? "Body Info"} width={observationTitle ? 380 : 340} onClose={closeBodyInfo}
+    subtitle={inspector && !vs.selectedObservation && vs.selectedBodyName && !vs.observationPhoto?.label ? inspector.subtitle : null}
+    subtitleTitle={operational?.evidence ?? null} flush>
     {#snippet actions()}
       {#if vs.selectedBodyName && !observationTitle}
       <button
@@ -363,6 +479,9 @@
       {/if}
     {/snippet}
 
+    <!-- Blocks pad themselves (the panel body is flush), so lead areas and
+         section boundaries can run edge to edge. -->
+    <div class="body-inspector" data-inspector>
     {#if vs.observationPhoto?.label}
       {@const photo = vs.observationPhoto}
       <section class="flex min-w-0 flex-col gap-2" aria-label="Archive observation">
@@ -379,11 +498,11 @@
     {:else if !vs.selectedBodyName}
       <p class="text-xs text-text-muted">Select a body</p>
     {:else}
-    {#if bodyEntry?.classification}
-      <div class="body-kind">{classificationLabel(bodyEntry.classification)}</div>
+    {#if !inspector || vs.selectedObservation}
+      {#if bodyEntry?.classification}<div class="body-kind">{classificationLabel(bodyEntry.classification)}</div>{/if}
     {/if}
     {#if terrainFrameStatus?.kind === 'unavailable'}
-      <p class="text-xs text-text-muted mb-2">Terrain unavailable: {terrainFrameStatus.reason}</p>
+      <p class="ui-helper mb-2">Terrain unavailable: {terrainFrameStatus.reason}</p>
     {/if}
     {#if notices.length || stateProvenance.length}
       <div class="state-status" data-state-status>
@@ -421,19 +540,6 @@
         {/each}
       </div>
     {/if}
-    {#if surfaceProvenance}
-      <p class="text-xs text-text-muted mb-2">Absolute positions · {surfaceProvenance.provenance.frame} · km{surfaceProvenance.provenance.purpose === 'synthetic-demo' ? ' · Synthetic demo' : ''}</p>
-      {#each surfaceProvenance.messages as message}
-        <p class="text-xs text-text-muted mb-2">{message}</p>
-      {/each}
-    {/if}
-    {#if description && !vs.selectedObservation}
-      <p class="text-xs text-text-muted mb-3">{description}</p>
-    {/if}
-    {#if arcDescription}
-      <div class="ui-data-row"><span class="ui-label">Trajectory source</span><span class="ui-readout">{arcDescription}</span></div>
-    {/if}
-
     {#if vs.selectedObservation}
       {@const observation = vs.selectedObservation}
       {@const productId = observationRecord?.productId ?? comparable?.image?.productId ?? observation.exposure?.recordId}
@@ -481,61 +587,109 @@
         {/if}
       </section>
     {:else}
-    <!-- CAMERA: camera-relative -->
-    <div class="ui-section-label mb-1">Camera</div>
-    <div class="flex flex-col gap-0.5">
-      <div class="ui-data-row">
-        <span class="ui-label">Range</span>
-        <span class="ui-readout">{formatDist(distance)}</span>
-      </div>
-      {#if altitude != null}
-        <div class="ui-data-row">
-          <span class="ui-label" title={altitude.sampled ? 'Height above the sampled terrain at the camera subpoint' : 'Height relative to the reference figure. Negative values place the camera inside that figure.'}>
-            {altitude.sampled ? 'Camera alt terrain' : 'Camera alt ref'}
-          </span>
-          <span class="ui-readout">{formatDist(altitude.value)}</span>
-        </div>
+    {#if inspector}
+      {@const model = inspector}
+      {#if model.primary.length}
+        <!-- The lead measurements: a full-width area, labels above values. -->
+        <section class="inspector-primary" aria-label="Key measurements">
+          <div class="primary-grid">
+            {#each model.primary as r (r.id)}
+              <div class="primary-readout" class:wide={r.wide || r.label.length > LEAD_LABEL_CHARS} data-readout={r.id} data-readout-kind={r.height ? 'height' : undefined} data-status={r.status} data-reading={r.reading}>
+                <span class="ui-label" title={r.help}>{r.label}</span>
+                <span class="primary-value" data-readout-value>{@render readoutValue(r)}</span>
+                {#if reserveLeadQualifier}<span class="primary-qualifier" title={r.qualifier}>{r.qualifier ?? '\u00a0'}</span>{/if}
+              </div>
+            {/each}
+          </div>
+          {#if model.heightReferenceAt === 'primary'}<p class="height-reference" data-height-reference>{model.heightReference}</p>{/if}
+        </section>
       {/if}
-    </div>
 
-    <!-- BODY: this body's height above its parent's surface (terrain primary, ref fallback) -->
-    {#if bodyAltitudes.aboveTerrain != null || bodyAltitudes.aboveRef != null}
-      <div class="ui-section-label mt-2 mb-1 pt-2 border-t border-border">Body</div>
-      <div class="flex flex-col gap-0.5">
-        {#if bodyAltitudes.aboveTerrain != null}
-          <div class="ui-data-row">
-            <span class="ui-label">Above {bodyAltitudes.parentBmName} terrain</span>
-            <span class="ui-readout">{formatDist(bodyAltitudes.aboveTerrain)}</span>
+      {#if model.motion.length}
+        <section class="inspector-section" aria-labelledby="inspector-motion">
+          <h3 id="inspector-motion" class="ui-section-label">Position &amp; motion</h3>
+          {@render readoutRows(model.motion)}
+          {#if model.apsisNote}<p class="section-note" data-apsis-note>{model.apsisNote}</p>{/if}
+          {#if model.heightReferenceAt === 'motion'}<p class="section-note" data-height-reference>{model.heightReference}</p>{/if}
+        </section>
+      {/if}
+
+      <section class="inspector-section inspector-view" aria-labelledby="inspector-view">
+        <h3 id="inspector-view" class="ui-section-label">View</h3>
+        {@render readoutRows(model.view)}
+      </section>
+
+      {#if model.elements.length || model.elementsSummary}
+        <!-- What the elements are is in the summary's help, not a second heading. -->
+        <CollapsibleSection data-inspector-details="elements" title={model.elementsSummary?.help}>
+          {#snippet summary()}{model.elementsSummary?.title ?? 'Orbital elements'}{/snippet}
+          <div class="inspector-details-body">
+            {#if model.elementsSummary && !model.elements.length}<p class="detail-note">{model.elementsSummary.detail}</p>{/if}
+            {@render readoutRows(model.elements)}
           </div>
-        {:else if bodyAltitudes.aboveRef != null}
-          <div class="ui-data-row">
-            <span class="ui-label">Above {bodyAltitudes.parentBmName} ref</span>
-            <span class="ui-readout">{formatDist(bodyAltitudes.aboveRef)}</span>
-          </div>
+        </CollapsibleSection>
+      {/if}
+
+      {@const position = sourceRows(selectedStateAvailability?.position, 'Unknown', selectedSources?.position ?? null)}
+      {@const pointing = sourceRows(selectedStateAvailability?.attitude, 'No attitude model', selectedSources?.attitude ?? null)}
+      <CollapsibleSection data-inspector-details="source">
+        {#snippet summary()}Reference, source &amp; quality{/snippet}
+        {#if model.reference.length}
+          <!-- Reference measurements that need not lead: center distance, a nominal-sphere height. -->
+          <div class="inspector-details-body reference-rows">{@render readoutRows(model.reference)}</div>
         {/if}
-      </div>
-    {/if}
-
-    <!-- ORBIT: this body's motion relative to its parent -->
-    {#if stateInfo && bodyAltitudes.parentBmName}
-      <div class="ui-section-label mt-2 mb-1 pt-2 border-t border-border">Orbit</div>
-      <div class="flex flex-col gap-0.5">
-        <div class="ui-data-row">
-          <span class="ui-label">{bodyAltitudes.parentBmName} distance</span>
-          <span class="ui-readout">{formatDist(stateInfo.range)}</span>
+        <!-- Long product names and coverage read best stacked: label above value. -->
+        <div class="inspector-details-body source-stack">
+          <div class="ui-data-row" data-source="position"><span class="ui-label">Position data</span>
+            <span class="readout-value"><span class="ui-readout">{position.value}</span>{#if position.detail}<span class="readout-qualifier" title={position.title}>{position.detail}</span>{/if}</span></div>
+          <div class="ui-data-row" data-source="attitude"><span class="ui-label">Pointing data</span>
+            <span class="readout-value"><span class="ui-readout">{pointing.value}</span>{#if pointing.detail}<span class="readout-qualifier" title={pointing.title}>{pointing.detail}</span>{/if}</span></div>
+          {#if positionCoverage}
+            {#if positionCoverage.from}<div class="ui-data-row" data-source="coverage-from"><span class="ui-label">{positionCoverage.to && positionCoverage.note?.startsWith('Now is in a gap') ? 'Resumes' : 'Covered from'}</span><span class="readout-value"><span class="ui-readout">{positionCoverage.from}</span></span></div>{/if}
+            {#if positionCoverage.to}<div class="ui-data-row" data-source="coverage-to"><span class="ui-label">{positionCoverage.note?.startsWith('Now is in a gap') ? 'Ended' : 'Covered to'}</span><span class="readout-value"><span class="ui-readout">{positionCoverage.to}</span></span></div>{/if}
+            {#if positionCoverage.note}<p class="ui-helper detail-note" data-source="coverage">{positionCoverage.note}</p>{/if}
+          {/if}
+          {#if motionFacts?.reference}
+            {@const ref = motionFacts.reference}
+            <div class="ui-data-row" data-source="reference"><span class="ui-label">Measured from</span>
+              <span class="readout-value"><span class="ui-readout">{ref.name}</span>
+                <span class="readout-qualifier">{ref.basis === 'inferred' ? 'Inferred' : 'Trajectory center'}{ref.held ? ' · kept while data is missing' : ''}</span></span></div>
+            {#if ref.basis === 'inferred' && motionFacts.parentName}
+              <p class="ui-helper detail-note">Inside {ref.name}'s Hill sphere, a two-body estimate, and named by this vehicle's activities. The trajectory itself is stated about {motionFacts.parentName}.</p>
+            {/if}
+          {/if}
+          {#if motionFacts?.frame}
+            <div class="ui-data-row"><span class="ui-label">Trajectory frame</span><span class="readout-value"><span class="ui-readout">{motionFacts.frame}</span></span></div>
+          {/if}
+          {#if operational}
+            <div class="ui-data-row" data-source="operational-state"><span class="ui-label">Surface state</span>
+              <span class="readout-value"><span class="ui-readout">{operational.basis === 'activity' ? 'From activity records' : operational.basis === 'inferred' ? 'Inferred' : operational.basis === 'motion' ? 'From motion only' : 'Unknown'}</span>
+                <span class="readout-qualifier">{operational.evidence}</span></span></div>
+          {/if}
+          {#if clearance.sourceId}
+            <div class="ui-data-row" data-source="surface"><span class="ui-label">{clearance.surface === 'shape' ? 'Shape model' : 'Terrain'}</span>
+              <span class="readout-value"><span class="ui-readout" title={[clearance.sourceId, clearance.sourceVersion].filter(Boolean).join(' · ')}>{shortId(clearance.sourceId)}</span>
+                <span class="readout-qualifier">{[clearance.convention === 'radial' ? 'clearance measured radially' : 'clearance along the datum normal',
+                  clearance.uncertaintyKm != null ? (clearance.uncertaintyKm < 5e-5 ? '±<0.1 m model error' : `±${formatKm(clearance.uncertaintyKm)} model error`) : null].filter(Boolean).join(' · ')}</span></span></div>
+          {/if}
+          {#if surfaceProvenance}
+            <div class="ui-data-row"><span class="ui-label">Supplied positions</span><span class="readout-value"><span class="ui-readout">{surfaceProvenance.provenance.frame} · km{surfaceProvenance.provenance.purpose === 'synthetic-demo' ? ' · synthetic demo' : ''}</span></span></div>
+            {#each surfaceProvenance.messages.filter(m => m !== terrainFrameStatus?.reason) as message (message)}
+              <p class="ui-helper detail-note">{message}</p>
+            {/each}
+          {/if}
+          {#if description || arcDescription}
+            <!-- The catalog's own words, kept apart from what is evaluated above. -->
+            <CollapsibleSection class="catalog-notes" data-source="catalog-notes">
+              {#snippet summary()}Catalog notes{/snippet}
+              <div class="inspector-details-body">
+                {#if arcDescription}<p class="detail-note" data-source="trajectory">{arcDescription}</p>{/if}
+                {#if description}<p class="detail-note">{description}</p>{/if}
+              </div>
+            </CollapsibleSection>
+          {/if}
         </div>
-        <div class="ui-data-row">
-          <span class="ui-label">Speed</span>
-          <span class="ui-readout">{formatSpeed(stateInfo.speed)}</span>
-        </div>
-      </div>
-    {/if}
-
-    {#if speAngle != null}
-      <div class="ui-data-row mt-2 pt-2 border-t border-border">
-        <span class="ui-label">SPE angle</span>
-        <span class="ui-readout {speAngle < 5 ? 'text-warning' : 'text-text-primary'}">{speAngle.toFixed(1)}&deg;</span>
-      </div>
+      </CollapsibleSection>
     {/if}
 
     {#key vs.selectedBodyName}
@@ -558,7 +712,7 @@
     {/key}
     {/if}
     <!-- Plugin-contributed info sections -->
-    {#each pluginSections as section (section.id)}
+    {#each otherPluginSections as section (section.id)}
       <div class="mt-2 pt-2 border-t border-border">
         <div class="ui-section-label mb-1">{section.label}</div>
         {#if section.rows}
@@ -577,10 +731,138 @@
       </div>
     {/each}
     {/if}
+    </div>
   </InstrumentPanel>
 {/if}
 
 <style>
+  /* Selected Body inspector (#349): the status phrase in the shared header,
+   * a full-width lead area, then sections divided edge to edge. The panel
+   * body is flush, so every block pads itself with the panel's own inset.
+   * Shared tokens from app.css; the lead values are the only enlarged type. */
+  .body-inspector { display: flex; flex-direction: column; container-type: inline-size; }
+  /* Rows keep a clear gap between label and value; coordinates never wrap
+   * mid-value, and in a narrow panel they move under their label instead. */
+  .body-inspector :global(.ui-data-row) { column-gap: var(--space-ui-4); }
+  .body-inspector :global(.ui-data-row[data-wide] .ui-readout) { white-space: nowrap; }
+  @container (max-width: 300px) {
+    .body-inspector :global(.ui-data-row[data-wide]) { flex-direction: column; align-items: stretch; gap: 1px; }
+    .body-inspector :global(.ui-data-row[data-wide] .readout-value) { align-items: flex-start; text-align: left; }
+    .primary-grid { grid-template-columns: 1fr; }
+  }
+  .body-inspector > :global(*) { padding-inline: var(--space-ui-4); }
+  .body-inspector > :global(:first-child) { padding-top: var(--space-ui-3); }
+  .body-inspector > :global(:last-child) { padding-bottom: var(--space-ui-3); }
+  /* Edge-to-edge section boundaries, and the shared disclosures with them. */
+  .body-inspector > :global(.collapsible-section.collapsible-section),
+  .body-inspector > .inspector-section {
+    margin: 0;
+    padding-block: var(--space-ui-3);
+    border-top: 1px solid var(--color-border-default);
+  }
+  /* Shared sections drawn with a top rule (surface appearance, plugin
+   * sections) take the same boundary and spacing. */
+  .body-inspector > :global(.border-t) {
+    margin-top: 0;
+    padding-block: var(--space-ui-3);
+    border-color: var(--color-border-default);
+  }
+  .inspector-primary {
+    padding-block: var(--space-ui-3) var(--space-ui-3);
+    border-bottom: 1px solid var(--color-border-default);
+    background: var(--color-surface-1);
+  }
+  .body-inspector > .inspector-primary:first-child { padding-top: var(--space-ui-3); }
+  .inspector-primary + .inspector-section { border-top: 0; }
+  .primary-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+    gap: var(--space-ui-3) var(--space-ui-4);
+  }
+  .primary-readout {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 2px;
+  }
+  /* Coordinates need the whole width; narrow panels never wrap them mid-value. */
+  .primary-readout.wide { grid-column: 1 / -1; }
+  .primary-readout .ui-label { color: var(--color-text-secondary); }
+  .primary-value {
+    color: var(--color-text-primary);
+    font-family: var(--font-mono);
+    font-size: 17px;
+    font-variant-numeric: tabular-nums slashed-zero;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+  .primary-readout[data-status='unavailable'] .primary-value,
+  .primary-readout[data-status='pending'] .primary-value { color: var(--color-text-muted); }
+  /* Qualifiers carry meaning (a reference, an uncertainty, a reason): readable
+   * size and contrast, on one line so a change in playback never resizes the
+   * panel; the whole text is the tooltip. */
+  .primary-qualifier,
+  .readout-qualifier {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-text-secondary);
+    font-family: var(--font-sans);
+    font-size: var(--text-label);
+    line-height: var(--leading-helper);
+  }
+  .primary-readout[data-status='pending'] .primary-qualifier { font-style: italic; }
+  .height-reference,
+  .section-note {
+    margin: var(--space-ui-2) 0 0;
+    color: var(--color-text-secondary);
+    font-size: var(--text-label);
+    line-height: var(--leading-helper);
+  }
+  .readout-value {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    align-items: flex-end;
+    text-align: right;
+  }
+  .inspector-section {
+    display: flex;
+    flex-direction: column;
+  }
+  /* Section headings are the shared section label, exactly as the
+   * collapsible sections' summaries; only spacing is set here. */
+  .inspector-section h3.ui-section-label { margin: 0 0 var(--space-ui-2); }
+  /* Rows: the shared data row, with room to pair each label with its value
+   * when either wraps. No hover wash and no per-row borders. */
+  .inspector-section :global(.ui-data-row),
+  .inspector-details-body :global(.ui-data-row) {
+    align-items: flex-start;
+    padding-block: 3px;
+  }
+  .inspector-section :global(.ui-data-row .ui-label),
+  .inspector-details-body :global(.ui-data-row .ui-label) { color: var(--color-text-secondary); }
+  .inspector-section :global(.ui-readout),
+  .inspector-details-body :global(.ui-readout) { font-size: var(--text-interface); overflow-wrap: anywhere; }
+  .value-part { white-space: nowrap; }
+  .value-part + .value-part { margin-inline-start: 0.35em; }
+  .inspector-details-body {
+    display: flex;
+    flex-direction: column;
+    padding: var(--space-ui-2) 0 var(--space-ui-1);
+  }
+  /* Source details stacked: label above value, for long product names. */
+  .source-stack :global(.ui-data-row) { flex-direction: column; align-items: stretch; gap: 1px; padding-block: 4px; }
+  .source-stack :global(.readout-value) { align-items: flex-start; text-align: left; }
+  .reference-rows { padding-bottom: 0; }
+  /* Explanatory notes read at the qualifiers' size and contrast. */
+  .inspector-details-body .detail-note {
+    margin: 0 0 var(--space-ui-2);
+    color: var(--color-text-secondary);
+    font-size: var(--text-helper);
+    line-height: var(--leading-helper);
+  }
   /* A missing state product: one compact, exceptional notice (#43). */
   .state-status {
     display: flex;

@@ -2340,6 +2340,17 @@ export class TerrainManager {
       ?? { state: 'unloaded', availableLevel: 0, residentLevel: null, residentTileId: null };
   }
 
+  /**
+   * Ask for the product's finest CPU grid at a point (its tile chain down to
+   * the deepest level), so a readout answered by a coarser ancestor is
+   * refined; the grid's arrival changes `cpuRevision`. No-op without cube grids.
+   */
+  requestCubeDetail(latDeg: number, lonDeg: number): void {
+    const cube = this.cube;
+    if (!this.cubeConfigured || !cube) return;
+    void cube.source.request(latDeg, lonDeg).catch(err => this.warnOnce('cube-detail', 'Terrain: cube grid detail request failed', err));
+  }
+
   /** Cube CPU grid residency and request counters, or null without cube grids. */
   get cubeStats(): (CubeGridSourceStats & { version: string | null }) | null {
     if (!this.cubeConfigured) return null;
