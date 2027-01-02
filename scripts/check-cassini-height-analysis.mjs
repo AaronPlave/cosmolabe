@@ -103,7 +103,7 @@ try {
     return page.evaluate(async ({ w, extra, threshold }) => {
       const t0 = performance.now();
       const signal = AbortSignal.timeout(180_000);
-      const r = await window.cosmo.analyzeTrajectoryExtrema({ objects: ['Cassini'], body: 'Saturn', metric: 'reference-sphere-height', extremum: 'maximum',
+      const r = await window.cosmo.analyzeTrajectoryExtrema({ objects: ['Cassini'], body: 'Saturn', metric: 'reference-ellipsoid-height', extremum: 'maximum',
         find: 'above', thresholdKm: threshold, scope: { kind: 'windows', windows: [w] }, ...extra }, { signal });
       return { r: JSON.parse(JSON.stringify(r)), seconds: (performance.now() - t0) / 1000 };
     }, { w, extra, threshold: THRESHOLD_KM });
@@ -141,7 +141,7 @@ try {
   const native = await page.evaluate(async ({ w, threshold }) => {
     const c = window.cosmo, id = 'check-height-native';
     c.upsertEventQuery({ id, label: id, enabled: true, visible: true, query: { id, kind: 'trajectory-extremum', bodies: { center: 'Saturn', observer: 'Cassini' }, window: w,
-      params: { metric: 'radialHeightAboveReferenceSphere', extremum: 'above', thresholdKm: threshold, scope: 'window', sampling: 'adaptive' } } });
+      params: { metric: 'heightAboveReferenceEllipsoid', extremum: 'above', thresholdKm: String(threshold), scope: 'window', sampling: 'adaptive' }, step: 3600 } });
     const search = await c.runEventQuery(id, { timeoutMs: 180_000 });
     const items = [];
     let page = c.getEventResultPage(id, { offset: 0, limit: 100 });
@@ -171,8 +171,8 @@ try {
   step = 'height field entry';
   await page.evaluate(({ w }) => {
     const id = 'check-height-units';
-    window.cosmo.upsertEventQuery({ id, label: id, enabled: true, visible: true, query: { id, kind: 'trajectory-extremum', bodies: { center: 'Saturn', observer: 'Cassini' }, window: w,
-      params: { metric: 'radialHeightAboveReferenceSphere', extremum: 'above', thresholdKm: '0.5', scope: 'window', sampling: 'adaptive' } } });
+    window.cosmo.upsertEventQuery({ id, label: id, enabled: true, visible: true, query: { id, kind: 'trajectory-extremum', bodies: { center: 'Saturn', observer: 'Cassini' }, window: w, step: 3600,
+      params: { metric: 'heightAboveReferenceEllipsoid', extremum: 'above', thresholdKm: '0.5', scope: 'window', sampling: 'adaptive' } } });
   }, { w: SOI });
   const input = page.locator('#event-param-thresholdKm');
   const unit = page.locator('#event-param-thresholdKm + select');

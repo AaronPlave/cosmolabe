@@ -317,6 +317,8 @@ const GLYPH_STATE = {
  * 1 device pixel; this is just enough to make cap → span → cap traceable.
  */
 const SELECTED_SPAN_WIDTH_PX = 1.6;
+/** Out-of-view markers that keep their sprites; older ones are released. */
+export const IDLE_SPRITE_VISUALS = 64;
 const SELECTED_SPAN_OPACITY = 0.92;
 /** Hover strokes match the selected width; color and opacity tell them apart. */
 const PREVIEW_SPAN_OPACITY = 0.8;
@@ -540,6 +542,13 @@ export class EventMarkers extends THREE.Object3D {
   private longestPiece = 0;
   private selectedVisuals: MarkerVisual[] = [];
   private active: MarkerVisual[] = [];
+  /**
+   * Visuals out of view that still hold sprites, least recently seen first.
+   * Only the last IDLE_SPRITE_VISUALS keep theirs (for scrubbing back and
+   * forth); older ones are released, so sweeping the whole timeline never
+   * allocates a sprite per result.
+   */
+  private idle = new Set<MarkerVisual>();
   private readonly options: EventMarkersOptions;
   private preview: { id: string; queryId: string } | null = null;
   private contextActive = false;
@@ -586,7 +595,12 @@ export class EventMarkers extends THREE.Object3D {
     return this.active.length;
   }
 
-  /** Sprites that exist: only for results that have been in view. */
+  /** Out-of-view visuals that still hold sprites: never more than IDLE_SPRITE_VISUALS. */
+  idleCount(): number {
+    return this.idle.size;
+  }
+
+  /** Sprites that exist: for results in view, plus the recently seen few. */
   spriteCount(): number {
     return this.visuals.reduce((n, visual) => n + visual.sprites.length, 0);
   }
@@ -1144,6 +1158,7 @@ export class EventMarkers extends THREE.Object3D {
 
   /** Creates a visual's sprites when it comes into view. */
   private ensureSprites(visual: MarkerVisual): void {
+    this.idle.delete(visual);
     if (visual.sprites.length) return;
     const marker = visual.marker;
     const color = marker.selected ? (this.options.selectedColor ?? SELECTED_COLOR) : (marker.color ?? this.options.color ?? DEFAULT_COLOR);
@@ -1153,11 +1168,23 @@ export class EventMarkers extends THREE.Object3D {
     for (const sprite of visual.sprites) this.add(sprite);
   }
 
-  /** Out of view: hidden. Its sprites, if it ever had any, are kept for when it returns. */
+  /** Out of view: hidden. Recently seen ones keep their sprites for when they
+   * return; beyond the idle limit the least recently seen are released. */
   private deactivate(visual: MarkerVisual): void {
     visual.visibleRange = null;
     for (let i = 0; i < visual.spriteBaseOpacity.length; i++) visual.spriteBaseOpacity[i] = 0;
     for (const sprite of visual.sprites) sprite.visible = false;
+    if (!visual.sprites.length) return;
+    this.idle.delete(visual);
+    this.idle.add(visual);
+    for (const oldest of this.idle) {
+      if (this.idle.size <= IDLE_SPRITE_VISUALS) break;
+      this.idle.delete(oldest);
+      this.release(oldest);
+      // Positions are recomputed from the trajectory if it comes back into view.
+      oldest.framePositions = null;
+      oldest.points = [];
+    }
   }
 
   private release(visual: MarkerVisual): void {
@@ -1206,6 +1233,7 @@ export class EventMarkers extends THREE.Object3D {
 
   private clearVisuals(): void {
     for (const visual of this.visuals) this.release(visual);
+    this.idle.clear();
     this.visuals = [];
     this.byKey.clear();
     this.byStart = [];

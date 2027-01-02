@@ -1046,6 +1046,47 @@ describe('thousands of results (#338 owner review)', () => {
     expect(group.children).toHaveLength(0);
     group.dispose();
   });
+  it('keeps sprites bounded across a full sweep, a wide window, rerun, delete and a catalog change', async () => {
+    const { IDLE_SPRITE_VISUALS } = await import('./EventMarkers');
+    const selected = many.map(m => m.id === 'v42' ? { ...m, selected: true } : m);
+    const group = new EventMarkers(body);
+    group.setMarkers(selected);
+    // Sweep a 20-result window across every result, as playback would.
+    let most = 0;
+    for (let start = 0; start < 3585; start += 7) {
+      group.update(1, [0, 0, 0], resolve, [start, start + 19]);
+      most = Math.max(most, group.spriteCount(), group.children.length);
+      expect(group.idleCount()).toBeLessThanOrEqual(IDLE_SPRITE_VISUALS);
+    }
+    // In view (at most 20, plus the selected one) and the idle few, never all 3,585.
+    expect(most).toBeLessThanOrEqual(21 + IDLE_SPRITE_VISUALS);
+    // Sweeping back re-creates released sprites from the kept result data,
+    // and the selection, released while far away, is drawn again with it.
+    group.update(1, [0, 0, 0], resolve, [30, 49]);
+    expect(group.activeCount()).toBe(20);
+    expect(group.visibilityFor('v42', 'q1').glyphs).toBeGreaterThan(0);
+    expect(group.anchorFor('v42', 'q1')).not.toBeNull();
+    // A wide window draws every result in it, and only those: the bound is what is shown.
+    group.update(1, [0, 0, 0], resolve, [0, 3584]);
+    expect(group.activeCount()).toBe(3585);
+    expect(group.spriteCount()).toBe(group.activeCount());
+    // Narrowing again keeps only the idle few beyond what is in view.
+    group.update(1, [0, 0, 0], resolve, [100, 119]);
+    expect(group.spriteCount()).toBeLessThanOrEqual(21 + IDLE_SPRITE_VISUALS);
+    expect(group.children.length).toBe(group.spriteCount());
+    // Rerun with new results (a new search or catalog): the old sprites all go.
+    group.setMarkers(many.slice(0, 50).map(m => ({ ...m, id: `w${m.id}` })));
+    expect(group.spriteCount()).toBe(0);
+    expect(group.idleCount()).toBe(0);
+    expect(group.children).toHaveLength(0);
+    group.update(1, [0, 0, 0], resolve, [0, 49]);
+    expect(group.spriteCount()).toBe(50);
+    // Delete: nothing left.
+    group.setMarkers([]);
+    expect(group.spriteCount()).toBe(0);
+    expect(group.children).toHaveLength(0);
+    group.dispose();
+  });
   it('keeps a frame and a hover change cheap with the whole set loaded', () => {
     const group = new EventMarkers(body);
     group.setMarkers(many);

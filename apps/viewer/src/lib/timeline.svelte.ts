@@ -134,13 +134,17 @@ export function hoverTarget(
   return { at: fraction, id: inside?.id ?? null };
 }
 
-/** Snap targets and hover spans for a set of drawn events. */
+/** Snap targets and hover spans for a set of drawn events. An instant comes
+ * after every interval edge, so where a result falls exactly on an activity's
+ * start or end, the hover and click land on the result (#338), not the
+ * activity that also has an edge there. */
 export function eventHoverTargets(ticks: readonly { id: string; fraction: number; endFraction: number }[]):
   Pick<TimelineGestureOptions, 'snapTargets' | 'spans'> {
   return {
-    snapTargets: ticks.flatMap((t) => t.endFraction > t.fraction
-      ? [{ fraction: t.fraction, id: t.id }, { fraction: t.endFraction, id: t.id }]
-      : [{ fraction: t.fraction, id: t.id }]),
+    snapTargets: [
+      ...ticks.filter((t) => t.endFraction > t.fraction).flatMap((t) => [{ fraction: t.fraction, id: t.id }, { fraction: t.endFraction, id: t.id }]),
+      ...ticks.filter((t) => !(t.endFraction > t.fraction)).map((t) => ({ fraction: t.fraction, id: t.id })),
+    ],
     spans: ticks.filter((t) => t.endFraction > t.fraction).map((t) => ({ start: t.fraction, end: t.endFraction, id: t.id })),
   };
 }

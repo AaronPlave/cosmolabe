@@ -224,8 +224,71 @@
       if (measuredRows.get(current) !== height) { measuredRows.set(current, height); measureVersion++; }
     });
     observer.observe(node);
-    return { update(next: string) { current = next; }, destroy() { observer.disconnect(); } };
+    return { update(next: string) { current = next; }, destroy() {
+      observer.disconnect();
+      // A focused row scrolled out of the window: the list keeps focus, and the
+      // keys carry on from the same result.
+      if (node.contains(document.activeElement)) queueMicrotask(() => resultsListEl?.focus({ preventScroll: true }));
+    } };
   }
+
+  // Keyboard: the list is one tab stop (the focused, else selected, else first
+  // shown row); arrows, Page Up/Down, Home and End move through the whole list,
+  // mounting rows beyond the window as they go.
+  let focusKey = $state<string | null>(null);
+  let tabStop = $derived.by(() => {
+    const mounted = new Set(windowedEvents.map(rowKey));
+    const selected = ef.selectedId && ef.selectedQueryId ? `${ef.selectedQueryId}\u0000${ef.selectedId}` : null;
+    return [focusKey, selected].find(key => key && mounted.has(key)) ?? (windowedEvents[0] ? rowKey(windowedEvents[0]) : null);
+  });
+  /** Scrolls a row of the whole list into the window (so it is mounted, and
+   * the tab stop), and focuses it when asked. */
+  async function revealRow(index: number, focus: boolean) {
+    const event = shownEvents[index];
+    if (!event) return;
+    const key = rowKey(event);
+    focusKey = key;
+    const list = resultsListEl, scroller = list?.closest<HTMLElement>('.instrument-body');
+    if (virtual && list && scroller && (index < listWindow.first || index >= listWindow.last)) {
+      const listTop = list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+      scroller.scrollTop = listTop + rowOffset(rowHeights, index) - scroller.clientHeight / 3;
+      scrollVersion++;
+    }
+    await tick();
+    const row = [...(resultsListEl?.querySelectorAll<HTMLElement>('[data-row-key]') ?? [])].find(el => el.dataset.rowKey === key);
+    if (focus) row?.querySelector<HTMLElement>('.event-result')?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: 'nearest' });
+  }
+  const focusRow = (index: number) => revealRow(index, true);
+  function listKeydown(e: KeyboardEvent) {
+    if (!['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End'].includes(e.key)) return;
+    const target = e.target as HTMLElement;
+    // Only from a row's own button, or the list itself holding focus for one.
+    if (target !== resultsListEl && !target.classList.contains('event-result')) return;
+    const from = focusKey ? shownEvents.findIndex(event => rowKey(event) === focusKey) : -1;
+    const scroller = resultsListEl?.closest<HTMLElement>('.instrument-body');
+    const page = Math.max(1, Math.floor((scroller?.clientHeight ?? 0) / (ROW_ESTIMATE + ROW_GAP)));
+    const last = shownEvents.length - 1;
+    const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : e.key === 'PageDown' ? page : -page;
+    const to = e.key === 'Home' ? 0 : e.key === 'End' ? last : Math.max(0, Math.min(last, (from < 0 ? listWindow.first : from) + step));
+    e.preventDefault();
+    void focusRow(to);
+  }
+  $effect(() => {
+    const list = resultsListEl;
+    if (!list) return;
+    list.addEventListener('keydown', listKeydown);
+    return () => list.removeEventListener('keydown', listKeydown);
+  });
+  // A new sort order keeps the same result as the list's place, wherever it
+  // now is: revealed (and the tab stop), and focused if the list had focus.
+  $effect(() => {
+    void ef.sort;
+    const key = untrack(() => focusKey);
+    if (!key) return;
+    const index = untrack(() => shownEvents.findIndex(event => rowKey(event) === key));
+    if (index >= 0) void revealRow(index, !!untrack(() => resultsListEl?.contains(document.activeElement)));
+  });
   /** Measurement details are mounted only while their disclosure is open. */
   let openDetails = $state(new Set<string>());
   function toggleDetails(key: string, open: boolean) {
@@ -1001,7 +1064,7 @@
         <span><i class="event-marker-span" aria-hidden="true"></i>Interval</span>
       </div>
       {/if}
-      <div bind:this={resultsListEl} class="event-results flex flex-col gap-1">
+      <div bind:this={resultsListEl} class="event-results flex flex-col gap-1" tabindex="-1">
         {#if virtual && listWindow.top > 0}<div aria-hidden="true" style:height={`${listWindow.top - ROW_GAP}px`}></div>{/if}
         {#each windowedEvents as event (rowKey(event))}
           {@const headline = headlineMetric(event)}
@@ -1013,6 +1076,7 @@
                epoch, and the selected result's details follow both. -->
           <div
             use:measureRow={rowKey(event)}
+            data-row-key={rowKey(event)}
             class="result-wrap analysis-row rounded border"
             role="group"
             aria-label={event.label}
@@ -1027,8 +1091,9 @@
           <button
             class="event-result text-left rounded px-2 py-2 cursor-pointer"
             class:selected={isSelectedEvent(event)}
+            tabindex={rowKey(event) === tabStop ? 0 : -1}
             onclick={() => selectEvent(event)}
-            onfocus={() => previewEvent(event)}
+            onfocus={() => { focusKey = rowKey(event); previewEvent(event); }}
             onblur={() => previewEvent(null)}
             title={event.label}
           >

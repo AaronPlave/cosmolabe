@@ -544,12 +544,24 @@
     box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.55);
   }
 
+  /* An instant sits above intervals, with a few px of hit area either side,
+     so a result exactly at an activity's start or end is the one a click
+     selects (#338), not the activity bar drawn over it. */
+  .event-marker:not(.interval) {
+    z-index: 1;
+  }
+  .event-marker:not(.interval)::before {
+    content: '';
+    position: absolute;
+    inset: 0 -3px;
+  }
+
   /* Overview: a sub-band per family packs them without overlap; selected
      and previewed rise out of their band to full height. */
   .event-marker.selected,
   .event-marker.preview,
   .event-marker.previewed {
-    z-index: 1;
+    z-index: 2;
   }
   .track.dense .event-marker {
     opacity: 0.3;
