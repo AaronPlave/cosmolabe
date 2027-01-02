@@ -264,19 +264,35 @@ function completeness(faults: readonly EventSearchFault[] | undefined): Searched
 
 /**
  * Measured height results are immutable records, often thousands of them, each
- * with nested source, location and completeness objects. Giving them their own
- * prototype keeps Svelte from deep-proxying every nested object as it is read
- * (#338: sorting and keyboard moves through 3,585 results grew the heap by
- * about 50 MB). Same objects, same fields; they are replaced, never edited.
+ * with nested source, location and completeness objects. Their list is always
+ * replaced, never edited. Giving the records and the list their own prototypes
+ * keeps Svelte from deep-proxying them: a proxied list makes a state source
+ * per index, and any derived value that read the list keeps those sources, and
+ * through them every old result, until it is read again (#338: sorting and
+ * keyboard moves through 3,585 results grew the heap by about 50 MB, and a
+ * deleted search's results stayed alive).
  */
 const MEASURED_RESULT = Object.create(Object.prototype) as object;
+class MeasuredResultList<T> extends Array<T> {
+  // map, filter and slice of the list give plain arrays.
+  static get [Symbol.species]() { return Array; }
+}
+function measured(event: object): boolean {
+  const e = event as { trajectoryAnalysis?: unknown; trajectoryInterval?: unknown };
+  return !!(e.trajectoryAnalysis || e.trajectoryInterval);
+}
 export function immutableResults<T extends object>(events: readonly T[]): T[] {
+  let any = false;
   for (const event of events) {
-    const e = event as { trajectoryAnalysis?: unknown; trajectoryInterval?: unknown };
+    if (!measured(event)) continue;
+    any = true;
     // One that is already reactive state (a proxy) refuses a new prototype; it stays as it is.
-    if ((e.trajectoryAnalysis || e.trajectoryInterval) && Object.getPrototypeOf(event) === Object.prototype) try { Object.setPrototypeOf(event, MEASURED_RESULT); } catch { /* already state */ }
+    if (Object.getPrototypeOf(event) === Object.prototype) try { Object.setPrototypeOf(event, MEASURED_RESULT); } catch { /* already state */ }
   }
-  return [...events];
+  if (!any) return [...events];
+  const list = new MeasuredResultList<T>();
+  for (const event of events) list.push(event);
+  return list;
 }
 
 export function setEventResults(id: string, events: readonly GeometryEvent[], complete = true, faults?: readonly EventSearchFault[], hint?: string | null) {

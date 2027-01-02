@@ -14,5 +14,14 @@ describe('measured results are kept as plain records, not deep reactive state (#
     // Same fields, JSON and spreads unchanged.
     expect(JSON.parse(JSON.stringify(measured))).toEqual({ ...measured });
     expect(immutableResults([measured])[0]).toBe(measured);
+    // The stored list is not deep state either: no per-index sources to outlive it.
+    const stored = analysis.eventResults.q;
+    expect(Array.isArray(stored)).toBe(true);
+    expect(Object.getPrototypeOf(stored)).not.toBe(Array.prototype);
+    expect(stored.map(e => e.id)).toEqual(['a', 'b']);
+    expect(Object.getPrototypeOf(stored.slice(0, 1))).toBe(Array.prototype);
+    expect(JSON.parse(JSON.stringify(stored))).toHaveLength(2);
+    // A list with no measured results stays ordinary state.
+    expect(Object.getPrototypeOf(immutableResults([ordinary]))).toBe(Array.prototype);
   });
 });
