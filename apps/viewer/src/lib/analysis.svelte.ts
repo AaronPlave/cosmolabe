@@ -262,8 +262,25 @@ function completeness(faults: readonly EventSearchFault[] | undefined): Searched
   return { complete: gaps.length === 0, gaps };
 }
 
+/**
+ * Measured height results are immutable records, often thousands of them, each
+ * with nested source, location and completeness objects. Giving them their own
+ * prototype keeps Svelte from deep-proxying every nested object as it is read
+ * (#338: sorting and keyboard moves through 3,585 results grew the heap by
+ * about 50 MB). Same objects, same fields; they are replaced, never edited.
+ */
+const MEASURED_RESULT = Object.create(Object.prototype) as object;
+export function immutableResults<T extends object>(events: readonly T[]): T[] {
+  for (const event of events) {
+    const e = event as { trajectoryAnalysis?: unknown; trajectoryInterval?: unknown };
+    // One that is already reactive state (a proxy) refuses a new prototype; it stays as it is.
+    if ((e.trajectoryAnalysis || e.trajectoryInterval) && Object.getPrototypeOf(event) === Object.prototype) try { Object.setPrototypeOf(event, MEASURED_RESULT); } catch { /* already state */ }
+  }
+  return [...events];
+}
+
 export function setEventResults(id: string, events: readonly GeometryEvent[], complete = true, faults?: readonly EventSearchFault[], hint?: string | null) {
-  analysis.eventResults[id] = [...events];
+  analysis.eventResults[id] = immutableResults(events);
   const item = configuredItem(id);
   if (item?.type === 'event-query') analysis.eventResultRuns[id] = {
     revision: ++resultSequence, scene: sceneId(), kernels: eventKernelRevision(item.query.kind),

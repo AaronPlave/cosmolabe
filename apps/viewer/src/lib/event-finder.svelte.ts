@@ -97,6 +97,7 @@ import {
   setConfiguredItemVisible,
   setConfiguredItemEnabled,
   setEventResults,
+  immutableResults,
   updateConfiguredEventQuery,
 } from './analysis.svelte';
 import { matchSharedEvent, validateEventLinkState, type EventLinkState, type SharedEventQuery } from './event-link-state';
@@ -1428,7 +1429,7 @@ export async function runSearch() {
     if (result.ok) {
       // Highest/lowest ranks by value; peaks, valleys and spans read in time order.
       if (currentKind().engine === 'trajectory-analysis') ef.sort = query.params?.extremum === 'maximum' || query.params?.extremum === 'minimum' ? 'metric' : 'time';
-      ef.events = result.events;
+      ef.events = immutableResults(result.events);
       // Only an empty result's explanation is shown; a kind's standing caveats are under its help,
       // and unsearched stretches show as Incomplete.
       const hint = result.events.length === 0 && !result.faults?.length ? result.hint ?? null : null;
