@@ -47,7 +47,8 @@
       "Command-line capture",
       "Targeted StarField WebGL and viewer",
       "Targeted geographic viewer smoke",
-      "Streamed site analysis on the hosted Cassini mission"
+      "Streamed site analysis on the hosted Cassini mission",
+      "Thousands of altitude results on Ingenuity"
     ],
     "expected": [
       {
