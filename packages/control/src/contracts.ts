@@ -609,6 +609,12 @@ export interface ScriptExtremaRequest {
   body?: string;
   metric: 'elevation' | 'reference-sphere-height' | 'reference-ellipsoid-height' | 'terrain-clearance';
   extremum: 'maximum' | 'minimum';
+  /** Default `best`. `local`: every local peak/valley (optional thresholdKm filter).
+   * `above`/`below`: continuous spans past thresholdKm (with maximum/minimum). */
+  find?: 'best' | 'local' | 'above' | 'below';
+  thresholdKm?: number;
+  /** `local` only: smallest prominence in km (default 0.001, 1 m; 0 lists every raw turning point). */
+  minProminenceKm?: number;
   scope: { kind: 'activities'; activityKind?: string; ids?: string[]; window?: { start: number; end: number } }
     | { kind: 'windows'; windows: { start: number; end: number }[] };
 }
@@ -620,13 +626,15 @@ export interface ScriptExtremaOptions {
 }
 export interface ScriptExtremaResult {
   status: 'complete' | 'partial' | 'unavailable' | 'clarification' | 'cancelled' | 'stale';
-  reason: 'ambiguous-metric' | 'invalid-scope' | 'missing-subject' | 'ambiguous-body' | 'unsupported-metric' | 'data-unavailable' | 'work-budget' | null;
+  reason: 'ambiguous-metric' | 'invalid-scope' | 'invalid-threshold' | 'missing-subject' | 'ambiguous-body' | 'unsupported-metric' | 'data-unavailable' | 'work-budget' | null;
   message: string;
   started: boolean;
   body: string | null;
   query: TrajectoryExtremaQuery | null;
   /** completed counts sampled-complete searches, not temporal coverage or compared candidates. */
-  scope: { requested: number; completed: number; evaluated?: number; activityIds: string[] };
+  scope: { requested: number; completed: number; evaluated?: number; activityIds: string[];
+    /** Multi-event modes: local extrema or spans/touches found; independent of searched intervals. */
+    matches?: number };
   options: ScriptExtremaOptions;
   response: TrajectoryExtremaResponse | null;
   /** Only when every requested interval has a sampled-complete result. Still not a certified global extremum. */

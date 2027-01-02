@@ -12,7 +12,8 @@ export function listActivities(filter: ScriptActivityFilter = {}): MissionActivi
 }
 export function getActivity(id: string) { return vs.activities.find(a => a.id === id); }
 export function getSelectedActivity() {
-  const result = selectedEventOf(analysisContext().eventResults)?.trajectoryAnalysis;
+  const selected = selectedEventOf(analysisContext().eventResults);
+  const result = selected?.trajectoryAnalysis ?? selected?.trajectoryInterval;
   return vs.activities.find(a => isSelectedEvent(activityEvent(a)) || a.id === result?.activityId);
 }
 export function selectActivity(id: string): boolean {

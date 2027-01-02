@@ -124,6 +124,7 @@ jobs:
       geographic: ${{ steps.filter.outputs.geographic }}
       embed: ${{ steps.filter.outputs.embed }}
       sitestream: ${{ steps.filter.outputs.sitestream }}
+      heightresults: ${{ steps.filter.outputs.heightresults }}
       capture: ${{ steps.filter.outputs.capture }}
     steps:
       - uses: actions/checkout@v4
@@ -250,11 +251,27 @@ jobs:
               - 'scripts/lib/viewer-browser.mjs'
               - 'scripts/data-hosting/**'
               - 'kernels/test-data/**'
+            # Thousands of altitude results on Ingenuity (#338).
+            heightresults:
+              - '.github/workflows/ci.yml'
+              - 'scripts/ci/run-large-height-results.sh'
+              - 'scripts/check-large-height-results.mjs'
+              - 'scripts/lib/heap-retainers.mjs'
+              - 'apps/viewer/src/lib/trajectory-analysis*.ts'
+              - 'apps/viewer/src/lib/analysis.svelte.ts'
+              - 'apps/viewer/src/lib/event-finder.svelte.ts'
+              - 'apps/viewer/src/lib/virtual-window.ts'
+              - 'apps/viewer/src/components/EventFinder.svelte'
+              - 'apps/viewer/src/components/EventDetails.svelte'
+              - 'packages/three/src/EventMarkers.ts'
+              - 'packages/core/src/geometry/trajectory-extrema.ts'
             # Streamed surface-site analysis on the hosted Cassini mission (#471).
             sitestream:
               - '.github/workflows/ci.yml'
               - 'scripts/ci/run-cassini-site-check.sh'
               - 'scripts/check-cassini-site-analysis.mjs'
+              - 'scripts/check-cassini-height-analysis.mjs'
+              - 'apps/viewer/src/lib/trajectory-analysis*.ts'
               - 'packages/core/src/geometry/**'
               - 'packages/three/src/workers/**'
               - 'packages/three/src/GeometrySearchWorker.ts'
@@ -474,12 +491,42 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  large-height-results:
+    name: Thousands of altitude results on Ingenuity
+    needs: changes
+    if: needs.changes.outputs.heightresults == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      - uses: ./.github/actions/ci-setup
+        with:
+          test-kernels: 'true'
+          # The Ingenuity model is an LFS object; Mars's texture comes with the test kernels.
+          lfs-assets: apps/viewer/test-catalogs/models/Ingenuity.glb
+      - name: Build packages
+        run: npm run build
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Search, hover, playback, scrubbing, keyboard and cleanup with the raw results
+        run: bash scripts/ci/run-large-height-results.sh
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: large-height-results
+          path: /tmp/large-height-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
   cassini-site:
     name: Streamed site analysis on the hosted Cassini mission
     needs: changes
     if: needs.changes.outputs.sitestream == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:

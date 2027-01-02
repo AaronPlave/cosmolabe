@@ -244,6 +244,11 @@ export function formatMetric(metric: EventMetric): string {
 
 /** Adaptive distance, shared by event metrics and timeline profiles. */
 export function formatKm(km: number): string {
+  // A value that rounds to zero reads 0.0, not -0.0; a negative that survives rounding keeps its sign.
+  const text = formatKmSigned(km);
+  return /^-0(\.0+)?(?![\d.])/.test(text) ? text.slice(1) : text;
+}
+function formatKmSigned(km: number): string {
   const abs = Math.abs(km);
   if (abs < 1) return `${(km * 1000).toFixed(1)} m`;
   if (abs < 1000) return `${km.toFixed(1)} km`;
@@ -452,7 +457,9 @@ export function sortEvents(
     // it sorts last rather than as if it were zero.
     if (va === undefined) return 1;
     if (vb === undefined) return -1;
-    const direction = a.trajectoryAnalysis?.extremum === 'maximum' && b.trajectoryAnalysis?.extremum === 'maximum' ? -1 : 1;
+    // Height spans rank by their own peak (above) or lowest value (below).
+    const highFirst = (e: GeometryEvent) => (e.trajectoryAnalysis?.extremum ?? e.trajectoryInterval?.extreme?.kind) === 'maximum';
+    const direction = highFirst(a) && highFirst(b) ? -1 : 1;
     return direction * (va - vb) || compareEvents(a, b);
   });
 }

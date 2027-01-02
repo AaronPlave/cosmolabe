@@ -16,6 +16,8 @@
   import SurfaceSiteParam from './SurfaceSiteParam.svelte';
   import EventMetricValue from './EventMetricValue.svelte';
   import { getSpice } from '../lib/loader';
+  import { heightFieldBlur, heightFieldInput, heightFieldUnit, heightFieldView, heightToDisplay, type HeightField, type HeightUnit } from '../lib/height-units';
+  import { rowOffset, virtualWindow } from '../lib/virtual-window';
   import {
     EVENT_KINDS, cancelSearch, ef, clearSelection, currentKind, resetForm, runSearch,
     selectEvent, previewEvent, removeConfiguredQuery, setKind, setParam, setRole, setSort, setStep, setWindow, resetWindow,
@@ -29,7 +31,7 @@
     type DistanceFind, type DistanceFrom, type EventFamily,
   } from '../lib/event-families';
   import {
-    eventSummary, faultMessage, formatMetric, formatSeconds, metricSeekTitle, headlineMetric, missingRoles,
+    eventSummary, faultMessage, formatKm, formatMetric, formatSeconds, metricSeekTitle, headlineMetric, missingRoles,
     eventContainsTime, sortEvents, sortMetricLabel,
   } from '../lib/event-query';
 
@@ -38,6 +40,11 @@
   }
 
   let { onClose }: Props = $props();
+  /** Height fields typed in metres or km; stored in km. */
+  const HEIGHT_KEYS = ['thresholdKm', 'candidateThresholdKm', 'minProminenceKm'];
+  let heightFields = $state<Record<string, HeightField>>({});
+  // A different search starts its fields afresh, in the unit its values read best in.
+  $effect(() => { void ef.form; heightFields = {}; });
 
   // The form is built from the catalog's own time span, which is not known
   // until a scene has loaded — so it is built on mount, not at module scope.
@@ -61,7 +68,30 @@
     { value: 'radialHeightAboveReferenceSphere', label: 'height above reference sphere' },
     { value: 'heightAboveReferenceEllipsoid', label: 'height above reference ellipsoid' },
   ];
-  function heightReference(result: NonNullable<GeometryEvent['trajectoryAnalysis']>): string {
+  const heightMetricLabels: Record<string, string> = {
+    heightAbovePhysicalTerrain: 'Terrain clearance (AGL)',
+    radialHeightAboveReferenceSphere: 'Above reference sphere',
+    heightAboveReferenceEllipsoid: 'Above reference ellipsoid',
+  };
+  const findButtonLabels: Record<string, string> = {
+    maximum: 'Find highest', minimum: 'Find lowest', 'local-maximum': 'Find peaks', 'local-minimum': 'Find valleys', above: 'Find spans above', below: 'Find spans below',
+  };
+  /** "Peak clearance", "Lowest height": what a span's own extreme measures. */
+  function spanExtremeLabel(span: NonNullable<GeometryEvent['trajectoryInterval']>): string {
+    return `${span.condition === 'above' ? 'Peak' : 'Lowest'} ${span.metric === 'heightAbovePhysicalTerrain' ? 'clearance' : 'height'}`;
+  }
+  function spanPartial(span: NonNullable<GeometryEvent['trajectoryInterval']>): string {
+    // Data gaps are explained once for the whole search (sourceEdgeSpans); a row says only where it is cut.
+    const gapStart = span.startBoundary.kind === 'data-gap', gapEnd = span.endBoundary.kind === 'data-gap';
+    const at = (b: typeof span.startBoundary, edge: string) => b.kind === 'budget' ? `${edge} at the work limit` : null;
+    const startCut = span.startBoundary.gap === 'unevaluated' ? 'starts right after a stretch where the height is unavailable' : 'starts where source data starts';
+    const endCut = span.endBoundary.gap === 'unevaluated' ? 'ends right before a stretch where the height is unavailable' : 'ends where source data stops';
+    const reasons = [gapStart ? startCut : null, gapEnd ? endCut : null,
+      at(span.startBoundary, 'starts'), at(span.endBoundary, 'ends'), span.partialReasons?.includes('undersampled') ? 'sampled more coarsely than requested' : null,
+      span.partialReasons?.includes('unknown-coverage') ? 'the source does not say which times it covers' : null].filter(Boolean);
+    return `Partial: ${reasons.join(', ') || 'incomplete coverage'}`;
+  }
+  function heightReference(result: { metric: string; body: string }): string {
     return result.metric === 'heightAbovePhysicalTerrain'
       ? result.body === 'Moon' ? 'above lunar terrain' : `above terrain on ${result.body}`
       : result.metric === 'radialHeightAboveReferenceSphere' ? `above ${result.body} reference sphere` : `above ${result.body} reference ellipsoid`;
@@ -69,12 +99,33 @@
 
   let availableActivities = $derived(vs.activities.filter(a => a.enabled !== false && a.body === form?.bodies.center && (!form?.bodies.observer || a.vehicle === form.bodies.observer) && (!form?.params.activityKind || form.params.activityKind === 'all' || a.kind === form.params.activityKind) && a.start <= (form?.endEt ?? Infinity) && a.end >= (form?.startEt ?? -Infinity)));
   const visibleParam = (param: EventParamSpec) => !param.when || param.when.values.includes(form?.params[param.when.key] ?? '');
-  let incomplete = $derived(ef.events.some(event => event.trajectoryAnalysis?.coverage === 'partial'));
+  let incomplete = $derived(ef.events.some(event => (event.trajectoryAnalysis ?? event.trajectoryInterval)?.coverage === 'partial'));
+  let spanResults = $derived(ef.events.some(event => !!event.trajectoryInterval));
+  /** Distinct searched intervals with partial results, not one entry per result. */
+  let partialScopes = $derived.by(() => {
+    const seen = new Map<string, { object: string; start: number; end: number; source: string; terrain: string | null }>();
+    for (const event of ef.events) {
+      const result = event.trajectoryAnalysis ?? event.trajectoryInterval;
+      if (!result || result.coverage !== 'partial') continue;
+      const key = `${result.object}\u0000${result.window.start}\u0000${result.window.end}`;
+      if (!seen.has(key)) seen.set(key, { object: result.object, start: result.window.start, end: result.window.end, source: result.source.id ?? 'identity unknown', terrain: result.terrain?.id ?? null });
+    }
+    return [...seen.values()];
+  });
+  /** Spans cut at a data gap, by cause; explained once, not on every row. A gap
+   * without a recorded cause (an older saved result) is described generically. */
+  const gapCauses = (span: NonNullable<GeometryEvent['trajectoryInterval']>) => [span.startBoundary, span.endBoundary].filter(b => b.kind === 'data-gap').map(b => b.gap ?? 'unknown');
+  let sourceEdgeSpans = $derived(ef.events.filter(event => event.trajectoryInterval && gapCauses(event.trajectoryInterval).includes('source-coverage')).length);
+  let unevaluatedEdgeSpans = $derived(ef.events.filter(event => event.trajectoryInterval && gapCauses(event.trajectoryInterval).some(c => c !== 'source-coverage')).length);
   // Stretches the search could not examine, kept with its results (#471 review).
   let searchedGaps = $derived.by(() => { void analysis.eventResultRuns; return ef.configuredId && !ef.running ? eventResultCompleteness(ef.configuredId) : null; });
   const gapReason = (message: string) => message.replace(/^Not searched ET [^:]*:\s*/, '');
   let kind = $derived(currentKind());
   let form = $derived(ef.form);
+  let heightFind = $derived(String(form?.params.extremum ?? 'maximum'));
+  let findOptions = $derived.by(() => { const spec = kind.params?.find(p => p.key === 'extremum'); return spec?.kind === 'choice' ? spec.options : []; });
+  let multiEvent = $derived(!['maximum', 'minimum'].includes(heightFind));
+  let heightSearchFaults = $derived(searchedGaps && !searchedGaps.complete ? searchedGaps.gaps.filter(gap => gap.code !== 'invalid-params') : []);
   /** Display order is a view concern: the search's own order is chronological. */
   let shownEvents = $derived(sortEvents(ef.events, ef.sort));
   let mixedTemporality = $derived(
@@ -139,6 +190,126 @@
   }
   let resultsListEl = $state<HTMLDivElement>();
 
+  // Long result lists (thousands of peaks) mount only the rows near the view;
+  // spacers keep the scroll range, and sorting, selection and order are the whole list's.
+  const VIRTUAL_MIN = 150, ROW_ESTIMATE = 76, ROW_GAP = 4, OVERSCAN = 800;
+  const rowKey = (event: GeometryEvent) => `${event.queryId}\u0000${event.id}`;
+  const measuredRows = new Map<string, number>();
+  let measureVersion = $state(0);
+  let scrollVersion = $state(0);
+  let virtual = $derived(shownEvents.length > VIRTUAL_MIN);
+  let rowHeights = $derived.by(() => { void measureVersion; return shownEvents.map(event => measuredRows.get(rowKey(event)) ?? ROW_ESTIMATE + ROW_GAP); });
+  let listWindow = $derived.by(() => {
+    void scrollVersion;
+    const list = resultsListEl, scroller = list?.closest<HTMLElement>('.instrument-body');
+    if (!virtual) return { first: 0, last: shownEvents.length, top: 0, bottom: 0 };
+    // Before the list is in the page, mount only a screenful: rendering every
+    // row once (thousands) left their nodes and listeners behind.
+    if (!list || !scroller) {
+      const last = Math.min(shownEvents.length, 40);
+      return { first: 0, last, top: 0, bottom: rowOffset(rowHeights, shownEvents.length) - rowOffset(rowHeights, last) };
+    }
+    const listTop = list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    return virtualWindow(rowHeights, scroller.scrollTop - listTop, scroller.scrollTop - listTop + scroller.clientHeight, OVERSCAN);
+  });
+  let windowedEvents = $derived(virtual ? shownEvents.slice(listWindow.first, listWindow.last) : shownEvents);
+  // A derived value is recomputed only when something reads it, and keeps its
+  // last value until then. Once the list is hidden (its search deleted or
+  // cleared), nothing reads these, so they would keep the old results alive,
+  // thousands of them for a raw height search (#338). Reading them here lets
+  // them drop the old arrays as soon as the results change.
+  $effect(() => { void shownEvents; void windowedEvents; });
+  $effect(() => {
+    const scroller = resultsListEl?.closest<HTMLElement>('.instrument-body');
+    if (!scroller) return;
+    const bump = () => { scrollVersion++; };
+    scroller.addEventListener('scroll', bump, { passive: true });
+    const resized = new ResizeObserver(bump);
+    resized.observe(scroller);
+    return () => { scroller.removeEventListener('scroll', bump); resized.disconnect(); };
+  });
+  /** Records a mounted row's height so the spacers stay exact. */
+  function measureRow(node: HTMLElement, key: string) {
+    let current = key;
+    const observer = new ResizeObserver(() => {
+      const height = node.offsetHeight + ROW_GAP;
+      if (measuredRows.get(current) !== height) { measuredRows.set(current, height); measureVersion++; }
+    });
+    observer.observe(node);
+    return { update(next: string) { current = next; }, destroy() {
+      observer.disconnect();
+      // A focused row scrolled out of the window: the list keeps focus, and the
+      // keys carry on from the same result.
+      if (node.contains(document.activeElement)) queueMicrotask(() => resultsListEl?.focus({ preventScroll: true }));
+    } };
+  }
+
+  // Keyboard: the list is one tab stop (the focused, else selected, else first
+  // shown row); arrows, Page Up/Down, Home and End move through the whole list,
+  // mounting rows beyond the window as they go.
+  let focusKey = $state<string | null>(null);
+  let tabStop = $derived.by(() => {
+    const mounted = new Set(windowedEvents.map(rowKey));
+    const selected = ef.selectedId && ef.selectedQueryId ? `${ef.selectedQueryId}\u0000${ef.selectedId}` : null;
+    return [focusKey, selected].find(key => key && mounted.has(key)) ?? (windowedEvents[0] ? rowKey(windowedEvents[0]) : null);
+  });
+  /** Scrolls a row of the whole list into the window (so it is mounted, and
+   * the tab stop), and focuses it when asked. */
+  async function revealRow(index: number, focus: boolean) {
+    const event = shownEvents[index];
+    if (!event) return;
+    const key = rowKey(event);
+    focusKey = key;
+    const list = resultsListEl, scroller = list?.closest<HTMLElement>('.instrument-body');
+    if (virtual && list && scroller && (index < listWindow.first || index >= listWindow.last)) {
+      const listTop = list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+      scroller.scrollTop = listTop + rowOffset(rowHeights, index) - scroller.clientHeight / 3;
+      untrack(() => { scrollVersion++; });
+    }
+    await tick();
+    const row = [...(resultsListEl?.querySelectorAll<HTMLElement>('[data-row-key]') ?? [])].find(el => el.dataset.rowKey === key);
+    if (focus) row?.querySelector<HTMLElement>('.event-result')?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: 'nearest' });
+  }
+  const focusRow = (index: number) => revealRow(index, true);
+  function listKeydown(e: KeyboardEvent) {
+    if (!['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End'].includes(e.key)) return;
+    const target = e.target as HTMLElement;
+    // Only from a row's own button, or the list itself holding focus for one.
+    if (target !== resultsListEl && !target.classList.contains('event-result')) return;
+    const from = focusKey ? shownEvents.findIndex(event => rowKey(event) === focusKey) : -1;
+    const scroller = resultsListEl?.closest<HTMLElement>('.instrument-body');
+    const page = Math.max(1, Math.floor((scroller?.clientHeight ?? 0) / (ROW_ESTIMATE + ROW_GAP)));
+    const last = shownEvents.length - 1;
+    const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : e.key === 'PageDown' ? page : -page;
+    const to = e.key === 'Home' ? 0 : e.key === 'End' ? last : Math.max(0, Math.min(last, (from < 0 ? listWindow.first : from) + step));
+    e.preventDefault();
+    void focusRow(to);
+  }
+  $effect(() => {
+    const list = resultsListEl;
+    if (!list) return;
+    list.addEventListener('keydown', listKeydown);
+    return () => list.removeEventListener('keydown', listKeydown);
+  });
+  // A new sort order keeps the same result as the list's place, wherever it
+  // now is: revealed (and the tab stop), and focused if the list had focus.
+  $effect(() => {
+    void ef.sort;
+    const key = untrack(() => focusKey);
+    if (!key) return;
+    const index = untrack(() => shownEvents.findIndex(event => rowKey(event) === key));
+    // Untracked: the reveal reads the scroll window, and must not re-run on every scroll.
+    if (index >= 0) untrack(() => { void revealRow(index, !!resultsListEl?.contains(document.activeElement)); });
+  });
+  /** Measurement details are mounted only while their disclosure is open. */
+  let openDetails = $state(new Set<string>());
+  function toggleDetails(key: string, open: boolean) {
+    const next = new Set(openDetails);
+    if (open) next.add(key); else next.delete(key);
+    openDetails = next;
+  }
+
   // Scene and timeline markers can select a result outside the list's current
   // scroll window. Reveal its row so the time jump has an obvious explanation.
   $effect(() => {
@@ -146,6 +317,16 @@
     const queryId = ef.selectedQueryId;
     // Only when the list is showing the selection's own query.
     if (!selectedId || queryId !== ef.configuredId) return;
+    // A windowed list may not have the selected row mounted: scroll to where it is first.
+    const index = untrack(() => virtual ? shownEvents.findIndex(event => event.id === selectedId && event.queryId === queryId) : -1);
+    if (index >= 0 && (index < untrack(() => listWindow.first) || index >= untrack(() => listWindow.last))) {
+      const list = resultsListEl, scroller = list?.closest<HTMLElement>('.instrument-body');
+      if (list && scroller) {
+        const listTop = list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+        scroller.scrollTop = listTop + rowOffset(untrack(() => rowHeights), index) - scroller.clientHeight / 3;
+        untrack(() => { scrollVersion++; });
+      }
+    }
     void tick().then(() => {
       if (ef.selectedId !== selectedId || ef.selectedQueryId !== queryId) return;
       const list = resultsListEl;
@@ -314,15 +495,28 @@
 
   {#if form}
     {#if kind.engine === 'trajectory-analysis'}
+      <!-- What to find, then its threshold, then what height means: three
+           separate questions rather than one combined list. -->
       <div class="flex items-center gap-2 mb-1.5">
-        <label for="event-height-question" class="ui-label w-20 shrink-0">Find</label>
-        <select id="event-height-question" class="ui-control min-w-0 flex-1 bg-surface-3 text-text-primary border border-border rounded px-1.5 py-1"
-          value={`${form.params.metric}:${form.params.extremum}`}
-          onchange={(e) => { const [metric, extremum] = e.currentTarget.value.split(':'); setParam('metric', metric); setParam('extremum', extremum); }}>
+        <label for="event-height-find" class="ui-label w-20 shrink-0">Find</label>
+        <select id="event-height-find" class="ui-control min-w-0 flex-1 bg-surface-3 text-text-primary border border-border rounded px-1.5 py-1"
+          value={heightFind}
+          onchange={(e) => setParam('extremum', e.currentTarget.value)}>
+          {#each findOptions as option}
+            <option value={option.value}>{option.label}</option>
+          {/each}
+        </select>
+      </div>
+      {#each (kind.params ?? []).filter(p => HEIGHT_KEYS.includes(p.key) && visibleParam(p)) as param}
+        {@render heightParameter(param)}
+      {/each}
+      <div class="flex items-center gap-2 mb-1.5">
+        <label for="event-height-metric" class="ui-label w-20 shrink-0">Height</label>
+        <select id="event-height-metric" class="ui-control min-w-0 flex-1 bg-surface-3 text-text-primary border border-border rounded px-1.5 py-1"
+          value={form.params.metric}
+          onchange={(e) => setParam('metric', e.currentTarget.value)}>
           {#each heightMetrics as metric}
-            {#each ['maximum', 'minimum'] as direction}
-              <option value={`${metric.value}:${direction}`} disabled={!!metricAvailability[metric.value]} title={metricAvailability[metric.value] ?? ''}>{direction === 'maximum' ? 'Highest' : 'Lowest'} {metric.label}{metricAvailability[metric.value] ? ' (unavailable)' : ''}</option>
-            {/each}
+            <option value={metric.value} disabled={!!metricAvailability[metric.value]} title={metricAvailability[metric.value] ?? ''}>{heightMetricLabels[metric.value]}{metricAvailability[metric.value] ? ' (unavailable)' : ''}</option>
           {/each}
         </select>
       </div>
@@ -401,6 +595,29 @@
       {/each}
     {/if}
 
+    {#snippet heightParameter(param: EventParamSpec)}
+      <!-- Heights are stored in km; metres or km can be typed. -->
+      {@const view = heightFieldView(form.params[param.key], heightFields[param.key])}
+      {@const unit = view.unit}
+      <div class="flex items-center gap-2 mb-1.5">
+        <label for={`event-param-${param.key}`} class="ui-label w-20 shrink-0" title={param.help}>{param.label}</label>
+        <input id={`event-param-${param.key}`}
+          type="number"
+          class="ui-control min-w-0 flex-1 bg-surface-3 text-text-primary border border-border rounded px-1.5 py-1 font-mono outline-none"
+          placeholder={param.kind === 'number' && param.required === false ? 'optional' : ''}
+          min={param.kind === 'number' && param.min !== undefined ? Number(heightToDisplay(String(param.min), unit)) : undefined}
+          value={view.text}
+          oninput={(e) => { const next = heightFieldInput((e.target as HTMLInputElement).value, form.params[param.key], heightFields[param.key]); heightFields[param.key] = next.field; setParam(param.key, next.km); }}
+          onblur={() => { heightFields[param.key] = heightFieldBlur(heightFields[param.key]); }}
+        />
+        <select aria-label={`${param.label} unit`} class="ui-control bg-surface-3 text-text-primary border border-border rounded px-1 py-1"
+          value={unit}
+          onchange={(e) => { heightFields[param.key] = heightFieldUnit((e.target as HTMLSelectElement).value as HeightUnit); }}>
+          <option value="m">m</option>
+          <option value="km">km</option>
+        </select>
+      </div>
+    {/snippet}
     {#snippet parameter(param: EventParamSpec)}
       <div class="flex items-center gap-2 mb-1.5">
         <label for={`event-param-${param.key}`} class="ui-label w-20 shrink-0" title={param.help}>{paramLabel(param)}</label>
@@ -578,7 +795,7 @@
       <p class="ui-helper mb-2" role="status">No explicit mission activities match. Choose another kind, vehicle or time window. Activities are not inferred from trajectory arcs.</p>
     {/if}
 
-          {#each (kind.params ?? []).filter(p => !['metric', 'extremum'].includes(p.key) && visibleParam(p)) as param}
+          {#each (kind.params ?? []).filter(p => !['metric', 'extremum', ...HEIGHT_KEYS].includes(p.key) && visibleParam(p)) as param}
             {@render parameter(param)}
           {/each}
     <div class="flex items-center gap-2 mb-2">
@@ -649,7 +866,7 @@
                progress, but do not measure each call's relative cost. -->
           <Loader2 size={12} class="animate-spin" /> Searching…
         {:else}
-          <Search size={12} /> {kind.engine === 'trajectory-analysis' ? form.params.extremum === 'maximum' ? 'Find maximum' : 'Find minimum' : 'Find events'}
+          <Search size={12} /> {kind.engine === 'trajectory-analysis' ? findButtonLabels[heightFind] ?? 'Find' : 'Find events'}
         {/if}
       </button>
       {#if ef.running}
@@ -799,7 +1016,10 @@
     </div>
   {:else if ef.searched && ef.events.length === 0}
     <div class="ui-label mt-2 pt-2 border-t border-border">
-      {#if kind.engine !== 'trajectory-analysis' && searchedGaps && !searchedGaps.complete}
+      {#if kind.engine === 'trajectory-analysis' && multiEvent}
+        <p>{heightFind === 'above' || heightFind === 'below' ? `Never ${heightFind} ${formatKm(Number(form?.params.thresholdKm))}` : `No local ${heightFind === 'local-minimum' ? 'valleys' : 'peaks'}`} in the searched time.</p>
+        {#if heightSearchFaults.length}<p class="height-caution mt-1" role="status">{heightSearchFaults.length} searched interval{heightSearchFaults.length === 1 ? '' : 's'} had data gaps, unknown source coverage or reached the work limit, so events there could be missing.</p>{/if}
+      {:else if kind.engine !== 'trajectory-analysis' && searchedGaps && !searchedGaps.complete}
         <!-- Nothing matched where the window could be searched; the rest could not be. -->
         <p>No matching events where the window could be searched.</p>
         <details class="ui-helper mt-1 searched-incomplete" role="status">
@@ -830,7 +1050,10 @@
       {#if kind.engine !== 'trajectory-analysis' && ef.hint}<p class="ui-helper mb-2" role="status">{ef.hint}</p>{/if}
       <div class="flex items-center justify-between gap-2 mb-1">
         <span class="ui-section-label">
-          {kind.engine === 'trajectory-analysis' ? ef.events.length === 1 ? 'Result' : `${ef.events.length} candidates` : `${ef.events.length} event${ef.events.length === 1 ? '' : 's'}`}
+          {kind.engine !== 'trajectory-analysis' ? `${ef.events.length} event${ef.events.length === 1 ? '' : 's'}`
+            : spanResults ? [ef.events.filter(e => e.trajectoryInterval?.kind === 'interval').length, ef.events.filter(e => e.trajectoryInterval?.kind === 'touch').length].map((n, i) => n || !i ? `${n} ${i ? 'touch' : 'span'}${n === 1 ? '' : i ? 'es' : 's'}` : '').filter(Boolean).join(' · ')
+              : ef.events.some(e => e.trajectoryAnalysis?.candidate === 'local') ? `${ef.events.length} local ${ef.events[0]?.trajectoryAnalysis?.extremum === 'minimum' ? 'valley' : 'peak'}${ef.events.length === 1 ? '' : 's'}`
+                : ef.events.length === 1 ? 'Result' : `${ef.events.length} candidates`}
         </span>
         {#if metricSortLabel && ef.events.length > 1}
           <!-- One labelled control: what the list is ordered by. -->
@@ -843,7 +1066,7 @@
               class:on={ef.sort === 'metric'}
               aria-pressed={ef.sort === 'metric'}
               onclick={() => setSort('metric')}
-              title={ef.events[0]?.trajectoryAnalysis?.extremum === 'maximum' ? 'Highest first' : 'Lowest first'}
+              title={(ef.events[0]?.trajectoryAnalysis?.extremum ?? ef.events[0]?.trajectoryInterval?.extreme?.kind) === 'maximum' ? 'Highest first' : 'Lowest first'}
             >{metricSortLabel}</button>
           </div>
         {/if}
@@ -854,19 +1077,23 @@
         <span><i class="event-marker-span" aria-hidden="true"></i>Interval</span>
       </div>
       {/if}
-      <div bind:this={resultsListEl} class="event-results flex flex-col gap-1">
-        {#each shownEvents as event}
+      <div bind:this={resultsListEl} class="event-results flex flex-col gap-1" tabindex="-1">
+        {#if virtual && listWindow.top > 0}<div aria-hidden="true" style:height={`${listWindow.top - ROW_GAP}px`}></div>{/if}
+        {#each windowedEvents as event (rowKey(event))}
           {@const headline = headlineMetric(event)}
           {@const atPlayhead = eventContainsTime(event, vs.et)}
-          {@const seekable = !!headline && !event.trajectoryAnalysis && !!metricSeekTitle(headline)}
+          {@const measured = event.trajectoryAnalysis ?? event.trajectoryInterval}
+          {@const seekable = !!headline && !measured && !!metricSeekTitle(headline)}
           <!-- The card holds sibling controls, never nested ones: the button
                selects the result, the extremum readout seeks to its own
                epoch, and the selected result's details follow both. -->
           <div
+            use:measureRow={rowKey(event)}
+            data-row-key={rowKey(event)}
             class="result-wrap analysis-row rounded border"
             role="group"
             aria-label={event.label}
-            class:measurement-card={!!event.trajectoryAnalysis}
+            class:measurement-card={!!measured}
             class:selected={isSelectedEvent(event)}
             class:preview={ef.previewId === event.id && ef.previewQueryId === event.queryId}
             class:at-playhead={atPlayhead}
@@ -877,8 +1104,9 @@
           <button
             class="event-result text-left rounded px-2 py-2 cursor-pointer"
             class:selected={isSelectedEvent(event)}
+            tabindex={rowKey(event) === tabStop ? 0 : -1}
             onclick={() => selectEvent(event)}
-            onfocus={() => previewEvent(event)}
+            onfocus={() => { focusKey = rowKey(event); previewEvent(event); }}
             onblur={() => previewEvent(null)}
             title={event.label}
           >
@@ -888,7 +1116,20 @@
               <p class="height-context">{result.object}{result.activityName ? ` · ${result.activityName}` : ''} · {eventTime(event)} UTC</p>
               <span class="height-go">Go to result →</span>
             {/if}
-            {#if !event.trajectoryAnalysis}
+            {#if event.trajectoryInterval}
+              {@const span = event.trajectoryInterval}
+              <!-- Who and when lead; then the span's own extreme and duration. -->
+              <p class="height-identity">{span.object}{span.activityName ? ` · ${span.activityName}` : ''}</p>
+              {#if span.kind === 'touch'}
+                <div class="height-answer"><strong>Reaches {formatKm(span.thresholdKm)}</strong> {heightReference(span)}</div>
+                <p class="height-context">{eventTime(event)} UTC · exact touch, not a span</p>
+              {:else}
+                <p class="height-context">{compactRange(span.start, span.end)} UTC</p>
+                <div class="height-answer"><strong>{headline ? formatMetric(headline) : '—'}</strong> {spanExtremeLabel(span).toLowerCase()} · {formatSeconds(span.durationSeconds)}</div>
+                {#if span.coverage === 'partial'}<p class="height-partial">{spanPartial(span)}</p>{/if}
+              {/if}
+            {/if}
+            {#if !measured}
             <div class="flex justify-between gap-2 items-baseline">
               <span class="ui-readout event-time">{eventTime(event)}</span>
               <!-- A bare "2.5 d" beside a date reads as an offset from it.
@@ -930,11 +1171,11 @@
             </div>
           {/if}
           </div>
-          {#if isSelectedEvent(event) && !event.trajectoryAnalysis}
+          {#if isSelectedEvent(event) && !measured}
             <div class="event-selected-details -mt-1 px-2 pb-2"><EventDetails {event} legend /></div>
           {/if}
-          {#if event.trajectoryAnalysis}
-            <details class="measurement-details ui-helper px-2 pb-2"><summary class="cursor-pointer">Measurement details</summary><EventDetails {event} /></details>
+          {#if measured}
+            <details class="measurement-details ui-helper px-2 pb-2" open={openDetails.has(rowKey(event))} ontoggle={(e) => toggleDetails(rowKey(event), (e.currentTarget as HTMLDetailsElement).open)}><summary class="cursor-pointer">{event.trajectoryInterval ? 'How this was found' : 'Measurement details'}</summary>{#if openDetails.has(rowKey(event))}<EventDetails {event} />{/if}</details>
           {/if}
           {#if isSelectedEvent(event)}
             <!-- Deselect without re-seeking; clicking the row itself still
@@ -945,17 +1186,28 @@
           {/if}
           </div>
         {/each}
+        {#if virtual && listWindow.bottom > 0}<div aria-hidden="true" style:height={`${listWindow.bottom - ROW_GAP}px`}></div>{/if}
       </div>
       {#if kind.engine === 'trajectory-analysis'}
-        {#if incomplete}<p class="height-caution ui-helper mt-2" role="status">Numerically or temporally limited search — {ef.events[0]?.trajectoryAnalysis?.extremum === 'minimum' ? 'lowest' : 'highest'} measured candidate, not a confirmed {ef.events[0]?.trajectoryAnalysis?.extremum === 'minimum' ? 'minimum' : 'maximum'}.</p>{/if}
+        {#if sourceEdgeSpans}<p class="height-caution ui-helper mt-2" role="status">{sourceEdgeSpans} span{sourceEdgeSpans === 1 ? '' : 's'} start{sourceEdgeSpans === 1 ? 's' : ''} or end{sourceEdgeSpans === 1 ? 's' : ''} where the source's data coverage starts or stops, not at a height crossing. The source gives no position outside its coverage, so the height there is not established and no span is joined across it. A pose the viewer holds there is a display hold, not data.</p>{/if}
+        {#if unevaluatedEdgeSpans}<p class="height-caution ui-helper mt-2" role="status">{unevaluatedEdgeSpans} span{unevaluatedEdgeSpans === 1 ? '' : 's'} start{unevaluatedEdgeSpans === 1 ? 's' : ''} or end{unevaluatedEdgeSpans === 1 ? 's' : ''} where the height could not be evaluated (a position, frame or terrain sample is unavailable there), not at a height crossing. No span is joined across those stretches.</p>{/if}
+        {#if multiEvent && heightSearchFaults.length}<p class="height-caution ui-helper mt-2" role="status">{heightSearchFaults.length} searched interval{heightSearchFaults.length === 1 ? '' : 's'} had data gaps, unknown source coverage or reached the work limit, so more events could be missing there{spanResults ? ', and partial spans end at the last epoch verified' : ''}.</p>
+        {:else if incomplete && spanResults}<p class="height-caution ui-helper mt-2" role="status">Partial spans were last verified where they stop; no span is bridged across a gap.</p>
+        {:else if incomplete && multiEvent}<p class="height-caution ui-helper mt-2" role="status">Some peaks or valleys come from intervals with gaps or limits; they are sampled candidates there.</p>
+        {:else if incomplete}<p class="height-caution ui-helper mt-2" role="status">Numerically or temporally limited search — {ef.events[0]?.trajectoryAnalysis?.extremum === 'minimum' ? 'lowest' : 'highest'} measured candidate, not a confirmed {ef.events[0]?.trajectoryAnalysis?.extremum === 'minimum' ? 'minimum' : 'maximum'}.</p>{/if}
         <details class="ui-helper mt-1 event-coverage-details">
           <summary class="cursor-pointer">Coverage details</summary>
+          {#if spanResults}
+          <p class="mt-1">{ef.events.filter(e => e.trajectoryInterval?.kind === 'interval').length} spans and {ef.events.filter(e => e.trajectoryInterval?.kind === 'touch').length} exact touches; {ef.events.filter(e => e.trajectoryInterval?.coverage === 'partial').length} partial. Endpoints are the last verified epochs: crossings are bisected to the refinement tolerance, and a span that reaches the search edge is cut there, not refined. Source accuracy and global height error remain uncertified.</p>
+          {:else}
           <p class="mt-1">{ef.events.length} intervals produced candidates; {ef.events.filter(e=>e.trajectoryAnalysis?.completeness?.temporal==='complete').length} have complete temporal coverage at source epoch encoding precision; {ef.events.filter(e=>e.trajectoryAnalysis?.completeness?.numerical==='budget-limited').length} reached local numerical limits. Source accuracy and global height error remain uncertified.</p>
-          <p class="mt-1">{ef.hint ?? 'One sampled and locally refined candidate per object and matching interval; not certified global extrema.'}</p>
-          {#each shownEvents.filter(event => event.trajectoryAnalysis?.coverage === 'partial') as event}
-            {@const result = event.trajectoryAnalysis!}
-            <p class="mt-1">Candidate scope: {result.object} · {compactRange(result.window.start, result.window.end)} UTC. Trajectory: {result.source.id ?? 'identity unknown'}{result.terrain ? `; terrain: ${result.terrain.id}` : ''}.</p>
+          {/if}
+          <p class="mt-1">{ef.hint ?? (multiEvent ? 'Every sampled and locally refined peak, valley or span per object and matching interval; not certified, and no overall winner.' : 'One sampled and locally refined candidate per object and matching interval; not certified global extrema.')}</p>
+          <!-- One line per limited searched interval, however many results it produced. -->
+          {#each partialScopes.slice(0, 8) as scope}
+            <p class="mt-1">Limited interval: {scope.object} · {compactRange(scope.start, scope.end)} UTC. Trajectory: {scope.source}{scope.terrain ? `; terrain: ${scope.terrain}` : ''}.</p>
           {/each}
+          {#if partialScopes.length > 8}<p class="mt-1">…and {partialScopes.length - 8} more limited intervals.</p>{/if}
           {#if incomplete}<p class="mt-1">Temporal gaps, unavailable samples and numerical limits are separate. A numerically limited interval could contain a higher value. Missing terrain never falls back to a reference surface.</p>{/if}
         </details>
       {/if}
@@ -968,6 +1220,8 @@
   .height-answer strong { font-size: 1.25em; font-weight: 650; }
   .height-context { color: var(--color-text-secondary); font-size: var(--text-label); margin-top: 3px; line-height: 1.5; }
   .height-go { display: inline-block; color: var(--color-primary-accent); font-size: var(--text-label); margin-top: 4px; }
+  .height-identity { color: var(--color-text-primary); font-size: var(--text-label); font-weight: 600; margin-bottom: 2px; }
+  .height-partial { color: var(--color-warning); font-size: var(--text-label); margin-top: 3px; }
   .height-caution { color: var(--color-text-secondary); border-left: 2px solid var(--color-warning); padding-left: 7px; }
   .event-search-management { color: var(--color-text-secondary); }
   /* Inline text controls. */

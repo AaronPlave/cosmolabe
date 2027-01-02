@@ -57,9 +57,9 @@ const cancelled = new Set<string>();
 const MAX_REMEMBERED_CANCELLATIONS = 64;
 
 /** The geometry calls a `geometry` message may name. */
-type GeometryCall = 'gfdist' | 'gfsep' | 'gfpa' | 'gfoclt' | 'gfposc' | 'range' | 'altitude' | 'angle' | 'coverage' | 'states' | 'rotations' | 'stateTransform' | 'acquisition';
+type GeometryCall = 'gfdist' | 'gfsep' | 'gfpa' | 'gfoclt' | 'gfposc' | 'range' | 'altitude' | 'angle' | 'coverage' | 'spkCoverage' | 'states' | 'rotations' | 'stateTransform' | 'acquisition';
 
-const GEOMETRY_CALLS: readonly GeometryCall[] = ['gfdist', 'gfsep', 'gfpa', 'gfoclt', 'gfposc', 'range', 'altitude', 'angle', 'coverage', 'states', 'rotations', 'stateTransform', 'acquisition'];
+const GEOMETRY_CALLS: readonly GeometryCall[] = ['gfdist', 'gfsep', 'gfpa', 'gfoclt', 'gfposc', 'range', 'altitude', 'angle', 'coverage', 'spkCoverage', 'states', 'rotations', 'stateTransform', 'acquisition'];
 
 /**
  * SPICE errors that mean "the furnished kernels do not orient this frame at
@@ -162,6 +162,13 @@ function runGeometryCall(
         }
       }
       return out;
+    }
+    case 'spkCoverage': {
+      // SPK coverage of one target across the furnished working set, as
+      // [start, end] pairs; null when SPICE does not know the name.
+      const [target] = args as [string];
+      const id = Number.isInteger(Number(target)) ? Number(target) : s.bodn2c(target);
+      return id == null ? null : s.spkcov(id).flatMap(w => [w.start, w.end]);
     }
     case 'rotations': {
       // Row-major `from` → `to` rotations (pxform), nine numbers per epoch;

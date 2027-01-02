@@ -6,7 +6,7 @@ import { phaseAngleKind } from './phase-angle.js';
 import { occultationKind } from './occultation.js';
 import { trajectoryExtremumKind } from './trajectory-extremum.js';
 import { siteClosestApproachKind, siteHorizonKind, siteRangeKind } from './site.js';
-export { trajectoryExtremumKind } from './trajectory-extremum.js';
+export { trajectoryExtremumKind, HEIGHT_FIND_MODES, heightFindMode, type HeightFindMode } from './trajectory-extremum.js';
 
 export type { ClosestApproachParams } from './closest-approach.js';
 export { closestApproachKind } from './closest-approach.js';

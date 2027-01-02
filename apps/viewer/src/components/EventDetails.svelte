@@ -38,6 +38,13 @@
   const metrics = $derived((event.metrics ?? []).filter((m) => m.key !== 'duration' && m.key !== headline?.key));
   const utc = (et: number) => etToUtcString(et).replace(' UTC', '');
 
+  const boundaryLabel = (b: NonNullable<GeometryEvent['trajectoryInterval']>['startBoundary'], side: 'start' | 'end') =>
+    b.kind === 'crossing' ? `refined crossing (within ${Number(b.bracketSeconds).toPrecision(2)} s)`
+      : b.kind === 'window-edge' ? 'search edge — already past the threshold, not a crossing'
+        : b.kind === 'data-gap' ? b.gap === 'unevaluated'
+          ? side === 'start' ? 'height unavailable before this — first epoch evaluated, not a crossing' : 'height unavailable after this — last epoch evaluated, not a crossing'
+          : side === 'start' ? 'source data starts — first epoch with data, not a crossing' : 'source data stops — last epoch with data, not a crossing'
+          : b.kind === 'budget' ? 'numerical limit — last verified epoch, not a crossing' : 'reaches the threshold exactly';
   // Surface-site results (#217): the site → target segment, drawn with the
   // existing Reference Geometry direction so it follows the selected epoch.
   const site = $derived.by((): SurfacePointEndpoint | null => {
@@ -95,6 +102,30 @@
       </dl>
     </details>
   {/if}
+  {#if event.trajectoryInterval}
+    {@const span = event.trajectoryInterval}
+    <!-- The row already shows time, duration, extreme and partial status;
+         here only how each end was established, then methodology. -->
+    <dl class="measurement-rows">
+      <dt>Condition</dt><dd>{span.kind === 'touch' ? 'reaches' : span.condition} {span.thresholdKm} km · {span.metric === 'heightAbovePhysicalTerrain' ? 'physical terrain clearance' : span.metric === 'heightAboveReferenceEllipsoid' ? 'height above the reference ellipsoid' : 'radial height above the reference sphere'} · {span.body}</dd>
+      {#if span.kind === 'interval'}
+        <dt>Start</dt><dd>{boundaryLabel(span.startBoundary, 'start')}</dd>
+        <dt>End</dt><dd>{boundaryLabel(span.endBoundary, 'end')}</dd>
+      {/if}
+    </dl>
+    <details class="calculation-details ui-helper">
+      <summary onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()}>Calculation &amp; sources</summary>
+      <dl class="measurement-rows">
+        <dt>Frame</dt><dd>{span.frame}</dd>
+        <dt>Datum</dt><dd>{span.datum.kind}: {span.datum.kind === 'sphere' ? span.datum.radiusKm : span.datum.radiiKm.join(' × ')} km · {span.heightConvention} height</dd>
+        <dt>Trajectory</dt><dd>{span.source.id ?? 'identity unknown'}; revision {span.source.revision ?? 'unknown'}; {span.source.classification}</dd>
+        {#if span.terrain}<dt>Terrain</dt><dd>{span.terrain.id} · {span.terrain.revision}</dd>{/if}
+        {#if span.completeness}<dt>Temporal coverage</dt><dd>{span.completeness.temporal}; {span.completeness.unavailableSamples} unavailable samples</dd>{/if}
+        <dt>Sampling</dt><dd>Step {span.method.stepSeconds} s; refinement {span.method.timeToleranceSeconds} s</dd>
+        <dt>Limits</dt><dd>{span.method.limits}</dd>
+      </dl>
+    </details>
+  {/if}
   {#if event.state}
     <div class="ui-data-row">
       <span class="ui-label">State</span>
@@ -119,7 +150,7 @@
       3D geometry follows the event under the playhead.
     </div>
   {/if}
-  {#if !event.trajectoryAnalysis}
+  {#if !event.trajectoryAnalysis && !event.trajectoryInterval}
   {#each Object.entries(event.bodies).filter(([role]) => !(site && role === 'observer')) as [role, body]}
     <div class="ui-data-row">
       <span class="ui-label">{roleLabel(role)}</span>
@@ -167,10 +198,12 @@
       </span>
     </div>
     {/if}
+    {#if !event.trajectoryInterval}
     <div class="ui-data-row">
       <span class="ui-label">Duration</span>
       <span class="ui-readout">{formatSeconds(eventDuration(event))}</span>
     </div>
+    {/if}
   {:else if showStart}
     <div class="ui-data-row">
       <span class="ui-label">Time</span>

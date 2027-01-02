@@ -269,3 +269,51 @@ it('forwards native progress through both capability surfaces and suppresses lat
     await pending;expect(onProgress).toHaveBeenCalledTimes(1);tools.dispose();
   }
 });
+
+describe('height spans and local extrema at the agent boundary (#338)',()=>{
+  const spanQuery: TrajectoryExtremaQuery={...query,find:'above',thresholdKm:1.5};
+  const spans=(): TrajectoryExtremaResponse=>{
+    const base=response().results[0];
+    const edge=(kind:'crossing'|'window-edge'|'data-gap',et:number)=>({kind,et,utc:'2000-01-01T12:00:00Z',bracketSeconds:kind==='crossing'?.001:null});
+    const span=(id:string,start:number,end:number,endKind:'crossing'|'data-gap')=>({id,kind:'interval' as const,object:'Titan',activityId:null,activityName:null,body:'Saturn',frame:'IAU_SATURN',metric:query.metric,condition:'above' as const,thresholdKm:1.5,units:'km' as const,
+      start,end,startUtc:'2000-01-01T12:00:00Z',endUtc:'2000-01-01T12:00:00Z',durationSeconds:end-start,startBoundary:edge('crossing',start),endBoundary:edge(endKind,end),extreme:{kind:'maximum' as const,value:2,et:(start+end)/2,utc:'2000-01-01T12:00:00Z'},
+      datum:base.datum,heightConvention:base.heightConvention,window:{start:0,end:10},source:base.source,terrain:null,coverage:endKind==='data-gap'?'partial' as const:'sampled-complete' as const,method:{...base.method}});
+    return {status:'partial',results:[],intervals:[span('s1',1,3,'crossing'),span('s2',6,7,'data-gap')],faults:[{code:'unavailable',object:'Titan',message:'/private/secret'}]};
+  };
+  it('passes find/threshold through, projects spans without private sources, and navigates from a span start',async()=>{
+    const h=host();h.findTrajectoryExtrema.mockResolvedValue(spans());
+    const tools=createAgentTools(h),result=await tools.call('findTrajectoryExtrema',spanQuery);
+    expect(h.findTrajectoryExtrema).toHaveBeenCalledWith(spanQuery,expect.anything());
+    expect(result).toMatchObject({ok:true,summary:expect.stringContaining('2 spans/touches'),data:{status:'partial',results:[],intervalsTotal:2,intervals:[
+      {id:'s1',condition:'above',thresholdKm:1.5,startBoundary:{kind:'crossing'},coverage:'sampled-complete',source:{id:null,revision:null}},
+      {id:'s2',endBoundary:{kind:'data-gap',bracketSeconds:null},coverage:'partial'}]}});
+    const json=JSON.stringify(result);
+    expect(json).not.toContain('/private');expect(json).not.toContain('token=');
+    h.navigateToAnalysisResult.mockImplementation(()=>{h.time=6;h.emit('time',{et:6,cause:'host'});h.emit('playback',{playing:false,rate:1});h.select('Titan');h.track('Titan');return true;});
+    expect(await tools.call('navigateToAnalysisResult',{resultId:'s2'})).toMatchObject({ok:true,data:{verified:true,observed:{et:6,object:'Titan'}}});
+    tools.dispose();
+  });
+  it('rejects unknown find modes before invoking the engine',async()=>{
+    const h=host(),tools=createAgentTools(h);
+    expect(await tools.call('findTrajectoryExtrema',{...query,find:'peaks'})).toMatchObject({ok:false,code:'invalid-input'});
+    expect(h.findTrajectoryExtrema).not.toHaveBeenCalled();
+    tools.dispose();
+  });
+  it('reports routine spans and local extrema as answers, never as a single winner',async()=>{
+    const options={available:true,truncated:false,subjects:[{object:'Titan',bodies:['Saturn'],activities:1,activityKinds:['flight']}],bodies:[{body:'Saturn',frame:'IAU_SATURN',metrics:[{metric:'reference-sphere-height' as const,available:true,reason:null}]}]};
+    const ran=(find:'above'|'local',r:TrajectoryExtremaResponse)=>({status:r.status,body:'Saturn',reason:'data-unavailable' as const,message:`1 spans ${find} 1.5 km`,started:true,query:{...query,find,...(find==='above'?{thresholdKm:1.5}:{})},
+      scope:{requested:1,completed:1,activityIds:['flight:1']},options,response:r,winnerId:null,candidateId:null,coverage:{assessed:true,incompleteIntervals:0,maximumGapSeconds:0}});
+    const h=Object.assign(host(),{getTrajectoryAnalysisOptions:()=>options,analyzeTrajectoryExtrema:vi.fn(async()=>ran('above',spans()))});
+    const tools=createAgentTools(h);
+    const intent={objects:['Titan'],metric:'reference-sphere-height',extremum:'maximum',find:'above',thresholdKm:1.5,scope:{kind:'activities',activityKind:'flight'}};
+    const result=await tools.call('analyzeTrajectoryExtrema',intent);
+    expect(h.analyzeTrajectoryExtrema).toHaveBeenCalledWith(intent,expect.anything());
+    expect(result).toMatchObject({ok:true,data:{find:'above',winnerId:null,winner:null,candidate:null,message:'1 spans above 1.5 km',intervalsTotal:2,intervals:[{id:'s1'},{id:'s2'}]}});
+    tools.dispose();
+    const local=response();local.results.push({...local.results[0],id:'peak-2',et:8,candidate:'local'});local.results[0].candidate='local';
+    const h2=Object.assign(host(),{getTrajectoryAnalysisOptions:()=>options,analyzeTrajectoryExtrema:vi.fn(async()=>ran('local',local))});
+    const tools2=createAgentTools(h2),peaks=await tools2.call('analyzeTrajectoryExtrema',{...intent,find:'local',thresholdKm:undefined});
+    expect(peaks).toMatchObject({ok:true,data:{find:'local',winnerId:null,resultsTotal:2,results:[{id:'peak',candidate:'local'},{id:'peak-2',candidate:'local'}]}});
+    tools2.dispose();
+  });
+});
