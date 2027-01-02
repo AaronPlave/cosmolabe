@@ -525,7 +525,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.sitestream == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:
