@@ -1571,13 +1571,13 @@
       <div class="playback-group" bind:clientWidth={playbackWidth}>
       <div class="flex shrink-0 gap-px">
         {#if !secondaryHidden}
-          <Button variant="toolbar" size={compact ? 'icon-lg' : 'transport'} onclick={stepBackward} title="Step back (Left)" aria-label="Step back"><ChevronLeft /></Button>
+          <Button variant="toolbar" size={compact ? 'transport-touch' : 'transport'} onclick={stepBackward} title="Step back (Left)" aria-label="Step back"><ChevronLeft /></Button>
         {/if}
-        <Button variant="toolbar" size={compact ? 'icon-lg' : 'transport'} class="play-btn" onclick={togglePlay} title="Play/Pause (Space)" aria-label={vs.playing ? 'Pause' : 'Play'}>
+        <Button variant="toolbar" size={compact ? 'transport-touch' : 'transport'} class="play-btn" onclick={togglePlay} title="Play/Pause (Space)" aria-label={vs.playing ? 'Pause' : 'Play'}>
           {#if vs.playing}<Pause class="size-[18px]" fill="currentColor" />{:else}<Play class="size-[18px]" fill="currentColor" />{/if}
         </Button>
         {#if !secondaryHidden}
-          <Button variant="toolbar" size={compact ? 'icon-lg' : 'transport'} onclick={stepForward} title="Step forward (Right)" aria-label="Step forward"><ChevronRight /></Button>
+          <Button variant="toolbar" size={compact ? 'transport-touch' : 'transport'} onclick={stepForward} title="Step forward (Right)" aria-label="Step forward"><ChevronRight /></Button>
         {/if}
       </div>
 
@@ -1694,7 +1694,7 @@
              touch target, and the shared dock owns the edge above it. -->
         <Button
           variant="ghost"
-          size="icon-lg"
+          size="transport-touch"
           aria-expanded={expanded}
           aria-label={expanded ? 'Collapse timeline' : 'Expand timeline'}
           title={expanded ? 'Collapse timeline' : 'Expand timeline'}

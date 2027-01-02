@@ -73,7 +73,7 @@
   // the button keeps its natural width with the chevron beside the name, and
   // the slot's surplus comes after it, so a zoom never changes the slot's
   // width or moves the axis (#344 Jan 1).
-  const nameSlot = $derived(baseIsMission ? '7.5ch' : '10.5ch');
+  const nameSlot = $derived(baseIsMission ? '8ch' : '11ch');
 
   // Custom range: a draft taken when the popover opens, never reset by the
   // window moving underneath it (Follow, a zoom), kept with its error until
@@ -100,7 +100,7 @@
   const uid = $props.id();
 </script>
 
-<span class="range-slot" class:inline={variant === 'inline'} style="min-width: calc({nameSlot} + 34px)">
+<span class="range-slot" class:inline={variant === 'inline'} style="width: calc({nameSlot} + 34px)">
 <Popover.Root bind:open>
   <Popover.Trigger
     class={cn(buttonVariants({ variant: 'toolbar', size: 'toolbar' }), 'range-btn', variant === 'inline' ? 'range-inline' : 'range-caption')}
@@ -191,17 +191,21 @@
 
 <style>
   /* Layout only: the control's look is the shared Button's toolbar size. */
-  :global(.range-btn) { flex: none; justify-content: flex-start; }
+  :global(.range-btn) { flex: 0 1 auto; min-width: 0; justify-content: flex-start; }
+  /* A fixed slot, never wider with a longer name: the button keeps its
+     natural width inside it and ends in an ellipsis if a name ever exceeds
+     it, so a zoom never moves the axis (#344 Jan 1 browser check). */
   .range-slot { display: inline-flex; flex: none; justify-content: flex-start; }
+  .range-slot :global(.range-btn) { max-width: 100%; }
   /* The same foreground as the speed and Tracks labels (#344 Jan 1). */
-  :global(.range-btn) .range-name { white-space: nowrap; text-align: left; }
+  :global(.range-btn) .range-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
   .range-icon { display: none; }
   /* On a phone the collapsed ruler needs the room: beside it the range is
      an icon (its name is in the label and the popover). */
   @media (max-width: 480px) {
     :global(.range-btn.range-inline) .range-name { display: none; }
     :global(.range-btn.range-inline) .range-icon { display: inline-flex; }
-    .range-slot.inline { min-width: 0 !important; }
+    .range-slot.inline { width: auto !important; }
   }
   .range-check { display: inline-flex; width: 14px; }
   .range-section { margin: 0; color: var(--color-text-primary); font-size: var(--text-label); font-weight: 500; }

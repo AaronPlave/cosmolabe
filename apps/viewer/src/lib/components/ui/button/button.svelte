@@ -13,7 +13,7 @@
 				/* The timeline's borderless controls (#344 Jan 1): one visible
 				   hover, press, open and focus treatment from the app's own
 				   control tokens, for transport, speed, range, Tracks and clock. */
-				toolbar: "bg-transparent text-foreground hover:bg-[var(--color-control-pressed)] active:bg-[var(--color-control-pressed)] aria-expanded:bg-[var(--color-control-pressed)] focus-visible:border-transparent focus-visible:ring-2 focus-visible:ring-[var(--color-primary-accent)]",
+				toolbar: "bg-transparent text-foreground hover:bg-[var(--color-control-pressed)] active:bg-[var(--color-control-active)] aria-expanded:bg-[var(--color-control-pressed)] focus-visible:border-transparent focus-visible:ring-2 focus-visible:ring-[var(--color-primary-accent)]",
 				/* A checkable or plain action inside a menu: hover and focus fill the
 				   row; a checked or pressed state is shown by its checkmark, not a
 				   fill (#344 Jan 1). */
@@ -38,6 +38,8 @@
 				"icon-toolbar": "size-[28px] rounded-md [&_svg:not([class*='size-'])]:size-[14px]",
 				/* Step and play: 32 CSS px targets with 16 px glyphs. */
 				transport: "size-[32px] rounded-md [&_svg:not([class*='size-'])]:size-[16px]",
+				/* The same on a touch screen: a 34 CSS px target. */
+				"transport-touch": "size-[34px] rounded-md [&_svg:not([class*='size-'])]:size-[18px]",
 				/* Per-row actions in a dense list (a timeline row's menu or legend). */
 				"icon-row": "size-5 rounded-[min(var(--radius-md),6px)] [&_svg:not([class*='size-'])]:size-3",
 			},

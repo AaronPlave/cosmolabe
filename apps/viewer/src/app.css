@@ -107,7 +107,7 @@
   --color-chrome-divider: var(--color-border-subtle);
   /* Two divider roles for the timeline (#344 Dec 30): structural rules
      between regions and sections, subtle rules between rows. */
-  --color-divider-structural: var(--color-border-default);
+  --color-divider-structural: var(--color-border-strong);
   --color-divider-subtle: var(--color-border);
   --color-chrome-inset: rgba(255, 255, 255, 0.02);
   --color-chrome-highlight: rgba(220, 230, 247, 0.035);
@@ -115,6 +115,8 @@
   --color-chrome-active-bg: rgba(220, 224, 232, 0.09);
   --color-control-hover: var(--color-hover);
   --color-control-pressed: rgba(220, 224, 232, 0.12);
+  /* A press in progress: a step above hover (#344 Jan 1). */
+  --color-control-active: rgba(220, 224, 232, 0.2);
   --shadow-float: 0 14px 38px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.28);
 
   /* Shared shell feedback. Keeping these in one place prevents the rail,

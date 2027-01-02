@@ -72,7 +72,8 @@ function aligned(m, label, expanded) {
 }
 async function stableThrough(page, label, expanded, start) {
   const w0 = await page.evaluate(() => window.cosmo.getTimelineWindow());
-  for (const key of ['=', '=', '-', '-', '-']) {
+  // From the whole-mission window (zooming out stops there): in, in, out, out.
+  for (const key of ['=', '=', '-', '-']) {
     const before = await page.evaluate(() => window.cosmo.getTimelineWindow());
     await page.keyboard.press(key);
     await page.waitForTimeout(150);
@@ -82,9 +83,10 @@ async function stableThrough(page, label, expanded, start) {
     aligned(m, `${label}, after zoom key ${key}`, expanded);
     sameBox(m.ruler, start.ruler, `${label}, ruler after zoom key ${key}`);
   }
-  await page.evaluate(w => window.cosmo.setTimelineWindow(w.start, w.end), w0);
+  await page.evaluate(w => window.cosmo.setTimelineWindow({ kind: 'et', et: w.start }, { kind: 'et', et: w.end }), w0);
   report.checks.push(`${label}: zoom keys change the window, never the plot bounds`);
-  for (const key of ['ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown', 'ArrowDown']) {
+  // Up twice, back down twice: every step changes the rate.
+  for (const key of ['ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown']) {
     const r0 = await page.evaluate(() => window.cosmo.getRate());
     await page.keyboard.press(key);
     await page.waitForTimeout(100);
@@ -121,7 +123,8 @@ try {
       await stableThrough(page, `${tag}, collapsed`, false, collapsed);
 
       // Expanded.
-      await page.click('button[aria-label="Expand timeline"]');
+      // Slow software rendering (Ingenuity) can take well over 30 s to act on a click.
+      await page.click('button[aria-label="Expand timeline"]', { timeout: 180000 });
       await page.waitForSelector('[data-tl-plot]:not([data-tl-row="transport"] *)', { timeout: 60000 });
       await page.waitForTimeout(300);
       const expanded = await measure(page);
