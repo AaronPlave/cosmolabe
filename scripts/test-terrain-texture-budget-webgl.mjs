@@ -299,7 +299,9 @@ try {
         const start = performance.now();
         for (let i = 0; performance.now() - start < 150_000; i++) {
           frame();
-          await new Promise(r => setTimeout(r, 10));
+          // One frame for each of the browser's, as the viewer draws. The tile streamer hands out its work once per
+          // browser frame, and frames drawn faster than that leave slow software drawing no time for any.
+          await new Promise(requestAnimationFrame);
           const stats = tm.tiles.stats ?? {};
           const busy = (stats.queued ?? 0) + (stats.downloading ?? 0) + (stats.parsing ?? 0);
           quiet = busy === 0 && done() ? quiet + 1 : 0;
