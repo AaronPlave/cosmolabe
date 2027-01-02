@@ -419,6 +419,27 @@ describe('source coverage that cannot be read is never known (#338 seventh revie
   });
 });
 
+describe('why a span stops at a data gap (#338 Jan 2 review)', () => {
+  it('tells declared source coverage from a sample that could not be evaluated', async () => {
+    // Always above 1 km; the source covers 0–150 s and 200–400 s, and inside
+    // the second stretch one sample window (300–310 s) cannot be evaluated.
+    const p = heights(t => t > 300 && t < 310 ? null : 2, { coverage: () => [{ start: 0, end: 150 }, { start: 200, end: 400 }] });
+    const r = await findTrajectoryExtrema(query({ find: 'above', thresholdKm: 1 }), p);
+    const ends = r.intervals!.map(s => [s.startBoundary.kind, s.startBoundary.gap ?? null, s.endBoundary.kind, s.endBoundary.gap ?? null]);
+    expect(ends).toEqual([
+      ['window-edge', null, 'data-gap', 'source-coverage'],
+      ['data-gap', 'source-coverage', 'data-gap', 'unevaluated'],
+      ['data-gap', 'unevaluated', 'window-edge', null],
+    ]);
+    // Every gap-free missing-sample fault says what it is, and the unknown-coverage
+    // note never claims every sample was read when some were not.
+    const unknown = await findTrajectoryExtrema(query({ find: 'above', thresholdKm: 1 }), heights(t => t > 300 && t < 310 ? null : 2, { coverageUnknown: () => true }));
+    expect(unknown.faults.map(f => f.message).join(' ')).not.toContain('Every sample was read');
+    const clean = await findTrajectoryExtrema(query({ find: 'above', thresholdKm: 1 }), heights(() => 2, { coverageUnknown: () => true }));
+    expect(clean.faults.map(f => f.message).join(' ')).toContain('Every sample was read');
+  });
+});
+
 describe('minimum prominence of local peaks and valleys (#338 owner review)', () => {
   const win = (end = 400) => ({ scope: { kind: 'windows' as const, windows: [{ start: 0, end }] } });
   it('drops sub-metre wiggles of a near-flat profile by default and keeps them when asked for raw extrema', async () => {
@@ -463,6 +484,44 @@ describe('minimum prominence of local peaks and valleys (#338 owner review)', ()
     const raw = await findTrajectoryExtrema(query({ ...win(300), find: 'local', minProminenceKm: 0 }), p);
     expect(raw.results.map(x => Math.round(x.et))).toEqual([180]);
     expect(raw.results[0].prominenceKm).toBeCloseTo(.0005, 5);
+  });
+  it('gives equal peaks the same prominence whichever comes first, for peaks and valleys', async () => {
+    const { extremumProminence } = await import('../geometry/trajectory-extrema.js');
+    // 0 → 10 → 9.8 → 10 → 0 m (in km): each peak stands 10 m clear, not 0.2 m.
+    const run = [0, .010, .0098, .010, 0].map((value, et) => ({ et, value }));
+    const peaks = [run[1], run[3]];
+    expect(extremumProminence(run, peaks, 1)).toEqual([.010, .010]);
+    const reversed = [...run].reverse().map((p, et) => ({ et, value: p.value }));
+    expect(extremumProminence(reversed, [reversed[1], reversed[3]], 1)).toEqual([.010, .010]);
+    const trough = run.map(p => ({ et: p.et, value: -p.value }));
+    expect(extremumProminence(trough, [trough[1], trough[3]], -1)).toEqual([.010, .010]);
+    // Arithmetic noise does not make one of two equal peaks bound the other.
+    expect(extremumProminence(run, [run[1], { et: 3, value: .010 + 1e-15 }], 1)).toEqual([.010, expect.closeTo(.010, 12)]);
+    // Through the solver: twin 10 m peaks with a 0.2 m dip between them pass a
+    // 1 m threshold together, and fail a 20 m one together, in either time order.
+    for (const flip of [false, true]) {
+      const twin = heights(t => { const u = flip ? 240 - t : t; return .010 * Math.exp(-(((u - 120) / 50) ** 8)) - .0002 * Math.exp(-(((u - 120) / 6) ** 2)); });
+      const kept = await findTrajectoryExtrema(query({ ...win(240), find: 'local', minProminenceKm: .001 }), twin);
+      expect(kept.results).toHaveLength(2);
+      expect(kept.results[0].prominenceKm).toBeCloseTo(kept.results[1].prominenceKm!, 6);
+      expect(kept.results[0].prominenceKm).toBeGreaterThan(.009);
+      expect((await findTrajectoryExtrema(query({ ...win(240), find: 'local', minProminenceKm: .02 }), twin)).results).toEqual([]);
+      const valleys = await findTrajectoryExtrema(query({ ...win(240), find: 'local', extremum: 'minimum', minProminenceKm: .001 }), heights(t => { const u = flip ? 240 - t : t; return 1 - .010 * Math.exp(-(((u - 120) / 50) ** 8)) + .0002 * Math.exp(-(((u - 120) / 6) ** 2)); }));
+      expect(valleys.results).toHaveLength(2);
+      expect(valleys.results[0].prominenceKm).toBeCloseTo(valleys.results[1].prominenceKm!, 6);
+    }
+  });
+  it('splits prominence runs at an unavailable epoch found only while refining', async () => {
+    // A 5 m bump at 99.8 s on a 10 km stretch that starts from 0 km. The data
+    // stop from 100.3 s to 103.9 s, between 4 s survey samples, so only refining
+    // the bump finds the hole. Past it the height is 0 km, then 20 km.
+    const p = heights(t => t < 60 ? 0 : t <= 100.3 ? 10 + .005 * Math.exp(-(((t - 99.8) / 1.5) ** 2)) : t < 103.9 ? null : t < 140 ? 0 : 20);
+    const raw = await findTrajectoryExtrema(query({ ...win(200), find: 'local', minProminenceKm: 0, stepSeconds: 4, sampling: 'fixed' }), p);
+    const bump = raw.results.find(r => Math.abs(r.et - 99.8) < .5)!;
+    expect(bump).toBeDefined();
+    // Measured across the hole, the bump would "rise" 10 km above the 0 km stretch past it.
+    expect(bump.prominenceKm!).toBeLessThan(.005);
+    expect(bump.coverage).toBe('partial');
   });
   it('validates the minimum as a non-negative height for local extrema only', () => {
     expect(validateTrajectoryExtremaQuery(query({ find: 'local', minProminenceKm: -1 }))).toMatchObject({ code: 'invalid-query' });

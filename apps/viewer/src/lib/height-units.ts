@@ -26,3 +26,38 @@ export function heightFromDisplay(text: string, unit: HeightUnit): string {
   if (!Number.isFinite(value)) return text;
   return unit === 'm' ? String(Number((value / 1000).toPrecision(12))) : String(value);
 }
+
+/**
+ * One height field's entry state: the unit it is shown in once someone edits
+ * or chooses it, and the exact text being typed. Without the draft, a value
+ * such as "1." or "-" would be rewritten mid-keystroke; without pinning the
+ * unit, typing 1000 in metres would flip the field to "1 km" while typing.
+ */
+export interface HeightField {
+  /** Set by the first edit or an explicit choice; until then the unit follows the stored value. */
+  unit?: HeightUnit;
+  /** The text as typed, shown until the field loses focus or its unit changes. */
+  draft?: string;
+}
+
+/** What the field shows for a stored kilometre value. */
+export function heightFieldView(km: string | undefined, field: HeightField = {}): { unit: HeightUnit; text: string } {
+  const unit = field.unit ?? heightUnitFor(km);
+  return { unit, text: field.draft ?? heightToDisplay(km, unit) };
+}
+
+/** Someone typed `text`: the unit stays as shown, and the value is stored in km. */
+export function heightFieldInput(text: string, km: string | undefined, field: HeightField = {}): { field: HeightField; km: string } {
+  const unit = field.unit ?? heightUnitFor(km);
+  return { field: { unit, draft: text }, km: heightFromDisplay(text, unit) };
+}
+
+/** Someone chose a unit: the same stored value is shown in it. */
+export function heightFieldUnit(unit: HeightUnit): HeightField {
+  return { unit };
+}
+
+/** The field lost focus: show the stored value in the pinned unit. */
+export function heightFieldBlur(field: HeightField = {}): HeightField {
+  return field.unit ? { unit: field.unit } : {};
+}

@@ -77,18 +77,22 @@ export function assessTrajectoryCoverage(window: Window, coverage: readonly Wind
 /**
  * Default minimum prominence of a local peak or valley: 1 m. A turning point
  * must rise (or fall) at least this far relative to its surroundings to count.
- * Finer than the published altitude steps of reconstructed flights and about
- * the vertical resolution of the hosted terrain grids, so sub-metre wiggles of
- * a nearly flat profile (interpolation, grid seams, roundoff) are not listed.
- * It is not an error bound. Set `minProminenceKm: 0` for every raw turning point.
+ * A user-adjustable significance threshold that hides sub-metre wiggles of a
+ * nearly flat profile (interpolation, grid seams, roundoff); it is not a
+ * terrain resolution or a source error bound. Set `minProminenceKm: 0` for
+ * every raw turning point.
  */
 export const DEFAULT_MIN_PROMINENCE_KM = 0.001;
+/** Heights within this of each other are equal when deciding which point bounds a peak. */
+const PROMINENCE_TIE_KM = 1e-9;
 /**
  * Topographic prominence of each candidate within one contiguous, time-ordered
- * run of samples, in the run's units: how far a peak (direction 1) rises, or a
+ * run of samples, in km: how far a peak (direction 1) rises, or a
  * valley (direction -1) falls, above the higher of the two lowest points between
- * it and the nearest more extreme point on each side (or the run's edge). The
- * candidates are refined points between samples and join the run for this.
+ * it and the nearest strictly more extreme point on each side (or the run's
+ * edge). Equal points do not bound one another, so the answer never depends on
+ * time order. The candidates are refined points between samples and join the
+ * run for this.
  */
 export function extremumProminence(run: readonly { et: number; value: number }[], candidates: readonly { et: number; value: number }[], direction: 1 | -1): number[] {
   if (!candidates.length) return [];
@@ -97,6 +101,9 @@ export function extremumProminence(run: readonly { et: number; value: number }[]
   const points = [...run.filter(p => !at.has(p.et)).map(p => ({ et: p.et, v: direction * p.value, c: -1 })), ...candidates.map((p, c) => ({ et: p.et, v: direction * p.value, c }))]
     .sort((a, b) => a.et - b.et || b.c - a.c);
   const n = points.length, v = points.map(p => p.v);
+  // Which point bounds which compares heights on a 1 µm grid, so two peaks
+  // equal but for arithmetic noise count as equal; relief uses exact heights.
+  const level = v.map(x => Math.round(x / PROMINENCE_TIE_KM));
   // Sparse table for range minima.
   const table: Float64Array[] = [Float64Array.from(v)];
   for (let k = 1; (1 << k) <= n; k++) {
@@ -112,13 +119,15 @@ export function extremumProminence(run: readonly { et: number; value: number }[]
   const left = new Int32Array(n).fill(-1), right = new Int32Array(n).fill(n);
   const stack: number[] = [];
   for (let i = 0; i < n; i++) {
-    while (stack.length && v[stack[stack.length - 1]] <= v[i]) stack.pop();
+    while (stack.length && level[stack[stack.length - 1]] <= level[i]) stack.pop();
     left[i] = stack.length ? stack[stack.length - 1] : -1;
     stack.push(i);
   }
   stack.length = 0;
   for (let i = n - 1; i >= 0; i--) {
-    while (stack.length && v[stack[stack.length - 1]] < v[i]) stack.pop();
+    // Strictly more extreme on both sides: an equal point never bounds, so two
+    // equal peaks get the same prominence whichever comes first in time.
+    while (stack.length && level[stack[stack.length - 1]] <= level[i]) stack.pop();
     right[i] = stack.length ? stack[stack.length - 1] : n;
     stack.push(i);
   }
@@ -362,7 +371,7 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
     const prominenceOf = new Map<Sample, number>();
     type Span = { kind: 'interval' | 'touch'; start: TrajectoryIntervalBoundary; end: TrajectoryIntervalBoundary; extreme: Sample | undefined };
     const jobSpans: Span[] = [];
-    const boundary = (kind: TrajectoryIntervalBoundary['kind'], et: number, bracketSeconds: number | null): TrajectoryIntervalBoundary => ({ kind, et, utc: etToDate(et).toISOString(), bracketSeconds });
+    const boundary = (kind: TrajectoryIntervalBoundary['kind'], et: number, bracketSeconds: number | null, gap?: TrajectoryIntervalBoundary['gap']): TrajectoryIntervalBoundary => ({ kind, et, utc: etToDate(et).toISOString(), bracketSeconds, ...(kind === 'data-gap' && gap ? { gap } : {}) });
     /** Bisect between a verified-inside epoch and an outside or unavailable one.
      * The result is the last verified-inside epoch; a gap is never crossed. */
     const bisect = async (inEt: number, otherEt: number, otherGap: boolean): Promise<TrajectoryIntervalBoundary> => {
@@ -375,7 +384,7 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
         if (inside(sample)) lo = mid;
         else { hi = mid; gap = !sample; }
       }
-      return boundary(gap ? 'data-gap' : 'crossing', lo, Math.abs(hi - lo));
+      return boundary(gap ? 'data-gap' : 'crossing', lo, Math.abs(hi - lo), 'unevaluated');
     };
     const reconciled = (et: number) => temporal.endpointReconciliations.some(r => r.sourceEt === et);
     /** Threshold spans of one available coverage piece. Never bridged across
@@ -400,9 +409,9 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
         let j = i;
         while (j + 1 < entries.length && inside(entries[j + 1].sample)) j++;
         const start = i > 0 ? await bisect(entries[i].et, entries[i - 1].et, !entries[i - 1].sample)
-          : entries[0].et === piece.start ? boundary(atStart ? 'window-edge' : 'data-gap', piece.start, null) : boundary('budget', entries[0].et, null);
+          : entries[0].et === piece.start ? boundary(atStart ? 'window-edge' : 'data-gap', piece.start, null, 'source-coverage') : boundary('budget', entries[0].et, null);
         const end = j < entries.length - 1 ? await bisect(entries[j].et, entries[j + 1].et, !entries[j + 1].sample)
-          : entries[j].et === piece.end ? boundary(atEnd ? 'window-edge' : 'data-gap', piece.end, null) : boundary('budget', entries[j].et, null);
+          : entries[j].et === piece.end ? boundary(atEnd ? 'window-edge' : 'data-gap', piece.end, null, 'source-coverage') : boundary('budget', entries[j].et, null);
         // The run's own samples include every refined turning point inside it.
         let extreme: Sample | undefined;
         for (let k = i; k <= j; k++) {
@@ -511,8 +520,10 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
         }
       }
       if (find === 'local') {
-        // Prominence within each run of samples with no gap: never measured across
-        // missing state or terrain, so a gap cannot make a candidate look larger.
+        // Prominence within each gap-free run of every epoch evaluated in this
+        // piece, refinements included: an unavailable epoch found while refining
+        // splits a run just as a missing grid sample does, so a gap can neither
+        // make a candidate look larger nor join two stretches of data.
         const fresh = localCandidates.slice(pieceStart);
         let run: Sample[] = [];
         const flush = () => {
@@ -522,7 +533,7 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
           extremumProminence(run, inRun, direction).forEach((value, n) => prominenceOf.set(inRun[n], value));
           run = [];
         };
-        for (const sample of sampled) {
+        for (const { sample } of [...pieceEntries].sort((a, b) => a.et - b.et)) {
           if (sample) run.push(sample);
           else flush();
         }
@@ -538,7 +549,9 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
     if (missing || budget)
       faults.push({ code: budget ? 'budget' : 'unavailable', object, activityId: activity?.id, window, message: budget ? 'Evaluation budget exhausted; no global ranking is established.' : 'Some requested state, frame or finest physical terrain samples are unavailable.' });
     if (unknownCoverage)
-      faults.push({ code: 'unavailable', object, activityId: activity?.id, window, message: 'The source cannot say which times it covers here. Every sample was read, but a gap it does not declare could hide events, so no complete or full-scope result is established.' });
+      faults.push({ code: 'unavailable', object, activityId: activity?.id, window, message: missing || budget
+        ? 'The source also cannot say which times it covers here, so a gap it does not declare could hide further events; no complete or full-scope result is established.'
+        : 'The source cannot say which times it covers here. Every sample was read, but a gap it does not declare could hide events, so no complete or full-scope result is established.' });
     const completeness = (): NonNullable<TrajectoryExtremum['completeness']> => ({ temporal: temporal.temporal, ...(unknownCoverage ? { sourceCoverageUnknown: true } : {}), maximumGapSeconds: temporal.maximumGapSeconds, endpointReconciliations: temporal.endpointReconciliations, unavailableSamples, numerical: budget ? 'budget-limited' : 'complete' });
     const heightConvention = q.reference.kind === 'sphere' ? 'radial' as const : 'geodetic-normal' as const;
     const terrainOf = (sample: Sample | undefined) => q.metric === 'heightAbovePhysicalTerrain' ? { ...q.terrain!, sourceUncertaintyKm: sample?.uncertainty ?? null } : null;

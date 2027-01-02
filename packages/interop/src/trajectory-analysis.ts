@@ -149,6 +149,11 @@ export interface TrajectoryIntervalBoundary {
   /** Width of the final bracket: the boundary lies within this many seconds
    * outside the reported epoch. Null at window edges and touches. */
   bracketSeconds: number | null;
+  /** For a `data-gap` boundary, why the height stops there: `source-coverage`
+   * where the source's declared coverage (or the object's lifetime) starts or
+   * ends, `unevaluated` where a state, frame or terrain sample inside that
+   * coverage could not be evaluated. */
+  gap?: 'source-coverage' | 'unevaluated';
 }
 /**
  * A continuous span with height strictly above/below a threshold (`kind:

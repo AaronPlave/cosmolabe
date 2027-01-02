@@ -491,13 +491,16 @@ full-scope winner is awarded. A gap that the catalog establishes, such as a
 lifetime ending inside the window, stays `partial` either way.
 A local peak or valley must also stand out from its surroundings by a minimum
 prominence (`minProminenceKm`, default 1 m): how far it rises, or falls,
-relative to the lowest (or highest) ground between it and the nearest more
-extreme point on each side. Prominence is measured only within a run of
-samples with no gap, so a gap never makes a candidate look larger. The default
-is about the vertical resolution of the hosted terrain and finer than
-reconstructed flight altitude steps, so sub-metre wiggles of a nearly flat
-profile (interpolation, grid seams, roundoff) are not listed; it is not an
-error bound, and 0 lists every raw turning point. The absolute filter
+relative to the lowest (or highest) ground between it and the nearest strictly
+more extreme point on each side. Equal heights (to within 1 µm) never bound one
+another, so two equal peaks get the same prominence whichever comes first.
+Prominence is measured only within a gap-free run of every evaluated epoch,
+refinements included: an unavailable epoch found while refining splits the run,
+so a gap never makes a candidate look larger or joins two stretches of data.
+The 1 m default is a user-adjustable significance threshold that hides
+sub-metre wiggles of a nearly flat profile (interpolation, grid seams,
+roundoff). It is not a terrain resolution or a source error bound, and 0 lists
+every raw turning point. The absolute filter
 `thresholdKm` (peaks higher than X) is separate, and above/below spans are
 unaffected. Each local result carries its `prominenceKm`.
 Typed callers set `find` (`best`, `local`, `above`, `below`) and `thresholdKm`

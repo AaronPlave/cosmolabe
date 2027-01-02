@@ -255,6 +255,8 @@ jobs:
               - '.github/workflows/ci.yml'
               - 'scripts/ci/run-cassini-site-check.sh'
               - 'scripts/check-cassini-site-analysis.mjs'
+              - 'scripts/check-cassini-height-analysis.mjs'
+              - 'apps/viewer/src/lib/trajectory-analysis*.ts'
               - 'packages/core/src/geometry/**'
               - 'packages/three/src/workers/**'
               - 'packages/three/src/GeometrySearchWorker.ts'
@@ -479,7 +481,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.sitestream == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
         with:

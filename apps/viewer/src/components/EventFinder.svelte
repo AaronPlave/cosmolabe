@@ -16,7 +16,7 @@
   import SurfaceSiteParam from './SurfaceSiteParam.svelte';
   import EventMetricValue from './EventMetricValue.svelte';
   import { getSpice } from '../lib/loader';
-  import { heightFromDisplay, heightToDisplay, heightUnitFor, type HeightUnit } from '../lib/height-units';
+  import { heightFieldBlur, heightFieldInput, heightFieldUnit, heightFieldView, heightToDisplay, type HeightField, type HeightUnit } from '../lib/height-units';
   import { rowOffset, virtualWindow } from '../lib/virtual-window';
   import {
     EVENT_KINDS, cancelSearch, ef, clearSelection, currentKind, resetForm, runSearch,
@@ -42,8 +42,9 @@
   let { onClose }: Props = $props();
   /** Height fields typed in metres or km; stored in km. */
   const HEIGHT_KEYS = ['thresholdKm', 'candidateThresholdKm', 'minProminenceKm'];
-  let heightUnits = $state<Record<string, HeightUnit>>({});
-  const heightUnit = (key: string): HeightUnit => heightUnits[key] ?? heightUnitFor(ef.form?.params[key]);
+  let heightFields = $state<Record<string, HeightField>>({});
+  // A different search starts its fields afresh, in the unit its values read best in.
+  $effect(() => { void ef.form; heightFields = {}; });
 
   // The form is built from the catalog's own time span, which is not known
   // until a scene has loaded — so it is built on mount, not at module scope.
@@ -83,7 +84,9 @@
     // Data gaps are explained once for the whole search (sourceEdgeSpans); a row says only where it is cut.
     const gapStart = span.startBoundary.kind === 'data-gap', gapEnd = span.endBoundary.kind === 'data-gap';
     const at = (b: typeof span.startBoundary, edge: string) => b.kind === 'budget' ? `${edge} at the work limit` : null;
-    const reasons = [gapStart && gapEnd ? 'cut where source data stops at both ends' : gapStart ? 'starts where source data starts' : gapEnd ? 'ends where source data stops' : null,
+    const startCut = span.startBoundary.gap === 'unevaluated' ? 'starts right after a stretch where the height is unavailable' : 'starts where source data starts';
+    const endCut = span.endBoundary.gap === 'unevaluated' ? 'ends right before a stretch where the height is unavailable' : 'ends where source data stops';
+    const reasons = [gapStart ? startCut : null, gapEnd ? endCut : null,
       at(span.startBoundary, 'starts'), at(span.endBoundary, 'ends'), span.partialReasons?.includes('undersampled') ? 'sampled more coarsely than requested' : null,
       span.partialReasons?.includes('unknown-coverage') ? 'the source does not say which times it covers' : null].filter(Boolean);
     return `Partial: ${reasons.join(', ') || 'incomplete coverage'}`;
@@ -109,8 +112,11 @@
     }
     return [...seen.values()];
   });
-  /** Spans cut where the source's data stops; explained once, not on every row. */
-  let sourceEdgeSpans = $derived(ef.events.filter(event => event.trajectoryInterval && (event.trajectoryInterval.startBoundary.kind === 'data-gap' || event.trajectoryInterval.endBoundary.kind === 'data-gap')).length);
+  /** Spans cut at a data gap, by cause; explained once, not on every row. A gap
+   * without a recorded cause (an older saved result) is described generically. */
+  const gapCauses = (span: NonNullable<GeometryEvent['trajectoryInterval']>) => [span.startBoundary, span.endBoundary].filter(b => b.kind === 'data-gap').map(b => b.gap ?? 'unknown');
+  let sourceEdgeSpans = $derived(ef.events.filter(event => event.trajectoryInterval && gapCauses(event.trajectoryInterval).includes('source-coverage')).length);
+  let unevaluatedEdgeSpans = $derived(ef.events.filter(event => event.trajectoryInterval && gapCauses(event.trajectoryInterval).some(c => c !== 'source-coverage')).length);
   // Stretches the search could not examine, kept with its results (#471 review).
   let searchedGaps = $derived.by(() => { void analysis.eventResultRuns; return ef.configuredId && !ef.running ? eventResultCompleteness(ef.configuredId) : null; });
   const gapReason = (message: string) => message.replace(/^Not searched ET [^:]*:\s*/, '');
@@ -515,7 +521,8 @@
 
     {#snippet heightParameter(param: EventParamSpec)}
       <!-- Heights are stored in km; metres or km can be typed. -->
-      {@const unit = heightUnit(param.key)}
+      {@const view = heightFieldView(form.params[param.key], heightFields[param.key])}
+      {@const unit = view.unit}
       <div class="flex items-center gap-2 mb-1.5">
         <label for={`event-param-${param.key}`} class="ui-label w-20 shrink-0" title={param.help}>{param.label}</label>
         <input id={`event-param-${param.key}`}
@@ -523,12 +530,13 @@
           class="ui-control min-w-0 flex-1 bg-surface-3 text-text-primary border border-border rounded px-1.5 py-1 font-mono outline-none"
           placeholder={param.kind === 'number' && param.required === false ? 'optional' : ''}
           min={param.kind === 'number' && param.min !== undefined ? Number(heightToDisplay(String(param.min), unit)) : undefined}
-          value={heightToDisplay(form.params[param.key], unit)}
-          oninput={(e) => setParam(param.key, heightFromDisplay((e.target as HTMLInputElement).value, unit))}
+          value={view.text}
+          oninput={(e) => { const next = heightFieldInput((e.target as HTMLInputElement).value, form.params[param.key], heightFields[param.key]); heightFields[param.key] = next.field; setParam(param.key, next.km); }}
+          onblur={() => { heightFields[param.key] = heightFieldBlur(heightFields[param.key]); }}
         />
         <select aria-label={`${param.label} unit`} class="ui-control bg-surface-3 text-text-primary border border-border rounded px-1 py-1"
           value={unit}
-          onchange={(e) => { heightUnits[param.key] = (e.target as HTMLSelectElement).value as HeightUnit; }}>
+          onchange={(e) => { heightFields[param.key] = heightFieldUnit((e.target as HTMLSelectElement).value as HeightUnit); }}>
           <option value="m">m</option>
           <option value="km">km</option>
         </select>
@@ -1103,9 +1111,10 @@
         {#if virtual && listWindow.bottom > 0}<div aria-hidden="true" style:height={`${listWindow.bottom - ROW_GAP}px`}></div>{/if}
       </div>
       {#if kind.engine === 'trajectory-analysis'}
-        {#if sourceEdgeSpans}<p class="height-caution ui-helper mt-2" role="status">{sourceEdgeSpans} span{sourceEdgeSpans === 1 ? '' : 's'} start{sourceEdgeSpans === 1 ? 's' : ''} or end{sourceEdgeSpans === 1 ? 's' : ''} where the source's position data starts or stops, not at a height crossing. Outside those stretches the source gives no position (reconstructed flight data only, for example), so the height there is not established and no span is joined across it. A pose the viewer holds between them is a display hold, not data.</p>{/if}
-        {#if multiEvent && heightSearchFaults.length}<p class="height-caution ui-helper mt-2" role="status">{heightSearchFaults.length} searched interval{heightSearchFaults.length === 1 ? '' : 's'} had data gaps, unknown source coverage or reached the work limit, so more events could be missing there.</p>{/if}
-        {#if incomplete && spanResults}<p class="height-caution ui-helper mt-2" role="status">Partial spans were last verified where they stop; no span is bridged across a gap.</p>
+        {#if sourceEdgeSpans}<p class="height-caution ui-helper mt-2" role="status">{sourceEdgeSpans} span{sourceEdgeSpans === 1 ? '' : 's'} start{sourceEdgeSpans === 1 ? 's' : ''} or end{sourceEdgeSpans === 1 ? 's' : ''} where the source's data coverage starts or stops, not at a height crossing. The source gives no position outside its coverage, so the height there is not established and no span is joined across it. A pose the viewer holds there is a display hold, not data.</p>{/if}
+        {#if unevaluatedEdgeSpans}<p class="height-caution ui-helper mt-2" role="status">{unevaluatedEdgeSpans} span{unevaluatedEdgeSpans === 1 ? '' : 's'} start{unevaluatedEdgeSpans === 1 ? 's' : ''} or end{unevaluatedEdgeSpans === 1 ? 's' : ''} where the height could not be evaluated (a position, frame or terrain sample is unavailable there), not at a height crossing. No span is joined across those stretches.</p>{/if}
+        {#if multiEvent && heightSearchFaults.length}<p class="height-caution ui-helper mt-2" role="status">{heightSearchFaults.length} searched interval{heightSearchFaults.length === 1 ? '' : 's'} had data gaps, unknown source coverage or reached the work limit, so more events could be missing there{spanResults ? ', and partial spans end at the last epoch verified' : ''}.</p>
+        {:else if incomplete && spanResults}<p class="height-caution ui-helper mt-2" role="status">Partial spans were last verified where they stop; no span is bridged across a gap.</p>
         {:else if incomplete && multiEvent}<p class="height-caution ui-helper mt-2" role="status">Some peaks or valleys come from intervals with gaps or limits; they are sampled candidates there.</p>
         {:else if incomplete}<p class="height-caution ui-helper mt-2" role="status">Numerically or temporally limited search — {ef.events[0]?.trajectoryAnalysis?.extremum === 'minimum' ? 'lowest' : 'highest'} measured candidate, not a confirmed {ef.events[0]?.trajectoryAnalysis?.extremum === 'minimum' ? 'minimum' : 'maximum'}.</p>{/if}
         <details class="ui-helper mt-1 event-coverage-details">
