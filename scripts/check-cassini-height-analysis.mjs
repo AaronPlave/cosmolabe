@@ -140,7 +140,7 @@ try {
   step = 'native event query';
   const native = await page.evaluate(async ({ w, threshold }) => {
     const c = window.cosmo, id = 'check-height-native';
-    c.upsertEventQuery({ id, label: id, enabled: true, visible: true, query: { id, kind: 'trajectory-extremum', bodies: { center: 'Saturn', observer: 'Cassini' }, window: w,
+    c.upsertEventQuery({ id, label: id, enabled: true, visible: true, query: { id, kind: 'trajectory-extremum', bodies: { center: 'Saturn', observer: 'Cassini' }, window: w, abcorr: 'NONE',
       params: { metric: 'heightAboveReferenceEllipsoid', extremum: 'above', thresholdKm: String(threshold), scope: 'window', sampling: 'adaptive' }, step: 3600 } });
     const search = await c.runEventQuery(id, { timeoutMs: 180_000 });
     const items = [];
@@ -171,7 +171,7 @@ try {
   step = 'height field entry';
   await page.evaluate(({ w }) => {
     const id = 'check-height-units';
-    window.cosmo.upsertEventQuery({ id, label: id, enabled: true, visible: true, query: { id, kind: 'trajectory-extremum', bodies: { center: 'Saturn', observer: 'Cassini' }, window: w, step: 3600,
+    window.cosmo.upsertEventQuery({ id, label: id, enabled: true, visible: true, query: { id, kind: 'trajectory-extremum', bodies: { center: 'Saturn', observer: 'Cassini' }, window: w, abcorr: 'NONE', step: 3600,
       params: { metric: 'heightAboveReferenceEllipsoid', extremum: 'above', thresholdKm: '0.5', scope: 'window', sampling: 'adaptive' } } });
   }, { w: SOI });
   const input = page.locator('#event-param-thresholdKm');
