@@ -141,7 +141,7 @@ try {
   const native = await page.evaluate(async ({ w, threshold }) => {
     const c = window.cosmo, id = 'check-height-native';
     c.upsertEventQuery({ id, label: id, enabled: true, visible: true, query: { id, kind: 'trajectory-extremum', bodies: { center: 'Saturn', observer: 'Cassini' }, window: w, abcorr: 'NONE',
-      params: { metric: 'heightAboveReferenceEllipsoid', extremum: 'above', thresholdKm: String(threshold), scope: 'window', sampling: 'adaptive' }, step: 3600 } });
+      params: { metric: 'heightAboveReferenceEllipsoid', extremum: 'above', thresholdKm: threshold, scope: 'window', sampling: 'adaptive' }, step: 3600 } });
     const search = await c.runEventQuery(id, { timeoutMs: 180_000 });
     const items = [];
     let page = c.getEventResultPage(id, { offset: 0, limit: 100 });
@@ -172,7 +172,7 @@ try {
   await page.evaluate(({ w }) => {
     const id = 'check-height-units';
     window.cosmo.upsertEventQuery({ id, label: id, enabled: true, visible: true, query: { id, kind: 'trajectory-extremum', bodies: { center: 'Saturn', observer: 'Cassini' }, window: w, abcorr: 'NONE', step: 3600,
-      params: { metric: 'heightAboveReferenceEllipsoid', extremum: 'above', thresholdKm: '0.5', scope: 'window', sampling: 'adaptive' } } });
+      params: { metric: 'heightAboveReferenceEllipsoid', extremum: 'above', thresholdKm: 0.5, scope: 'window', sampling: 'adaptive' } } });
   }, { w: SOI });
   const input = page.locator('#event-param-thresholdKm');
   const unit = page.locator('#event-param-thresholdKm + select');
@@ -184,7 +184,8 @@ try {
     await page.evaluate(() => window.cosmo.openEventQuery('check-height-units'));
     await input.waitFor({ state: 'visible', timeout: 30_000 });
   };
-  const stored = () => page.evaluate(() => window.cosmo.listEventQueries().find((q) => q.id === 'check-height-units')?.query.params.thresholdKm ?? null);
+  // The query keeps kilometres, as a number or the form's text; empty is no value.
+  const stored = () => page.evaluate(() => { const v = window.cosmo.listEventQueries().find((q) => q.id === 'check-height-units')?.query.params.thresholdKm; return v === undefined || v === null || v === '' ? null : Number(v); });
   const typeKeys = async (text) => {
     await input.click();
     await page.keyboard.press('ControlOrMeta+A');
@@ -197,25 +198,25 @@ try {
   const initial = { shown: await input.inputValue(), unit: await unit.inputValue() };
   check('height field: a restored 0.5 km reads as 500 m', initial.shown === '500' && initial.unit === 'm', initial);
   const thousand = await typeKeys('1000');
-  check('height field: typing 1000 in metres stays in metres throughout', thousand.every((t) => t.unit === 'm') && thousand.at(-1).shown === '1000' && (await stored()) === '1',
+  check('height field: typing 1000 in metres stays in metres throughout', thousand.every((t) => t.unit === 'm') && thousand.at(-1).shown === '1000' && (await stored()) === 1,
     { trail: thousand, stored: await stored() });
   const decimal = await typeKeys('1.5');
-  check('height field: a decimal entry is kept as typed', decimal.at(-1).shown === '1.5' && decimal.every((t) => t.unit === 'm') && (await stored()) === '0.0015', { trail: decimal, stored: await stored() });
+  check('height field: a decimal entry is kept as typed', decimal.at(-1).shown === '1.5' && decimal.every((t) => t.unit === 'm') && (await stored()) === 0.0015, { trail: decimal, stored: await stored() });
   await unit.selectOption('km');
   const switched = { shown: await input.inputValue(), unit: await unit.inputValue(), stored: await stored() };
-  check('height field: switching to km shows the same height in km', switched.shown === '0.0015' && switched.unit === 'km' && switched.stored === '0.0015', switched);
+  check('height field: switching to km shows the same height in km', switched.shown === '0.0015' && switched.unit === 'km' && switched.stored === 0.0015, switched);
   const negative = await typeKeys('-2');
-  check('height field: a negative entry in km', negative.at(-1).shown === '-2' && negative.every((t) => t.unit === 'km') && (await stored()) === '-2', { trail: negative, stored: await stored() });
+  check('height field: a negative entry in km', negative.at(-1).shown === '-2' && negative.every((t) => t.unit === 'km') && (await stored()) === -2, { trail: negative, stored: await stored() });
   await input.click();
   await page.keyboard.press('ControlOrMeta+A');
   await page.keyboard.press('Backspace');
-  check('height field: an emptied field stores nothing', (await input.inputValue()) === '' && (await stored()) === '', { shown: await input.inputValue(), stored: await stored() });
+  check('height field: an emptied field stores nothing', (await input.inputValue()) === '' && (await stored()) === null, { shown: await input.inputValue(), stored: await stored() });
   await typeKeys('2500');
   await page.keyboard.press('Tab');
   await page.evaluate(() => window.cosmo.openEventQuery('check-height-units'));
   await open();
   const reopened = { shown: await input.inputValue(), unit: await unit.inputValue(), stored: await stored() };
-  check('height field: reopening the search shows its stored km value', reopened.stored === '2500' && reopened.shown === '2500' && reopened.unit === 'km', reopened);
+  check('height field: reopening the search shows its stored km value', reopened.stored === 2500 && reopened.shown === '2500' && reopened.unit === 'km', reopened);
 } catch (e) {
   report.checks.push({ name: 'ran to the end', ok: false, failedAt: step, error: e instanceof Error ? e.message : String(e) });
   process.exitCode = 1;
