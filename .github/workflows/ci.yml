@@ -256,6 +256,7 @@ jobs:
               - '.github/workflows/ci.yml'
               - 'scripts/ci/run-large-height-results.sh'
               - 'scripts/check-large-height-results.mjs'
+              - 'scripts/lib/heap-retainers.mjs'
               - 'apps/viewer/src/lib/trajectory-analysis*.ts'
               - 'apps/viewer/src/lib/analysis.svelte.ts'
               - 'apps/viewer/src/lib/event-finder.svelte.ts'

@@ -6,7 +6,8 @@
 // Measures, on this head and this machine: search completion, idle, hovering
 // the scene, playing at 1× and scrubbing (time from the input to the next
 // drawn frame), the windowed list, JS heap after garbage collection, and the
-// cleanup when the search is deleted. Then checks keyboard navigation through
+// cleanup when the search is deleted (a heap snapshot counts the result objects
+// still alive and names what holds any). Then checks keyboard navigation through
 // the windowed list: Home, End, arrows, Page Down, focus kept across a sort
 // change, and a distant selection becoming the list's tab stop.
 //
@@ -18,6 +19,7 @@
 // Env: CHROMIUM_EXECUTABLE, CHECK_REPORT, FRAME_LIMIT_MS (default 2000).
 import { chromium } from 'playwright';
 import { writeFileSync } from 'node:fs';
+import { retainedByProperty, takeHeapSnapshot } from './lib/heap-retainers.mjs';
 
 const viewer = new URL(process.argv[2] ?? 'http://localhost:5173/');
 const FRAME_LIMIT_MS = Number(process.env.FRAME_LIMIT_MS ?? 2000);
@@ -242,15 +244,22 @@ try {
     return last;
   };
   report.beforeDelete = { ...(await settled()), ...(await scene()) };
+  // Heap totals also move with terrain tiles and kernel caches, so count the
+  // measured results themselves in a heap snapshot, and say what holds any left.
+  const measured = ['trajectoryAnalysis', 'trajectoryInterval'];
+  report.beforeDelete.measuredResults = retainedByProperty(await takeHeapSnapshot(cdp), measured, { paths: 0 }).count;
   await page.evaluate((id) => window.cosmo.removeEventQuery(id), searched.queryId);
   report.afterDelete = { ...(await settled()), ...(await scene()) };
+  const left = retainedByProperty(await takeHeapSnapshot(cdp), measured, { paths: 3 });
+  report.afterDelete.measuredResults = left.count;
+  report.afterDelete.heldBy = left.paths;
   // What the search itself added (its results, before any list or marker).
   const resultsMB = report.afterSearchBeforeList.jsHeapMB - report.before.jsHeapMB;
   const freedMB = report.beforeDelete.jsHeapMB - report.afterDelete.jsHeapMB;
-  check('deleting the search releases its rows, markers and memory', report.afterDelete.rows === 0
+  check('deleting the search releases its rows, markers and every result object', report.afterDelete.rows === 0
     && (report.afterDelete.eventSprites === null || report.afterDelete.eventSprites <= (report.before.eventSprites ?? 0))
     && report.afterDelete.nodes <= report.beforeDelete.nodes && report.afterDelete.listeners <= report.beforeDelete.listeners
-    && freedMB >= resultsMB * 0.5, { resultsMB, freedMB, before: report.before, afterSearchBeforeList: report.afterSearchBeforeList, beforeDelete: report.beforeDelete, afterDelete: report.afterDelete });
+    && report.beforeDelete.measuredResults >= 3000 && report.afterDelete.measuredResults === 0, { resultsMB, freedMB, before: report.before, afterSearchBeforeList: report.afterSearchBeforeList, beforeDelete: report.beforeDelete, afterDelete: report.afterDelete });
   // ---- Lowest exactly at an activity's edge, on the collapsed strip. ----
   step = 'lowest on the collapsed strip';
   const lowest = await page.evaluate(async () => {
