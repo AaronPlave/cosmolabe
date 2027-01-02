@@ -1176,7 +1176,7 @@ function openQuery(id: string) {
   // all come from one validated run: a stale run (changed sources, scene or query)
   // restores none of them, so old rows never show without the warnings that qualified them.
   const run = currentEventResultRun(id);
-  ef.events = run ? [...(analysis.eventResults[id] ?? [])] : [];
+  ef.events = run ? immutableResults(analysis.eventResults[id] ?? []) : [];
   ef.searched = !!run && (ef.searchOutcomes[id] ? ef.searchOutcomes[id].status === 'complete' : true);
   ef.fault = null;
   ef.hint = run?.hint ?? null;
