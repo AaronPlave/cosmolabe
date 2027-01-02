@@ -180,7 +180,7 @@
         .applyQuaternion(bm.bodyToWorldQuaternion(new THREE.Quaternion()).invert());
       if (p.lengthSq() === 0) return null;
       const c = cameraShape.read(bm, [p.x, p.y, p.z], 'camera');
-      return { valueKm: c.valueKm, surface: 'shape', status: c.status, bodyName: surfaceBody, ageMs: c.ageMs, reason: c.reason };
+      return { valueKm: c.valueKm, surface: 'shape', status: c.status, bodyName: surfaceBody, ageMs: c.ageMs, reason: c.reason, delayed: c.delayed };
     }
     // Convert camera position into the body's body-fixed frame (terrain convention).
     const toCam = r.camera.position.clone().sub(bm.position);
@@ -196,7 +196,7 @@
       const terrainPosition = bm.terrainBodyFixedToGeodetic(bodyFixedPoint);
       if (terrainPosition?.heightKm == null) return { valueKm: null, surface: 'terrain', status: 'unavailable', bodyName: surfaceBody, reason: 'terrain cannot be queried here' };
       const t = cameraTerrain.read(bm, { ...terrainPosition, heightKm: terrainPosition.heightKm }, undefined, 'camera');
-      return { valueKm: t.altitudeKm, surface: 'terrain', status: t.status, bodyName: surfaceBody, ageMs: t.ageMs,
+      return { valueKm: t.altitudeKm, surface: 'terrain', status: t.status, bodyName: surfaceBody, ageMs: t.ageMs, delayed: t.delayed,
         reason: t.status === 'uncovered' ? 'no terrain data here' : undefined };
     }
     // Otherwise above the body's catalog radii (its ellipsoid or sphere); a

@@ -201,21 +201,27 @@ await run('nightingale', async () => {
   await approach(page, 'Nightingale', 0.15);
   await settle(page, 'nightingale start', 'Bennu');
   await cameraMoves(page, 'nightingale', 'above shape model', 'Bennu', 0.04);
-  // A shape query that takes four seconds, after a move of 3 m (within the
-  // reading's reach): the nearby reading is kept, marked delayed, and the row
-  // settles when the answer lands.
+  // A shape query that takes four seconds, after a swing of 2° about the site
+  // (a few metres, within the reading's reach): the nearby reading is kept,
+  // marked delayed, and the row settles when the answer lands.
+  const cameraAt = () => page.evaluate(() => { const p = window.renderer.camera.position; return [p.x, p.y, p.z]; });
+  const scale = await page.evaluate(() => window.renderer.scaleFactor);
+  const before = await cameraAt();
   await page.evaluate(() => {
     const bm = window.renderer.getBodyMesh('Bennu');
     const original = bm.requestDskRadialSurface.bind(bm);
     bm.requestDskRadialSurface = (d, s, signal) => new Promise((done) => setTimeout(done, 4000)).then(() => original(d, s, signal));
   });
-  const slow = await sample(page, 'nightingale slow query', () => window.cosmo.dolly(0.003, { seconds: 0.5 }), 9);
+  const slow = await sample(page, 'nightingale slow query', () => window.cosmo.circleCenter('right', 2, { seconds: 0.5 }), 9);
+  const after = await cameraAt();
+  const movedM = Math.hypot(after[0] - before[0], after[1] - before[1], after[2] - before[2]) / scale * 1000;
+  check(movedM > 0.5, `nightingale slow query: the camera did not move (${movedM.toFixed(2)} m)`);
   const rows = slow.map((s) => s.camera);
   check(rows.every(Boolean), `nightingale slow query: camera-height row missing in ${rows.filter((r) => !r).length} samples`);
   check(rows.every((r) => r?.value != null), `nightingale slow query: camera height lost its value in ${rows.filter((r) => r?.value == null).length} samples`);
   check(rows.some((r) => r?.qualifier?.endsWith('delayed') && r.status === 'approximate'), 'nightingale slow query: a 4 s query was never shown as delayed');
   await settle(page, 'nightingale after slow query', 'Bennu');
-  say(`nightingale slow query: ${rows.filter((r) => r?.qualifier?.endsWith('delayed')).length} of ${rows.length} samples delayed`);
+  say(`nightingale slow query: camera moved ${movedM.toFixed(1)} m; ${rows.filter((r) => r?.qualifier?.endsWith('delayed')).length} of ${rows.length} samples delayed`);
   await page.close();
 });
 

@@ -39,6 +39,12 @@ export const READOUT_REACH_FRACTION = 0.25;
 export const READOUT_MIN_REACH_KM = 0.01;
 /** A held reading from another position is never kept longer than this, ms, however close the subject stays. */
 export const READOUT_HOLD_MAX_MS = 30_000;
+/**
+ * A reading not taken here is delayed once it is this old (ms), and stays
+ * delayed until a reading a third as old, or one taken here, lands: readings
+ * that arrive about this often read steadily as delayed, not flipping.
+ */
+export const READOUT_DELAY_MS = 1500;
 /** Positions this close (great-circle degrees) are the same subpoint: a paused subject re-read each frame differs only in the last bits. */
 const SAME_DEG = 1e-6;
 /** A reading from another subpoint is held only within this much simulation
@@ -78,6 +84,8 @@ export interface TerrainReadout {
    * changed under it since) while the same place is sampled again.
    */
   refining: boolean;
+  /** No newer reading has landed for a while (with hysteresis; see READOUT_DELAY_MS). */
+  delayed: boolean;
 }
 
 /** A live altitude readout. Cold preparation/intersection both yield; each
@@ -85,10 +93,12 @@ export interface TerrainReadout {
 export class ReadoutTerrain {
   private cached: (Reading & { sample: TerrainSample | null; coarse?: boolean }) | null = null;
   private detailRequestedAt = -Infinity;
+  private delayed = false;
   private pending: (Reading & { steps: Generator<void, TerrainSample | null> }) | null = null;
 
   /** Drop held and in-flight readings. */
   reset(): void {
+    this.delayed = false;
     this.pending?.steps.return(null);
     this.pending = null;
     this.cached = null;
@@ -181,7 +191,8 @@ export class ReadoutTerrain {
     const refining = !!cached && (cached.revision !== revision || !!cached.coarse);
     const here = !!cached && !refining && same(cached);
     if (!cached?.sample) {
-      return { altitudeKm: null, status: this.pending || !here ? 'pending' : 'uncovered', sample: null, ageMs: cached ? now - cached.at : null, refining: false };
+      this.delayed = false;
+      return { altitudeKm: null, status: this.pending || !here ? 'pending' : 'uncovered', sample: null, ageMs: cached ? now - cached.at : null, refining: false, delayed: false };
     }
     // Vertical motion over the same subpoint needs no terrain query. During
     // horizontal motion hold the last complete reading: mixing a new height
@@ -193,7 +204,9 @@ export class ReadoutTerrain {
     // jump distance and by simulation time, so a seek does not carry it over.
     const sameSubpoint = same(cached);
     const heightKm = sameSubpoint ? position.heightKm : cached.position.heightKm;
-    return { altitudeKm: heightKm - cached.sample.elevationKm, status: here ? 'current' : 'held', sample: cached.sample, ageMs: now - cached.at, refining };
+    const ageMs = now - cached.at;
+    this.delayed = here ? false : ageMs >= READOUT_DELAY_MS ? true : ageMs < READOUT_DELAY_MS / 3 ? false : this.delayed;
+    return { altitudeKm: heightKm - cached.sample.elevationKm, status: here ? 'current' : 'held', sample: cached.sample, ageMs, refining, delayed: this.delayed };
   }
 }
 

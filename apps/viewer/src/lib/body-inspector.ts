@@ -71,6 +71,8 @@ export interface ClearanceFact {
   readonly ageMs?: number | null;
   /** Held from an earlier terrain revision while the same place is sampled again. */
   readonly refining?: boolean;
+  /** The reader's own delayed state, with hysteresis; when absent, the age decides. */
+  readonly delayed?: boolean;
 }
 
 /**
@@ -87,10 +89,11 @@ export type SurfaceReadingStatus = 'current' | 'held' | 'pending' | 'uncovered' 
 
 /** How a surface reading is presented: a plain value, a delayed one, still sampling, or none. */
 export type SurfaceFreshness = 'ok' | 'delayed' | 'pending' | 'none';
-export function surfaceFreshness(status: SurfaceReadingStatus, ageMs: number | null | undefined, hasValue: boolean): SurfaceFreshness {
+export function surfaceFreshness(status: SurfaceReadingStatus, ageMs: number | null | undefined, hasValue: boolean, delayed?: boolean): SurfaceFreshness {
   if (status === 'pending') return hasValue ? 'delayed' : 'pending';
   if (!hasValue || status === 'uncovered' || status === 'unavailable') return 'none';
   if (status === 'current') return 'ok';
+  if (delayed != null) return delayed ? 'delayed' : 'ok';
   return ageMs != null && ageMs >= SURFACE_DELAY_MS ? 'delayed' : 'ok';
 }
 /** When a delayed reading was taken, for its help text. */
@@ -179,6 +182,7 @@ export interface CameraHeightFact {
   readonly bodyName?: string;
   readonly ageMs?: number | null;
   readonly reason?: string;
+  readonly delayed?: boolean;
 }
 
 export interface SurfaceKinematics {
@@ -507,7 +511,7 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
       : c.convention === 'radial'
         ? `Height above the loaded ${body} terrain at this latitude and longitude, both measured radially from ${body}'s center. Not the closest distance to the surface.`
         : `Height above the loaded ${body} terrain at this latitude and longitude, both measured along the reference ellipsoid's normal. Not the closest distance to the surface.`;
-    const freshness = surfaceFreshness(c.status, c.ageMs, c.valueKm != null);
+    const freshness = surfaceFreshness(c.status, c.ageMs, c.valueKm != null, c.delayed);
     const help = `${helpBody} A ± is the surface model's own error where it was sampled, not uncertainty in this object's position. `
       + `While the object moves the surface is re-read continuously, so the value is the latest completed reading, taken a moment ago nearby, and the ± is not a total bound. `
       + `"Delayed" means no newer reading has landed for over ${SURFACE_DELAY_MS / 1000} s.` + (freshness === 'delayed' ? readingAge(c.ageMs) : '');
@@ -663,7 +667,7 @@ export function buildInspector(facts: InspectorFacts, previous?: InspectorContex
     || facts.camera.height.bodyName === refName) && !(irregularSurface && facts.camera.height.surface === 'reference') ? facts.camera.height : null;
   const cameraHeightRow = (h: CameraHeightFact): Readout => {
     const body = h.bodyName ?? 'the body';
-    const freshness = surfaceFreshness(h.status, h.ageMs, h.valueKm != null);
+    const freshness = surfaceFreshness(h.status, h.ageMs, h.valueKm != null, h.delayed);
     // The surface is named the same way whether or not there is a value, so the
     // metric and its datum never change while the camera moves.
     const datum = h.surface === 'shape' ? 'above shape model' : h.surface === 'terrain' ? 'above terrain' : 'above reference figure';

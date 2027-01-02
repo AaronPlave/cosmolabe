@@ -10,7 +10,7 @@
  * unavailable, with the reason.
  */
 import type { BodyMesh, IrregularQueryResult, ReadoutClock, ReadoutTerrain, SurfaceIntersection } from '@cosmolabe/three';
-import type { ClearanceFact } from './body-inspector';
+import { SURFACE_DELAY_MS, type ClearanceFact } from './body-inspector';
 
 type Vec3 = readonly [number, number, number];
 
@@ -94,6 +94,7 @@ export class ShapeClearance {
   private failures = 0;
   private retryAt = 0;
   private source: { id: string; version: string } | null = null;
+  private delayed = false;
 
   /** `onSettle` is called when an asynchronous query completes, so the caller can re-read. */
   constructor(private readonly onSettle: () => void) {}
@@ -134,7 +135,12 @@ export class ShapeClearance {
       // Along the same direction the radius is the subject's own, now; elsewhere
       // the reading is the one taken there, radius and surface together.
       const radiusKm = status === 'current' ? r : Math.hypot(...near.direction);
-      return { surface: 'shape', convention: 'radial', valueKm: radiusKm - near.surfaceKm, status, uncertaintyKm: near.deviationKm, ageMs: now - near.at, ...provenance };
+      // Delayed from SURFACE_DELAY_MS, until a reading a third as old (or one
+      // along this direction) lands: answers that come about that often read
+      // steadily as delayed instead of flipping.
+      const ageMs = now - near.at;
+      this.delayed = status === 'current' ? false : ageMs >= SURFACE_DELAY_MS ? true : ageMs < SURFACE_DELAY_MS / 3 ? false : this.delayed;
+      return { surface: 'shape', convention: 'radial', valueKm: radiusKm - near.surfaceKm, status, uncertaintyKm: near.deviationKm, ageMs, delayed: this.delayed, ...provenance };
     }
     if (exhausted) return { surface: 'shape', convention: 'radial', valueKm: null, status: 'unavailable', reason: 'Shape model query failed', ...provenance };
     return { surface: 'shape', convention: 'radial', valueKm: null, status: 'pending', reason: this.failures ? 'Retrying shape model query' : 'Querying shape model', ...provenance };
@@ -148,6 +154,7 @@ export class ShapeClearance {
     this.failures = 0;
     this.retryAt = 0;
     this.requests = 0;
+    this.delayed = false;
     this.source = canonical ? { id: canonical.id, version: canonical.version } : null;
   }
 
@@ -246,7 +253,7 @@ export function terrainClearance(readout: ReadoutTerrain, bm: BodyMesh, position
   // The clock bounds how long, and through which steps, a reading from another subpoint may be held.
   const r = readout.read(bm, { ...geodetic, heightKm: geodetic.heightKm }, undefined, subject, clock);
   return {
-    surface: 'terrain', valueKm: r.altitudeKm, status: r.status, convention, ageMs: r.ageMs, refining: r.refining,
+    surface: 'terrain', valueKm: r.altitudeKm, status: r.status, convention, ageMs: r.ageMs, refining: r.refining, delayed: r.delayed,
     reason: r.status === 'uncovered' ? 'No terrain data here' : r.status === 'pending' ? 'Sampling terrain' : undefined,
     uncertaintyKm: r.sample?.uncertaintyKm ?? r.sample?.source.uncertaintyKm ?? null,
     sourceId: r.sample?.source.id ?? bm.terrainSourceId ?? undefined,

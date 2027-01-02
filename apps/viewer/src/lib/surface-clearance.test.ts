@@ -120,6 +120,23 @@ describe('ShapeClearance', () => {
     expect(requests).toHaveLength(3);
   });
 
+  it('keeps a delayed reading delayed while answers keep arriving late, and clears it once one is taken in place', async () => {
+    const { mesh, requests } = bennu({ resident: false });
+    const onSettle = vi.fn();
+    const shape = new ShapeClearance(onSettle);
+    shape.read(mesh, [0.35, 0, 0], 'camera', 0);
+    requests[0].settle();
+    await vi.waitFor(() => expect(onSettle).toHaveBeenCalledTimes(1));
+    // The camera moves; the next answer is 1.6 s coming: delayed.
+    expect(shape.read(mesh, [0.35, 0.005, 0], 'camera', 1600)).toMatchObject({ status: 'held', delayed: true });
+    requests[1].settle();
+    await vi.waitFor(() => expect(onSettle).toHaveBeenCalledTimes(2));
+    // It lands 1.2 s later, already 1.2 s old: still delayed, not flipping back.
+    expect(shape.read(mesh, [0.35, 0.008, 0], 'camera', 2800)).toMatchObject({ status: 'held', delayed: true });
+    // The camera stops where the last answer was asked: current, and no longer delayed.
+    expect(shape.read(mesh, [0.35, 0.005, 0], 'camera', 2900)).toMatchObject({ status: 'current', delayed: false });
+  });
+
   it('holds a reading only within a reach proportional to its clearance', async () => {
     const { mesh, requests } = bennu({ resident: false });
     const onSettle = vi.fn();
