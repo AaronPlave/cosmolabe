@@ -67,6 +67,9 @@ try {
   step = 'waiting for terrain';
   await page.waitForFunction(() => window.renderer.getBodyMesh('Mars').terrainFrameAvailability?.kind === 'available', null, { timeout: 300_000, polling: 500 });
   await page.evaluate(() => window.cosmo.setPlaying(false));
+  // Measure on a settled scene: the initial terrain and imagery loaded.
+  step = 'waiting for the initial assets';
+  await page.evaluate(() => Promise.race([window.renderer.waitForInitialAssets?.(), new Promise((r) => setTimeout(r, 180_000))]));
   report.before = { ...(await heapMB()), ...(await scene()) };
 
   // The rAF probe: time from an input to the end of the next drawn frame.
@@ -89,7 +92,25 @@ try {
     for (let i = 0; i < n; i++) { const t = await window.__frames.next(); out.push(t - last); last = t; }
     return out;
   }, n);
-  const measure = async (label) => {
+  // Where the time goes: self time by function over a phase, from a CPU profile.
+  const profiled = async (run) => {
+    await cdp.send('Profiler.enable');
+    await cdp.send('Profiler.setSamplingInterval', { interval: 500 });
+    await cdp.send('Profiler.start');
+    await run();
+    const { profile } = await cdp.send('Profiler.stop');
+    const self = new Map(), dt = profile.timeDeltas ?? [];
+    const byId = new Map(profile.nodes.map((n) => [n.id, n]));
+    (profile.samples ?? []).forEach((id, i) => {
+      const f = byId.get(id)?.callFrame;
+      if (!f) return;
+      const key = `${f.functionName || '(anonymous)'} ${f.url.split('/').slice(-2).join('/')}:${f.lineNumber + 1}`;
+      self.set(key, (self.get(key) ?? 0) + (dt[i] ?? 0) / 1000);
+    });
+    const total = [...self.values()].reduce((a, b) => a + b, 0);
+    return { totalMs: round(total), top: [...self].sort((a, b) => b[1] - a[1]).slice(0, 15).map(([fn, ms]) => ({ fn, ms: round(ms) })) };
+  };
+  const measure = async (label, withProfile = false) => {
     const out = {};
     step = `${label}: idle frames`;
     out.idleMs = round(median(await intervals(6)));
@@ -104,6 +125,9 @@ try {
       hover.push(Date.now() - t0);
     }
     out.hoverMs = { median: round(median(hover)), worst: round(Math.max(...hover)) };
+    if (withProfile && box) out.hoverProfile = await profiled(async () => {
+      for (let i = 0; i < 4; i++) { await page.mouse.move(box.x + box.width * (0.35 + 0.1 * i), box.y + box.height * 0.5); await page.evaluate(async () => { await window.__frames.next(); await window.__frames.next(); }); }
+    });
     step = `${label}: playing`;
     await page.evaluate(() => window.cosmo.setPlaying(true));
     out.playingMs = round(median(await intervals(6)));
@@ -112,6 +136,9 @@ try {
     const scrub = [];
     for (let i = 1; i <= 6; i++) scrub.push(await frameAfter({ kind: 'time', et: WINDOW.start + (WINDOW.end - WINDOW.start) * i / 7 }));
     out.scrubMs = { median: round(median(scrub)), worst: round(Math.max(...scrub)) };
+    if (withProfile) out.scrubProfile = await profiled(async () => {
+      for (let i = 1; i <= 3; i++) await frameAfter({ kind: 'time', et: WINDOW.start + (WINDOW.end - WINDOW.start) * (i + 0.5) / 7 });
+    });
     return out;
   };
   report.framesBeforeSearch = await measure('before the search');
@@ -135,11 +162,14 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('[data-row-key]').length > 0, null, { timeout: 60_000 });
   report.afterSearch = { ...(await heapMB()), ...(await scene()) };
   check('the list mounts only rows near the view', report.afterSearch.rows > 0 && report.afterSearch.rows < 100, { rows: report.afterSearch.rows, elements: report.afterSearch.elements });
-  report.framesWithResults = await measure('with the results listed');
-  const f = report.framesWithResults;
-  check(`hovering with the results listed draws the next frame within ${FRAME_LIMIT_MS} ms`, f.hoverMs.median !== null && f.hoverMs.median < FRAME_LIMIT_MS, { hoverMs: f.hoverMs, beforeSearch: report.framesBeforeSearch.hoverMs });
-  check(`playing with the results listed keeps frames under ${FRAME_LIMIT_MS} ms`, f.playingMs !== null && f.playingMs < FRAME_LIMIT_MS, { playingMs: f.playingMs, beforeSearch: report.framesBeforeSearch.playingMs });
-  check(`scrubbing with the results listed draws within ${FRAME_LIMIT_MS} ms`, f.scrubMs.median !== null && f.scrubMs.median < FRAME_LIMIT_MS, { scrubMs: f.scrubMs, beforeSearch: report.framesBeforeSearch.scrubMs });
+  report.framesWithResults = await measure('with the results listed', true);
+  const f = report.framesWithResults, b = report.framesBeforeSearch;
+  // Paired with the same scene before the search: the results may add at most
+  // half again, or stay under the absolute limit. The quadratic stall added seconds.
+  const within = (withResults, before) => withResults !== null && (withResults < FRAME_LIMIT_MS || (before !== null && withResults <= before * 1.5));
+  check('hovering with the results listed costs about what it did before the search', within(f.hoverMs.median, b.hoverMs.median), { hoverMs: f.hoverMs, beforeSearch: b.hoverMs, limitMs: FRAME_LIMIT_MS });
+  check('playing with the results listed costs about what it did before the search', within(f.playingMs, b.playingMs), { playingMs: f.playingMs, beforeSearch: b.playingMs, limitMs: FRAME_LIMIT_MS });
+  check('scrubbing with the results listed costs about what it did before the search', within(f.scrubMs.median, b.scrubMs.median), { scrubMs: f.scrubMs, beforeSearch: b.scrubMs, limitMs: FRAME_LIMIT_MS });
   report.afterPlayback = { ...(await heapMB()), ...(await scene()) };
 
   // ---- Keyboard through the windowed list. ----

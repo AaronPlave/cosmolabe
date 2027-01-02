@@ -288,7 +288,8 @@
   const allTargets = $derived(eventHoverTargets(overviewMarkers));
   const laneTargets = $derived.by(() => {
     const byQuery = new Map<string, typeof eventMarkers>();
-    for (const m of eventMarkers) byQuery.set(m.queryId, [...(byQuery.get(m.queryId) ?? []), m]);
+    // Appended in place: copying the list per marker was quadratic with thousands of results.
+    for (const m of eventMarkers) { const list = byQuery.get(m.queryId); if (list) list.push(m); else byQuery.set(m.queryId, [m]); }
     return new Map([...byQuery].map(([id, ms]) => [id, eventHoverTargets(ms)]));
   });
   const pluginMarks = $derived(new Map(pluginTracks.map(track => [

@@ -252,7 +252,7 @@
     if (virtual && list && scroller && (index < listWindow.first || index >= listWindow.last)) {
       const listTop = list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
       scroller.scrollTop = listTop + rowOffset(rowHeights, index) - scroller.clientHeight / 3;
-      scrollVersion++;
+      untrack(() => { scrollVersion++; });
     }
     await tick();
     const row = [...(resultsListEl?.querySelectorAll<HTMLElement>('[data-row-key]') ?? [])].find(el => el.dataset.rowKey === key);
@@ -287,7 +287,8 @@
     const key = untrack(() => focusKey);
     if (!key) return;
     const index = untrack(() => shownEvents.findIndex(event => rowKey(event) === key));
-    if (index >= 0) void revealRow(index, !!untrack(() => resultsListEl?.contains(document.activeElement)));
+    // Untracked: the reveal reads the scroll window, and must not re-run on every scroll.
+    if (index >= 0) untrack(() => { void revealRow(index, !!resultsListEl?.contains(document.activeElement)); });
   });
   /** Measurement details are mounted only while their disclosure is open. */
   let openDetails = $state(new Set<string>());
@@ -311,7 +312,7 @@
       if (list && scroller) {
         const listTop = list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
         scroller.scrollTop = listTop + rowOffset(untrack(() => rowHeights), index) - scroller.clientHeight / 3;
-        scrollVersion++;
+        untrack(() => { scrollVersion++; });
       }
     }
     void tick().then(() => {
